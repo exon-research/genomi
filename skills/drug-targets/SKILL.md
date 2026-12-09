@@ -84,7 +84,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using direct drug-target or mechanism evidence only.
 
-**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path, taken from the session when omitted); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Returns direct drug-target, target-mechanism, ChEMBL, DrugBank, or PharmaProjects evidence for candidate genes.
 

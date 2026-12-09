@@ -99,7 +99,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes by verified functional-genomics perturbation experiment evidence.
 
-**Params**: `context` (string, required); `genes` (array of string, required); `source_records` (array of object); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `db` (path); `search_stored_research` (boolean, default true); `retrieve_native` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `context` (string, required); `genes` (array of string, required); `source_records` (array of object); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `db` (path, taken from the session when omitted); `search_stored_research` (boolean, default true); `retrieve_native` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Retrieves native public perturbation experiment records when configured, verifies source records, and returns candidate-gene evidence rows for the declared perturbation context.
 

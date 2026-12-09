@@ -87,7 +87,7 @@ def reference_pending(agi_path: str | Path) -> bool:
     still being appended (Phase B). Reference-dependent reads use this to stamp
     their result so a transient empty/negative is not read as a final answer."""
     try:
-        return bool(active_genome_index_readiness(agi_path).get("variants_ready"))
+        return bool(active_genome_index_readiness(agi_path).get("reference_pending"))
     except (ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew, RuntimeError):
         return False
 
@@ -398,10 +398,13 @@ def _active_genome_index_readiness_from_connection(connection: sqlite3.Connectio
     }
 
 def _public_active_genome_index_readiness(readiness: dict[str, Any], *, agi_path: Path | None = None) -> dict[str, Any]:
+    complete = bool(readiness.get("complete"))
     result: dict[str, Any] = {
         "status": readiness.get("status") or "unknown",
-        "complete": bool(readiness.get("complete")),
-        "variants_ready": bool(readiness.get("variants_ready")),
+        "complete": complete,
+        # Every variant is queryable once the variants pass lands, and stays so
+        # when the index completes.
+        "variants_ready": complete or bool(readiness.get("variants_ready")),
         "reason": readiness.get("reason"),
         "missing_objects": list(readiness.get("missing_objects") or []),
         "missing_metadata": list(readiness.get("missing_metadata") or []),

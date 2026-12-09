@@ -163,7 +163,7 @@ tell the user the adjusted URL.
 Support operation used by `decode.render_dashboard` to inspect panel readiness
 and gaps. Normal dashboard requests should call `decode.render_dashboard`.
 
-**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string).
+**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, taken from the session when omitted); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string, taken from the session when omitted).
 
 ### decode.render_dashboard
 

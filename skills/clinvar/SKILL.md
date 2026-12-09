@@ -64,7 +64,7 @@ unexamined is a host-agent failure mode.
 
 Materialize exact ClinVar matches for comparable Active Genome Index variants using the installed build-specific ClinVar library.
 
-**Params**: `agi_path` (path); `db` (path); `output` (path); `genome_build` (string, default auto); `force` (boolean, default false).
+**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `force` (boolean, default false).
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
@@ -74,7 +74,7 @@ Materialize exact ClinVar matches for comparable Active Genome Index variants us
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `agi_path` (path); `db` (path); `output` (path); `genome_build` (string, default GRCh38); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default GRCh38, taken from the session when omitted); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 

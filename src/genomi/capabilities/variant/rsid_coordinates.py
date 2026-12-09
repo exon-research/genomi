@@ -14,6 +14,7 @@ from typing import Any
 from ...evidence import envelope as _env
 from ...runtime.http_json import fetch_json_with_trace
 from ...runtime.libraries import manager as library_manager
+from .effect_evidence import effect_evidence_actions
 
 JsonObject = dict[str, Any]
 
@@ -91,7 +92,10 @@ def fetch_rsid_coordinates(
         observations={"coordinate_count": len(coordinates)},
         answer_readiness=_env.SCOPED_ANSWER_ONLY,
         guidance=["rsid_coordinates_resolved:read_the_genotype_at_these_coordinates_before_answering"],
-        next_actions=[action for coordinate in coordinates for action in _genotype_read_actions(coordinate)],
+        next_actions=[
+            *(action for coordinate in coordinates for action in _genotype_read_actions(coordinate)),
+            *effect_evidence_actions(rsid=current_rsid),
+        ],
     )
     return result
 
@@ -117,35 +121,17 @@ def _primary_assembly_coordinates(record: JsonObject, genome_build: str) -> list
 
 
 def _genotype_read_actions(coordinate: JsonObject) -> list[JsonObject]:
-    """Calls that read the selected genome at a resolved coordinate.
+    """The call that reads the selected genome at a resolved coordinate.
 
-    A forward-strand single-base substitution maps directly onto an exact
-    allele read. Other variant classes are written differently by Ensembl and
-    by VCF, so they are read as a region instead.
+    One read by position returns whichever allele the genome carries there, so
+    a site with several alternate alleles needs one call, not one per allele.
+    Variants spanning more than one base are written differently by Ensembl and
+    by VCF, so they are read as a region.
     """
 
-    alleles = coordinate["alleles"]
-    single_base_substitution = (
-        coordinate["start"] == coordinate["end"]
-        and coordinate["strand"] == 1
-        and len(alleles) >= 2
-        and all(allele in _BASES for allele in alleles)
-    )
-    if not single_base_substitution:
-        return [
-            {
-                "action": "find_sample_records_in_region",
-                "operation": "variant.resolve",
-                "params": {
-                    "region": f"{coordinate['chrom']}:{min(coordinate['start'], coordinate['end'])}-{max(coordinate['start'], coordinate['end'])}"
-                },
-            }
-        ]
-    return [
-        {
-            "action": "classify_genotype_at_coordinate",
-            "operation": "active_genome_index.classify_genotype_support",
-            "params": {"chrom": coordinate["chrom"], "pos": coordinate["start"], "ref": alleles[0], "alt": alt},
-        }
-        for alt in alleles[1:]
-    ]
+    start, end = sorted((coordinate["start"], coordinate["end"]))
+    if start == end and all(allele in _BASES for allele in coordinate["alleles"]):
+        params: JsonObject = {"chrom": coordinate["chrom"], "pos": start}
+    else:
+        params = {"region": f"{coordinate['chrom']}:{start}-{end}"}
+    return [{"action": "read_genome_at_coordinate", "operation": "variant.resolve", "params": params}]

@@ -318,6 +318,10 @@ def _present_active_genome_index_parse(result: JsonObject) -> JsonObject:
         "missing_libraries": result.get("missing_libraries"),
         "defaults_applied": result.get("defaults_applied"),
         "active_genome_index": active,
+        "active_genome_index_access": _select(
+            result.get("active_genome_index_access"), ("approved", "scope", "reason")
+        )
+        or None,
         "steps": steps,
         "warnings": result.get("warnings") or [],
         "digitization_contract": result.get("digitization_contract"),

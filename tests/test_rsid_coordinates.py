@@ -50,7 +50,7 @@ def _snv_record(build: str, pos: int) -> dict:
 
 
 class RsidCoordinateTests(GenomiRuntimeTestCase):
-    def test_single_base_substitution_returns_one_exact_allele_read_per_alternate(self) -> None:
+    def test_single_base_substitution_returns_one_read_by_position(self) -> None:
         with _ensembl(_snv_record("GRCh37", 114758349)) as fetch:
             result = call_operation("variant.fetch_rsid_coordinates", {"rsid": "rs7903146", "genome_build": "GRCh37"})
 
@@ -77,11 +77,15 @@ class RsidCoordinateTests(GenomiRuntimeTestCase):
             envelope["next_actions"],
             [
                 {
-                    "action": "classify_genotype_at_coordinate",
-                    "operation": "active_genome_index.classify_genotype_support",
-                    "params": {"chrom": "10", "pos": 114758349, "ref": "C", "alt": alt},
-                }
-                for alt in ("G", "T")
+                    "action": "read_genome_at_coordinate",
+                    "operation": "variant.resolve",
+                    "params": {"chrom": "10", "pos": 114758349},
+                },
+                {
+                    "action": "read_curated_marker_effect",
+                    "operation": "health_markers.scan_markers",
+                    "params": {"domain_ids": ["type_2_diabetes_tcf7l2"]},
+                },
             ],
         )
 
@@ -108,10 +112,16 @@ class RsidCoordinateTests(GenomiRuntimeTestCase):
             result["evidence_envelope"]["next_actions"],
             [
                 {
-                    "action": "find_sample_records_in_region",
+                    "action": "read_genome_at_coordinate",
                     "operation": "variant.resolve",
                     "params": {"region": "3:46373453-46373484"},
-                }
+                },
+                {
+                    "action": "compare_trait_associations",
+                    "operation": "gwas.compare_variant_associations",
+                    "params": {"variants": ["rs333"]},
+                    "missing_inputs": ["phenotype"],
+                },
             ],
         )
 

@@ -246,7 +246,7 @@ return the loopback portal link when requested.
 Create the durable investigation record for the patient's question. This does
 not create or start another agent task.
 
-**Params**: `question` (string, required); `disease_scope` (string).
+**Params**: `question` (string, required); `disease_scope` (string, taken from the session when omitted).
 
 ### genomilab.form_specialist_board
 
@@ -292,7 +292,7 @@ Prepare the exact context candidate for patient review in the portal. Omit
 investigation. For an initial authorization, omit it only when every current
 profile fact is relevant.
 
-**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string); `purpose` (string).
+**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string, taken from the session when omitted); `purpose` (string, taken from the session when omitted).
 
 ### genomilab.record_patient_observations
 

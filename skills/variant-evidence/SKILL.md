@@ -49,6 +49,14 @@ Contract:
 - Absence/reference claims require callability.
 - Positive allele claims use genotype support when answer confidence matters.
 - Medical meaning beyond static rows uses Journal source-review memory.
+- A genotype read says which alleles are carried, not what they mean.
+  `next_actions` names the tool that holds the effect evidence for the variant
+  that was read: `health_markers.scan_markers` for a curated marker,
+  `gwas.compare_variant_associations` for any other rsID.
+- An empty ClinVar section means "no record" only when the ClinVar library for
+  the genome's build is installed. When it is not, the envelope lists it under
+  `coverage.libraries` with `state: missing` and carries an `install_library`
+  next action.
 
 ## Cross-Capability Synthesis
 
@@ -63,7 +71,7 @@ unexamined is a host-agent failure mode.
 
 Classify whether one exact allele has enough sample support to be used in a personal interpretation.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path); `agi_path` (path); `output` (path); `genome_build` (string, default auto); `reference_fasta` (path); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `reference_fasta` (path, taken from the session when omitted); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
@@ -77,7 +85,7 @@ Classify whether one exact allele has enough sample support to be used in a pers
 
 Classify whether a region can support reference or absence claims.
 
-**Params**: `region` (string, required); `db` (path); `agi_path` (path); `output` (path); `genome_build` (string, default auto); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
@@ -91,7 +99,7 @@ Classify whether a region can support reference or absence claims.
 
 Gather existing sample, static, population, and reviewed research evidence for one allele.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path); `matches` (path); `genome_build` (string, default GRCh38); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `population_source` (string); `population` (string).
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
@@ -103,7 +111,7 @@ Gather existing sample, static, population, and reviewed research evidence for o
 
 Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 
-**Params**: `gene` (string, required); `db` (path); `matches` (path); `genome_build` (string, default GRCh38).
+**Params**: `gene` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted).
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
@@ -116,7 +124,7 @@ Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 Find passing variant records in an approved Active Genome Index that overlap
 managed GENCODE gene intervals for 1–10 candidate genes.
 
-**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38); `agi_id` (string); `per_gene_limit` (integer, default 100).
+**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `per_gene_limit` (integer, default 100).
 
 **Use when**: A public-evidence or phenotype investigation has produced a
 small, explicit candidate-gene set and the user has authorized access to the
@@ -141,7 +149,7 @@ genome result.
 
 Fetch the chromosome, position, and alleles of one rsID in a genome build from the Ensembl Variation API.
 
-**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38).
+**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted).
 
 **Use when**: `variant.resolve` reports `rsid_coordinates: unresolved` — the rsID is not in the installed public evidence and the selected genome does not label its records with rsIDs, so it can only be read by position.
 
@@ -149,13 +157,13 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
-**Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries the ready-to-run genotype read for each placement: an exact allele read per alternate allele for a single-base substitution, a region read for insertions and deletions. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
+**Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries one ready-to-run `variant.resolve` read per placement (by position for a single-base substitution, by region otherwise); it returns whichever allele the genome carries there. A callset that lists only variant sites returns no record where the genome matches the reference, so confirm an absence with `active_genome_index.classify_region_callability`. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
 
 ### variant.resolve
 
 Resolve one variant target and return deterministic public, local sample, and stored evidence facts.
 
-**Params**: `db` (path); `shared_db` (path); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38); `agi_id` (string); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
+**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38); `agi_id` (string, taken from the session when omitted); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
 
 **Use when**: The user gives an rsID, chromosome coordinate, allele string, locus, region, or mixed variant text and needs deterministic facts before interpretation. The agent wants one lookup that can check the selected Active Genome Index and optionally approved previously parsed Active Genome Index records.
 

@@ -60,7 +60,7 @@ def _assert_rsid_coordinate_fetch(
     testcase.assertEqual(result["status"], "completed", result)
     testcase.assertEqual(
         result["evidence_envelope"]["next_actions"][0]["params"],
-        {"chrom": allele_locus.chrom, "pos": allele_locus.pos, "ref": allele_locus.ref, "alt": allele_locus.alt},
+        {"chrom": allele_locus.chrom, "pos": allele_locus.pos},
     )
 
 

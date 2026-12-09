@@ -9,6 +9,7 @@ from ....active_genome_index.active_genome_index import (
     open_reader,
 )
 from ....evidence import envelope as _env
+from ..effect_evidence import effect_evidence_actions
 from .parsing import _chrom_aliases, _dedupe_records
 from .queries import (
     _query_active_genome_index,
@@ -385,6 +386,15 @@ def _build_variant_envelope(
         if target.get("target_type") == "rsid"
         and any(component["component"] == "rsid_coordinates" for component in unanswered_components)
     ]
+    for target in targets:
+        for action in effect_evidence_actions(
+            rsid=target.get("rsid"),
+            genome_build=query_scope["genome_build"],
+            chrom=target.get("chrom"),
+            pos=target.get("pos"),
+        ):
+            if action not in next_actions:
+                next_actions.append(action)
     if not targets:
         return _env.not_assessed(
             operation="variant.resolve",

@@ -507,6 +507,21 @@ def marker_records(domain_ids: list[str] | None = None) -> list[dict[str, Any]]:
     return [record for record in MARKER_RECORDS if record["domain"] in wanted]
 
 
+def marker_domains_at(
+    *, rsid: str | None = None, genome_build: str | None = None, chrom: str | None = None, pos: int | None = None
+) -> list[str]:
+    """Domains whose curated markers sit at this rsID or at this position."""
+
+    domains: list[str] = []
+    for record in MARKER_RECORDS:
+        locus = record["locus"].get(genome_build or "") or {}
+        at_position = chrom is not None and (locus.get("chrom"), locus.get("pos")) == (str(chrom), pos)
+        if (rsid is not None and record["rsid"] == rsid) or at_position:
+            if record["domain"] not in domains:
+                domains.append(record["domain"])
+    return domains
+
+
 def domain_summary() -> list[dict[str, Any]]:
     summary = []
     for domain_id, definition in DOMAIN_DEFINITIONS.items():

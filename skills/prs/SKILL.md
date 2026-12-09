@@ -121,7 +121,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, c
 
 Apply a published polygenic score to an approved Active Genome Index and return raw weighted score plus QC.
 
-**Params**: `agi_path` (path); `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38); `skip_ambiguous_palindromic` (boolean, default true); `score_mean` (number); `score_sd` (number).
+**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true); `score_mean` (number, taken from the session when omitted); `score_sd` (number, taken from the session when omitted).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
@@ -137,7 +137,7 @@ Apply a published polygenic score to an approved Active Genome Index and return 
 
 Check how many variants from a polygenic score are usable in an approved Active Genome Index.
 
-**Params**: `agi_path` (path); `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
@@ -169,7 +169,7 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 
 Import a PGS Catalog or local scoring file into Genomi's local PRS score cache for a declared genome build.
 
-**Params**: `pgs_id` (string); `genome_build` (string, default GRCh38); `scoring_file` (path); `scoring_url` (string); `force` (boolean, default false).
+**Params**: `pgs_id` (string, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `scoring_file` (path, taken from the session when omitted); `scoring_url` (string, taken from the session when omitted); `force` (boolean, default false).
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
@@ -201,7 +201,7 @@ List polygenic scores available locally for use without reading Active Genome In
 
 Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.
 
-**Params**: `query` (string); `trait` (string); `pgs_id` (string); `efo_id` (string); `semantic_context` (object); `limit` (integer, default 20).
+**Params**: `query` (string, taken from the session when omitted); `trait` (string, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `efo_id` (string, taken from the session when omitted); `semantic_context` (object); `limit` (integer, default 20).
 
 **Use when**: The user asks which published PGS/PRS scores exist for a trait or provides a PGS Catalog score ID.
 

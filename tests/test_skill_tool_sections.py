@@ -155,6 +155,7 @@ class SkillToolSectionParityTests(unittest.TestCase):
             genotype_support,
         )
         self.assertIn("`min_depth` (integer, default 10)", genotype_support)
+        self.assertIn("`agi_path` (path, taken from the session when omitted)", genotype_support)
         self.assertIn(genotype_support, (REPO_ROOT / "skills/variant-evidence/SKILL.md").read_text(encoding="utf-8"))
 
     def test_skill_frontmatter_mutating_matches_exposed_operations(self) -> None:

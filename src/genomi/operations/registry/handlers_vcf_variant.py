@@ -4,6 +4,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.clinvar import static_annotation
 from ...capabilities.variant import rsid_coordinates, variant_lookup
 from ...runtime import context as runtime_context
+from . import clinvar_library_gap
 from .agi_access import open_agi
 from .coerce import (
     _bool,
@@ -182,7 +183,8 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
                 "After the user approves Active Genome Index access for this chat, call active_genome_index.approve_access."
             ),
         )
-    return variant_lookup.lookup_variant(
+    genome_build = _str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    result = variant_lookup.lookup_variant(
         query=params.get("query"),
         rsid=params.get("rsid"),
         chrom=params.get("chrom"),
@@ -190,7 +192,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
         ref=params.get("ref"),
         alt=params.get("alt"),
         region=params.get("region"),
-        genome_build=_str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38"),
+        genome_build=genome_build,
         db=params.get("db"),
         shared_db=params.get("shared_db"),
         agi_id=named_agi,
@@ -199,3 +201,9 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
         include_fail=_bool(params, "include_fail"),
         limit=_int(params, "limit", 20),
     )
+    public_context = result.get("public_context") or {}
+    if not any(public_context.get(key) for key in ("clinvar_by_rsid", "clinvar_by_allele", "clinvar_by_locus")):
+        library = clinvar_library_gap.missing_clinvar_library(genome_build)
+        if library is not None:
+            clinvar_library_gap.note_missing_clinvar_library(result, library)
+    return result

@@ -182,7 +182,7 @@ Import existing PharmCAT report JSON, calls-only TSV, matcher JSON, phenotype JS
 
 Inspect selected Active Genome Index structure for broad PharmCAT PGx calling without running PharmCAT or writing artifacts.
 
-**Params**: `agi_path` (path).
+**Params**: `agi_path` (path, taken from the session when omitted).
 
 **Use when**: The agent needs read-only Active Genome Index structure, sample-column, genotype-field, or header evidence before broad PharmCAT PGx calling.
 

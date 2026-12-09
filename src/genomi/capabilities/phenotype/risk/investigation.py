@@ -48,6 +48,7 @@ def prepare_risk_investigation(
     genome_build: str = "GRCh38",
     limit: int = 25,
     search_stored_research: bool = True,
+    approved_agi_source_kind: str | None = None,
 ) -> dict[str, Any]:
     """Prepare a source-review plan and optional Active Genome Index context for disease/cancer risk questions."""
     bounded_limit = max(1, min(int(limit or 25), 200))
@@ -156,6 +157,7 @@ def prepare_risk_investigation(
         context_scope=context_scope,
         active_candidates=active_candidates,
         personal_context=personal_context,
+        approved_agi_source_kind=approved_agi_source_kind,
     )
     apply_evidence_view(
         payload,
@@ -303,6 +305,7 @@ def _build_risk_envelope(
     context_scope: str,
     active_candidates: dict[str, Any],
     personal_context: dict[str, Any],
+    approved_agi_source_kind: str | None = None,
 ) -> dict[str, Any]:
     active_status = active_candidates.get("status")
     active_count = int((active_candidates.get("summary") or {}).get("candidate_count") or 0)
@@ -356,7 +359,11 @@ def _build_risk_envelope(
             coverage=coverage,
             observations=observations,
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION,
-            next_actions=_genome_verification_actions(target) if context_scope == "public_only" else None,
+            next_actions=(
+                _genome_verification_actions(target, approved_agi_source_kind)
+                if context_scope == "public_only"
+                else None
+            ),
         )
         if context_scope == "public_only":
             # The plan is built from public sources alone. A variant the user
@@ -379,8 +386,12 @@ PERSONAL_GENOME_NOT_CONSULTED_GUIDANCE = (
 )
 
 
-def _genome_verification_actions(target: dict[str, Any]) -> list[dict[str, Any]]:
-    """Reads that check a reported variant against the selected genome."""
+def _genome_verification_actions(target: dict[str, Any], approved_agi_source_kind: str | None) -> list[dict[str, Any]]:
+    """Reads that check a reported variant against the selected genome.
+
+    A gene-interval scan needs ref/alt variant records, which a consumer
+    genotype array does not carry, so it is offered for other sources only.
+    """
 
     actions: list[dict[str, Any]] = [
         {
@@ -390,7 +401,7 @@ def _genome_verification_actions(target: dict[str, Any]) -> list[dict[str, Any]]
         }
     ]
     genes = list(target.get("genes") or [])
-    if genes:
+    if genes and approved_agi_source_kind != "consumer_genotype_array":
         actions.append(
             {
                 "action": "find_genome_variants_in_named_genes",

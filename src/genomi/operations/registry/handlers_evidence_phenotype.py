@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...capabilities.analytical_grounding import analytical_grounding
 from ...capabilities.gwas import gwas
 from ...capabilities.phenotype import gene_identification, phenotype, targets
 from ...capabilities.research import intent_research
 from ...evidence import research_scope_choices
 from ...retrieval import semantic as retrieval_semantic
+from ...runtime import context as runtime_context
 from ...runtime.libraries import manager as library_manager
 from ...runtime.paths import shared_evidence_db_path
+from . import clinvar_library_gap
 from .agi_access import require_session_access
 from .coerce import (
+    _default_genome_build_from_approved_agi,
     _bool,
     _int,
     _list_dict,
@@ -56,26 +61,57 @@ def _evidence_packet(params: JsonObject) -> JsonObject:
 
 def _evidence_gather_allele(params: JsonObject) -> JsonObject:
     resolved = _with_context(params, db=True, matches=True, genome_build=True)
-    return intent_research.gather_allele_context(
+    genome_build = _str(resolved, "genome_build", "GRCh38")
+    result = intent_research.gather_allele_context(
         _path(resolved, "db"),
         _str(resolved, "chrom"),
         _int(resolved, "pos"),
         _str(resolved, "ref"),
         _str(resolved, "alt"),
-        matches=_optional_path(resolved, "matches"),
-        genome_build=_str(resolved, "genome_build", "GRCh38"),
+        matches=_clinvar_matches_artifact(params, resolved),
+        genome_build=genome_build,
         population_source=resolved.get("population_source"),
         population=resolved.get("population"),
     )
+    return _with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
 
 
 def _evidence_gather_gene(params: JsonObject) -> JsonObject:
     resolved = _with_context(params, db=True, matches=True, genome_build=True)
-    return intent_research.gather_gene_context(
+    genome_build = _str(resolved, "genome_build", "GRCh38")
+    result = intent_research.gather_gene_context(
         _path(resolved, "db"),
         _str(resolved, "gene"),
-        matches=_optional_path(resolved, "matches"),
-        genome_build=_str(resolved, "genome_build", "GRCh38"),
+        matches=_clinvar_matches_artifact(params, resolved),
+        genome_build=genome_build,
+    )
+    return _with_clinvar_library_state(result, operation="variant.gather_gene_context", genome_build=genome_build)
+
+
+def _clinvar_matches_artifact(params: JsonObject, resolved: JsonObject) -> Path | None:
+    """The ClinVar matches artifact to read sample matches from.
+
+    A path the host names must exist. The selected genome's own artifact is
+    absent until a ClinVar scan has materialized it; that is a coverage state
+    of the result, not a failed call.
+    """
+
+    matches = _optional_path(resolved, "matches")
+    if matches is None or params.get("matches") not in (None, "") or matches.exists():
+        return matches
+    return None
+
+
+def _with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
+    """State a missing ClinVar library on a result that carries no ClinVar source."""
+
+    if (result.get("sources") or {}).get("clinvar_source"):
+        return result
+    library = clinvar_library_gap.missing_clinvar_library(genome_build)
+    if library is None:
+        return result
+    return clinvar_library_gap.blocked_by_missing_clinvar_library(
+        result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
     )
 
 
@@ -97,7 +133,8 @@ def _risk_investigate(params: JsonObject) -> JsonObject:
         resolved = dict(params)
         if not resolved.get("db"):
             resolved["db"] = str(shared_evidence_db_path())
-        resolved.setdefault("genome_build", "GRCh38")
+        resolved.setdefault("genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    approved_agi = runtime_context.active_agi_record()
     return intent_research.risk_investigation_context(
         _path(resolved, "db"),
         question=resolved.get("question"),
@@ -110,6 +147,11 @@ def _risk_investigate(params: JsonObject) -> JsonObject:
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         limit=_int(resolved, "limit", 25),
         search_stored_research=_bool(resolved, "search_stored_research", True),
+        approved_agi_source_kind=(
+            str(approved_agi.get("agi_source_kind") or "") or None
+            if isinstance(approved_agi, dict) and runtime_context.agi_access_approved(approved_agi)
+            else None
+        ),
     )
 
 

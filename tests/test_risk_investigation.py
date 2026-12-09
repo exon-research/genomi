@@ -94,6 +94,27 @@ class RiskInvestigationTests(unittest.TestCase):
             ],
         )
 
+    def test_public_only_plan_for_a_genotype_array_offers_only_the_reads_an_array_supports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = prepare_risk_investigation(
+                Path(tmp) / "evidence.sqlite",
+                question="My 23andMe report says I have a BRCA2 variant. What is my cancer risk?",
+                gene="BRCA2",
+                investigation_type="cancer_risk",
+                approved_agi_source_kind="consumer_genotype_array",
+            )
+
+        self.assertEqual(
+            result["evidence_envelope"]["next_actions"],
+            [
+                {
+                    "action": "read_reported_variant_from_genome",
+                    "operation": "variant.resolve",
+                    "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+                },
+            ],
+        )
+
     def test_active_index_rare_disease_investigation_summarizes_matching_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"

@@ -108,6 +108,25 @@
   alpha-1 antitrypsin for SERPINA1), so a host can relate a genotype to lab
   values the user has shared.
 - Direct MCP tool calls get the same parameter check as dispatched ones.
+- `variant.resolve`, `variant.gather_gene_context`, and
+  `variant.gather_allele_context` report a ClinVar library that is not
+  installed (`coverage.libraries` with `state: missing`, an `install_library`
+  next action) instead of returning an empty ClinVar section that reads as "no
+  record". `variant.gather_allele_context` no longer fails when the selected
+  genome has no ClinVar matches artifact yet.
+- `variant.resolve` and `variant.fetch_rsid_coordinates` name the tool that
+  holds the effect evidence for the variant that was read:
+  `health_markers.scan_markers` for a curated marker,
+  `gwas.compare_variant_associations` for any other rsID.
+- `variant.fetch_rsid_coordinates` returns one position read per placement
+  instead of one exact-allele read per alternate allele.
+- `genomi.parse_source` states the session read access it granted
+  (`active_genome_index_access`), and a complete index reports
+  `variants_ready: true`.
+- The public-only `phenotype.plan_risk_investigation` plan uses the approved
+  genome's build and offers the gene-interval scan only when that genome is a
+  variant callset.
+- Skill `**Params**` lines mark the parameters Genomi fills from the session.
 - `genomi.describe_context` returns live session state only. The static
   selection, access, and digitization rules it repeated on every call are in
   the root skill, and unset fields are left out.

@@ -33,16 +33,25 @@ def skill_documents() -> list[Path]:
 
 
 def params_line(tool: str) -> str:
-    schema = get_operation(tool).tool_definition()["inputSchema"]
+    definition = get_operation(tool).tool_definition()
+    schema = definition["inputSchema"]
     properties: dict[str, Any] = schema.get("properties") or {}
     required = list(schema.get("required") or [])
+    from_session = set(definition["annotations"].get("contextOptional") or [])
     ordered = [*required, *(name for name in properties if name not in required)]
     if not ordered:
         return PARAMS_PREFIX + "none."
-    return PARAMS_PREFIX + "; ".join(_param(name, properties.get(name) or {}, name in required) for name in ordered) + "."
+    return (
+        PARAMS_PREFIX
+        + "; ".join(
+            _param(name, properties.get(name) or {}, required=name in required, from_session=name in from_session)
+            for name in ordered
+        )
+        + "."
+    )
 
 
-def _param(name: str, schema: dict[str, Any], required: bool) -> str:
+def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: bool) -> str:
     facts = [_type(schema)]
     if required:
         facts.append("required")
@@ -50,6 +59,9 @@ def _param(name: str, schema: dict[str, Any], required: bool) -> str:
         facts.append("one of " + " | ".join(str(value) for value in schema["enum"]))
     if "default" in schema:
         facts.append(f"default {_literal(schema['default'])}")
+    if from_session:
+        # Genomi fills these from the selected session context; a host omits them.
+        facts.append("taken from the session when omitted")
     return f"`{name}` ({', '.join(facts)})"
 
 

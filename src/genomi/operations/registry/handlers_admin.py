@@ -921,6 +921,10 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     parsed_context = runtime_context.describe_context() if parse_completed else {}
     if parse_completed and not parsed_context.get("active_user_id"):
         parsed = with_next_action(parsed, assign_profile_next_action())
+    if parse_completed:
+        # Supplying the source path is the session's approval to read it; the
+        # result states that so the host does not approve access a second time.
+        parsed["active_genome_index_access"] = parsed_context.get("active_genome_index_access")
     if reference_pending:
         parsed = with_next_action(parsed, reference_pass_next_action(reference_job_id, outputs.get("reference_pass_job_path")))
     return parsed

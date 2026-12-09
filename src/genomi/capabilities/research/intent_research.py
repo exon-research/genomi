@@ -589,6 +589,7 @@ def risk_investigation_context(
     genome_build: str = "GRCh38",
     limit: int = 25,
     search_stored_research: bool = True,
+    approved_agi_source_kind: str | None = None,
 ) -> dict[str, Any]:
     payload = prepare_risk_investigation(
         evidence_db,
@@ -602,6 +603,7 @@ def risk_investigation_context(
         genome_build=genome_build,
         limit=limit,
         search_stored_research=search_stored_research,
+        approved_agi_source_kind=approved_agi_source_kind,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
     payload["evidence_context"] = evidence_context(

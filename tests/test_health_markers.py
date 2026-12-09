@@ -449,16 +449,60 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
             {"component": "rsid_coordinates", "state": "unresolved", "missing_inputs": ["chrom", "pos"]},
             result["unanswered_answer_components"],
         )
+        envelope = result["evidence_envelope"]
         self.assertEqual(
-            result["evidence_envelope"]["next_actions"],
-            [
-                {
-                    "action": "fetch_rsid_coordinates",
-                    "operation": "variant.fetch_rsid_coordinates",
-                    "params": {"rsid": "rs6025", "genome_build": "GRCh38"},
-                }
-            ],
+            envelope["next_actions"][0],
+            {
+                "action": "fetch_rsid_coordinates",
+                "operation": "variant.fetch_rsid_coordinates",
+                "params": {"rsid": "rs6025", "genome_build": "GRCh38"},
+            },
         )
+
+    def test_lookups_without_the_clinvar_library_say_the_library_is_missing(self) -> None:
+        self._scan(
+            "unlabelled.vcf",
+            VCF_HEADER + _variant_row("1", 169549811, "C", "T", "0/1"),
+            genome_build="GRCh38",
+            domain_ids=["venous_thrombosis"],
+        )
+        install_clinvar = {
+            "action": "install_library",
+            "library": "clinvar-grch38",
+            "install_command": "genomi install --libraries clinvar-grch38",
+        }
+
+        resolved = call_operation("variant.resolve", {"chrom": "1", "pos": 169549811})
+
+        self.assertEqual(resolved["sample_context"]["matches"][0]["observed_alleles"], ["C", "T"])
+        envelope = resolved["evidence_envelope"]
+        self.assertIn(
+            {
+                "action": "read_curated_marker_effect",
+                "operation": "health_markers.scan_markers",
+                "params": {"domain_ids": ["venous_thrombosis"]},
+            },
+            envelope["next_actions"],
+        )
+        self.assertEqual(envelope["finding_state"], "evidence_present")
+        self.assertEqual(envelope["coverage"]["libraries"][0]["library"], "clinvar-grch38")
+        self.assertEqual(envelope["coverage"]["libraries"][0]["state"], "missing")
+        self.assertIn(install_clinvar, envelope["next_actions"])
+        self.assertIn(
+            "clinvar_library_not_installed:do_not_read_empty_clinvar_context_as_no_clinvar_record",
+            envelope["guidance"],
+        )
+
+        for operation, params in (
+            ("variant.gather_gene_context", {"gene": "F5"}),
+            ("variant.gather_allele_context", {"chrom": "1", "pos": 169549811, "ref": "C", "alt": "T"}),
+        ):
+            with self.subTest(operation=operation):
+                gathered = call_operation(operation, params)["evidence_envelope"]
+                self.assertEqual(gathered["finding_state"], "blocked_missing_library")
+                self.assertEqual(gathered["answer_readiness"], "needs_user_install")
+                self.assertEqual(gathered["guidance"], ["blocked_missing_library:ask_user_to_install"])
+                self.assertEqual(gathered["next_actions"][0]["library"], "clinvar-grch38")
 
     def test_vcf_build_is_read_from_reference_naming_and_chromosome_length(self) -> None:
         columns = VCF_HEADER.splitlines(keepends=True)[-1]

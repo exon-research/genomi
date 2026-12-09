@@ -132,7 +132,7 @@ Explain 1000 Genomes ancestry panel provenance, label meanings, sampling limits,
 
 Check how many installed 1000 Genomes ancestry panel markers are usable in an approved Active Genome Index.
 
-**Params**: `agi_path` (path); `genome_build` (string, default GRCh38).
+**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted).
 
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
@@ -148,7 +148,7 @@ Check how many installed 1000 Genomes ancestry panel markers are usable in an ap
 
 Estimate qualitative reference-panel similarity for an approved GRCh37 or GRCh38 sample using local 1000 Genomes PCA projection.
 
-**Params**: `agi_path` (path); `genome_build` (string, default GRCh38); `nearest_reference_count` (integer, default 10).
+**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `nearest_reference_count` (integer, default 10).
 
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
@@ -180,7 +180,7 @@ List local ancestry reference panels, installation state, public source URLs, la
 
 Project an approved sample into the installed 1000 Genomes ancestry PCA space and return nearest reference neighbors.
 
-**Params**: `agi_path` (path); `genome_build` (string, default GRCh38); `nearest_reference_count` (integer, default 10).
+**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `nearest_reference_count` (integer, default 10).
 
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 

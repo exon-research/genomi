@@ -208,6 +208,17 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
                 self.assertTrue(set_result["active_genome_index"]["sample_slug"].startswith("vcf-sha256-"))
                 snapshot_id = set_result["active_genome_index"]["agi_snapshot_id"]
                 self.assertRegex(snapshot_id, r"^agi-snapshot-sha256-[0-9a-f]{64}$")
+                self.assertEqual(
+                    present_result("genomi.parse_source", set_result)["active_genome_index_access"],
+                    {
+                        "approved": True,
+                        "scope": "session",
+                        "reason": "User supplied a genome source path in this session.",
+                    },
+                )
+                readiness = set_result["active_genome_index"]["active_genome_index_readiness"]
+                self.assertTrue(readiness["complete"])
+                self.assertTrue(readiness["variants_ready"])
 
                 current = call_operation("genomi.describe_context")
                 self.assertTrue(current["has_active_genome_index"])

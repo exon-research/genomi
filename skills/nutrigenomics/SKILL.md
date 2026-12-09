@@ -148,7 +148,7 @@ List declared nutrigenomic domains with evidence-tier coverage and explicit out-
 
 Retrieve curated single-marker records for a declared nutrigenomic domain, filtered by minimum evidence tier.
 
-**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established); `semantic_context` (object).
+**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established, taken from the session when omitted); `semantic_context` (object).
 
 **Use when**: The host agent needs curated single-marker evidence for a declared domain (folate_metabolism, lactose_tolerance, iron_storage, vitamin_d_status, lipid_diet_response, obesity_predisposition).
 

@@ -95,7 +95,7 @@ List the curated established health-marker domains, their markers, and what a ma
 
 Scan an approved Active Genome Index for every curated established health marker and report effect-allele copies with the cited evidence for each.
 
-**Params**: `agi_path` (path); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path).
+**Params**: `agi_path` (path, taken from the session when omitted); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, taken from the session when omitted).
 
 **Use when**: The user wants a first-pass read of their genome, or asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
 
