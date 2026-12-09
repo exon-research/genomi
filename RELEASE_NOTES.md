@@ -168,6 +168,9 @@
 - GWAS variant records name the catalog's allele as `effect_alleles`, and the
   finding text carries the reported odds ratio or beta, so the direction of the
   effect is read with the allele.
+- GWAS trait matching reads the lipoprotein classes on their short form, so
+  "LDL cholesterol" is an exact match for the catalog's "low density
+  lipoprotein cholesterol levels".
 - The dashboard result delivers every panel state.
 - Candidate-ranking results are presented with the ranking once, as
   `candidate_matrix`; the repeats (`rankings`, `top_observed`, `evidence_view`)

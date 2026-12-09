@@ -221,6 +221,29 @@ class GwasCatalogVariantTests(unittest.TestCase):
         strength = result["candidate_matrix"][0]["support_axes"]["association_strength"]
         self.assertEqual((strength["support_level"], strength["pvalue"]), ("high", "2e-9000"))
 
+    def test_spelled_out_lipoprotein_trait_matches_its_abbreviation(self) -> None:
+        associations = {
+            "rsLdl": _variant_association(
+                "rsLdl", "Low density lipoprotein cholesterol levels", 3e-68, "rsLdl-C", "LPA", "GCST1", "1"
+            ),
+            "rsNonHdl": _variant_association(
+                "rsNonHdl", "Non-high density lipoprotein cholesterol levels", 1e-90, "rsNonHdl-A", "APOB", "GCST2", "2"
+            ),
+        }
+
+        result = compare_gwas_variant_evidence(
+            "LDL cholesterol",
+            ["rsLdl", "rsNonHdl"],
+            fetch_json=lambda url: {
+                "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
+            },
+        )
+
+        self.assertEqual(
+            [(row["candidate_id"], row["best_evidence_lane"]) for row in result["candidate_matrix"]],
+            [("rsLdl", "exact_trait_match"), ("rsNonHdl", "nearby_trait_match")],
+        )
+
     def test_presented_result_carries_the_candidate_ranking_once(self) -> None:
         result = compare_gwas_variant_evidence(
             "bradykinin",

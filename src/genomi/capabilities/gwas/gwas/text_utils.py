@@ -8,6 +8,7 @@ from .constants import (
     GWAS_CATALOG_SOURCE_URL,
     _LOW_INFORMATION_TRAIT_TOKENS,
     _TOKEN_RE,
+    _TRAIT_PHRASE_ALIASES,
     _TRAIT_TOKEN_ALIASES,
 )
 
@@ -174,7 +175,16 @@ def _clean_text(value: Any) -> str:
 
 
 def _tokens(value: str) -> list[str]:
-    return _TOKEN_RE.findall(value.casefold())
+    tokens = _TOKEN_RE.findall(value.casefold())
+    merged: list[str] = []
+    index = 0
+    while index < len(tokens):
+        phrase = next(
+            (phrase for phrase in _TRAIT_PHRASE_ALIASES if tuple(tokens[index : index + len(phrase)]) == phrase), None
+        )
+        merged.append(_TRAIT_PHRASE_ALIASES[phrase] if phrase else tokens[index])
+        index += len(phrase) if phrase else 1
+    return merged
 
 
 def _meaningful_tokens(value: str) -> list[str]:

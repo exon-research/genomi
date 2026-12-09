@@ -33,6 +33,15 @@ _TRAIT_TOKEN_ALIASES = {
     "measurement": "level",
     "measurements": "level",
 }
+# GWAS Catalog spells the lipoprotein classes both ways ("small LDL",
+# "low density lipoprotein cholesterol levels"); trait words are compared on
+# the short form.
+_TRAIT_PHRASE_ALIASES = {
+    ("very", "low", "density", "lipoprotein"): "vldl",
+    ("intermediate", "density", "lipoprotein"): "idl",
+    ("low", "density", "lipoprotein"): "ldl",
+    ("high", "density", "lipoprotein"): "hdl",
+}
 _CAUSAL_GENE_REQUEST_TERMS = (
     "causal gene",
     "causative gene",

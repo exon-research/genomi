@@ -9,7 +9,7 @@ description: |
   in one shot, not a per-target lookup.
 
   Composes evidence from every relevant Genomi capability into a single
-  self-contained Genomi Dashboard.html and returns localhost serve metadata.
+  self-contained Genomi Dashboard (dashboard.html) and returns localhost serve metadata.
   Active genome required.
 tools:
   - decode.render_dashboard
@@ -20,7 +20,7 @@ mutating: true
 
 The `/genomi decode` kicker tells the agent to assemble every relevant Genomi
 capability's evidence about the user's active genome and emit a single
-self-contained `Genomi Dashboard.html` artifact. Activate this skill whenever
+self-contained Genomi Dashboard artifact (`dashboard.html`). Activate this skill whenever
 the user types `/genomi decode`, asks for "the dashboard", asks to "decode my
 genome", or asks for a one-shot evidence rundown.
 
