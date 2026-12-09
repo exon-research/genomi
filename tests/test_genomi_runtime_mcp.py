@@ -271,6 +271,37 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
 
+    def test_runtime_check_background_job_waits_for_a_running_job_to_finish(self) -> None:
+        job_id = "runtime-list-resources-running"
+        job_path = background_jobs.jobs_dir() / f"{job_id}.json"
+        job = {
+            "job_id": job_id,
+            "operation": "genomi.list_resources",
+            "params": {},
+            "params_digest": background_jobs.operation_params_digest("genomi.list_resources", {}),
+            "status": "running",
+            "created_at": "2026-05-20T00:00:00+00:00",
+            "started_at": "2026-05-20T00:00:00+00:00",
+            "heartbeat_at": background_jobs.utc_now(),
+            "pid": os.getpid(),
+        }
+        background_jobs.write_job(job_path, job)
+        finish = threading.Timer(
+            0.6,
+            lambda: background_jobs.write_job(
+                job_path, {**job, "status": "completed", "result": {"status": "completed", "resource_groups": []}}
+            ),
+        )
+        finish.start()
+        try:
+            result = call_operation("genomi.check_background_job", {"job_id": job_id})
+        finally:
+            finish.cancel()
+            finish.join()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["operation_result"]["status"], "completed")
+
     def test_runtime_check_background_job_returns_presented_result(self) -> None:
         job_id = "runtime-list-resources-completed"
         raw_result = call_operation("genomi.list_resources")

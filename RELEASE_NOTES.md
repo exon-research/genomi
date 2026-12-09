@@ -157,6 +157,18 @@
 - The dashboard's Health Markers section reads the genome the dashboard was
   asked for, and a panel whose source fails is reported as that panel's state
   (`panel_states[].error`) while the other panels render.
+- `genomi.check_background_job` waits for a running job as long as the
+  original call did, so one check usually returns the result and hosts do not
+  pace their own polling.
+- A variant whose GWAS Catalog read failed is reported as
+  `answerability: source_unavailable` with a
+  `gwas_catalog_read_failed_for_some_variants:…` warning instead of as an
+  unmatched candidate, and a comparison with a failed read and no match is
+  `source_unavailable`, not an empty result. Catalog requests allow 60 s.
+- GWAS variant records name the catalog's allele as `effect_alleles`, and the
+  finding text carries the reported odds ratio or beta, so the direction of the
+  effect is read with the allele.
+- The dashboard result delivers every panel state.
 - Candidate-ranking results are presented with the ranking once, as
   `candidate_matrix`; the repeats (`rankings`, `top_observed`, `evidence_view`)
   are no longer delivered to hosts. A two-variant GWAS comparison drops from

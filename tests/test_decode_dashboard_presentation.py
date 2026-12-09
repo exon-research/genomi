@@ -87,6 +87,19 @@ class DashboardPresentationTests(unittest.TestCase):
         self.assertEqual(presented["panels_empty"], ["pgx"])
         self.assertEqual(presented["evidence_build"]["panels_blocked"], ["pgx"])
 
+    def test_presented_dashboard_result_keeps_every_panel_state(self) -> None:
+        states = [
+            {"panel": panel, "status": "requires_library_install", "source_operation": f"{panel}.source"}
+            for panel in (*decode_dashboard.PANEL_KEYS, "risk", "pgx")
+        ]
+
+        presented = present_result(
+            "decode.render_dashboard",
+            {"status": "completed", "evidence_build": {"panel_states": states}},
+        )
+
+        self.assertEqual(presented["evidence_build"]["panel_states"], states)
+
 
 if __name__ == "__main__":
     unittest.main()

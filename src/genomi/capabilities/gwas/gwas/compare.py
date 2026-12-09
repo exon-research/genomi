@@ -57,7 +57,7 @@ def compare_gwas_variant_evidence(
     *,
     api_url: str = GWAS_CATALOG_V2_API_URL,
     association_limit: int = 200,
-    timeout: int = 30,
+    timeout: int = 60,
     fetch_json: Callable[[str], dict[str, Any]] | None = None,
     semantic_context: object = None,
 ) -> dict[str, Any]:
@@ -147,7 +147,8 @@ def compare_gwas_variant_evidence(
     )
     top = ranked[0] if ranked else None
     emitted_ranked = ranked[:GWAS_MAX_EMITTED_ASSOCIATIONS]
-    candidate_matrix = _candidate_matrix(rsids, matches_by_variant)
+    unread_variants = {str(error["variant"]) for error in errors if error.get("variant")}
+    candidate_matrix = _candidate_matrix(rsids, matches_by_variant, unread_variants=unread_variants)
     selected_candidate = next((candidate for candidate in candidate_matrix if candidate["rank"] == 1), None)
     decision_policy = {
         "policy_id": "gwas_variant_candidate_matrix_v1",
@@ -161,7 +162,8 @@ def compare_gwas_variant_evidence(
     warnings = _selection_warnings(selected_candidate, candidate_matrix)
     status = "completed"
     coverage_state = "data_returned"
-    if errors and len(errors) == len(rsids) and not ranked:
+    if errors and not ranked:
+        # Nothing matched and part of the catalog was not read: not an empty result.
         status = "source_unavailable"
         coverage_state = "source_unavailable"
     elif not ranked:

@@ -44,7 +44,9 @@ registration. Ask the user to start a new session.
   state from it; use `genomi.describe_context`,
   `genomi.check_libraries`, and tool result envelopes for changing context.
 - If an MCP tool returns `status="in_progress"`, call
-  `genomi.check_background_job` with the returned `job_id`. Do not retry the
+  `genomi.check_background_job` with the returned `job_id`. The check waits for
+  the job, so call it again only when it returns `in_progress`; the finished
+  result is under `operation_result`. Do not retry the
   same work with a capped parse or raw text scan unless the user asks for that
   fallback.
 - Only send parameters supplied by the current user request, current Genomi

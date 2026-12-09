@@ -360,9 +360,15 @@ def _compact_decode_evidence_build(value: Any) -> JsonObject | None:
             "panels_blocked": value.get("panels_blocked"),
             "panels_running": value.get("panels_running"),
             "panels_failed": value.get("panels_failed"),
-            "panel_states": _compact_generic_value(value.get("panel_states")),
+            "panel_states": _panel_states(value.get("panel_states")),
         }
     )
+
+
+def _panel_states(value: Any) -> list[Any] | None:
+    # Every panel's state is delivered: a capped list would drop the reason a
+    # panel is empty.
+    return [_compact_generic_value(state) for state in value] if isinstance(value, list) else None
 
 
 def _present_decode_build_dashboard_evidence(result: JsonObject) -> JsonObject:
@@ -381,7 +387,7 @@ def _present_decode_build_dashboard_evidence(result: JsonObject) -> JsonObject:
         "panels_blocked": result.get("panels_blocked"),
         "panels_running": result.get("panels_running"),
         "panels_failed": result.get("panels_failed"),
-        "panel_states": _compact_generic_value(result.get("panel_states")),
+        "panel_states": _panel_states(result.get("panel_states")),
         "defaults_applied": result.get("defaults_applied"),
     })
     return _drop_none(payload)

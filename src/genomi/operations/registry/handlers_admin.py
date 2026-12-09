@@ -793,7 +793,10 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
     if not job_id and not job_path:
         raise OperationError("invalid_params", "genomi.check_background_job requires job_id or job_path")
     try:
-        job = background_jobs.read_job(job_id=job_id, job_path=job_path)
+        # A check waits for a running job as long as the original call did, so
+        # one check usually returns the result and a host never needs to pace
+        # its own polling.
+        job = background_jobs.wait_for_job(job_id, job_path=job_path)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise OperationError("background_job_not_found", str(exc)) from exc
 

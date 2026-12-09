@@ -270,7 +270,19 @@ def _gene_selection_warnings(selected_candidate: dict[str, Any] | None, candidat
     return []
 
 
-def _candidate_matrix(rsids: list[str], matches_by_variant: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def _candidate_matrix(
+    rsids: list[str],
+    matches_by_variant: dict[str, list[dict[str, Any]]],
+    *,
+    unread_variants: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """Rank the candidate rsIDs.
+
+    ``unread_variants`` are rsIDs whose catalog read failed: one without a
+    matched association was not assessed, which is not the same as unmatched.
+    """
+
+    unread = set(unread_variants)
     candidates = [_candidate_row(rsid, matches_by_variant.get(rsid, [])) for rsid in rsids]
     ranked = sorted(
         [candidate for candidate in candidates if candidate["score"] > 0],
@@ -284,7 +296,13 @@ def _candidate_matrix(rsids: list[str], matches_by_variant: dict[str, list[dict[
     selected = ranked[0] if ranked else None
     for candidate in candidates:
         candidate["rank"] = rank_by_candidate.get(candidate["candidate_id"])
-        candidate["why_not_selected"] = _why_not_selected(candidate, selected)
+        if candidate["score"] <= 0 and candidate["candidate_id"] in unread:
+            candidate["answerability"] = "source_unavailable"
+            candidate["why_not_selected"] = [
+                "GWAS Catalog could not be read for this variant, so its associations were not assessed."
+            ]
+        else:
+            candidate["why_not_selected"] = _why_not_selected(candidate, selected)
     return sorted(candidates, key=lambda candidate: (candidate["rank"] is None, candidate["rank"] or 10**9, candidate["candidate_id"].casefold()))
 
 
@@ -405,7 +423,7 @@ def _candidate_evidence_summary(record: dict[str, Any]) -> dict[str, Any]:
         "matched_trait": record["phenotype_match"].get("matched_trait"),
         "evidence_lane": record["phenotype_match"].get("evidence_lane"),
         "pvalue": record.get("pvalue"),
-        "risk_alleles": record.get("risk_alleles"),
+        "effect_alleles": record.get("effect_alleles"),
         "mapped_genes": record.get("mapped_genes"),
         "finding": record.get("finding"),
     }
@@ -434,9 +452,11 @@ def _why_not_selected(candidate: dict[str, Any], selected: dict[str, Any] | None
 
 
 def _selection_warnings(selected_candidate: dict[str, Any] | None, candidate_matrix: list[dict[str, Any]]) -> list[str]:
-    if not selected_candidate:
-        return ["no_candidate_with_gwas_phenotype_support:review_source_coverage"]
     warnings = []
+    if any(candidate["answerability"] == "source_unavailable" for candidate in candidate_matrix):
+        warnings.append("gwas_catalog_read_failed_for_some_variants:retry_those_variants_before_reading_them_as_unmatched")
+    if not selected_candidate:
+        return [*warnings, "no_candidate_with_gwas_phenotype_support:review_source_coverage"]
     if selected_candidate["answerability"] != "direct_source_supported":
         warnings.append("selected_candidate_from_adjacent_gwas_trait:keep_lower_support")
     direct_count = sum(1 for candidate in candidate_matrix if candidate["answerability"] == "direct_source_supported")

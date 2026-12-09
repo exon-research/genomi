@@ -137,7 +137,7 @@
     "genomi.check_background_job": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Check a long-running MCP tool job and return its presented result when it has completed.",
+      "description": "Wait for a long-running MCP tool job and return its presented result under operation_result once it has completed; a job still running when the wait ends returns in_progress again.",
       "input_schema": {
         "type": "object",
         "properties": {

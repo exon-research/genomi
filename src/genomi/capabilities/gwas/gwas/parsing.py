@@ -250,7 +250,7 @@ def _association_record(
             "beta": _reported_value(association.get("beta")),
             "confidence_interval": _reported_value(association.get("range")),
         },
-        "risk_alleles": sorted({str(allele) for allele in association.get("snp_effect_allele") or [] if allele}),
+        "effect_alleles": sorted({str(allele) for allele in association.get("snp_effect_allele") or [] if allele}),
         "mapped_genes": sorted({str(gene).upper() for gene in association.get("mapped_genes") or [] if gene}),
         "locations": [str(location) for location in association.get("locations") or [] if location],
         "traits": trait_texts,
@@ -289,6 +289,12 @@ def _reported_value(value: Any) -> Any:
 def _finding_text(rsid: str, disease_trait: str, association: dict[str, Any]) -> str:
     mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
     pvalue = f"{mantissa}e{exponent}" if mantissa is not None and exponent is not None else _association_pvalue(association)
-    risk_alleles = ", ".join(str(allele) for allele in association.get("snp_effect_allele") or []) or "not specified"
+    effect_alleles = ", ".join(str(allele) for allele in association.get("snp_effect_allele") or []) or "not specified"
     trait = disease_trait or "trait not specified"
-    return f"{rsid} is associated with {trait} in GWAS Catalog; p-value {pvalue}; reported risk allele(s): {risk_alleles}."
+    # The effect allele raises or lowers the trait; the reported effect says which.
+    odds_ratio, beta = _reported_value(association.get("or_value")), _reported_value(association.get("beta"))
+    effect = f"; odds ratio {odds_ratio}" if odds_ratio is not None else f"; beta {beta}" if beta is not None else ""
+    return (
+        f"{rsid} is associated with {trait} in GWAS Catalog; p-value {pvalue}; "
+        f"reported effect allele(s): {effect_alleles}{effect}."
+    )

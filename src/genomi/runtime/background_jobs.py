@@ -155,10 +155,17 @@ def _reap_detached_process(process: subprocess.Popen[bytes]) -> None:
     ).start()
 
 
-def wait_for_job(job_id: str, *, timeout_seconds: float | None = None) -> JsonObject:
+def wait_for_job(
+    job_id: str | None = None,
+    *,
+    job_path: str | Path | None = None,
+    timeout_seconds: float | None = None,
+) -> JsonObject:
+    """The job once it reaches a terminal status, or as it stands when the wait window ends."""
+
     deadline = time.monotonic() + (background_timeout_seconds() if timeout_seconds is None else max(0.0, timeout_seconds))
     while True:
-        job = read_job(job_id=job_id)
+        job = read_job(job_id=job_id, job_path=job_path)
         if job.get("status") in TERMINAL_STATUSES:
             return job
         if time.monotonic() >= deadline:

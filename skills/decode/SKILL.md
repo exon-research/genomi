@@ -106,11 +106,15 @@ typed empty risk state so stale risk evidence is cleared rather than preserved.
 The renderer's response is the source of truth:
 
 - `panels_rendered`: panels that landed with real data.
-- `panels_empty`: panels with no usable evidence — they render as
-  category-specific unavailable states in the UI.
-- `evidence_build.panels_running`: panels still running in a background job.
-- `evidence_build.panel_states`: per-panel source status, including PGx
-  background job ids and check operations when applicable.
+- `panels_empty`: every panel with no usable evidence, whatever the reason —
+  they render as category-specific unavailable states in the UI.
+- `evidence_build.panels_blocked`: the empty panels waiting on something the
+  user can supply, such as a library install or a score import.
+- `evidence_build.panels_running`: the empty panels still running in a
+  background job.
+- `evidence_build.panel_states`: one state per panel source: its status, the
+  missing library and install command when blocked, the source error when it
+  failed, and PGx background job ids and check operations when applicable.
 
 Read `panels_empty` and any `evidence_build.panel_states` before telling the
 user the dashboard is ready. Surface incomplete categories honestly with their

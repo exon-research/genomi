@@ -85,7 +85,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(view["candidate_matrix"], result["candidate_matrix"])
         self.assertEqual(result["unmatched_candidates"], ["rs1280"])
         self.assertEqual(result["top_association"]["study"]["disease_trait"], "bradykinin level")
-        self.assertEqual(result["top_association"]["risk_alleles"], ["rs3738934-C"])
+        self.assertEqual(result["top_association"]["effect_alleles"], ["rs3738934-C"])
         self.assertEqual(result["top_association"]["mapped_genes"], ["KLKB1"])
         self.assertEqual(
             result["top_association"]["effect"],
@@ -95,7 +95,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(
             result["top_association"]["finding"],
             "rs3738934 is associated with bradykinin level in GWAS Catalog; p-value 1e-8; "
-            "reported risk allele(s): rs3738934-C.",
+            "reported effect allele(s): rs3738934-C; odds ratio 1.33.",
         )
         self.assertEqual(
             result["variant_summaries"][0]["queried_url"],
@@ -137,7 +137,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(
             subfraction["finding"],
             "rsSubfraction is associated with free cholesterol to total lipids in small ldl percentage "
-            "in GWAS Catalog; p-value 2e-369; reported risk allele(s): rsSubfraction-G.",
+            "in GWAS Catalog; p-value 2e-369; reported effect allele(s): rsSubfraction-G; odds ratio 1.33.",
         )
 
     def test_heavily_studied_variant_is_read_for_the_phenotype_beyond_its_strongest_page(self) -> None:
@@ -259,6 +259,37 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(result["evidence_envelope"]["answer_readiness"], "cannot_answer_yet")
         self.assertEqual(result["summary"]["matched_association_count"], 0)
         self.assertEqual(len(result["errors"]), 2)
+
+    def test_variant_whose_read_failed_is_not_assessed_beside_a_ranked_variant(self) -> None:
+        def fetch(url: str) -> dict:
+            if "rs10455872" in url:
+                raise TimeoutError("The read operation timed out")
+            return {
+                "_embedded": {
+                    "associations": [
+                        _variant_association(
+                            "rs3798220", "LDL cholesterol", 3e-68, "rs3798220-C", "LPA", "GCST90019512", "7"
+                        )
+                    ]
+                }
+            }
+
+        result = compare_gwas_variant_evidence("LDL cholesterol", ["rs10455872", "rs3798220"], fetch_json=fetch)
+
+        rows = {row["candidate_id"]: row for row in result["candidate_matrix"]}
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(rows["rs3798220"]["answerability"], "direct_source_supported")
+        self.assertEqual(rows["rs10455872"]["answerability"], "source_unavailable")
+        self.assertEqual(
+            rows["rs10455872"]["why_not_selected"],
+            ["GWAS Catalog could not be read for this variant, so its associations were not assessed."],
+        )
+        self.assertEqual(result["unmatched_candidates"], [])
+        self.assertEqual(
+            result["warnings"][0],
+            "gwas_catalog_read_failed_for_some_variants:retry_those_variants_before_reading_them_as_unmatched",
+        )
+        self.assertEqual(result["errors"][0]["variant"], "rs10455872")
 
     def test_compare_gwas_variant_evidence_no_match_is_successful_empty_lookup(self) -> None:
         result = compare_gwas_variant_evidence(
