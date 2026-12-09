@@ -7,6 +7,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from .catalog_reads import _fetch_gwas_response
 from .constants import (
     _CAUSAL_GENE_REQUEST_TERMS,
     _EXPLICIT_GWAS_GENE_FIELD_TERMS,
@@ -73,24 +74,7 @@ def _fetch_gwas_efo_traits(
     fetch: Callable[[str], dict[str, Any]],
     errors: list[dict[str, str]],
 ) -> list[dict[str, Any]]:
-    try:
-        response = fetch(url)
-    except urllib.error.HTTPError as exc:
-        errors.append({"url": url, "error": f"HTTP {exc.code}"})
-        return []
-    except urllib.error.URLError as exc:
-        errors.append({"url": url, "error": str(exc.reason)})
-        return []
-    except TimeoutError as exc:
-        errors.append({"url": url, "error": str(exc)})
-        return []
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        errors.append({"url": url, "error": f"parse error: {exc}"})
-        return []
-    except OSError as exc:
-        errors.append({"url": url, "error": f"I/O error: {exc}"})
-        return []
-    return _generic_efo_trait_records(response)
+    return _generic_efo_trait_records(_fetch_gwas_response(url, fetch=fetch, errors=errors))
 
 
 def _fetch_gwas_catalog_records(
@@ -99,24 +83,7 @@ def _fetch_gwas_catalog_records(
     fetch: Callable[[str], dict[str, Any]],
     errors: list[dict[str, str]],
 ) -> list[dict[str, Any]]:
-    try:
-        response = fetch(url)
-    except urllib.error.HTTPError as exc:
-        errors.append({"url": url, "error": f"HTTP {exc.code}"})
-        return []
-    except urllib.error.URLError as exc:
-        errors.append({"url": url, "error": str(exc.reason)})
-        return []
-    except TimeoutError as exc:
-        errors.append({"url": url, "error": str(exc)})
-        return []
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        errors.append({"url": url, "error": f"parse error: {exc}"})
-        return []
-    except OSError as exc:
-        errors.append({"url": url, "error": f"I/O error: {exc}"})
-        return []
-    return _generic_association_records(response)
+    return _generic_association_records(_fetch_gwas_response(url, fetch=fetch, errors=errors))
 
 
 def _gene_association_record(
@@ -277,8 +244,6 @@ def _association_record(
         "association_id": str(association_id) if association_id not in (None, "") else None,
         "association_url": association_url,
         "pvalue": _association_pvalue(association),
-        "pvalue_mantissa": association.get("pvalue_mantissa"),
-        "pvalue_exponent": association.get("pvalue_exponent"),
         "risk_frequency": association.get("risk_frequency"),
         "effect": {
             "odds_ratio": _reported_value(association.get("or_value")),
@@ -301,9 +266,19 @@ def _association_record(
     }
 
 
-def _association_pvalue(association: dict[str, Any]) -> float | None:
+def _association_pvalue(association: dict[str, Any]) -> float | str | None:
+    """The reported p-value; one below the float range keeps its "2e-369" form.
+
+    The catalog rounds such a value to 0 and reports its mantissa and exponent.
+    """
+
     pvalue = association.get("p_value")
-    return pvalue if isinstance(pvalue, (int, float)) else _pvalue_from_parts(association)
+    if isinstance(pvalue, (int, float)) and pvalue > 0:
+        return pvalue
+    mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
+    if mantissa is not None and exponent is not None:
+        return _pvalue_from_parts(association) or f"{mantissa}e{exponent}"
+    return pvalue if isinstance(pvalue, (int, float)) else None
 
 
 def _reported_value(value: Any) -> Any:
@@ -312,8 +287,6 @@ def _reported_value(value: Any) -> Any:
 
 
 def _finding_text(rsid: str, disease_trait: str, association: dict[str, Any]) -> str:
-    # The catalog rounds a p-value below the float range to 0, so the reported
-    # mantissa and exponent are the readable form.
     mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
     pvalue = f"{mantissa}e{exponent}" if mantissa is not None and exponent is not None else _association_pvalue(association)
     risk_alleles = ", ".join(str(allele) for allele in association.get("snp_effect_allele") or []) or "not specified"

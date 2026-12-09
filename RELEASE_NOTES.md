@@ -141,6 +141,22 @@
   called has been retired by the GWAS Catalog and answered HTTP 410. Records
   carry `effect.odds_ratio`, `effect.beta`, and `effect.confidence_interval`
   as the catalog reports them.
+- `gwas.compare_variant_associations` reads a heavily studied variant for the
+  queried phenotype beyond its strongest associations: when a variant has more
+  associations than one request returns, its associations for the phenotype's
+  catalog traits are read too, and a variant reported without a phenotype match
+  was read in full. `variant_summaries` reports `catalog_association_count`
+  beside the count read. (rs7412 has 1185 associations; its Alzheimer disease
+  ones start past the 300th.)
+- A p-value below the float range is reported as its catalog form (`"2e-369"`)
+  and ranks by magnitude instead of collapsing to `0.0`.
+- A lookup that gathers ClinVar context keeps the evidence from its other
+  sources when the ClinVar library is not installed, names the library for
+  `hg19`/`GRCh37` builds correctly, and leased `variant.resolve` reads state
+  the missing library too.
+- The dashboard's Health Markers section reads the genome the dashboard was
+  asked for, and a panel whose source fails is reported as that panel's state
+  (`panel_states[].error`) while the other panels render.
 - Candidate-ranking results are presented with the ranking once, as
   `candidate_matrix`; the repeats (`rankings`, `top_observed`, `evidence_view`)
   are no longer delivered to hosts. A two-variant GWAS comparison drops from

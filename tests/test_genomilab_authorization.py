@@ -709,7 +709,7 @@ class GenomiLabAuthorizationTests(GenomiRuntimeTestCase):
 
         def revoke_before_result(**_: object) -> dict[str, object]:
             investigation_access.revoke_investigation_agi_authorization(handle)
-            return {"sample_context": {"count": 1}}
+            return {"sample_context": {"count": 1}, "evidence_envelope": {"finding_state": "evidence_present"}}
 
         with mock.patch(
             "genomi.operations.registry.handlers_vcf_variant.variant_lookup.lookup_variant",

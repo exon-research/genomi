@@ -16,10 +16,41 @@ CLINVAR_LIBRARY_NOT_INSTALLED_GUIDANCE = (
 )
 
 
+def clinvar_library_for_build(genome_build: str) -> str:
+    """The ClinVar library that holds records on ``genome_build``'s coordinates."""
+
+    return "clinvar-grch37" if str(genome_build or "").strip().lower() in {"grch37", "hg19"} else "clinvar-grch38"
+
+
+def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
+    """State a missing ClinVar library on a result that gathers stored ClinVar context.
+
+    A result holding evidence from its other sources keeps that evidence and
+    gains the missing library; a result with nothing else is blocked on it.
+    """
+
+    sources = result.get("sources") or {}
+    imported_build = str(sources.get("clinvar_genome_build") or "")
+    if sources.get("clinvar_source") and clinvar_library_for_build(imported_build) == clinvar_library_for_build(
+        genome_build
+    ):
+        return result
+    library = missing_clinvar_library(genome_build)
+    if library is None:
+        return result
+    envelope = _env.derive_default_envelope(operation, result)
+    if envelope.get("finding_state") == "evidence_present":
+        result["evidence_envelope"] = envelope
+        return note_missing_clinvar_library(result, library)
+    return blocked_by_missing_clinvar_library(
+        result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
+    )
+
+
 def missing_clinvar_library(genome_build: str) -> JsonObject | None:
     """The uninstalled ClinVar library for ``genome_build``, or None when installed."""
 
-    library = "clinvar-grch37" if genome_build == "GRCh37" else "clinvar-grch38"
+    library = clinvar_library_for_build(genome_build)
     status = library_manager.status(library)
     if status.get("installed"):
         return None

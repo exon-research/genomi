@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import quote
@@ -17,6 +14,7 @@ from ....evidence.task_profiles import (
 )
 from ....retrieval import semantic as retrieval_semantic
 from ....runtime.handoff import evidence_context
+from .catalog_reads import read_variant_associations
 from .constants import (
     GWAS_CATALOG_SOURCE_URL,
     GWAS_CATALOG_V2_API_URL,
@@ -47,7 +45,6 @@ from .ranking import (
 from .text_utils import (
     _best_pvalue,
     _clean_text,
-    _embedded_list,
     _normalize_genes,
     _normalize_rsids,
     _pvalue_sort_value,
@@ -66,8 +63,9 @@ def compare_gwas_variant_evidence(
 ) -> dict[str, Any]:
     """Rank candidate rsIDs by GWAS Catalog associations for the requested phenotype.
 
-    Each rsID's associations are read strongest first, so a variant with more
-    associations than ``association_limit`` keeps its most significant ones.
+    Each rsID's associations are read strongest first; for a variant with more
+    associations than ``association_limit``, its associations for the
+    phenotype's catalog traits are read as well.
     """
     normalized_phenotype = _clean_text(phenotype)
     if not normalized_phenotype:
@@ -87,34 +85,42 @@ def compare_gwas_variant_evidence(
     matches_by_variant: dict[str, list[dict[str, Any]]] = {}
     variant_summaries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
-    for rsid in rsids:
-        url = (
-            f"{api_base}/associations?rs_id={quote(rsid)}"
-            f"&sort=p_value&direction=asc&size={association_limit}"
-        )
-        try:
-            response = fetch(url)
-        except urllib.error.HTTPError as exc:
-            errors.append({"variant": rsid, "url": url, "error": f"HTTP {exc.code}"})
-            response = {}
-        except urllib.error.URLError as exc:
-            errors.append({"variant": rsid, "url": url, "error": str(exc.reason)})
-            response = {}
-        except TimeoutError as exc:
-            errors.append({"variant": rsid, "url": url, "error": str(exc)})
-            response = {}
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            errors.append({"variant": rsid, "url": url, "error": f"parse error: {exc}"})
-            response = {}
-        except OSError as exc:
-            errors.append({"variant": rsid, "url": url, "error": f"I/O error: {exc}"})
-            response = {}
+    resolved_trait_ids: list[str] | None = None
 
-        associations = _embedded_list(response, "associations")
-        variant_matches = [
-            _association_record(rsid, assoc, normalized_phenotype, phenotype_queries=phenotype_queries)
-            for assoc in associations
-        ]
+    def phenotype_trait_ids() -> list[str]:
+        # The phenotype's catalog traits, resolved once and only when a variant
+        # has more associations than one request returns.
+        nonlocal resolved_trait_ids
+        if resolved_trait_ids is None:
+            resolved_trait_ids = list(
+                dict.fromkeys(
+                    str(trait.get("efo_id") or "").strip()
+                    for query in phenotype_queries
+                    for trait in _fetch_gwas_efo_traits(
+                        f"{api_base}/efo-traits?efo_trait={quote(query)}&size=10", fetch=fetch, errors=errors
+                    )
+                    if str(trait.get("efo_id") or "").strip()
+                )
+            )
+        return resolved_trait_ids
+
+    for rsid in rsids:
+
+        def record(association: dict[str, Any], rsid: str = rsid) -> dict[str, Any]:
+            return _association_record(rsid, association, normalized_phenotype, phenotype_queries=phenotype_queries)
+
+        read = read_variant_associations(
+            rsid,
+            api_base=api_base,
+            page_size=association_limit,
+            trait_ids=phenotype_trait_ids,
+            matches_phenotype=lambda association: record(association)["phenotype_match"]["score"] > 0,
+            fetch=fetch,
+            errors=errors,
+        )
+        url = read["queried_url"]
+        associations = read["associations"]
+        variant_matches = [record(association) for association in associations]
         matches_by_variant[rsid] = variant_matches
         scored_matches = [match for match in variant_matches if match["phenotype_match"]["score"] > 0]
         matches.extend(scored_matches)
@@ -123,6 +129,7 @@ def compare_gwas_variant_evidence(
                 "variant": rsid,
                 "queried_url": url,
                 "association_count": len(associations),
+                "catalog_association_count": read["catalog_association_count"],
                 "phenotype_match_count": len(scored_matches),
                 "best_pvalue": _best_pvalue(variant_matches),
                 "best_phenotype_pvalue": _best_pvalue(scored_matches),

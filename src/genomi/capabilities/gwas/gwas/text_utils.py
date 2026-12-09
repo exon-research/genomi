@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from typing import Any
 
@@ -134,17 +135,29 @@ def _link_href(record: dict[str, Any], key: str) -> str | None:
     return None
 
 
-def _best_pvalue(matches: Iterable[dict[str, Any]]) -> float | None:
-    values = [_pvalue_sort_value(match.get("pvalue")) for match in matches]
-    finite = [value for value in values if value != float("inf")]
-    return min(finite) if finite else None
+def _best_pvalue(matches: Iterable[dict[str, Any]]) -> float | str | None:
+    reported = [match.get("pvalue") for match in matches]
+    ordered = sorted((value for value in reported if _pvalue_sort_value(value) != float("inf")), key=_pvalue_sort_value)
+    return ordered[0] if ordered else None
 
 
 def _pvalue_sort_value(value: Any) -> float:
+    """Order p-values by log10, so one below the float range ("2e-369") still ranks.
+
+    A value that is not a p-value sorts last.
+    """
+
     try:
-        return float(value)
+        numeric = float(value)
     except (TypeError, ValueError):
         return float("inf")
+    if numeric > 0:
+        return math.log10(numeric)
+    mantissa, _, exponent = str(value).lower().partition("e")
+    try:
+        return math.log10(float(mantissa)) + int(exponent)
+    except ValueError:
+        return float("-inf")
 
 
 def _pvalue_from_parts(association: dict[str, Any]) -> float | None:

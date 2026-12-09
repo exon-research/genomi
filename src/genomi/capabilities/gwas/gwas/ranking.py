@@ -380,9 +380,9 @@ def _variant_support_axes(best_record: dict[str, Any] | None, best_lane: str | N
 
 def _pvalue_support_level(value: Any) -> str:
     numeric = _pvalue_sort_value(value)
-    if numeric <= 5e-8:
+    if numeric <= _pvalue_sort_value(5e-8):
         return "high"
-    if numeric <= 1e-5:
+    if numeric <= _pvalue_sort_value(1e-5):
         return "medium"
     if numeric < float("inf"):
         return "low"

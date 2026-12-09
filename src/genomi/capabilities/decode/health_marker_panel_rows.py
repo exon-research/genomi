@@ -39,18 +39,18 @@ def health_marker_rows_from_scan(raw: JsonObject) -> list[JsonObject] | None:
     if not isinstance(calls, list):
         return None
     evidence_by_rsid = {
-        record["rsid"]: record for record in raw.get("marker_evidence") or [] if isinstance(record, dict)
+        record.get("rsid"): record for record in raw.get("marker_evidence") or [] if isinstance(record, dict)
     }
     haplotype_by_domain = {
-        call["domain_id"]: call.get("diplotype")
+        call.get("domain_id"): call.get("diplotype")
         for call in raw.get("haplotype_calls") or []
         if isinstance(call, dict) and call.get("diplotype")
     }
     measurements_by_domain: dict[str, list[JsonObject]] = {}
     for measurement in raw.get("clinical_measurements") or []:
-        if isinstance(measurement, dict):
-            measurements_by_domain.setdefault(measurement["domain_id"], []).append(
-                {"label": measurement["label"], "loinc": measurement["loinc"]}
+        if isinstance(measurement, dict) and measurement.get("label"):
+            measurements_by_domain.setdefault(measurement.get("domain_id"), []).append(
+                _without_empty({"label": measurement["label"], "loinc": measurement.get("loinc")})
             )
 
     rows: list[JsonObject] = []

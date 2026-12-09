@@ -140,7 +140,8 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
             params=params,
             agi_id=bound_agi_id,
         )
-        return variant_lookup.lookup_variant(
+        genome_build = _str(params, "genome_build", str(read_lease.agi_record.get("genome_build") or "GRCh38"))
+        result = variant_lookup.lookup_variant(
             query=_optional_str(params, "query"),
             rsid=_optional_str(params, "rsid"),
             chrom=_optional_str(params, "chrom"),
@@ -148,11 +149,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
             ref=_optional_str(params, "ref"),
             alt=_optional_str(params, "alt"),
             region=_optional_str(params, "region"),
-            genome_build=_str(
-                params,
-                "genome_build",
-                str(read_lease.agi_record.get("genome_build") or "GRCh38"),
-            ),
+            genome_build=genome_build,
             agi_id=bound_agi_id,
             include_active_genome_index=True,
             include_known_active_genome_indexes=False,
@@ -162,6 +159,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
             bound_agi_record=dict(read_lease.agi_record),
             bound_agi_selection=read_lease.selection,
         )
+        return _with_clinvar_gap_noted(result, genome_build)
 
     named_agi = params.get("agi_id")
     include_known_active_genome_indexes = _bool(params, "include_known_active_genome_indexes")
@@ -201,6 +199,12 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
         include_fail=_bool(params, "include_fail"),
         limit=_int(params, "limit", 20),
     )
+    return _with_clinvar_gap_noted(result, genome_build)
+
+
+def _with_clinvar_gap_noted(result: JsonObject, genome_build: str) -> JsonObject:
+    """Say when a lookup's empty ClinVar sections come from a library that is not installed."""
+
     public_context = result.get("public_context") or {}
     if not any(public_context.get(key) for key in ("clinvar_by_rsid", "clinvar_by_allele", "clinvar_by_locus")):
         library = clinvar_library_gap.missing_clinvar_library(genome_build)

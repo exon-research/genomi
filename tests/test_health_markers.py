@@ -7,6 +7,7 @@ from pathlib import Path
 from genomi.capabilities.health_markers import catalog, genotyping
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
+from genomi.operations.registry import clinvar_library_gap
 from genomi.operations.registry.errors import OperationError
 from genomi.operations.registry.handlers_health_markers import _agi_marker_build
 from genomi.runtime.static_dependencies import infer_genome_build_from_vcf
@@ -464,6 +465,21 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
                 "params": {"rsid": "rs6025", "genome_build": "GRCh38"},
             },
         )
+
+    def test_gathered_context_keeps_its_other_evidence_when_clinvar_is_missing(self) -> None:
+        gathered = clinvar_library_gap.with_clinvar_library_state(
+            {"query": {"gene": "APOE"}, "research_evidence": {"count": 1}},
+            operation="variant.gather_gene_context",
+            genome_build="hg19",
+        )
+
+        envelope = gathered["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "evidence_present")
+        self.assertEqual(
+            [(library["library"], library["state"]) for library in envelope["coverage"]["libraries"]],
+            [("clinvar-grch37", "missing")],
+        )
+        self.assertIn(clinvar_library_gap.CLINVAR_LIBRARY_NOT_INSTALLED_GUIDANCE, envelope["guidance"])
 
     def test_lookups_without_the_clinvar_library_say_the_library_is_missing(self) -> None:
         self._scan(

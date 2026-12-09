@@ -73,7 +73,7 @@ def _evidence_gather_allele(params: JsonObject) -> JsonObject:
         population_source=resolved.get("population_source"),
         population=resolved.get("population"),
     )
-    return _with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
+    return clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
 
 
 def _evidence_gather_gene(params: JsonObject) -> JsonObject:
@@ -85,7 +85,7 @@ def _evidence_gather_gene(params: JsonObject) -> JsonObject:
         matches=_clinvar_matches_artifact(params, resolved),
         genome_build=genome_build,
     )
-    return _with_clinvar_library_state(result, operation="variant.gather_gene_context", genome_build=genome_build)
+    return clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_gene_context", genome_build=genome_build)
 
 
 def _clinvar_matches_artifact(params: JsonObject, resolved: JsonObject) -> Path | None:
@@ -100,19 +100,6 @@ def _clinvar_matches_artifact(params: JsonObject, resolved: JsonObject) -> Path 
     if matches is None or params.get("matches") not in (None, "") or matches.exists():
         return matches
     return None
-
-
-def _with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
-    """State a missing ClinVar library on a result that carries no ClinVar source."""
-
-    if (result.get("sources") or {}).get("clinvar_source"):
-        return result
-    library = clinvar_library_gap.missing_clinvar_library(genome_build)
-    if library is None:
-        return result
-    return clinvar_library_gap.blocked_by_missing_clinvar_library(
-        result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
-    )
 
 
 def _risk_investigate(params: JsonObject) -> JsonObject:

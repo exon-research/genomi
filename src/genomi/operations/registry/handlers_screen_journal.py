@@ -26,6 +26,7 @@ _DECODE_AGI_PANEL_OPERATIONS = {
     "pharmacogenomics.run_pharmcat",
     "ancestry.estimate_population_context",
     "prs.calculate_score",
+    "health_markers.scan_markers",
 }
 _DECODE_BUILD_PARAM_KEYS = {
     "nutrigenomics_domain_ids",
@@ -193,7 +194,12 @@ def _decode_panel_runner_for_target(agi_id: str | None):
         safe_params = dict(params or {})
         if agi_id and name in _DECODE_AGI_PANEL_OPERATIONS:
             safe_params.setdefault("agi_id", agi_id)
-        return _run_decode_panel_operation(name, safe_params)
+        try:
+            return _run_decode_panel_operation(name, safe_params)
+        except OperationError as exc:
+            # One panel's source failing is that panel's state; the other
+            # panels still render.
+            return {"status": "not_assessed", "error": exc.to_job_error()}
 
     return _run
 

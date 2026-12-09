@@ -14,6 +14,7 @@ from genomi.evidence import init_evidence_db
 from genomi.interfaces.presentation import present_result
 from genomi.operations import OPERATIONS, TOOL_CATALOG, call_operation
 from genomi.operations.registry import handlers_screen_journal
+from genomi.operations.registry.errors import OperationError
 from genomi.runtime import context as runtime_context
 
 _DECODE_BUILDER_PATCH = (
@@ -427,6 +428,61 @@ class DecodeDashboardEvidenceBuilderTests(unittest.TestCase):
             [
                 ("clinvar.scan_candidates", "requires_library_install"),
                 ("prs.calculate_score", "requires_score_import"),
+            ],
+        )
+
+    def test_failed_panel_source_is_that_panel_state_and_other_panels_render(self) -> None:
+        def call(name: str, params: dict) -> dict:
+            if name == "health_markers.scan_markers":
+                raise OperationError(
+                    "missing_context", "The Active Genome Index does not declare a supported genome build."
+                )
+            return {"status": "completed", "agi_id": params.get("agi_id"), "markers": []}
+
+        with mock.patch.object(handlers_screen_journal, "_run_decode_panel_operation", side_effect=call) as called:
+            result = evidence_builder.build_dashboard_evidence(
+                params={"panels": ["health_markers", "ancestry"]},
+                run_operation=handlers_screen_journal._decode_panel_runner_for_target("alpha"),
+            )
+
+        self.assertEqual(
+            [args[0] for args in called.call_args_list],
+            [("health_markers.scan_markers", {"agi_id": "alpha"}), ("ancestry.estimate_population_context", {"agi_id": "alpha"})],
+        )
+        self.assertEqual(
+            result["panel_states"][0],
+            {
+                "panel": "health_markers",
+                "status": "not_assessed",
+                "source_operation": "health_markers.scan_markers",
+                "error": {
+                    "code": "missing_context",
+                    "message": "The Active Genome Index does not declare a supported genome build.",
+                },
+            },
+        )
+        self.assertEqual(result["panels_blocked"], ["health_markers"])
+        self.assertEqual(list(result["render_params"]["evidence"]), ["ancestry"])
+
+    def test_health_marker_rows_join_only_the_records_that_name_their_marker(self) -> None:
+        rows = decode_dashboard.normalize_health_markers_panel(
+            {
+                "marker_calls": [{"rsid": "rs6025", "domain_id": "venous_thrombosis", "call_state": "genotype_observed"}],
+                "marker_evidence": [{"established_effect": "unattached"}],
+                "haplotype_calls": [{"diplotype": "e3/e3"}],
+                "clinical_measurements": [{"label": "D-dimer"}, {"domain_id": "venous_thrombosis", "label": "D-dimer"}],
+            }
+        )
+
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "domainId": "venous_thrombosis",
+                    "rsid": "rs6025",
+                    "callState": "genotype_observed",
+                    "measurements": [{"label": "D-dimer"}],
+                }
             ],
         )
 

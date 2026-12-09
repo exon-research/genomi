@@ -417,7 +417,8 @@ def _append_panel_result(
     evidence.setdefault(panel, [])
     if not isinstance(evidence[panel], list):
         evidence[panel] = [evidence[panel]]
-    evidence[panel].append(result)
+    if not _source_failed(result):
+        evidence[panel].append(result)
     _record_panel_result_state(panel_states, panel, operation, result)
 
 
@@ -440,6 +441,9 @@ def _record_panel_result_state(
         state["missing_library"] = {
             key: missing_library[key] for key in ("library", "install_command") if missing_library.get(key)
         }
+    error = result.get("error") if isinstance(result, dict) else None
+    if isinstance(error, dict) and error.get("code"):
+        state["error"] = {key: error[key] for key in ("code", "message") if error.get(key)}
     panel_states.append(state)
 
 
@@ -450,8 +454,15 @@ def _store_panel(
     operation: str,
     result: JsonObject,
 ) -> None:
-    evidence[panel] = result
+    if not _source_failed(result):
+        evidence[panel] = result
     _record_panel_result_state(panel_states, panel, operation, result)
+
+
+def _source_failed(result: JsonObject) -> bool:
+    """The panel's source operation failed: the panel has a state and no evidence."""
+
+    return isinstance(result, dict) and result.get("status") == "not_assessed" and isinstance(result.get("error"), dict)
 
 
 def _overview_with_active_context(result: JsonObject, active: JsonObject | None) -> JsonObject:

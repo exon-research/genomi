@@ -140,6 +140,87 @@ class GwasCatalogVariantTests(unittest.TestCase):
             "in GWAS Catalog; p-value 2e-369; reported risk allele(s): rsSubfraction-G.",
         )
 
+    def test_heavily_studied_variant_is_read_for_the_phenotype_beyond_its_strongest_page(self) -> None:
+        lipid = _variant_association("rs7412", "LDL cholesterol levels", 1e-300, "rs7412-T", "APOE", "GCST1", "101")
+        alzheimer = _variant_association("rs7412", "Alzheimer disease", 4e-123, "rs7412-C", "APOE", "GCST2", "102")
+        queried: list[str] = []
+
+        def fetch(url: str) -> dict:
+            queried.append(url)
+            if "/efo-traits?" in url:
+                return {"_embedded": {"efo_traits": [{"efo_id": "MONDO_0004975", "efo_trait": "Alzheimer disease"}]}}
+            if "efo_id=MONDO_0004975" in url:
+                return {"_embedded": {"associations": [alzheimer]}}
+            return {"_embedded": {"associations": [lipid]}, "page": {"totalElements": 1185, "totalPages": 6}}
+
+        result = compare_gwas_variant_evidence("Alzheimer disease", ["rs7412"], association_limit=200, fetch_json=fetch)
+
+        base = "https://www.ebi.ac.uk/gwas/rest/api/v2"
+        strongest = f"{base}/associations?rs_id=rs7412&sort=p_value&direction=asc&size=200"
+        self.assertEqual(
+            queried,
+            [
+                strongest,
+                f"{base}/efo-traits?efo_trait=alzheimer%20disease&size=10",
+                f"{strongest}&efo_id=MONDO_0004975&show_child_trait=true",
+            ],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["top_association"]["phenotype_match"]["matched_trait"], "alzheimer disease")
+        summary = result["variant_summaries"][0]
+        self.assertEqual(
+            (summary["association_count"], summary["catalog_association_count"], summary["phenotype_match_count"]),
+            (2, 1185, 1),
+        )
+
+    def test_variant_without_a_phenotype_match_was_read_in_full(self) -> None:
+        queried: list[str] = []
+
+        def fetch(url: str) -> dict:
+            queried.append(url)
+            if "/efo-traits?" in url:
+                return {"_embedded": {"efo_traits": []}}
+            page = url.partition("&page=")[2] or "0"
+            return {
+                "_embedded": {
+                    "associations": [
+                        _variant_association("rs1", f"height {page}", 1e-9, "rs1-A", "GENE", f"GCST{page}", page)
+                    ]
+                },
+                "page": {"totalElements": 3, "totalPages": 3},
+            }
+
+        result = compare_gwas_variant_evidence("migraine", ["rs1"], association_limit=1, fetch_json=fetch)
+
+        self.assertEqual([url.partition("&size=1")[2] for url in queried if "/associations?" in url], ["", "&page=1", "&page=2"])
+        self.assertEqual(result["status"], "no_matching_gwas_associations")
+        self.assertEqual(result["variant_summaries"][0]["association_count"], 3)
+
+    def test_p_values_below_the_float_range_keep_their_order(self) -> None:
+        def underflowed(rsid: str, exponent: int) -> dict:
+            association = _variant_association(
+                rsid, "LDL cholesterol levels", 0.0, f"{rsid}-A", "LPA", "GCST1", str(-exponent)
+            )
+            association.update({"p_value": 0.0, "pvalue_mantissa": 2, "pvalue_exponent": exponent})
+            return association
+
+        associations = {"rsA": underflowed("rsA", -400), "rsZ": underflowed("rsZ", -9000)}
+
+        result = compare_gwas_variant_evidence(
+            "LDL cholesterol",
+            ["rsA", "rsZ"],
+            fetch_json=lambda url: {
+                "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
+            },
+        )
+
+        self.assertEqual(
+            [(row["candidate_id"], row["best_pvalue"]) for row in result["candidate_matrix"]],
+            [("rsZ", "2e-9000"), ("rsA", "2e-400")],
+        )
+        strength = result["candidate_matrix"][0]["support_axes"]["association_strength"]
+        self.assertEqual((strength["support_level"], strength["pvalue"]), ("high", "2e-9000"))
+
     def test_presented_result_carries_the_candidate_ranking_once(self) -> None:
         result = compare_gwas_variant_evidence(
             "bradykinin",
