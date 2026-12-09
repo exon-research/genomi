@@ -141,6 +141,17 @@
   called has been retired by the GWAS Catalog and answered HTTP 410. Records
   carry `effect.odds_ratio`, `effect.beta`, and `effect.confidence_interval`
   as the catalog reports them.
+- Candidate-ranking results are presented with the ranking once, as
+  `candidate_matrix`; the repeats (`rankings`, `top_observed`, `evidence_view`)
+  are no longer delivered to hosts. A two-variant GWAS comparison drops from
+  about 72 KB to under half that.
+- A GWAS trait is an `exact_trait_match` only when it names nothing beyond the
+  queried phenotype; a narrower trait that merely contains the words (an LDL
+  subfraction for "LDL cholesterol") is a `nearby_trait_match`.
+- Refreshing the dashboard reuses the local server already serving it
+  (`serve.status: already_running`) instead of starting one per render, and a
+  panel blocked on a library names the library and its install command in
+  `panel_states`.
 - `variant.resolve` reports `not_assessed` with
   `rsid_position_not_read:fetch_rsid_coordinates_then_read_the_genome_by_position`
   when an rsID has no coordinates in the installed sources and the genome

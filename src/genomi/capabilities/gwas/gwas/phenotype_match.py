@@ -32,9 +32,12 @@ def _phenotype_match(phenotype: str, trait_texts: Iterable[str]) -> dict[str, An
     for trait in trait_texts:
         trait_tokens = set(_meaningful_tokens(trait))
         overlap = sorted(query_tokens & trait_tokens)
-        exact_phrase = bool(phenotype and (phenotype in trait or trait in phenotype))
-        exact_token_match = bool(len(query_tokens) > 1 and query_tokens.issubset(trait_tokens))
-        if exact_phrase or exact_token_match:
+        # The trait is the queried phenotype when it names nothing beyond it. A
+        # trait that adds further terms ("LDL cholesterol" inside "free
+        # cholesterol to total lipids in small LDL percentage") is a different,
+        # narrower measurement and is a nearby match.
+        same_trait = bool(query_tokens) and query_tokens <= trait_tokens and trait_tokens - query_tokens <= {"level"}
+        if phenotype == trait or same_trait:
             score = 100 + len(overlap)
             evidence_lane = EXACT_TRAIT_MATCH
             reason = "query phenotype exactly matched GWAS trait text"

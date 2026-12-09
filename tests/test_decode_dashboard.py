@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
 import shlex
 import tempfile
+import threading
 import unittest
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -155,6 +158,36 @@ class RenderDashboardTests(unittest.TestCase):
         self.assertEqual(result["serve"]["status"], "started")
         self.assertEqual(result["serve"]["port"], 8766)
         self.assertEqual(result["serve"]["url"], "http://127.0.0.1:8766/dash.html")
+
+    def test_refresh_reuses_the_server_already_serving_the_dashboard(self) -> None:
+        out = self.tmpdir / "dash.html"
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(SimpleHTTPRequestHandler, directory=str(self.tmpdir))
+        )
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with (
+                mock.patch.dict(os.environ, {"GENOMI_DASHBOARD_AUTOSERVE": "1"}),
+                mock.patch.object(decode_dashboard.local_server, "_DEFAULT_PORT", port),
+                mock.patch.object(decode_dashboard.local_server, "_find_available_port", return_value=port + 1),
+                mock.patch.object(decode_dashboard.local_server.subprocess, "Popen") as popen,
+            ):
+                result = decode_dashboard.render_dashboard(
+                    evidence={"overview": {"sampleId": "HG-REFRESH", "variantCount": 1}},
+                    mode="full",
+                    output=out,
+                    start_server=True,
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+        self.assertEqual(result["serve"]["status"], "already_running")
+        self.assertEqual(result["serve"]["url"], f"http://127.0.0.1:{port}/dash.html")
+        popen.assert_not_called()
 
     def test_render_can_autostart_local_dashboard_server(self) -> None:
         out = self.tmpdir / "dash.html"

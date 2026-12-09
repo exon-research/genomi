@@ -402,7 +402,14 @@ class DecodeDashboardEvidenceBuilderTests(unittest.TestCase):
         def run(operation: str, params: dict | None = None) -> dict:
             calls.append(operation)
             if operation == "clinvar.scan_candidates":
-                return {"status": "requires_library_install", "missing_library": {"library": "clinvar-grch37"}}
+                return {
+                    "status": "requires_library_install",
+                    "missing_library": {
+                        "library": "clinvar-grch37",
+                        "title": "ClinVar GRCh37",
+                        "install_command": "genomi install --libraries clinvar-grch37",
+                    },
+                }
             if operation == "prs.list_imported_scores":
                 return {"status": "completed", "scores": []}
             raise AssertionError(f"unexpected operation {operation}")
@@ -411,6 +418,10 @@ class DecodeDashboardEvidenceBuilderTests(unittest.TestCase):
 
         self.assertEqual(calls, ["clinvar.scan_candidates", "prs.list_imported_scores"])
         self.assertEqual(result["panels_blocked"], ["risk"])
+        self.assertEqual(
+            result["panel_states"][0]["missing_library"],
+            {"library": "clinvar-grch37", "install_command": "genomi install --libraries clinvar-grch37"},
+        )
         self.assertEqual(
             [(state["source_operation"], state["status"]) for state in result["panel_states"]],
             [

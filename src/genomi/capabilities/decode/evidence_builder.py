@@ -418,14 +418,7 @@ def _append_panel_result(
     if not isinstance(evidence[panel], list):
         evidence[panel] = [evidence[panel]]
     evidence[panel].append(result)
-    panel_states.append(
-        _panel_state(
-            panel,
-            operation,
-            _panel_status(panel, result),
-            row_count=_row_count(panel, result),
-        )
-    )
+    _record_panel_result_state(panel_states, panel, operation, result)
 
 
 def _record_panel_result_state(
@@ -434,14 +427,20 @@ def _record_panel_result_state(
     operation: str,
     result: JsonObject,
 ) -> None:
-    panel_states.append(
-        _panel_state(
-            panel,
-            operation,
-            _panel_status(panel, result),
-            row_count=_row_count(panel, result),
-        )
+    state = _panel_state(
+        panel,
+        operation,
+        _panel_status(panel, result),
+        row_count=_row_count(panel, result),
     )
+    # A panel blocked on a library names it, so the host can ask the user
+    # about that install without a second lookup.
+    missing_library = result.get("missing_library") if isinstance(result, dict) else None
+    if isinstance(missing_library, dict) and missing_library.get("library"):
+        state["missing_library"] = {
+            key: missing_library[key] for key in ("library", "install_command") if missing_library.get(key)
+        }
+    panel_states.append(state)
 
 
 def _store_panel(
@@ -452,14 +451,7 @@ def _store_panel(
     result: JsonObject,
 ) -> None:
     evidence[panel] = result
-    panel_states.append(
-        _panel_state(
-            panel,
-            operation,
-            _panel_status(panel, result),
-            row_count=_row_count(panel, result),
-        )
-    )
+    _record_panel_result_state(panel_states, panel, operation, result)
 
 
 def _overview_with_active_context(result: JsonObject, active: JsonObject | None) -> JsonObject:

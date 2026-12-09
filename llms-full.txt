@@ -5578,7 +5578,8 @@ demand.
 ```
 
 Normal runtime calls start a local static dashboard server automatically and
-choose a free localhost port. Tell the user `serve.url`. If `serve.status` is
+choose a free localhost port. A refresh reuses the server that already serves
+the dashboard (`serve.status: already_running`). Tell the user `serve.url`. If `serve.status` is
 `ready_to_start` or `start_failed`, run `serve.command` as a fallback and then
 tell the user the adjusted URL.
 

@@ -489,9 +489,34 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
             _select(item, ("library", "title", "installed", "status", "size_class"))
             for item in libs if isinstance(item, dict)
         ]
+    _present_candidate_ranking_once(body)
     for key, value in body.items():
         ordered[key] = value
     return ordered
+
+
+def _present_candidate_ranking_once(body: JsonObject) -> None:
+    """Keep one copy of a candidate ranking: ``candidate_matrix``.
+
+    A candidate-evidence result carries the same ranking as ``rankings``, as
+    ``top_observed`` (the rank-1 row, which ``top_observed_candidate`` names),
+    and again inside ``evidence_view``. The repeats multiply the result size
+    without adding evidence, so the view's own facts move to the top level and
+    the repeats are dropped.
+    """
+
+    view = body.get("evidence_view")
+    matrix = body.get("candidate_matrix")
+    if not isinstance(view, dict) or not isinstance(matrix, list):
+        return
+    for key in ("agent_decision_required", "source_coverage"):
+        if key in view and key not in body:
+            body[key] = view[key]
+    del body["evidence_view"]
+    if body.get("rankings") == matrix:
+        del body["rankings"]
+    if body.get("top_observed") in matrix:
+        del body["top_observed"]
 
 
 def _present_clinvar_scan(result: JsonObject) -> JsonObject:

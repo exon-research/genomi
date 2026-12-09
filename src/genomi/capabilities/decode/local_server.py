@@ -34,6 +34,11 @@ def serve_dashboard_info(
     # stable default launch metadata without probing or temporarily binding a
     # socket; only an actual autoserve attempt needs to resolve a free port.
     port = _find_available_port(_DEFAULT_PORT) if should_start else _DEFAULT_PORT
+    # A refresh rewrites the file a server from an earlier render is already
+    # serving; reuse that server instead of starting another one per render.
+    serving_port = _port_already_serving(serve_dir / filename, below=port) if should_start else None
+    if serving_port is not None:
+        port = serving_port
     url = f"http://{_HOST}:{port}/{filename}"
     command = (
         f"python3 -m http.server {port} --bind {_HOST} "
@@ -48,6 +53,9 @@ def serve_dashboard_info(
     }
     if not should_start:
         payload["status"] = "ready_to_start"
+        return payload
+    if serving_port is not None:
+        payload["status"] = "already_running"
         return payload
 
     try:
@@ -98,6 +106,23 @@ def _find_available_port(start: int) -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind((_HOST, 0))
         return int(sock.getsockname()[1])
+
+
+def _port_already_serving(dashboard: Path, *, below: int) -> int | None:
+    """The occupied dashboard port that already serves exactly this file, if any."""
+
+    try:
+        expected = dashboard.read_bytes()
+    except OSError:
+        return None
+    for port in range(_DEFAULT_PORT, below):
+        try:
+            with urllib.request.urlopen(f"http://{_HOST}:{port}/{dashboard.name}", timeout=0.5) as response:
+                if response.read() == expected:
+                    return port
+        except (OSError, urllib.error.URLError):
+            continue
+    return None
 
 
 def _port_available(port: int) -> bool:

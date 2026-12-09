@@ -8,6 +8,7 @@ from tests.support.capabilities.gwas import _variant_association
 from genomi.capabilities.gwas.gwas import (
     compare_gwas_variant_evidence,
 )
+from genomi.interfaces.presentation import present_result
 
 
 class GwasCatalogVariantTests(unittest.TestCase):
@@ -103,6 +104,63 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(result["top_record_research_payload"]["finding"]["type"], "gwas_association")
         self.assertIn("rs3738934", result["top_record_research_payload"]["target"]["topic"])
         self.assertEqual(result["evidence_context"]["skill_contract"]["path"], "SKILL.md")
+
+    def test_narrower_trait_containing_the_phenotype_words_is_a_nearby_match(self) -> None:
+        associations = {
+            "rsSubfraction": _variant_association(
+                "rsSubfraction",
+                "free cholesterol to total lipids in small ldl percentage",
+                0.0,
+                "rsSubfraction-G",
+                "LPA",
+                "GCST1",
+                "101",
+            ),
+            "rsSameTrait": _variant_association(
+                "rsSameTrait", "LDL cholesterol levels", 1e-12, "rsSameTrait-T", "APOE", "GCST2", "102"
+            ),
+        }
+        associations["rsSubfraction"].update({"pvalue_mantissa": 2, "pvalue_exponent": -369})
+
+        result = compare_gwas_variant_evidence(
+            "LDL cholesterol",
+            ["rsSubfraction", "rsSameTrait"],
+            fetch_json=lambda url: {
+                "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
+            },
+        )
+
+        lanes = {row["candidate_id"]: row["best_evidence_lane"] for row in result["candidate_matrix"]}
+        self.assertEqual(lanes, {"rsSameTrait": "exact_trait_match", "rsSubfraction": "nearby_trait_match"})
+        self.assertEqual(result["top_observed"]["candidate_id"], "rsSameTrait")
+        subfraction = next(row for row in result["ranked_associations"] if row["variant"] == "rsSubfraction")
+        self.assertEqual(
+            subfraction["finding"],
+            "rsSubfraction is associated with free cholesterol to total lipids in small ldl percentage "
+            "in GWAS Catalog; p-value 2e-369; reported risk allele(s): rsSubfraction-G.",
+        )
+
+    def test_presented_result_carries_the_candidate_ranking_once(self) -> None:
+        result = compare_gwas_variant_evidence(
+            "bradykinin",
+            ["rs3738934"],
+            fetch_json=lambda _url: {
+                "_embedded": {
+                    "associations": [
+                        _variant_association(
+                            "rs3738934", "bradykinin level", 1e-8, "rs3738934-C", "KLKB1", "GCST1", "101"
+                        )
+                    ]
+                }
+            },
+        )
+
+        presented = present_result("gwas.compare_variant_associations", result)
+
+        self.assertEqual([row["candidate_id"] for row in presented["candidate_matrix"]], ["rs3738934"])
+        self.assertEqual(presented["top_observed_candidate"], "rs3738934")
+        self.assertEqual(presented["agent_decision_required"], result["evidence_view"]["agent_decision_required"])
+        self.assertLess(len(json.dumps(presented)), len(json.dumps(result)) // 2)
 
     def test_compare_gwas_variant_evidence_returns_structured_source_failure(self) -> None:
         def fake_fetch(_url: str) -> dict:
