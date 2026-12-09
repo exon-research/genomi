@@ -16,7 +16,7 @@ from ..operations import (
     operation_discovery_payload,
 )
 from ..runtime import background_jobs
-from .presentation import present_result
+from .presentation import present_error, present_result
 
 JsonObject = dict[str, Any]
 JSONRPC_VERSION = "2.0"
@@ -115,73 +115,81 @@ def handle_request(
         if not isinstance(arguments, dict):
             return _error(request_id, -32602, "tools/call arguments must be an object")
         try:
-            arguments = dict(arguments)
-            get_operation(name)
-            run_in_process = name.startswith("genomilab.")
-            if (
-                _background_enabled()
-                and name not in BACKGROUND_DIRECT_OPERATIONS
-                and not run_in_process
-            ):
-                timeout_seconds = background_jobs.background_timeout_seconds()
-                job = background_jobs.start_operation_job(name, arguments)
-                job = background_jobs.wait_for_job(str(job["job_id"]), timeout_seconds=timeout_seconds)
-                if job.get("status") == "completed":
-                    result = job.get("result") or {}
-                    if not isinstance(result, dict):
-                        raise OperationError("invalid_background_result", "background operation result must be an object")
-                    presented = present_result(name, result)
-                elif job.get("status") == "failed":
-                    error = job.get("error") if isinstance(job.get("error"), dict) else {}
-                    error_payload = OperationError(
-                        str(error.get("code") or "background_job_failed"),
-                        str(error.get("message") or "Background job failed."),
-                    ).to_json(operation=name)
-                    return _result(
-                        request_id,
-                        {
-                            "content": [{"type": "text", "text": json.dumps(error_payload, indent=2, sort_keys=True)}],
-                            "isError": True,
-                        },
-                    )
-                else:
-                    presented = background_jobs.public_job_status(job, timeout_seconds=timeout_seconds)
-                    defaults = defaults_applied_for_call(name, arguments)
-                    if defaults:
-                        presented["defaults_applied"] = defaults
-            else:
-                from ..lab.agent_runtime import agent_transport_scope
-
-                with agent_transport_scope(transport):
-                    result = call_operation(name, arguments)
-                presented = present_result(name, result)
-            return _result(
-                request_id,
-                {"content": [{"type": "text", "text": json.dumps(presented, indent=2, sort_keys=False)}]},
-            )
+            presented = _call_tool(name, dict(arguments), transport=transport)
         except OperationError as exc:
-            return _result(
-                request_id,
-                {
-                    "content": [{"type": "text", "text": json.dumps(exc.to_json(operation=name), indent=2, sort_keys=True)}],
-                    "isError": True,
-                },
-            )
+            return _tool_error(request_id, name, arguments, exc)
         except Exception as exc:
-            error_payload = OperationError("internal_error", str(exc)).to_json(operation=name)
-            return _result(
-                request_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(error_payload, indent=2, sort_keys=True),
-                        }
-                    ],
-                    "isError": True,
-                },
-            )
+            return _tool_error(request_id, name, arguments, OperationError("internal_error", str(exc)))
+        _FAILED_CALL_COUNTS.pop(_call_key(name, arguments), None)
+        return _result(
+            request_id,
+            {"content": [{"type": "text", "text": json.dumps(presented, indent=2, sort_keys=False)}]},
+        )
     return _error(request_id, -32601, f"Method not found: {method}")
+
+
+def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObject:
+    get_operation(name)
+    if _background_enabled() and name not in BACKGROUND_DIRECT_OPERATIONS and not name.startswith("genomilab."):
+        timeout_seconds = background_jobs.background_timeout_seconds()
+        job = background_jobs.start_operation_job(name, arguments)
+        job = background_jobs.wait_for_job(str(job["job_id"]), timeout_seconds=timeout_seconds)
+        if job.get("status") == "completed":
+            result = job.get("result") or {}
+            if not isinstance(result, dict):
+                raise OperationError("invalid_background_result", "background operation result must be an object")
+            return present_result(name, result)
+        if job.get("status") == "failed":
+            error = job.get("error") if isinstance(job.get("error"), dict) else {}
+            raise OperationError.from_job_error(
+                error,
+                default_code="background_job_failed",
+                default_message="Background job failed.",
+            )
+        presented = background_jobs.public_job_status(job, timeout_seconds=timeout_seconds)
+        defaults = defaults_applied_for_call(name, arguments)
+        if defaults:
+            presented["defaults_applied"] = defaults
+        return presented
+
+    from ..lab.agent_runtime import agent_transport_scope
+
+    with agent_transport_scope(transport):
+        result = call_operation(name, arguments)
+    return present_result(name, result)
+
+
+# How many times each exact call (name and arguments) has failed since it last
+# succeeded. A repeat cannot succeed until an argument or a prerequisite
+# changes, so the error says so instead of looking like a fresh failure.
+_FAILED_CALL_COUNTS: dict[str, int] = {}
+_FAILED_CALL_COUNTS_LIMIT = 256
+REPEATED_FAILED_CALL_GUIDANCE = "repeated_identical_failed_call:change_arguments_or_ask_user"
+
+
+def _call_key(name: str, arguments: JsonObject) -> str:
+    return json.dumps([name, arguments], sort_keys=True, default=str)
+
+
+def _tool_error(request_id: Any, name: str, arguments: JsonObject, exc: OperationError) -> JsonObject:
+    payload = exc.to_json(operation=name)
+    call_key = _call_key(name, arguments)
+    streak = _FAILED_CALL_COUNTS.pop(call_key, 0) + 1
+    if len(_FAILED_CALL_COUNTS) >= _FAILED_CALL_COUNTS_LIMIT:
+        _FAILED_CALL_COUNTS.pop(next(iter(_FAILED_CALL_COUNTS)))
+    _FAILED_CALL_COUNTS[call_key] = streak
+    if streak > 1:
+        payload["identical_failed_call_count"] = streak
+        envelope = payload.get("evidence_envelope")
+        if isinstance(envelope, dict):
+            envelope["guidance"] = [REPEATED_FAILED_CALL_GUIDANCE, *envelope.get("guidance", [])]
+    return _result(
+        request_id,
+        {
+            "content": [{"type": "text", "text": json.dumps(present_error(payload), indent=2)}],
+            "isError": True,
+        },
+    )
 
 
 def handle_http_payload(payload: Any) -> tuple[int, JsonObject | list[JsonObject] | None]:

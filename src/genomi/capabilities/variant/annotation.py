@@ -199,9 +199,5 @@ def annotate_vcf(
         "evidence_context": evidence_context(
             "static",
             reason="VEP annotation is deterministic annotation context; continue with static structuring or target-scoped research.",
-            commands=[
-                "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'",
-                "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-            ],
         ),
     }

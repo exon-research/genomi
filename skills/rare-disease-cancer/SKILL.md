@@ -148,6 +148,8 @@ unexamined is a host-agent failure mode.
 
 Compare supplied or primary gene-derived diseases against phenotype/HPO evidence without selecting the diagnosis.
 
+**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `source_records` (array of object); `db` (path); `phenotype_text` (string); `text` (string); `candidate_diseases` (array of string); `diseases` (array of string); `genes` (array of string); `gene_symbols` (array of string); `hpo_disease_file` (path); `use_primary_gene_disease` (boolean, default true); `gencc_file` (path); `limit` (integer, default 25); `semantic_context` (object).
+
 **Use when**: Compares phenotype/HPO terms against supplied diseases, disease source records, or primary gene-disease associations. Uses GenCC primary gene-disease associations as the gene-derived disease candidate universe when gene symbols are supplied.
 
 **Why necessary**: Candidate diseases must be compared against phenotype/HPO evidence without letting the tool choose a diagnosis.
@@ -157,6 +159,8 @@ Compare supplied or primary gene-derived diseases against phenotype/HPO evidence
 ### phenotype.compare_gene_hpo_evidence
 
 Compare candidate genes using phenotype, HPO, and curated rare-disease annotation evidence only.
+
+**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Returns phenotype, HPO, OMIM, Orphanet, and rare-disease annotation evidence for candidate genes.
 
@@ -172,6 +176,8 @@ Compare candidate genes using phenotype, HPO, and curated rare-disease annotatio
 
 Normalize phenotype text and HPO IDs into public evidence-review targets.
 
+**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `text` (string); `phenotype_text` (string); `semantic_context` (object).
+
 **Use when**: Normalizes supplied HPO IDs or free-text phenotypes into public evidence-review targets.
 
 **Why necessary**: Free-text symptoms need normalization before HPO and rare-disease tools can compare them reliably.
@@ -181,6 +187,8 @@ Normalize phenotype text and HPO IDs into public evidence-review targets.
 ### phenotype.plan_risk_investigation
 
 Plan rare disease, cancer risk, carrier-relevance, or observed-condition investigation from public targets and optionally selected Active Genome Index evidence.
+
+**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path); `matches` (path); `genome_build` (string, default GRCh38); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Returns rare disease, hereditary disease, hereditary cancer, cancer-risk-gene, carrier-relevance, observed-condition, and disease-gene source-review plans. Can include selected active-genome-index review targets when explicitly supplied or approved.
 
@@ -194,8 +202,11 @@ Plan rare disease, cancer risk, carrier-relevance, or observed-condition investi
 
 Retrieve primary gene-disease associations from GenCC for supplied gene symbols.
 
+**Params**: `genes` (array of string); `gene_symbols` (array of string); `semantic_context` (object); `gencc_file` (path); `classifications` (array of string); `limit` (integer, default 100).
+
 **Use when**: Returns GenCC primary gene-disease associations for supplied genes, filtered to declared validity classifications.
 
 **Why necessary**: Gene-disease validity should come from primary association sources before phenotype matching or diagnosis-like wording.
 
 **Result semantics**: Returns a primary gene-disease candidate universe for downstream phenotype/HPO comparison. Does not ingest agent-supplied source records and does not diagnose.
+

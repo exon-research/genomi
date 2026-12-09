@@ -8,6 +8,7 @@ from ...runtime.paths import CLINVAR_MATCHES_NAME
 from .agi_access import open_agi
 from .coerce import (
     _bool,
+    _list_str,
     _optional_path,
     _path,
     _str,
@@ -67,6 +68,7 @@ def _clinvar_scan(params: JsonObject) -> JsonObject:
         evidence_db=_optional_path(resolved, "db"),
         output=_optional_path(params, "output"),
         genome_build=_str(resolved, "genome_build", "GRCh38"),
+        evidence_groups=_list_str(params, "evidence_groups") or None,
         force=_bool(resolved, "force"),
     )
 

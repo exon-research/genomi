@@ -49,6 +49,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
     {
         "variant.resolve",
         "variant.find_gene_variants",
+        "variant.fetch_rsid_coordinates",
         "phenotype.plan_risk_investigation",
         "pharmacogenomics.review_medication",
         "clinvar.scan_candidates",
@@ -89,6 +90,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "ancestry.estimate_population_context",
         "prs.check_score_overlap",
         "prs.calculate_score",
+        "health_markers.scan_markers",
         "decode.build_dashboard_evidence",
         "decode.render_dashboard",
     }

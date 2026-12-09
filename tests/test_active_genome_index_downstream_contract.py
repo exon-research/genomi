@@ -302,6 +302,7 @@ class ActiveGenomeIndexDownstreamContractTests(
         matches_path = self._assert_clinvar_contract(contract, clinvar_db)
         self._assert_clinvar_scan_contract(matches_path, contract, clinvar_db)
         self._assert_genotype_support_contracts(contract)
+        self._assert_health_marker_contract(contract)
         self._assert_pgx_contract(contract, clinvar_db)
         self._assert_decode_dashboard_contract(contract, clinvar_db)
 
@@ -711,6 +712,17 @@ class ActiveGenomeIndexDownstreamContractTests(
         self.assertEqual(observation["target_alt_observed"], False)
         self.assertIsNone(observation["alt_allele_count"])
         self.assertFalse(observation["reference_call_supported"])
+
+    def _assert_health_marker_contract(self, contract: SourceContractCase) -> None:
+        with self.subTest(source=contract.case_id, contract="health_markers"):
+            screen = call_operation("health_markers.scan_markers")
+            self.assertEqual(screen["status"], "completed", screen)
+            # The synthetic contract loci sit away from every curated marker,
+            # so each source format must report the markers as not genotyped.
+            self.assertEqual(screen["coverage_state"], "in_scope_empty")
+            observations = screen["evidence_envelope"]["observations"]
+            self.assertEqual(observations["call_state_counts"]["not_covered"], observations["marker_count"])
+            self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
 
     def _assert_pgx_contract(self, contract: SourceContractCase, clinvar_db: Path) -> dict[str, object]:
         with self.subTest(source=contract.case_id, contract="pharmacogenomics.review_medication"):

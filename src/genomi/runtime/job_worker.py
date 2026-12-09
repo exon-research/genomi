@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except OperationError as exc:
         stop_heartbeat.set()
-        _write_failure(job_path, {"code": exc.code, "message": exc.message})
+        _write_failure(job_path, exc.to_job_error())
         return 1
     except Exception as exc:
         stop_heartbeat.set()

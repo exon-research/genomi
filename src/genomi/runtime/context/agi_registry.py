@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ...active_genome_index.revisions import (
     ActiveGenomeIndexArtifactIntegrityError,
+    materialize_immutable_agi_revision,
     verify_immutable_agi_revision,
 )
 from .agi_inference import _resolved_intake_source_path
@@ -60,6 +61,51 @@ def save_agi_to_registry(run: JsonObject, root: str | Path | None = None) -> Jso
                 _attach_agi_to_user(user, agi_id, make_active=False)
         save_registry(registry, root)
         return run
+
+
+def register_current_agi_build_revision(
+    agi_build_path: str | Path, root: str | Path | None = None
+) -> JsonObject | None:
+    """Pin the registered Active Genome Index built at ``agi_build_path`` to an
+    immutable revision of that build as it is now.
+
+    A two-phase parse registers the revision that exists when variants are
+    ready; the reference pass then appends to the same build. Readers follow
+    the registered revision, so the finished build is registered again here.
+    Returns the updated record, or ``None`` when no record uses this build.
+    """
+
+    build_path = Path(agi_build_path).expanduser().resolve(strict=False)
+
+    def _builds_here(run: object) -> bool:
+        live_path = run.get("agi_build_path") or run.get("agi_path") if isinstance(run, dict) else None
+        return bool(live_path) and Path(str(live_path)).expanduser().resolve(strict=False) == build_path
+
+    if not any(_builds_here(run) for run in load_registry(root).get("agis", {}).values()):
+        return None
+    revision = materialize_immutable_agi_revision(build_path)
+    identity = {key: value for key, value in revision.items() if key not in {"agi_artifact_sha256", "agi_revision_path"}}
+    with context_authority_lock(root):
+        registry = load_registry(root)
+        for agi_id, run in registry.get("agis", {}).items():
+            if not _builds_here(run):
+                continue
+            updated = _normalize_agi_record(
+                {
+                    **run,
+                    **identity,
+                    "agi_schema_version": identity.get("schema_version"),
+                    "agi_path": revision["agi_revision_path"],
+                    "agi_artifact_sha256": revision["agi_artifact_sha256"],
+                    "agi_build_path": str(build_path),
+                    "updated_at": _now(),
+                }
+            )
+            registry["agis"][agi_id] = updated
+            _register_agi_revision(registry, updated)
+            save_registry(registry, root)
+            return updated
+    return None
 
 
 def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:

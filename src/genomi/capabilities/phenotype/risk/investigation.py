@@ -144,11 +144,6 @@ def prepare_risk_investigation(
         "evidence_context": evidence_context(
             "research",
             reason="Risk investigation guidance is ready; record reviewed public findings before user-facing interpretation.",
-            commands=[
-                "genomi call research.list_sources --params '{\"target_type\":\"gene\"}'",
-                "genomi call research.record --params '{\"payload\":{...},\"scope\":\"shared\"}'",
-                "genomi call variant.gather_gene_context --params '{\"gene\":\"<GENE>\"}'",
-            ],
         ),
     }
     personal_context = _env._personal_context(

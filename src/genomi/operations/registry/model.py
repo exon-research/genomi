@@ -186,6 +186,7 @@ def _tool_role(operation: Operation) -> str:
 _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "variant.resolve": "Using Genomi to resolve a variant target",
     "variant.find_gene_variants": "Using Genomi to find variants in candidate genes",
+    "variant.fetch_rsid_coordinates": "Using Genomi to look up where an rsID sits in the genome",
     "phenotype.plan_risk_investigation": "Using Genomi to plan a disease / cancer-risk investigation",
     "pharmacogenomics.review_medication": "Using Genomi to review medication evidence",
     "pharmacogenomics.run_pharmcat": "Using Genomi to run PharmCAT",
@@ -207,6 +208,8 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "prs.check_score_overlap": "Using Genomi to check PRS score overlap",
     "prs.calculate_score": "Using Genomi to calculate a polygenic score",
     "prs.build_source_context": "Using Genomi to describe PRS source context",
+    "health_markers.list_domains": "Using Genomi to list established health markers",
+    "health_markers.scan_markers": "Using Genomi to scan established health markers",
     "genomi.parse_source": "Using Genomi to parse a genome source",
     "phenotype.compare_disease_evidence": "Using Genomi to compare phenotype evidence",
     "phenotype.retrieve_disease_drug_targets": "Using Genomi to retrieve clinical drug targets",

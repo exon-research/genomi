@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 SKILL_PATH = "SKILL.md"
@@ -28,7 +27,6 @@ def evidence_context(
     stage_id: str,
     *,
     reason: str,
-    commands: Iterable[str] | None = None,
     when: str | None = None,
 ) -> dict[str, Any]:
     """Return related skill context for interpreting evidence output."""
@@ -56,10 +54,9 @@ def attach_evidence_context(
     stage_id: str,
     *,
     reason: str,
-    commands: Iterable[str] | None = None,
     when: str | None = None,
 ) -> dict[str, Any]:
-    payload["evidence_context"] = evidence_context(stage_id, reason=reason, commands=commands, when=when)
+    payload["evidence_context"] = evidence_context(stage_id, reason=reason, when=when)
     return payload
 
 
@@ -69,11 +66,10 @@ def workflow_step(
     stage_id: str,
     *,
     reason: str,
-    commands: Iterable[str] | None = None,
     when: str | None = None,
 ) -> dict[str, Any]:
     return {
         "name": name,
         "result": result,
-        "evidence_context": evidence_context(stage_id, reason=reason, commands=commands, when=when),
+        "evidence_context": evidence_context(stage_id, reason=reason, when=when),
     }

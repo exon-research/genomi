@@ -62,6 +62,8 @@ unexamined is a host-agent failure mode.
 
 Fetch reusable gnomAD public population frequency for one allele and write it into evidence storage.
 
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path); `shared_db` (path); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+
 **Use when**: gnomAD population frequency would change interpretation of an exact public allele or candidate variant.
 
 **Why necessary**: gnomAD allele frequency changes interpretation; common and rare variants should not be discussed the same way.
@@ -71,6 +73,8 @@ Fetch reusable gnomAD public population frequency for one allele and write it in
 ### research.build_target_packet
 
 Build a target-centric evidence packet after the agent identifies the user's target.
+
+**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path); `genome_build` (string, default GRCh38); `source_id` (string); `limit` (integer, default 20).
 
 **Use when**: The agent has selected a gene, drug, condition, topic, or allele and needs local/source context for synthesis.
 
@@ -82,6 +86,8 @@ Build a target-centric evidence packet after the agent identifies the user's tar
 
 List source catalogs relevant to a target type or one source ID.
 
+**Params**: `target_type` (string, one of condition | drug | gene | topic | variant); `source_id` (string).
+
 **Use when**: choosing public source families for a target type or inspecting one source contract.
 
 **Why necessary**: Source choice is part of the evidence contract; agents need to know which public adapters fit a target.
@@ -92,6 +98,8 @@ List source catalogs relevant to a target type or one source ID.
 
 Retrieve reviewed research for an exact target from local evidence storage.
 
+**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path); `genome_build` (string, default GRCh38); `scope` (string, one of private | shared); `limit` (integer, default 20).
+
 **Use when**: the agent needs stored reviewed research for one exact target.
 
 **Why necessary**: Exact-target research retrieval prevents agents from relying on vague memory of prior reviews.
@@ -99,6 +107,8 @@ Retrieve reviewed research for an exact target from local evidence storage.
 ### research.record
 
 Store reviewed source findings or tool-returned record_research_payloads in evidence storage with explicit shared/private scope.
+
+**Params**: `db` (path); `shared_db` (path); `input` (path); `payload` (any); `scope` (string, one of private | shared, default shared); `sync_shared` (boolean, default true).
 
 **Use when**: Use after the agent has a reviewed source finding or tool-returned research payload that should be stored with scope.
 
@@ -109,6 +119,8 @@ Store reviewed source findings or tool-returned record_research_payloads in evid
 ### research.search
 
 Token-search reviewed research findings stored in local evidence storage.
+
+**Params**: `query` (string, required); `db` (path); `semantic_context` (object); `target_type` (string, one of condition | drug | gene | topic | variant); `scope` (string, one of private | shared); `limit` (integer, default 50).
 
 **Use when**: the agent needs token search across stored reviewed findings and does not have exact target fields.
 

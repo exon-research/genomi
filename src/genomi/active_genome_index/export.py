@@ -109,10 +109,6 @@ def export_variants(
                 "evidence_context": evidence_context(
                     "static",
                     reason="Exported VCF records can be normalized or matched against static evidence sources.",
-                    commands=[
-                        "genomi call genomi.parse_source --params '{\"source\":\"<exported.vcf>\",\"reference_fasta\":\"<GRCh38.fa>\"}'",
-                        "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-                    ],
                 ),
             }
 
@@ -153,10 +149,6 @@ def export_variants(
         "evidence_context": evidence_context(
             "static",
             reason="Exported VCF records can be normalized or matched against static evidence sources.",
-            commands=[
-                "genomi call genomi.parse_source --params '{\"source\":\"<exported.vcf>\",\"reference_fasta\":\"<GRCh38.fa>\"}'",
-                "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-            ],
         ),
     }
 

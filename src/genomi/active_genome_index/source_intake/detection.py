@@ -117,12 +117,21 @@ def detect_source(source: str | Path) -> SourceDetection:
     )
 
 
+def is_genome_bundle_directory(source_path: Path) -> bool:
+    """True for an unpacked genome.computer bundle: the one directory genome source."""
+
+    return (
+        source_path.is_dir()
+        and (source_path / "manifest.json").is_file()
+        and (source_path / "schema.json").is_file()
+        and (source_path / "variants.parquet").exists()
+    )
+
+
 def _detect_genome_bundle(source_path: Path) -> SourceDetection | None:
     if source_path.is_dir():
         manifest_path = source_path / "manifest.json"
-        schema_path = source_path / "schema.json"
-        variants_path = source_path / "variants.parquet"
-        if manifest_path.is_file() and schema_path.is_file() and variants_path.exists():
+        if is_genome_bundle_directory(source_path):
             return SourceDetection(
                 source_format="genome",
                 source_kind="genome_bundle",

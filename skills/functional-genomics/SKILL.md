@@ -99,6 +99,8 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes by verified functional-genomics perturbation experiment evidence.
 
+**Params**: `context` (string, required); `genes` (array of string, required); `source_records` (array of object); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `db` (path); `search_stored_research` (boolean, default true); `retrieve_native` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+
 **Use when**: Retrieves native public perturbation experiment records when configured, verifies source records, and returns candidate-gene evidence rows for the declared perturbation context.
 
 **Why necessary**: Screen and dependency questions need verified perturbation evidence, not inherited-variant or disease association evidence.
@@ -111,6 +113,8 @@ Compare candidate genes by verified functional-genomics perturbation experiment 
 
 Extract verified perturbation experiment source records from a local CSV or TSV result table.
 
+**Params**: `table` (path, required); `context` (string, required); `genes` (array of string, required); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `column_map` (object); `delimiter` (string); `source_title` (string); `source_url` (string); `source_type` (string); `limit` (integer, default 500).
+
 **Use when**: The agent has a local CSV/TSV perturbation, dependency, viability, resistance, or supplementary result table and needs source records before candidate comparison.
 
 **Why necessary**: User-supplied screen tables need structured extraction before they can support gene comparisons.
@@ -120,6 +124,8 @@ Extract verified perturbation experiment source records from a local CSV or TSV 
 ### functional_genomics.query_geo
 
 Query NCBI GEO metadata and bounded public study tables for functional-genomics perturbation source records.
+
+**Params**: `context` (string, required); `genes` (array of string); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `accession` (string); `limit` (integer, default 25); `semantic_context` (object); `ncbi_api_key` (string); `ncbi_email` (string); `ncbi_tool` (string).
 
 **Use when**: The advantage is public dataset discovery: a published/public screen, study accession, supplementary table, SeriesMatrix-style file, or an under-covered perturbation context where curated sources did not provide direct source records.
 
@@ -131,8 +137,11 @@ Query NCBI GEO metadata and bounded public study tables for functional-genomics 
 
 Retrieve native public functional-genomics perturbation records from BioGRID ORCS and DepMap for candidate genes and declared experimental context.
 
+**Params**: `context` (string, required); `genes` (array of string, required); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `limit` (integer, default 100); `semantic_context` (object).
+
 **Use when**: Explicit native-source inspection, source availability review, or coverage debugging for BioGRID ORCS and configured DepMap perturbation records.
 
 **Why necessary**: Raw native-source retrieval lets agents inspect what BioGRID ORCS or DepMap returned, or why a native source was unavailable, without running candidate comparison.
 
 **Result semantics**: Returns native functional-genomics source records from BioGRID ORCS and configured DepMap release tables; it does not select the final gene. For normal candidate-gene comparison, use functional_genomics.compare_gene_perturbation directly because it can retrieve native records when configured. BioGRID ORCS requires an access key; DepMap requires a configured public CRISPR gene-effect CSV URL or path.
+

@@ -158,6 +158,7 @@ from .handlers_vcf_variant import (
     _agi_genotype_support,
     _agi_qc,
     _agi_summary,
+    _variant_fetch_rsid_coordinates,
     _variant_lookup,
 )
 from .handlers_variant_gene import _variant_find_gene_variants
@@ -165,6 +166,10 @@ from .handlers_clinvar import (
     _clinvar_match,
     _clinvar_scan,
     _materialize_clinvar_matches_for_scan,
+)
+from .handlers_health_markers import (
+    _health_markers_scan_markers,
+    _health_markers_list_domains,
 )
 from .handlers_ancestry_prs import (
     _ancestry_build_source_context,

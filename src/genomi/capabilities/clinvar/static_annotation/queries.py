@@ -198,9 +198,6 @@ def query_static_variant(
         "evidence_context": evidence_context(
             "research",
             reason="Variant query output is local sample context for source-backed interpretation.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
 
@@ -232,9 +229,6 @@ def query_static_region(
         "evidence_context": evidence_context(
             "research",
             reason="Region query output is local sample context for target selection and source-backed interpretation.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
 
@@ -257,10 +251,6 @@ def query_static_rsid(
         "evidence_context": evidence_context(
             "research",
             reason="rsID query output is local sample context for interpretation or claim-status assessment.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"variant\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
 
@@ -280,9 +270,6 @@ def query_static_coverage(
         payload,
         "research",
         reason="Coverage/callability context is a static input for target-specific claim assessment.",
-        commands=[
-            "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-        ],
     )
 
 
@@ -312,9 +299,6 @@ def static_db_lookup(
         "evidence_context": evidence_context(
             "research",
             reason="Static DB lookup output is structured evidence for source-backed interpretation.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
 
@@ -337,7 +321,6 @@ def summarize_static_state(
         "evidence_context": evidence_context(
             "research",
             reason="Static state is summarized for user-intent target research.",
-            commands=["genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
         ),
     }
 
@@ -365,7 +348,6 @@ def summarize_static_state_from_agi(
         "evidence_context": evidence_context(
             "research",
             reason="Static state is summarized for user-intent target research.",
-            commands=["genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
         ),
     }
 

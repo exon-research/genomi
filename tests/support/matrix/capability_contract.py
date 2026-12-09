@@ -33,6 +33,7 @@ SOURCE_FORMAT_MATRIX_CAPABILITIES = frozenset(
         "ancestry",
         "clinvar",
         "decode",
+        "health-markers",
         "pharmacogenomics",
         "polygenic-score",
         "variant-evidence",
@@ -84,6 +85,7 @@ SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
         "clinvar.match_variants",
         "clinvar.scan_candidates",
         "decode.render_dashboard",
+        "health_markers.scan_markers",
         "pharmacogenomics.review_medication",
         "prs.calculate_score",
         "prs.check_score_overlap",
@@ -107,6 +109,7 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "ancestry.build_source_context": "source-format support metadata",
     "ancestry.list_reference_panels": "installed-reference library inventory",
     "decode.build_dashboard_evidence": "internal evidence builder behind decode.render_dashboard",
+    "health_markers.list_domains": "public marker catalog metadata",
     "pharmacogenomics.check_pharmcat": "local PharmCAT installation state",
     "pharmacogenomics.describe_gene_requirements": "PGx source-format support metadata",
     "pharmacogenomics.import_pharmcat_artifacts": "artifact import setup for PharmCAT output",
@@ -138,6 +141,7 @@ SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS = frozenset(
         "ancestry.build_source_context",
         "ancestry.list_reference_panels",
         "decode.build_dashboard_evidence",
+        "health_markers.list_domains",
         "pharmacogenomics.describe_gene_requirements",
         "pharmacogenomics.preflight_pharmcat",
         "pharmacogenomics.prepare_outside_call_tsv",
@@ -160,6 +164,7 @@ EXTERNAL_SOURCE_OPERATION_RATIONALES = {
     "pharmacogenomics.fetch_pgxdb": "live PGxDB source fetch",
     "phenotype.retrieve_disease_drug_targets": "live Open Targets drug-candidate query",
     "phenotype.retrieve_trait_gene_records": "live Open Targets trait-gene query",
+    "variant.fetch_rsid_coordinates": "live Ensembl Variation rsID coordinate lookup",
 }
 EXTERNAL_SOURCE_OPERATIONS = frozenset(EXTERNAL_SOURCE_OPERATION_RATIONALES)
 EXTERNAL_SOURCE_EXECUTABLE_OPERATIONS = EXTERNAL_SOURCE_OPERATIONS

@@ -13,7 +13,8 @@
         "variant.gather_gene_context",
         "variant.gather_allele_context",
         "variant.find_gene_variants",
-        "variant.resolve"
+        "variant.resolve",
+        "variant.fetch_rsid_coordinates"
       ]
     }
   },
@@ -116,7 +117,11 @@
           },
           "genome_build": {
             "type": "string",
-            "default": "GRCh38"
+            "default": "GRCh38",
+            "x_genomi_default": {
+              "source": "tool_default",
+              "condition": "If an approved Active Genome Index supplies genome_build, that context value is used before this fallback."
+            }
           },
           "agi_id": {
             "type": "string"
@@ -277,6 +282,58 @@
       "external_io": [],
       "data_access": [
         "local_private_evidence_files"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "variant.fetch_rsid_coordinates": {
+      "capability": "variant-evidence",
+      "namespace": "variant",
+      "description": "Fetch the chromosome, position, and alleles of one rsID in a genome build from the Ensembl Variation API.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "rsid": {
+            "type": "string",
+            "pattern": "^rs[1-9][0-9]*$"
+          },
+          "genome_build": {
+            "type": "string",
+            "default": "GRCh38",
+            "enum": [
+              "GRCh37",
+              "GRCh38"
+            ],
+            "x_genomi_default": {
+              "source": "tool_default",
+              "condition": "If an approved Active Genome Index supplies genome_build, that context value is used before this fallback."
+            }
+          }
+        },
+        "required": [
+          "rsid"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/variant-evidence/SKILL.md",
+      "area": "variant",
+      "requires": [
+        "rsid"
+      ],
+      "produces": [
+        "rsid_coordinates",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "genome_build"
+      ],
+      "privacy_scope": "public_variant_only",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [
+        "ensembl_variation_api"
+      ],
+      "data_access": [
+        "selected_public_variant_targets"
       ],
       "discovery_role": "focused_tool"
     }

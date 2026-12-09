@@ -73,6 +73,8 @@ unexamined is a host-agent failure mode.
 
 Retrieve canonical marker genes for a controlled cell-type source entity.
 
+**Params**: `cell_type_id_or_name` (string); `cell_type_id` (string); `cell_type_name` (string); `source` (string, one of hpa | cellmarker | panglaodb | encode); `species` (string); `marker_table` (path); `hpa_api_base` (string, default https://www.proteinatlas.org/api); `limit` (integer, default 100); `semantic_context` (object).
+
 **Use when**: Returns source-declared marker genes for HPA single-cell records or supplied CellMarker, PanglaoDB, or ENCODE marker tables.
 
 **Why necessary**: Cell-type identity questions need marker records, not disease genetics or GWAS evidence.
@@ -82,6 +84,8 @@ Retrieve canonical marker genes for a controlled cell-type source entity.
 ### pathway.retrieve_members
 
 Retrieve canonical member genes for a controlled pathway or gene-set source entity.
+
+**Params**: `pathway_id_or_name` (string); `pathway_id` (string); `pathway_name` (string); `source` (string, one of reactome | kegg | msigdb_hallmark); `species` (string); `reactome_api_base` (string, default https://reactome.org/ContentService); `kegg_api_base` (string, default https://rest.kegg.jp); `msigdb_gmt` (path); `msigdb_gmt_url` (string); `msigdb_version` (string); `limit` (integer, default 500); `semantic_context` (object).
 
 **Use when**: Returns source-declared member genes for Reactome pathways, KEGG human pathways, or supplied MSigDB Hallmark GMT gene sets.
 
@@ -93,8 +97,11 @@ Retrieve canonical member genes for a controlled pathway or gene-set source enti
 
 Retrieve genomic-region feature annotations from supplied or installed GENCODE and ENCODE annotation files.
 
+**Params**: `chrom` (string); `start` (integer); `end` (integer); `region` (string); `assembly` (string, one of GRCh37 | GRCh38); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100).
+
 **Use when**: The user or an upstream tool supplies a genomic interval and the agent needs transcript or regulatory-feature overlaps for an explicit GRCh37 or GRCh38 assembly.
 
 **Why necessary**: Genomic coordinates need gene and regulatory feature context before they can be biologically discussed.
 
 **Result semantics**: Returns source-declared interval overlaps for the assembly shown in query. Empty results mean no overlap in declared files, not biological absence outside declared coverage.
+

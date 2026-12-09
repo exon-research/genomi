@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .agi_store import JsonObject
 from .arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS, parse_consumer_array_source
-from .detection import SourceDetection, detect_source
+from .detection import SourceDetection, detect_source, is_genome_bundle_directory
 from .dispatch import (
     SUPPORTED_GENOME_BUNDLE_FORMATS,
     SUPPORTED_SEQUENCING_SOURCE_FORMATS,
@@ -23,6 +23,7 @@ __all__ = [
     "SUPPORTED_VARIANT_CALLSET_FORMATS",
     "SourceDetection",
     "detect_source",
+    "is_genome_bundle_directory",
     "parse_bam_source",
     "parse_consumer_array_source",
     "parse_fastq_source",

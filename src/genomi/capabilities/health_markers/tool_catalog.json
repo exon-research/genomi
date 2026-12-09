@@ -1,0 +1,107 @@
+{
+  "capabilities": {
+    "health-markers": {
+      "title": "Established Health Markers",
+      "start_when": "The user wants a first-pass read of what their genome says about their health, or asks about a well-known named marker such as APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y, alpha-1 antitrypsin Pi*Z, Lp(a), 9p21, or TCF7L2.",
+      "skill_documents": [
+        "skills/health-markers/SKILL.md"
+      ],
+      "entry_operations": [
+        "health_markers.list_domains",
+        "health_markers.scan_markers"
+      ],
+      "operations": [
+        "health_markers.list_domains",
+        "health_markers.scan_markers"
+      ]
+    }
+  },
+  "operations": {
+    "health_markers.list_domains": {
+      "capability": "health-markers",
+      "namespace": "health_markers",
+      "description": "List the curated established health-marker domains, their markers, and what a marker screen does not cover.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/health-markers/SKILL.md",
+      "area": "health_markers",
+      "requires": [],
+      "produces": [
+        "health_marker_domain_catalog",
+        "not_covered_by_marker_screen"
+      ],
+      "context_optional": [],
+      "privacy_scope": "public_metadata",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "health_markers.scan_markers": {
+      "capability": "health-markers",
+      "namespace": "health_markers",
+      "description": "Scan an approved Active Genome Index for every curated established health marker and report effect-allele copies with the cited evidence for each.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "domain_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "alzheimer_disease_apoe",
+                "venous_thrombosis",
+                "hfe_hemochromatosis",
+                "alpha_1_antitrypsin_deficiency",
+                "lipoprotein_a",
+                "coronary_artery_disease_9p21",
+                "type_2_diabetes_tcf7l2"
+              ]
+            },
+            "description": "Omit to genotype every domain."
+          },
+          "reference_fasta": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/health-markers/SKILL.md",
+      "area": "health_markers",
+      "requires": [
+        "approved_active_genome_index"
+      ],
+      "produces": [
+        "marker_calls",
+        "haplotype_calls",
+        "marker_evidence",
+        "not_covered_by_marker_screen",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path",
+        "reference_fasta"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "entry_tool"
+    }
+  }
+}

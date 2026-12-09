@@ -8,6 +8,7 @@ from unittest import mock
 
 from genomi.interfaces.cli import build_parser
 from genomi.interfaces.mcp import handle_request
+from genomi.interfaces.presentation import present_result
 from genomi.operations import OperationError, call_operation
 from genomi.runtime import background_jobs
 
@@ -116,6 +117,40 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         payload = json.loads(content["text"])
         self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
+
+    def test_library_inventory_presents_one_row_per_library(self) -> None:
+        inventory = call_operation("genomi.check_libraries", {})
+
+        presented = present_result("genomi.check_libraries", inventory)
+
+        self.assertEqual(
+            [row["library"] for row in presented["libraries"]],
+            [row["library"] for row in inventory["libraries"]],
+        )
+        self.assertEqual(
+            set(presented["libraries"][0]), {"library", "title", "installed", "status", "size_class"}
+        )
+
+    def test_context_without_a_genome_presents_live_session_state(self) -> None:
+        presented = present_result("genomi.describe_context", call_operation("genomi.describe_context", {}))
+
+        self.assertEqual(
+            set(presented),
+            {
+                "context_scope",
+                "context_policy",
+                "active_genome_index_access",
+                "has_active_genome_index",
+                "selection_source",
+                "default_auto_selected",
+                "active_genome_index_registry",
+                "active_response_profile",
+            },
+        )
+        self.assertEqual(presented["context_policy"], {"mode": "explicit", "implicit_artifact_selection": False})
+        self.assertEqual(presented["selection_source"], "public_only")
+        self.assertEqual(presented["active_genome_index_registry"]["known_agi_count"], 0)
+        self.assertEqual(presented["active_response_profile"]["id"], "eli5")
 
     def test_cli_call_returns_presented_shape(self) -> None:
         parser = build_parser()

@@ -261,10 +261,12 @@ def _normalize_candidate_evidence_groups(evidence_groups: list[str] | None) -> l
     return normalized
 
 
-def _candidate_inventory_sort_key(candidate: dict[str, Any]) -> tuple[int, str, int, str, str]:
+def _candidate_inventory_sort_key(candidate: dict[str, Any]) -> tuple[int, int, str, int, str, str]:
     variant = _candidate_query_allele(candidate)
     return (
         -int(candidate["clinvar_triage_score"]),
+        # At equal ClinVar evidence strength, two observed copies come first.
+        0 if _is_homozygous_alternate_genotype(candidate["variant"].get("genotype")) else 1,
         str(variant.get("chrom")),
         int(variant.get("pos") or 0),
         str(variant.get("ref")),
@@ -511,13 +513,9 @@ def _available_evidence_group_summary(group_counts: Counter[str]) -> list[dict[s
                 "group": group,
                 "count": count,
                 "description": description,
-                "use": (
-                    "Use this lens only after the agent has identified a missing evidence fact that this source-derived group can expose."
-                ),
                 "how_to_select": {
-                    "action": "build-candidate-inventory",
-                    "option": "--evidence-group",
-                    "value": group,
+                    "operation": "clinvar.scan_candidates",
+                    "params": {"evidence_groups": [group]},
                 },
             }
         )
@@ -603,6 +601,13 @@ def _ordered_bucket_names(buckets: list[str]) -> list[str]:
 
 def _bucket_order() -> list[str]:
     return [bucket for bucket, _description in CLINVAR_CANDIDATE_BUCKETS]
+
+
+def _is_homozygous_alternate_genotype(genotype: Any) -> bool:
+    if genotype is None:
+        return False
+    called = called_genotype_tokens(genotype)
+    return len(called) >= 2 and len(set(called)) == 1 and called[0] != "0"
 
 
 def _is_heterozygous_genotype(genotype: Any) -> bool:
@@ -730,3 +735,79 @@ def _genotype_support_evidence_class(status: str) -> str:
         "no_call": "genotype_support_no_call",
         "not_observed": "genotype_support_not_observed",
     }.get(status, "genotype_support_unknown")
+
+
+def _emitted_candidates(
+    candidates: list[dict[str, Any]],
+    *,
+    selected_evidence_groups: list[str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Cap a sorted inventory without letting one evidence group crowd out another.
+
+    Half of ``limit`` is reserved in equal shares for the strongest candidates
+    of each selected group; the rest is filled in overall sort order. A whole
+    genome carries far more conflicting and uncertain rows than ``limit``, so
+    an unreserved cut would emit no risk-factor or drug-response rows at all.
+    """
+
+    if len(candidates) <= limit:
+        return list(candidates)
+    reserved_per_group = limit // (2 * len(selected_evidence_groups))
+    chosen: set[int] = set()
+    for group in selected_evidence_groups:
+        members = [index for index, candidate in enumerate(candidates) if group in candidate["evidence_groups"]]
+        chosen.update(members[:reserved_per_group])
+    for index in range(len(candidates)):
+        if len(chosen) >= limit:
+            break
+        chosen.add(index)
+    return [candidates[index] for index in sorted(chosen)]
+
+
+def _candidates_by_evidence_group(
+    candidates: list[dict[str, Any]],
+    emitted_candidates: list[dict[str, Any]],
+    *,
+    selected_evidence_groups: list[str],
+) -> list[dict[str, Any]]:
+    """One compact row per emitted candidate, listed under each selected group.
+
+    ``selected`` counts every candidate in the group and ``emitted`` the rows
+    listed here, so a partly emitted group is visible as such.
+    """
+
+    selected: Counter[str] = Counter()
+    for candidate in candidates:
+        selected.update(candidate["evidence_groups"])
+    by_group: list[dict[str, Any]] = []
+    for group in selected_evidence_groups:
+        if not selected[group]:
+            continue
+        rows = [
+            _candidate_group_row(candidate)
+            for candidate in emitted_candidates
+            if group in candidate["evidence_groups"]
+        ]
+        by_group.append({"group": group, "selected": selected[group], "emitted": len(rows), "candidates": rows})
+    return by_group
+
+
+def _candidate_group_row(candidate: dict[str, Any]) -> dict[str, Any]:
+    variant = _candidate_query_allele(candidate)
+    genotype = candidate["variant"].get("genotype")
+    clinvar = candidate["clinvar"]
+    return {
+        "variant": "{chrom}-{pos}-{ref}-{alt}".format(
+            chrom=variant.get("chrom"), pos=variant.get("pos"), ref=variant.get("ref"), alt=variant.get("alt")
+        ),
+        "rsid": candidate["variant"].get("id"),
+        "genes": candidate["genes"],
+        "genotype": genotype,
+        "homozygous_alternate": _is_homozygous_alternate_genotype(genotype),
+        "clinical_significance": [label for label, _count in clinvar["clinical_significance_counts"]],
+        "review_status": [label for label, _count in clinvar["review_status_counts"]],
+        "conditions": clinvar["conditions"][:3],
+        "global_allele_frequency": candidate["population_evidence"].get("max_global_allele_frequency"),
+        "genotype_support": candidate["genotype_support"].get("support_status"),
+    }

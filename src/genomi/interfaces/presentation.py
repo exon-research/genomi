@@ -22,6 +22,7 @@ from typing import Any
 JsonObject = dict[str, Any]
 
 MAX_LIST_ITEMS = 8
+CLINVAR_SCAN_TABLE_ROWS = 72
 MAX_GENOMILAB_NESTING = 32
 _EMBEDDED_LOCAL_PATH_RE = re.compile(
     r"(?P<prefix>^|[\s=([{'\"`])"
@@ -30,6 +31,14 @@ _EMBEDDED_LOCAL_PATH_RE = re.compile(
 
 
 def present_result(operation: str, result: JsonObject) -> JsonObject:
+    dispatched_tool = result.get("dispatched_tool") if operation == "genomi.invoke" else None
+    if isinstance(dispatched_tool, str):
+        # A dispatched capability result is presented as that capability's own
+        # operation, so it reads the same through genomi.invoke as when called directly.
+        presented = present_result(
+            dispatched_tool, {key: value for key, value in result.items() if key != "dispatched_tool"}
+        )
+        return {**presented, "dispatched_tool": dispatched_tool}
     if operation.startswith("genomilab."):
         return _present_genomilab(operation, result)
     if operation == "genomi.parse_source":
@@ -42,7 +51,28 @@ def present_result(operation: str, result: JsonObject) -> JsonObject:
         return _present_pgx_medication_review(result)
     if operation == "phenotype.plan_risk_investigation":
         return _present_risk_investigation(result)
+    if operation == "clinvar.scan_candidates":
+        return _present_clinvar_scan(result)
+    if operation == "health_markers.scan_markers":
+        return _present_health_marker_scan(result)
+    if operation == "genomi.describe_context":
+        return _present_describe_context(result)
     return _present_generic(operation, result)
+
+
+def present_error(payload: JsonObject) -> JsonObject:
+    """Present an operation error in the same order as a result.
+
+    The headline and compact envelope lead, then the facts that correct the
+    call. Those facts keep paths as given: a candidate source path or a skill
+    document is exactly what the host needs to act on.
+    """
+
+    body = dict(payload)
+    envelope = _compact_envelope(body.pop("evidence_envelope", None))
+    if not envelope:
+        return body
+    return {"headline": envelope.get("headline"), "evidence_envelope": envelope, **body}
 
 
 # --- specialized presenters -----------------------------------------------
@@ -447,8 +477,9 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         ordered["headline"] = headline
     if envelope:
         ordered["evidence_envelope"] = envelope
-    # Compact library inventory rows when present (genomi.check_libraries).
-    libs = body.get("libraries")
+    # The library inventory (genomi.check_libraries) keeps one compact row per
+    # library: a capped inventory cannot say what is installed.
+    libs = result.get("libraries") if isinstance(result, dict) else None
     if isinstance(libs, list):
         body["libraries"] = [
             _select(item, ("library", "title", "installed", "status", "size_class"))
@@ -457,6 +488,62 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
     for key, value in body.items():
         ordered[key] = value
     return ordered
+
+
+def _present_clinvar_scan(result: JsonObject) -> JsonObject:
+    """Generic presentation plus the per-group candidate table.
+
+    The generic list cap would show only the strongest few rows of a whole
+    genome, all from one evidence group. The table rows are already compact,
+    so each group keeps an equal share of ``CLINVAR_SCAN_TABLE_ROWS``.
+    """
+
+    presented = _present_generic("clinvar.scan_candidates", result)
+    groups = [group for group in result.get("candidates_by_evidence_group") or [] if isinstance(group, dict)]
+    if not groups:
+        return presented
+    rows_per_group = CLINVAR_SCAN_TABLE_ROWS // len(groups)
+    presented["candidates_by_evidence_group"] = [
+        {**group, "candidates": group["candidates"][:rows_per_group]} for group in groups
+    ]
+    return presented
+
+
+def _present_describe_context(result: JsonObject) -> JsonObject:
+    """Live session state only.
+
+    The selection, access, and digitization rules are static startup guidance
+    in the root skill; restating them in every context read buries the few
+    fields that change. Unset fields are left out.
+    """
+
+    live = {
+        key: value
+        for key, value in result.items()
+        if key not in {"selection_contract", "context_axes", "digitization_contract"}
+    }
+    if isinstance(live.get("context_policy"), dict):
+        live["context_policy"] = _select(live["context_policy"], ("mode", "implicit_artifact_selection"))
+    if isinstance(live.get("active_genome_index_registry"), dict):
+        live["active_genome_index_registry"] = {
+            key: value for key, value in live["active_genome_index_registry"].items() if key != "resume_requires"
+        }
+    presented = _present_generic("genomi.describe_context", live)
+    return {key: value for key, value in presented.items() if value not in (None, [], {})}
+
+
+def _present_health_marker_scan(result: JsonObject) -> JsonObject:
+    """Generic presentation plus every marker call and evidence record.
+
+    The marker table is small and bounded by curation, and each row is the
+    answer for one marker, so no row is dropped by the list cap.
+    """
+
+    presented = _present_generic("health_markers.scan_markers", result)
+    for key in ("marker_calls", "marker_evidence"):
+        if isinstance(result.get(key), list):
+            presented[key] = result[key]
+    return presented
 
 
 # --- compaction helpers ---------------------------------------------------

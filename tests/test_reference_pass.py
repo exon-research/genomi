@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -14,6 +15,8 @@ from genomi.active_genome_index.active_genome_index import (
 )
 from genomi.active_genome_index._agi_schema import _upsert_metadata
 from genomi.active_genome_index.canonical import canonical_paths_for_active_genome_index
+from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
+from genomi.operations import call_operation
 from genomi.operations.registry import agi_access
 from genomi.operations.registry.table import _stamp_reference_pending_if_due
 from genomi.runtime import background_jobs
@@ -137,6 +140,74 @@ class ReferencePassCanonicalLifecycleTests(GenomiRuntimeTestCase):
             # reference tail, the bgzip is reclaimed.
             self.assertFalse(canonical.exists(), "canonical should be reclaimed after Phase B completes")
             self.assertFalse(Path(str(canonical) + ".gzi").exists())
+
+
+class ReferencePassRegistrationTests(GenomiRuntimeTestCase):
+    """The parse registers the variants-ready revision before a detached
+    reference pass runs. When the pass completes, readers must follow the
+    finished build, or reference blocks never become readable."""
+
+    def test_completed_reference_pass_becomes_the_registered_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            gvcf = Path(raw) / "sample.g.vcf"
+            _write_gvcf(gvcf)
+            detached_jobs: list[dict[str, object]] = []
+
+            def _detached(operation: str, params: dict[str, object]) -> dict[str, object]:
+                detached_jobs.append({"operation": operation, "params": params})
+                return {"job_id": "active-genome-index-build-reference-pass-detached"}
+
+            with (
+                mock.patch.object(background_jobs, "background_enabled", return_value=True),
+                mock.patch.object(background_jobs, "start_operation_job", side_effect=_detached),
+            ):
+                parsed = call_operation("genomi.parse_source", {"source": str(gvcf), "genome_build": "GRCh38"})
+
+            self.assertEqual(parsed["status"], "completed")
+            self.assertEqual(detached_jobs[0]["operation"], "active_genome_index.build_reference_pass")
+            pending_reader = agi_access.open_agi(
+                need=ActiveGenomeIndexNeed.VARIANT, action="reading the parsed test genome", params={}
+            )
+            pending_site = pending_reader.resolve_locus_genotype("1", 250, "A", "G")["site_observation"]
+            self.assertEqual(pending_site["site_status"], "not_represented")
+
+            finished = call_operation("active_genome_index.build_reference_pass", detached_jobs[0]["params"])
+
+            self.assertTrue(finished["active_genome_index_complete"])
+            reader = agi_access.open_agi(
+                need=ActiveGenomeIndexNeed.REFERENCE, action="reading the parsed test genome", params={}
+            )
+            self.assertNotEqual(reader.agi_path, pending_reader.agi_path)
+            site = reader.resolve_locus_genotype("1", 250, "A", "G")["site_observation"]
+            self.assertEqual(site["record_type"], "reference_block")
+            self.assertFalse(agi_access.reference_pending_for_call({}))
+
+
+class VariantOnlySourceTests(GenomiRuntimeTestCase):
+    """A source whose every record is a variant has no reference tail, so its
+    index is complete after the variants pass and no reference job is started."""
+
+    def test_variant_only_vcf_parses_to_a_complete_index_without_a_reference_job(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            vcf = Path(raw) / "variants.vcf"
+            vcf.write_text(
+                "##fileformat=VCFv4.2\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
+                "1\t500\trs500\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:42:99\n"
+                "1\t900\trs900\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t1/1:38:99\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(background_jobs, "background_enabled", return_value=True),
+                mock.patch.object(background_jobs, "start_operation_job") as start_job,
+            ):
+                parsed = call_operation("genomi.parse_source", {"source": str(vcf), "genome_build": "GRCh38"})
+
+            self.assertEqual(parsed["status"], "completed")
+            start_job.assert_not_called()
+            readiness = parsed["active_genome_index"]["active_genome_index_readiness"]
+            self.assertTrue(readiness["complete"])
+            self.assertFalse(agi_access.reference_pending_for_call({}))
 
 
 class ReferencePassChokepointTests(GenomiRuntimeTestCase):

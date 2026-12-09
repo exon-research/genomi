@@ -26,6 +26,79 @@
   permissions, atomic JSON writes, and symlink refusal.
 - Decode dashboard generation no longer probes a socket when no server will be
   started.
+- Tool errors now carry the facts needed to correct the call instead of prose
+  to guess from: an omitted, non-existent, or directory genome source returns
+  `invalid_genome_source_path` with the genome-like files found beside it, an
+  unknown library
+  returns `unknown_library` with the known library ids, and an unknown
+  operation returns `unknown_operation` with the operations registered in that
+  namespace and the resolved skill document. `unknown_tool` is replaced by
+  `unknown_operation`.
+- Repeating a failed MCP call with identical arguments is reported with
+  `identical_failed_call_count` and the
+  `repeated_identical_failed_call:change_arguments_or_ask_user` guidance code.
+- `clinvar.scan_candidates` reserves part of its capped inventory for every
+  evidence group, so risk-factor and drug-response rows are no longer cut off
+  by the far larger conflicting and uncertain groups on a whole genome. It
+  returns `candidates_by_evidence_group`, a compact candidate table per group
+  with selected and emitted counts that MCP presentation no longer cuts to the
+  first few rows, orders homozygous observations first at equal ClinVar
+  evidence strength, and accepts `evidence_groups` to inventory one group in
+  more depth.
+- Added the `health-markers` capability. `health_markers.scan_markers` reads
+  a curated table of well-established markers (APOE ε2/ε3/ε4, Factor V Leiden,
+  prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, Lp(a),
+  9p21, TCF7L2) directly from the Active Genome Index in one call. It counts
+  the named effect allele from the observed genotype, so results are correct
+  where a reference assembly carries the effect allele (Factor V Leiden on
+  GRCh37), gives every marker a typed call state so an unread or low-quality
+  marker is never reported as absent, and lists what the screen does not cover
+  with the operation that does.
+- VCF genome-build detection also recognises 1000 Genomes/GATK reference
+  names (`human_g1k_v37`, `hs37d5`, `Homo_sapiens_assembly19`/`38`) and the
+  declared length of chromosome 1. When a VCF names no build and none was
+  requested, the parse result carries the typed warning
+  `genome_build_assumed:confirm_build_or_reparse_with_genome_build`.
+- `variant.resolve` uses the approved Active Genome Index's genome build when
+  `genome_build` is omitted, and `defaults_applied` now reports that build for
+  every operation whose schema declares the contextual genome-build default
+  (previously a hand-kept list of six operations).
+- `health_markers.scan_markers` reports
+  `genome_build_mismatch_suspected:reparse_source_with_other_genome_build` when
+  nothing is read on the index's build but marker alleles sit at the other
+  build's coordinates.
+- A result dispatched through `genomi.invoke` is presented with the dispatched
+  operation's own presenter, so it reads the same as a direct call. Previously
+  the dispatcher applied only generic compaction, which cut the ClinVar
+  candidate table and other capability results to eight rows.
+- `genomi.check_libraries` presents one compact row per library instead of the
+  first eight.
+- A VCF/gVCF parsed over MCP now exposes its reference blocks once the
+  background reference pass finishes. The parse registered the index revision
+  taken when variants were ready, and readers kept following that revision, so
+  reference-confirmed genotypes never became readable and readiness stayed
+  `reference_pending`; the finished build is now registered when the pass
+  completes.
+- A VCF whose every record is a variant is complete after one pass. It no
+  longer reports `variants_ready` and starts a reference pass that has nothing
+  to append.
+- `genomi.invoke` checks `params` against the dispatched tool's input schema
+  before running it. An unknown or missing required parameter returns
+  `invalid_params` with `unknown_params`, `missing_required_params`, and
+  `accepted_params` (type, enum choices, default), and the envelope's
+  `fix_inputs` action lists the missing ones.
+- Every tool section in the focused skill documents carries a `**Params**` line
+  generated from the tool's input schema by `scripts/build_skill_params.py`; a
+  test keeps the documents in step with the schemas.
+- Added `variant.fetch_rsid_coordinates`, which returns the chromosome,
+  position, and alleles of an rsID in GRCh37 or GRCh38 from the Ensembl
+  Variation REST API (new `ensembl-variation` and `ensembl-variation-grch37`
+  libraries) together with the ready-to-run genotype read. `variant.resolve`
+  names it as the next action when an rsID has no coordinates and the genome
+  has no record labelled with it. Only the public rsID is sent.
+- `genomi.describe_context` returns live session state only. The static
+  selection, access, and digitization rules it repeated on every call are in
+  the root skill, and unset fields are left out.
 
 # Genomi 0.1.0 Release Notes
 

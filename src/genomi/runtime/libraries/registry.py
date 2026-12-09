@@ -324,6 +324,30 @@ _SPECS: tuple[LibrarySpec, ...] = (
         freshness=Freshness.LIVE,
     ),
     LibrarySpec(
+        id="ensembl-variation",
+        title="Ensembl Variation, GRCh38 (live REST API)",
+        helps="resolves an rsID to its GRCh38 chromosome, position, and alleles from the Ensembl REST API",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://rest.ensembl.org",
+            urls=("https://rest.ensembl.org/documentation/info/variation_id",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="ensembl-variation-grch37",
+        title="Ensembl Variation, GRCh37 (live REST API)",
+        helps="resolves an rsID to its GRCh37 chromosome, position, and alleles from the Ensembl GRCh37 REST API",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://grch37.rest.ensembl.org",
+            urls=("https://grch37.rest.ensembl.org/documentation/info/variation_id",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
         id="pgs-catalog",
         title="PGS Catalog (live REST API)",
         helps="fetches polygenic score metadata and scoring-file references from the PGS Catalog REST API",

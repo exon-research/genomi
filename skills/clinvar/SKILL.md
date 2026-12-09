@@ -40,6 +40,10 @@ Build a candidate landscape from exact ClinVar matches. Use
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
+- The emitted inventory is capped. `candidates_by_evidence_group` lists compact
+  candidate rows under each group with `selected` (candidates in the group)
+  and `emitted` (rows available); pass `evidence_groups` to inventory one
+  group in more depth when `emitted` is below `selected`.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
@@ -60,6 +64,8 @@ unexamined is a host-agent failure mode.
 
 Materialize exact ClinVar matches for comparable Active Genome Index variants using the installed build-specific ClinVar library.
 
+**Params**: `agi_path` (path); `db` (path); `output` (path); `genome_build` (string, default auto); `force` (boolean, default false).
+
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
 **Why necessary**: ClinVar matching is library-scoped materialization; it turns installed public ClinVar rows into exact matches for an Active Genome Index without forcing every genome-artifact task to run ClinVar.
@@ -67,6 +73,8 @@ Materialize exact ClinVar matches for comparable Active Genome Index variants us
 ### clinvar.scan_candidates
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
+
+**Params**: `agi_path` (path); `db` (path); `output` (path); `genome_build` (string, default GRCh38); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 

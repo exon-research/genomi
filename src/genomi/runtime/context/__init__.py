@@ -78,6 +78,7 @@ from .agi_registry import (
     _find_agi,
     find_agi,
     reconcile_current_agi_registry,
+    register_current_agi_build_revision,
     require_registered_agi_revision,
     save_agi_to_registry,
 )
@@ -139,6 +140,7 @@ __all__ = [
     "load_context",
     "load_registry",
     "reconcile_current_agi_registry",
+    "register_current_agi_build_revision",
     "require_registered_agi_revision",
     "remove_active_genome_index",
     "registry_path",

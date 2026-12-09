@@ -77,9 +77,37 @@ unexamined is a host-agent failure mode.
 
 ## Tools
 
+### active_genome_index.approve_access
+
+Record explicit user approval to read one resolved Active Genome Index for this session.
+
+**Params**: `approved_by_user` (boolean, required); `agi_id` (string); `source` (path); `user_id` (string); `nickname` (string); `reason` (string).
+
+**Use when**: The user has approved, in this chat, reading a previously parsed genome. A source path supplied in this chat is already approved by `genomi.parse_source`.
+
+**Result semantics**: Approval lasts for this session and covers the one resolved Active Genome Index.
+
+### active_genome_index.revoke_access
+
+Revoke scoped Active Genome Index read approval for this session.
+
+**Params**: `agi_id` (string).
+
+**Use when**: The user withdraws approval to read their genome in this chat.
+
+### active_genome_index.clear_selection
+
+Clear active user and Active Genome Index selection for this session. Shared public evidence remains usable.
+
+**Params**: `forget_active_genome_indexes` (boolean, default false).
+
+**Use when**: The user wants to stop using the selected genome and continue with public evidence only.
+
 ### active_genome_index.classify_callset_qc
 
 Classify genome callset shape, depth/quality field availability, and absence-claim boundaries using an Active Genome Index.
+
+**Params**: `db` (path); `agi_path` (path); `output` (path); `genome_build` (string, default auto); `scan_records` (integer, default 1000).
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
@@ -88,6 +116,8 @@ Classify genome callset shape, depth/quality field availability, and absence-cla
 ### active_genome_index.summarize
 
 Summarize local parse/readiness/evidence state for an Active Genome Index.
+
+**Params**: `agi_path` (path); `db` (path).
 
 **Use when**: The agent needs a compact status check for an Active Genome Index before deciding whether parsing, library-scoped evidence materialization, or evidence refresh is needed.
 
@@ -100,6 +130,8 @@ Summarize local parse/readiness/evidence state for an Active Genome Index.
 ### active_genome_index.assign_user_genome
 
 Assign an existing or supplied genome source to a user/profile and optionally make it that user's selected Active Genome Index.
+
+**Params**: `user_id` (string); `nickname` (string); `agi_id` (string); `source` (path); `set_active` (boolean, default true); `set_default_user` (boolean, default false); `db` (path); `shared_db` (path); `agi_path` (path); `matches` (path); `reference_fasta` (path); `genotype_reference_fasta` (path); `genome_build` (string).
 
 **Use when**: A genome source or existing genomi agi should belong to a named user/profile.
 
@@ -115,6 +147,8 @@ Assign an existing or supplied genome source to a user/profile and optionally ma
 
 Clear persistent default user/profile selection for this GENOMI_HOME.
 
+**Params**: none.
+
 **Use when**: The user no longer wants any user/profile auto-selected by default.
 
 **Why necessary**: Users need an explicit way to remove persistent default Active Genome Index context without deleting users or Active Genome Index artifacts.
@@ -127,6 +161,8 @@ Clear persistent default user/profile selection for this GENOMI_HOME.
 
 List users and Active Genome Index records.
 
+**Params**: none.
+
 **Use when**: The user asks what AGIs or users exist, or gives a vague AGI lifecycle request that needs disambiguation before selecting exact records.
 
 **Result semantics**: Returns structured `users` and `active_genome_indexes`; AGI records include IDs, hashes, names, typed source references, source metadata, linked users, readiness, and artifact availability. It does not approve private reads.
@@ -135,6 +171,8 @@ List users and Active Genome Index records.
 
 Remove confirmed Active Genome Index records, user/profile records, and
 Genomi-owned AGI artifacts.
+
+**Params**: `confirmed_by_user` (boolean, required); `agi_id` (string); `agi_ids` (array of string); `user_id` (string); `user_ids` (array of string); `nickname` (string); `nicknames` (array of string); `source` (path); `sources` (array of string); `remove_artifacts` (boolean, default true).
 
 **Use when**: The user has confirmed the exact AGI and/or user/profile record(s)
 to remove.
@@ -152,9 +190,13 @@ skill (`SKILL.md` → "Parsing A Genome Source"). This skill drives the workflow
 around it — select user, approve access, assign the parsed genome to a profile,
 and lifecycle reparse — plus the `active_genome_index.*` interpretation tools.
 
+**Params**: `source` (path, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string); `set_default_user` (boolean, default false).
+
 ### active_genome_index.rename_user
 
 Rename a user/profile nickname.
+
+**Params**: `new_nickname` (string, required); `user_id` (string); `nickname` (string).
 
 **Use when**: The user wants to rename a person/profile.
 
@@ -168,6 +210,8 @@ Rename a user/profile nickname.
 
 Select a user/profile for this session without granting private artifact access.
 
+**Params**: `user_id` (string); `nickname` (string).
+
 **Use when**: The user names a person/profile and the agent needs to make that user's selected Active Genome Index the session metadata context.
 
 **Why necessary**: Selecting another user should be metadata-only until active_genome_index.approve_access grants access to that user's selected Active Genome Index.
@@ -179,6 +223,8 @@ Select a user/profile for this session without granting private artifact access.
 ### active_genome_index.set_default_user
 
 Set the default user/profile for this GENOMI_HOME.
+
+**Params**: `user_id` (string); `nickname` (string).
 
 **Use when**: The user wants one profile's selected Active Genome Index selected as metadata by default in every session.
 
@@ -257,6 +303,8 @@ reference-block tail to the variants_ready index and flips it to `completed`.
 It is idempotent (a no-op on an already-complete index). The only thing you do
 with it is poll its `job_id` via `genomi.check_background_job` if the user is
 waiting on reference-coverage answers.
+
+**Params**: `agi_path` (path, required); `parallel_workers` (integer).
 
 ## After Parsing
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
 from genomi.capabilities.clinvar.static_annotation import (
     run_static_genotype_support,
 )
+from genomi.interfaces.presentation import present_result
 from genomi.evidence import (
     extract_clinvar_candidates,
     import_clinvar_vcf,
@@ -266,6 +268,113 @@ class CandidateInventoryTests(EvidenceImportTestBase):
             self.assertEqual(drug_result["summary"]["selected_candidate_variants"], 1)
             self.assertEqual(drug_result["candidate_inventory"][0]["variant"]["pos"], 10257)
             self.assertIn("clinvar_drug_response", drug_result["candidate_inventory"][0]["evidence_groups"])
+
+    def test_capped_inventory_reserves_room_for_every_evidence_group(self) -> None:
+        def match(pos: int, significance: str, genotype: str = "0/1") -> str:
+            return json.dumps(
+                {
+                    "match_provenance": {"match_basis": "exact_allele"},
+                    "sample_variant": {
+                        "chrom": "1", "pos": pos, "ref": "A", "alt": "C", "filter": "PASS",
+                        "genotype": genotype, "depth": "20", "genotype_quality": "60",
+                    },
+                    "clinvar": {
+                        "clinical_significance": significance,
+                        "review_status": "criteria_provided,_single_submitter",
+                        "gene_info": "GENE1:1", "conditions": "condition", "clinvar_id": str(pos),
+                    },
+                }
+            )
+
+        rows = [match(1000 + index, "Conflicting_classifications_of_pathogenicity") for index in range(40)]
+        rows += [match(2000 + index, "risk_factor") for index in range(6)]
+        rows.append(match(2999, "risk_factor", genotype="1/1"))
+        rows += [match(3000 + index, "Pathogenic") for index in range(4)]
+        with tempfile.TemporaryDirectory() as tmp:
+            matches = Path(tmp) / "matches.jsonl"
+            matches.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+            result = extract_clinvar_candidates(matches, limit=24)
+            risk_only = extract_clinvar_candidates(
+                matches, limit=24, evidence_groups=["clinvar_risk_association_protective"]
+            )
+
+        self.assertEqual(result["summary"]["emitted_candidate_variants"], 24)
+        by_group = {group["group"]: group for group in result["candidates_by_evidence_group"]}
+        self.assertEqual(
+            {name: (group["selected"], group["emitted"]) for name, group in by_group.items()},
+            {
+                "clinvar_p_lp": (4, 4),
+                "clinvar_conflicting": (40, 18),
+                "clinvar_risk_association_protective": (7, 2),
+            },
+        )
+        self.assertEqual(
+            by_group["clinvar_risk_association_protective"]["candidates"][0],
+            {
+                "variant": "1-2999-A-C",
+                "rsid": None,
+                "genes": ["GENE1"],
+                "genotype": "1/1",
+                "homozygous_alternate": True,
+                "clinical_significance": ["risk_factor"],
+                "review_status": ["criteria_provided,_single_submitter"],
+                "conditions": ["condition"],
+                "global_allele_frequency": None,
+                "genotype_support": "not_checked",
+            },
+        )
+        emitted_risk = [
+            candidate["variant"]["pos"]
+            for candidate in result["candidate_inventory"]
+            if "clinvar_risk_association_protective" in candidate["evidence_groups"]
+        ]
+        self.assertEqual(emitted_risk[0], 2999)
+        scores = [candidate["clinvar_triage_score"] for candidate in result["candidate_inventory"]]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        risk_lens = next(
+            group
+            for group in result["available_evidence_groups"]
+            if group["group"] == "clinvar_risk_association_protective"
+        )
+        self.assertEqual(
+            risk_lens["how_to_select"],
+            {
+                "operation": "clinvar.scan_candidates",
+                "params": {"evidence_groups": ["clinvar_risk_association_protective"]},
+            },
+        )
+        self.assertEqual(
+            [(group["group"], group["selected"], group["emitted"]) for group in risk_only["candidates_by_evidence_group"]],
+            [("clinvar_risk_association_protective", 7, 7)],
+        )
+
+    def test_presented_scan_shows_candidates_from_every_evidence_group(self) -> None:
+        def match(pos: int, significance: str) -> str:
+            return json.dumps(
+                {
+                    "match_provenance": {"match_basis": "exact_allele"},
+                    "sample_variant": {
+                        "chrom": "1", "pos": pos, "ref": "A", "alt": "C", "filter": "PASS",
+                        "genotype": "0/1", "depth": "20", "genotype_quality": "60",
+                    },
+                    "clinvar": {
+                        "clinical_significance": significance,
+                        "review_status": "criteria_provided,_single_submitter",
+                        "gene_info": "GENE1:1", "conditions": "condition", "clinvar_id": str(pos),
+                    },
+                }
+            )
+
+        rows = [match(1000 + index, "Pathogenic") for index in range(30)]
+        rows += [match(2000 + index, "risk_factor") for index in range(30)]
+        with tempfile.TemporaryDirectory() as tmp:
+            matches = Path(tmp) / "matches.jsonl"
+            matches.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            presented = present_result("clinvar.scan_candidates", extract_clinvar_candidates(matches))
+
+        shown = {group["group"]: len(group["candidates"]) for group in presented["candidates_by_evidence_group"]}
+        self.assertEqual(shown, {"clinvar_p_lp": 30, "clinvar_risk_association_protective": 30})
 
     def test_candidate_review_groups_use_full_selected_inventory_when_display_limited(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -38,6 +38,8 @@ from .candidate_scoring import (
     _candidate_bucket_summary,
     _candidate_buckets,
     _candidate_inventory_sort_key,
+    _emitted_candidates,
+    _candidates_by_evidence_group,
     _candidate_is_selected,
     _enrich_candidate_population,
     _normalize_candidate_evidence_groups,
@@ -114,10 +116,6 @@ def extract_clinvar_candidates(
                     evidence_context(
                         "research",
                         reason="Candidate inventory is static evidence for agent-selected target research.",
-                        commands=[
-                            "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                            "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"topic\",\"topic\":\"<topic>\"}'",
-                        ],
                     ),
                 )
                 return payload
@@ -171,7 +169,11 @@ def extract_clinvar_candidates(
         candidate["buckets"] = _candidate_buckets(candidate)
 
     candidates.sort(key=_candidate_inventory_sort_key)
-    emitted_candidates = candidates[:limit]
+    emitted_candidates = _emitted_candidates(
+        candidates,
+        selected_evidence_groups=selected_evidence_groups,
+        limit=limit,
+    )
     tag_counts: Counter[str] = Counter()
     bucket_counts: Counter[str] = Counter()
     available_evidence_group_counts: Counter[str] = Counter()
@@ -263,10 +265,6 @@ def extract_clinvar_candidates(
         "evidence_context": evidence_context(
             "research",
             reason="Candidate inventory is static evidence; the agent chooses the target and continues in intent research when source context is needed.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"topic\",\"topic\":\"<topic>\"}'",
-            ],
         ),
         "notes": [
             "This command builds a deterministic candidate inventory for host-agent clinical-context interpretation.",
@@ -278,6 +276,11 @@ def extract_clinvar_candidates(
             "Population frequency tags are facts for the agent to interpret against user intent; clinvar_triage_score remains a ClinVar evidence-strength display aid.",
             "Missing population evidence means run a population evidence tool if the candidate is worth investigating.",
         ],
+        "candidates_by_evidence_group": _candidates_by_evidence_group(
+            candidates,
+            emitted_candidates,
+            selected_evidence_groups=selected_evidence_groups,
+        ),
         "candidate_inventory": emitted_candidates,
         "candidate_review_groups": candidate_review_groups,
     }

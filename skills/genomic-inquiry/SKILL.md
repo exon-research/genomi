@@ -56,6 +56,10 @@ For "what matters in my genome?" or similar broad personal questions:
 - If a source path is supplied, build/select it with `genomi.parse_source`
   when an Active Genome Index is needed. The supplied source path is approval to
   read that source for this session.
+- Run `health_markers.scan_markers` to read the curated, well-established
+  health markers (APOE, clotting, iron, alpha-1 antitrypsin, Lp(a), 9p21,
+  TCF7L2) directly from the genome. Its `not_covered_by_marker_screen` lists
+  what still needs the steps below.
 - Run `clinvar.scan_candidates` to build a deterministic ClinVar candidate
   inventory. If the build-specific ClinVar library is missing, ask before
   installing `clinvar-grch38` or `clinvar-grch37`.
@@ -66,7 +70,8 @@ For "what matters in my genome?" or similar broad personal questions:
 
 Group raw matches by actionability, clinical assertion strength,
 uncertainty/conflict, carrier context, common-risk or trait context, and
-limitations.
+limitations. Tell the user which steps ran, which markers or evidence groups
+were not read, and what was not screened.
 
 After `genomi.parse_source`, use the Active Genome Index for normal future inquiries.
 Surface the original intake file path for rebuild or validation work.
@@ -155,8 +160,11 @@ unexamined is a host-agent failure mode.
 
 Retrieve native trait-to-gene records from integrated public sources, optionally filtered to gene symbols.
 
+**Params**: `trait` (string, required); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object).
+
 **Use when**: Retrieves trait-to-gene records from Open Targets target-disease associations and disease clinical drug candidate records. The genes array is an optional filter, not the scope of the capability.
 
 **Why necessary**: Trait-to-gene retrieval supplies native public records for complex traits without pretending to rank final causal genes.
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
+

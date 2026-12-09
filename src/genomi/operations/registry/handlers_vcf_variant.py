@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.clinvar import static_annotation
-from ...capabilities.variant import variant_lookup
+from ...capabilities.variant import rsid_coordinates, variant_lookup
 from ...runtime import context as runtime_context
 from .agi_access import open_agi
 from .coerce import (
     _bool,
+    _default_genome_build_from_approved_agi,
     _float,
     _int,
     _optional_int,
@@ -35,7 +36,12 @@ def _agi_build_reference_pass(params: JsonObject) -> JsonObject:
             "invalid_params",
             "active_genome_index.build_reference_pass requires agi_path",
         )
-    return append_reference_pass(agi_path, parallel_workers=_optional_int(params, "parallel_workers"))
+    result = append_reference_pass(agi_path, parallel_workers=_optional_int(params, "parallel_workers"))
+    if result.get("active_genome_index_complete"):
+        # Readers follow the registered revision, which the parse pinned before
+        # this pass ran; register the finished build so they see the reference tail.
+        runtime_context.register_current_agi_build_revision(agi_path)
+    return result
 
 
 def _agi_summary(params: JsonObject) -> JsonObject:
@@ -98,6 +104,24 @@ def _agi_callability(params: JsonObject) -> JsonObject:
         min_covered_fraction=_float(params, "min_covered_fraction", 0.95),
         limit=_int(params, "limit", 5000),
     )
+
+
+def _variant_fetch_rsid_coordinates(params: JsonObject) -> JsonObject:
+    rsid = _str(params, "rsid").strip().lower()
+    if not rsid_coordinates.is_rsid(rsid):
+        raise OperationError(
+            "invalid_params",
+            "rsid must be a dbSNP identifier such as rs429358",
+            details={"rsid": rsid},
+        )
+    genome_build = _str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    if genome_build not in rsid_coordinates.LIBRARY_BY_GENOME_BUILD:
+        raise OperationError(
+            "invalid_params",
+            "genome_build is outside the builds this lookup serves",
+            details={"genome_build": genome_build, "supported_genome_builds": list(rsid_coordinates.LIBRARY_BY_GENOME_BUILD)},
+        )
+    return rsid_coordinates.fetch_rsid_coordinates(rsid, genome_build=genome_build)
 
 
 def _variant_lookup(params: JsonObject) -> JsonObject:
@@ -166,7 +190,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
         ref=params.get("ref"),
         alt=params.get("alt"),
         region=params.get("region"),
-        genome_build=_str(params, "genome_build", "GRCh38"),
+        genome_build=_str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38"),
         db=params.get("db"),
         shared_db=params.get("shared_db"),
         agi_id=named_agi,

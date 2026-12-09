@@ -101,7 +101,6 @@ def match_clinvar_variants(
                 "evidence_context": evidence_context(
                     "static",
                     reason="ClinVar exact matches can be summarized and scanned into deterministic candidate inventory.",
-                    commands=["genomi call clinvar.scan_candidates"],
                 ),
             }
 
@@ -258,7 +257,6 @@ def match_clinvar_variants(
         "evidence_context": evidence_context(
             "static",
             reason="ClinVar exact matches can be summarized and scanned into deterministic candidate inventory.",
-            commands=["genomi call clinvar.scan_candidates"],
         ),
     }
 
@@ -318,7 +316,6 @@ def match_clinvar_variants_from_active_genome_index(
                 "evidence_context": evidence_context(
                     "static",
                     reason="Active Genome Index ClinVar matches include explicit provenance and can be summarized into deterministic candidate inventory.",
-                    commands=["genomi call clinvar.scan_candidates"],
                 ),
             }
 
@@ -401,7 +398,6 @@ def match_clinvar_variants_from_active_genome_index(
         "evidence_context": evidence_context(
             "static",
             reason="Active Genome Index ClinVar matches include explicit provenance and can be summarized into deterministic candidate inventory.",
-            commands=["genomi call clinvar.scan_candidates"],
         ),
     }
 

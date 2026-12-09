@@ -49,6 +49,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             "pharmacogenomics.preflight_pharmcat",
             "decode.build_dashboard_evidence",
             "decode.render_dashboard",
+            "health_markers.scan_markers",
             "prs.check_score_overlap",
             "prs.calculate_score",
         }

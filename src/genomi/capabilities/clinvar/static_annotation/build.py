@@ -122,10 +122,6 @@ def build_static_annotation(
                 },
                 "static",
                 reason="This static artifact is useful only when broad materialized source rows are explicitly needed.",
-                commands=[
-                    "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-                    "genomi call nutrigenomics.retrieve_domain_markers --params '{\"domain_id\":\"folate_metabolism\"}'",
-                ],
             )
         )
 
@@ -135,7 +131,6 @@ def build_static_annotation(
         *,
         reason: str,
         intent: str,
-        commands: list[str],
     ) -> dict[str, Any] | None:
         status = library_manager.status(library)
         if status["installed"]:
@@ -144,7 +139,7 @@ def build_static_annotation(
                 "library": library,
                 "library_status": status,
             }
-            steps.append(workflow_step(name, result, "static", reason=reason, commands=commands))
+            steps.append(workflow_step(name, result, "static", reason=reason))
             return status
         request = library_manager.missing_request(
             library,
@@ -166,7 +161,6 @@ def build_static_annotation(
                 request,
                 "static",
                 reason=reason,
-                commands=[request["missing_library"]["install_command"]],
             )
         )
         return None
@@ -177,7 +171,6 @@ def build_static_annotation(
             init,
             "static",
             reason="The run layout and evidence DB are ready; continue static preflight and Active Genome Indexing.",
-            commands=["genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'"],
         )
     )
     parse_result = parse_genome_source(
@@ -197,7 +190,6 @@ def build_static_annotation(
             parse_result,
             "static",
             reason="The Active Genome Index can now feed deterministic sample QC and PASS variant export.",
-            commands=["genomi call active_genome_index.classify_callset_qc --params '{\"agi_path\":\"<agi.sqlite>\"}'", "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'"],
         )
     )
     steps.append(
@@ -212,11 +204,6 @@ def build_static_annotation(
             ),
             "static",
             reason="The sample QC handoff tells later research whether observed genotypes, missing alleles, and callability need extra checks.",
-            commands=[
-                "genomi call active_genome_index.classify_genotype_support --params '{\"agi_path\":\"<agi.sqlite>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\",\"reference_fasta\":\"<GRCh38.fa>\"}'",
-                "genomi call active_genome_index.classify_region_callability --params '{\"agi_path\":\"<agi.sqlite>\",\"region\":\"<chrom:start-end>\"}'",
-                "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'",
-            ],
         )
     )
     resolved_reference_fasta = Path(reference_fasta) if reference_fasta is not None else None
@@ -228,10 +215,6 @@ def build_static_annotation(
                 f"reference-{effective_genome_build.lower()}",
                 reason="The matching reference FASTA must be installed for genotype-support resolution of gVCF reference blocks.",
                 intent="reference FASTA for genotype-support resolution of gVCF reference blocks",
-                commands=[
-                    "genomi call active_genome_index.classify_genotype_support --params '{\"agi_path\":\"<agi.sqlite>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\",\"reference_fasta\":\"<reference.fa>\"}'",
-                    "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'",
-                ],
             )
             if reference_status is not None:
                 reference_paths = reference_status.get("required_paths") or []
@@ -260,10 +243,6 @@ def build_static_annotation(
                 ),
                 "static",
                 reason="The exported comparable variant records can be normalized and matched against static databases.",
-                commands=[
-                    "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\",\"reference_fasta\":\"<GRCh38.fa>\"}'",
-                    "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-                ],
             )
         )
         agi_comparable_variant_export = exported_path
@@ -286,10 +265,6 @@ def build_static_annotation(
                 normalized,
                 "static",
                 reason="The normalized VCF is ready for exact static-source matching.",
-                commands=[
-                    "genomi call genomi.parse_source --params '{\"source\":\"<normalized.vcf>\"}'",
-                    "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-                ],
             )
         )
         agi_comparable_variant_export = Path(normalized["output"])
@@ -310,7 +285,6 @@ def build_static_annotation(
                     },
                     "static",
                     reason="The installed ClinVar library can now be parsed into reusable static rows for this Active Genome Index.",
-                    commands=["genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'"],
                 )
             )
         elif allow_long_running_static:
@@ -319,7 +293,6 @@ def build_static_annotation(
                 clinvar_library,
                 reason="The matching ClinVar VCF must be installed before it can be imported into the shared static evidence DB.",
                 intent="exact ClinVar annotation for variants in the Active Genome Index",
-                commands=["genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'"],
             )
             if clinvar_status is not None:
                 clinvar_vcf = Path(str(clinvar_status["required_paths"][0]))
@@ -344,7 +317,6 @@ def build_static_annotation(
                     request,
                     "static",
                     reason="ClinVar static annotation needs an installed ClinVar library before Genomi can parse and match it.",
-                    commands=[request["missing_library"]["install_command"]],
                 )
             )
 
@@ -362,7 +334,6 @@ def build_static_annotation(
                     ),
                         "static",
                         reason="Imported ClinVar rows need a gene index before exact sample matching.",
-                    commands=["genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'"],
                 )
             )
             imported_clinvar_db_path = public_write_db_path
@@ -378,7 +349,6 @@ def build_static_annotation(
                 build_clinvar_gene_index(reusable_clinvar_db_path, force=force),
                 "static",
                 reason="The ClinVar gene index is ready; match sample alleles to exact ClinVar assertions.",
-                commands=["genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'"],
             )
         )
         steps.append(
@@ -387,7 +357,6 @@ def build_static_annotation(
                 build_clinvar_rsid_index(reusable_clinvar_db_path, force=force),
                 "static",
                 reason="The reusable ClinVar rsID index is ready for sample variants whose VCF IDs are rsIDs.",
-                commands=["genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'"],
             )
         )
         matches = run_output_path(vcf_path, "clinvar.matches.jsonl")
@@ -410,7 +379,6 @@ def build_static_annotation(
                 match_result,
                 "static",
                 reason="Exact ClinVar matches can now be summarized and turned into deterministic candidate inventory.",
-                commands=["genomi call clinvar.scan_candidates"],
             )
         )
         steps.append(
@@ -419,7 +387,6 @@ def build_static_annotation(
                 summarize_clinvar_matches(matches, matches.with_suffix(".summary.json"), force=force),
                 "static",
                 reason="The match summary is static context; build the candidate inventory next.",
-                commands=["genomi call clinvar.scan_candidates"],
             )
         )
         steps.append(
@@ -432,10 +399,6 @@ def build_static_annotation(
                 ),
                 "static",
                 reason="All exact ClinVar annotations are materialized for downstream gene and source-field lookup.",
-                commands=[
-                    "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'",
-                    "genomi call variant.gather_allele_context --params '{\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                ],
             )
         )
         steps.append(
@@ -450,7 +413,6 @@ def build_static_annotation(
                 ),
                 "static",
                 reason="VCF rsIDs are joined to reusable ClinVar source fields for downstream gene/source-field lookup.",
-                commands=["genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'"],
             )
         )
         steps.append(
@@ -466,11 +428,6 @@ def build_static_annotation(
                 ),
                 "research",
                 reason="Static candidate inventory is structured evidence; user-facing interpretation must move to intent research.",
-                commands=[
-                    "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                    "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-                    "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-                ],
             )
         )
 
@@ -490,9 +447,6 @@ def build_static_annotation(
                 ),
                 "research",
                 reason="Reusable public population rows are available; research can use them to resolve target-specific context.",
-                commands=[
-                    "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                ],
             )
         )
 
@@ -523,11 +477,6 @@ def build_static_annotation(
         "evidence_context": evidence_context(
             "research",
             reason="Static evidence is structured and reusable; Journal source-review memory can add interpretation for the user's selected target.",
-            commands=[
-                "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-            ],
         ),
     }
 
@@ -600,7 +549,6 @@ def match_static_clinvar_from_active_genome_index(
         ),
         "static",
         reason="Provenance-marked ClinVar matches should be scanned into a deterministic candidate inventory.",
-        commands=["genomi call clinvar.scan_candidates"],
     )
 
 
@@ -610,6 +558,7 @@ def scan_static_candidates(
     evidence_db: str | Path | None = None,
     output: str | Path | None = None,
     genome_build: str = "GRCh38",
+    evidence_groups: list[str] | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
     from ._helpers import _evidence_from_matches
@@ -622,15 +571,11 @@ def scan_static_candidates(
             db_path,
             output_path,
             genome_build=genome_build,
-            evidence_groups=list(DEFAULT_CANDIDATE_EVIDENCE_GROUPS),
+            evidence_groups=evidence_groups or list(DEFAULT_CANDIDATE_EVIDENCE_GROUPS),
             force=force,
         ),
         "research",
         reason="Candidate inventory is static evidence; Journal source-review memory can add interpretation for agent-selected target scope.",
-        commands=[
-            "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-        ],
     )
 
 
@@ -705,16 +650,10 @@ def fetch_static_population(
             "evidence_context": evidence_context(
                 "research",
                 reason="Population evidence is stored in shared static evidence and visible through the run DB read-through views.",
-                commands=[
-                    "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'"
-                ],
             ),
         }
     return attach_evidence_context(
         result,
         "research",
         reason="Population evidence is available as structured static evidence; return to intent research to apply it to the selected target.",
-        commands=[
-            "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-        ],
     )

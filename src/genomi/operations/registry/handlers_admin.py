@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from ...active_genome_index import source_intake
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, resources, skill_assets
 from ...runtime.libraries import manager as library_manager
+from ...runtime.libraries import registry as library_registry
 from ...runtime.libraries.manager import inventory as library_inventory
 from ...runtime.libraries.manager import status as library_status
 from ...runtime.paths import expand_user_path, genomi_data_root
@@ -35,7 +37,6 @@ from .coerce import (
     _optional_int,
     _optional_path,
     _optional_str,
-    _path,
     _remember_source_result,
     _str,
     defaults_applied_for_call,
@@ -551,11 +552,11 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
     tool name and params.
     """
     from .model import _operation_capability
-    from .table import _OPERATION_BY_NAME, call_operation
+    from .table import call_operation, get_operation
 
     tool_name = params.get("tool")
     inner_params = params.get("params")
-    if not isinstance(tool_name, str) or "." not in tool_name:
+    if not isinstance(tool_name, str) or not tool_name:
         raise OperationError(
             "invalid_params",
             "genomi.invoke requires a `tool` string in '<namespace>.<op>' form",
@@ -568,13 +569,7 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
             "genomi.invoke `params` must be an object",
         )
 
-    target = _OPERATION_BY_NAME.get(tool_name)
-    if target is None:
-        raise OperationError(
-            "unknown_tool",
-            f"unknown operation: {tool_name!r}. Anthropic Skills should have loaded the relevant capability skill markdown (at ~/.claude/skills/genomi-<capability>/SKILL.md) before this invoke call; read it for valid tool names.",
-        )
-
+    target = get_operation(tool_name)
     target_capability = (
         TOOL_CATALOG_OPERATIONS.get(tool_name, {}).get("capability")
         or _operation_capability(target)
@@ -585,10 +580,40 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
             f"{tool_name!r} is a base tool (capability={target_capability!r}); call it directly via MCP rather than through genomi.invoke",
         )
 
+    _require_params_in_input_schema(tool_name, target.tool_definition()["inputSchema"], inner_params)
     result = call_operation(tool_name, inner_params)
     if isinstance(result, dict):
         result = {"dispatched_tool": tool_name, **result}
     return result
+
+
+def _require_params_in_input_schema(tool_name: str, input_schema: JsonObject, params: JsonObject) -> None:
+    """Refuse a dispatched call whose parameter names do not fit the tool's input schema.
+
+    Every problem is reported at once with the accepted parameters, so one
+    failed call is enough for the host to correct the shape.
+    """
+
+    properties: JsonObject = input_schema.get("properties") or {}
+    unknown_params = sorted(set(params) - set(properties))
+    missing_required_params = [
+        name for name in input_schema.get("required") or [] if params.get(name) in (None, "", [])
+    ]
+    if not unknown_params and not missing_required_params:
+        return
+    raise OperationError(
+        "invalid_params",
+        f"{tool_name} params do not fit its input schema.",
+        details={
+            "dispatched_tool": tool_name,
+            "unknown_params": unknown_params,
+            "missing_required_params": missing_required_params,
+            "accepted_params": {
+                name: {key: prop[key] for key in ("type", "enum", "items", "default") if key in prop}
+                for name, prop in properties.items()
+            },
+        },
+    )
 
 
 def _resources_list(_: JsonObject) -> JsonObject:
@@ -597,6 +622,20 @@ def _resources_list(_: JsonObject) -> JsonObject:
 
 def _resources_libraries(params: JsonObject) -> JsonObject:
     names = _list_str(params, "libraries")
+    unknown = [name for name in names if not library_registry.has(name)]
+    if unknown:
+        known = library_registry.all_ids()
+        raise OperationError(
+            "unknown_library",
+            f"Unknown Genomi library: {', '.join(unknown)}",
+            details={
+                "requested_libraries": unknown,
+                "closest_libraries": sorted(
+                    {match for name in unknown for match in difflib.get_close_matches(name, known, n=5, cutoff=0.4)}
+                ),
+                "known_libraries": known,
+            },
+        )
     if names:
         return {
             "libraries": [library_status(name) for name in names],
@@ -804,11 +843,67 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
     return payload
 
 
+_GENOME_SOURCE_NAME_SUFFIXES = (
+    ".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".bam", ".cram",
+    ".fastq", ".fastq.gz", ".fq.gz", ".genome", ".txt", ".csv", ".tsv", ".zip", ".tar", ".tar.gz", ".tgz",
+)
+_GENOME_SOURCE_CANDIDATE_LIMIT = 20
+
+
+def _unusable_genome_source(source: Path | None) -> OperationError:
+    """Refuse a source that is not a genome file and list the genome-like files nearby.
+
+    Candidates are chosen by file name only; no file is opened. They let the
+    host bind ``source`` to a real path or ask the user instead of retrying an
+    invented one.
+    """
+
+    if source is None:
+        source_state, searched_directory = "not_provided", Path.cwd()
+    elif source.is_dir():
+        source_state, searched_directory = "is_directory", source
+    else:
+        source_state = "does_not_exist"
+        searched_directory = source.parent if source.parent.is_dir() else Path.cwd()
+    searched_directory = searched_directory.resolve()
+    try:
+        candidates = sorted(
+            str(entry)
+            for entry in searched_directory.iterdir()
+            if entry.is_file()
+            and entry.name.lower().endswith(_GENOME_SOURCE_NAME_SUFFIXES)
+            and not entry.name.startswith(".")
+        )
+    except OSError:
+        candidates = []
+    next_actions: list[JsonObject] = [{"action": "ask_user_for_genome_source_path"}]
+    if candidates:
+        next_actions.insert(
+            0,
+            {
+                "action": "confirm_candidate_with_user_then_parse",
+                "operation": "genomi.parse_source",
+                "param": "source",
+            },
+        )
+    return OperationError(
+        "invalid_genome_source_path",
+        f"Genome source must be an existing genome file; source_state is {source_state}.",
+        details={
+            "source": str(source) if source is not None else None,
+            "source_state": source_state,
+            "searched_directory": str(searched_directory),
+            "source_candidates": candidates[:_GENOME_SOURCE_CANDIDATE_LIMIT],
+            "source_candidates_truncated": len(candidates) > _GENOME_SOURCE_CANDIDATE_LIMIT,
+            "next_actions": next_actions,
+        },
+    )
+
+
 def _genomi_parse_source(params: JsonObject) -> JsonObject:
-    source_value = params.get("source")
-    if source_value is None or source_value == "":
-        raise OperationError("invalid_params", "source is required")
-    source = _path(params, "source")
+    source = _optional_path(params, "source")
+    if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
+        raise _unusable_genome_source(source)
     result = source_intake.parse_source(
         source,
         evidence_db=_optional_path(params, "db"),

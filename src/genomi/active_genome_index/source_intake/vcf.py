@@ -14,7 +14,7 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from ...runtime.static_dependencies import resolve_genome_build
+from ...runtime.static_dependencies import genome_build_is_assumed, resolve_genome_build
 from ..active_genome_index import (
     active_genome_index_readiness,
     append_reference_pass,
@@ -163,7 +163,11 @@ def _parse_vcf_active_genome_index(
                 "reason": "The VCF/gVCF is digitized into an Active Genome Index for targeted sample lookup.",
             }
         ],
-        "warnings": [],
+        "warnings": (
+            [{"code": "genome_build_assumed:confirm_build_or_reparse_with_genome_build", "assumed_genome_build": effective_build}]
+            if genome_build_is_assumed(source_path, genome_build)
+            else []
+        ),
     }
 
 

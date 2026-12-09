@@ -21,6 +21,7 @@ from .agi_registry import (
     find_agi,
     find_agi_by_intake_source,
     reconcile_current_agi_registry,
+    register_current_agi_build_revision,
     save_agi_to_registry,
 )
 from .agi_selection import (
@@ -58,6 +59,7 @@ __all__ = [
     "infer_agi_record",
     "list_agis",
     "reconcile_current_agi_registry",
+    "register_current_agi_build_revision",
     "revoke_agi_access",
     "save_agi_to_registry",
     "set_active_agi_id",

@@ -67,6 +67,8 @@ unexamined is a host-agent failure mode.
 
 Run a compact deterministic sequence analysis bundle and point to focused sequence tools when needed.
 
+**Params**: `sequence` (string, required); `mode` (string, one of summary | translate | orfs | restriction_sites | kozak, default summary); `frame` (integer, default 1); `strand` (string, one of forward | reverse | both); `min_aa` (integer, default 30); `enzymes` (array of string); `motifs` (array of string); `start_pos` (integer); `reference_fasta` (path); `max_matches` (integer, default 10).
+
 **Use when**: The user supplies DNA/RNA sequence text and may need translation, ORF, motif, Kozak, or local FASTA identity facts.
 
 **Why necessary**: Supplied DNA strings need deterministic sequence utilities before any biological interpretation.
@@ -79,6 +81,8 @@ Run a compact deterministic sequence analysis bundle and point to focused sequen
 
 Check basic primer properties and optional template amplicons.
 
+**Params**: `forward_primer` (string, required); `reverse_primer` (string); `template` (string).
+
 **Use when**: Checks primer GC, melting temperature, self-complementarity, and optional amplicon context.
 
 **Why necessary**: Primer checks combine basic thermodynamic and amplicon facts that are not variant evidence.
@@ -88,6 +92,8 @@ Check basic primer properties and optional template amplicons.
 ### sequence.classify_kozak
 
 Classify Kozak sequence context around ATG start codons.
+
+**Params**: `sequence` (string, required); `start_pos` (integer).
 
 **Use when**: Checks Kozak/start-codon context around a supplied DNA sequence position.
 
@@ -99,6 +105,8 @@ Classify Kozak sequence context around ATG start codons.
 
 Find ATG-to-stop open reading frames in a supplied DNA sequence.
 
+**Params**: `sequence` (string, required); `min_aa` (integer, default 30); `strand` (string, one of forward | reverse | both, default both).
+
 **Use when**: Finds open reading frames and coding-sequence candidates in a supplied DNA sequence.
 
 **Why necessary**: ORF detection identifies candidate coding regions without relying on external annotation.
@@ -108,6 +116,8 @@ Find ATG-to-stop open reading frames in a supplied DNA sequence.
 ### sequence.find_restriction_sites
 
 Find common restriction enzyme or custom motif sites in a supplied DNA sequence.
+
+**Params**: `sequence` (string, required); `enzymes` (array of string); `motifs` (array of string).
 
 **Use when**: Maps restriction enzyme sites and sequence motifs in a supplied DNA sequence.
 
@@ -119,6 +129,8 @@ Find common restriction enzyme or custom motif sites in a supplied DNA sequence.
 
 Match a supplied DNA sequence against local FASTA records and return record identifiers plus annotations.
 
+**Params**: `sequence` (string, required); `reference_fasta` (path, required); `max_matches` (integer, default 10).
+
 **Use when**: The task supplies a DNA sequence and a local FASTA/reference set that can identify the sequence record before downstream reasoning.
 
 **Why necessary**: Local FASTA matching identifies sequence records before downstream reasoning about that sequence.
@@ -129,8 +141,11 @@ Match a supplied DNA sequence against local FASTA records and return record iden
 
 Translate a DNA sequence in a selected frame and strand using the standard genetic code.
 
+**Params**: `sequence` (string, required); `frame` (integer, default 1); `strand` (string, one of forward | reverse, default forward).
+
 **Use when**: Translates a supplied DNA sequence into codons or amino acids for the requested frame and strand.
 
 **Why necessary**: Protein translation requires explicit frame and strand control rather than informal sequence reading.
 
 **Result semantics**: Computes deterministic sequence facts from the supplied string only; no genome context or external IO is used.
+

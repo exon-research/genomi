@@ -105,6 +105,8 @@ unexamined is a host-agent failure mode.
 
 Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, calibration limits, and PRS risk boundaries.
 
+**Params**: none.
+
 **Use when**: The user asks what PRS can and cannot tell them, whether PRS means common risk analysis, or how Genomi applies published scores.
 
 **Why necessary**: PRS answers require explicit boundaries around calibration, cohort portability, missing variants, and clinical non-diagnosis.
@@ -118,6 +120,8 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, c
 ### prs.calculate_score
 
 Apply a published polygenic score to an approved Active Genome Index and return raw weighted score plus QC.
+
+**Params**: `agi_path` (path); `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38); `skip_ambiguous_palindromic` (boolean, default true); `score_mean` (number); `score_sd` (number).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
@@ -133,6 +137,8 @@ Apply a published polygenic score to an approved Active Genome Index and return 
 
 Check how many variants from a polygenic score are usable in an approved Active Genome Index.
 
+**Params**: `agi_path` (path); `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38); `skip_ambiguous_palindromic` (boolean, default true).
+
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
 **Why necessary**: A PRS score can be misleading with low variant overlap, build mismatch, unharmonized palindromic alleles, or missing genotype records.
@@ -146,6 +152,8 @@ Check how many variants from a polygenic score are usable in an approved Active 
 ### prs.fetch_score_metadata
 
 Fetch detailed public PGS Catalog metadata for one score ID, including scoring-file URLs and source publication context.
+
+**Params**: `pgs_id` (string, required).
 
 **Use when**: The agent needs the exact PGS Catalog record context — trait, build, variant count, source publication, cohort, ancestry/evaluation, licensing — before explaining or applying a score.
 
@@ -161,6 +169,8 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 
 Import a PGS Catalog or local scoring file into Genomi's local PRS score cache for a declared genome build.
 
+**Params**: `pgs_id` (string); `genome_build` (string, default GRCh38); `scoring_file` (path); `scoring_url` (string); `force` (boolean, default false).
+
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
 **Why necessary**: Private genotype scoring must run against local score artifacts rather than uploading genotypes to external services.
@@ -174,6 +184,8 @@ Import a PGS Catalog or local scoring file into Genomi's local PRS score cache f
 ### prs.list_imported_scores
 
 List polygenic scores available locally for use without reading Active Genome Index.
+
+**Params**: none.
 
 **Use when**: The user asks which polygenic scores are available locally.
 
@@ -189,6 +201,8 @@ List polygenic scores available locally for use without reading Active Genome In
 
 Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.
 
+**Params**: `query` (string); `trait` (string); `pgs_id` (string); `efo_id` (string); `semantic_context` (object); `limit` (integer, default 20).
+
 **Use when**: The user asks which published PGS/PRS scores exist for a trait or provides a PGS Catalog score ID.
 
 **Why necessary**: Score selection is source-specific and must expose trait, build, variant count, publication, evaluation, and licensing context before using a score on Active Genome Index.
@@ -198,3 +212,4 @@ Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-t
 **Example prompts**: Find PGS Catalog scores for coronary artery disease. What is PGS000001?
 
 **Result semantics**: Returns public score candidates and source metadata only; it does not read Active Genome Index.
+

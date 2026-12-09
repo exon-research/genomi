@@ -790,7 +790,7 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             notes=_string_notes(result),
             guidance=_status_guidance(status),
         )
-    if status.startswith(("invalid", "missing", "wrong", "blocked", "needs", "requires", "not_")):
+    if status.startswith(("invalid", "unknown", "missing", "wrong", "blocked", "needs", "requires", "not_")):
         return not_assessed(
             operation=operation,
             reason=f"Operation reported status={status!r}.",
@@ -891,6 +891,8 @@ def _status_guidance(status: str) -> list[str]:
         return ["operation_failed:inspect_error_before_retry"]
     if status.startswith("invalid"):
         return ["invalid_input:fix_params_before_retry"]
+    if status.startswith("unknown"):
+        return ["unknown_identifier:choose_from_listed_valid_values"]
     if status.startswith("missing"):
         return ["missing_input:provide_required_context"]
     if status.startswith("wrong"):
@@ -906,6 +908,9 @@ def _status_guidance(status: str) -> list[str]:
 
 
 def _status_next_actions(status: str, result: dict[str, Any]) -> list[dict[str, Any]]:
+    explicit = result.get("next_actions")
+    if isinstance(explicit, list) and explicit:
+        return [dict(item) for item in explicit if isinstance(item, dict)]
     if status == "in_progress":
         job_id = result.get("job_id")
         return [
@@ -926,7 +931,7 @@ def _status_next_actions(status: str, result: dict[str, Any]) -> list[dict[str, 
             }
         ]
     if status.startswith(("invalid", "missing")):
-        missing_inputs = []
+        missing_inputs = [str(value) for value in result.get("missing_required_params") or []]
         for item in result.get("unanswered_answer_components") or []:
             if isinstance(item, dict):
                 missing_inputs.extend(str(value) for value in item.get("missing_inputs") or [])

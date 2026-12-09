@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from .catalog_meta import (
     CAPABILITY_ORDER,
     EVIDENCE_PRODUCING_OPERATIONS,
     NAMESPACE_ORDER,
+    TOOL_CATALOG_OPERATIONS,
     _operation_namespace,
 )
 from .coerce import _int, _list_str, _str, _with_defaults_applied
@@ -84,6 +86,10 @@ from .handlers_genomilab import (
     _genomilab_verify_sequence_substitution,
     _genomilab_run_esm_substitution_analysis,
     _genomilab_run_proto_blinded_experiment_design,
+)
+from .handlers_health_markers import (
+    _health_markers_scan_markers,
+    _health_markers_list_domains,
 )
 from .handlers_ancestry_prs import (
     _ancestry_build_source_context,
@@ -165,6 +171,7 @@ from .handlers_vcf_variant import (
     _agi_genotype_support,
     _agi_qc,
     _agi_summary,
+    _variant_fetch_rsid_coordinates,
     _variant_lookup,
 )
 from .handlers_variant_gene import _variant_find_gene_variants
@@ -243,6 +250,7 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.classify_genotype_support', _agi_genotype_support, agi_need=_AGI_REFERENCE),
     Operation('active_genome_index.classify_region_callability', _agi_callability, agi_need=_AGI_REFERENCE),
     Operation('variant.resolve', _variant_lookup),
+    Operation('variant.fetch_rsid_coordinates', _variant_fetch_rsid_coordinates),
     Operation('variant.find_gene_variants', _variant_find_gene_variants, agi_need=_AGI_VARIANT),
     Operation('clinvar.match_variants', _clinvar_match),
     Operation('clinvar.scan_candidates', _clinvar_scan),
@@ -258,6 +266,8 @@ OPERATIONS: list[Operation] = [
     Operation('prs.check_score_overlap', _prs_check_score_overlap, agi_need=_AGI_REFERENCE),
     Operation('prs.calculate_score', _prs_calculate_score, agi_need=_AGI_REFERENCE),
     Operation('prs.build_source_context', _prs_build_source_context),
+    Operation('health_markers.list_domains', _health_markers_list_domains),
+    Operation('health_markers.scan_markers', _health_markers_scan_markers, agi_need=_AGI_REFERENCE),
     Operation('nutrigenomics.list_domains', _nutrigenomics_list_domains),
     Operation('nutrigenomics.build_source_context', _nutrigenomics_build_source_context),
     Operation('nutrigenomics.retrieve_domain_markers', _nutrigenomics_retrieve_domain_markers),
@@ -437,7 +447,34 @@ def get_operation(name: str) -> Operation:
     try:
         return _OPERATION_BY_NAME[name]
     except KeyError as exc:
-        raise OperationError("unknown_operation", f"Unknown operation: {name}") from exc
+        raise _unknown_operation_error(name) from exc
+
+
+def _unknown_operation_error(name: str) -> OperationError:
+    """Name the registered operations the host can choose from instead."""
+
+    namespace = name.split(".", 1)[0]
+    details: JsonObject = {"requested_operation": name}
+    in_namespace = sorted(
+        operation for operation in _OPERATION_BY_NAME if operation.split(".", 1)[0] == namespace
+    )
+    if in_namespace:
+        details["available_operations"] = in_namespace
+        skill_documents = sorted(
+            {
+                str(skill_assets.skill_document_path(skill) or skill)
+                for operation in in_namespace
+                if (skill := str(TOOL_CATALOG_OPERATIONS.get(operation, {}).get("skill") or ""))
+            }
+        )
+        if skill_documents:
+            details["skill_documents"] = skill_documents
+    else:
+        details["closest_operations"] = difflib.get_close_matches(
+            name, list(_OPERATION_BY_NAME), n=5, cutoff=0.5
+        )
+        details["operation_namespaces"] = list(NAMESPACE_ORDER)
+    return OperationError("unknown_operation", f"Unknown operation: {name}", details=details)
 
 
 def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: object) -> object:

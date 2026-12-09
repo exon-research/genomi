@@ -130,6 +130,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             "genomi": {"genomi.invoke", "genomi.check_libraries", "genomi.parse_source"},
             "clinvar": {"clinvar.match_variants", "clinvar.scan_candidates"},
             "nutrigenomics": {"nutrigenomics.list_domains", "nutrigenomics.retrieve_domain_markers"},
+            "health_markers": {"health_markers.list_domains", "health_markers.scan_markers"},
         }
         for namespace, expected in expected_namespace_flows.items():
             self.assertTrue(expected <= expanded_names, namespace)

@@ -163,6 +163,8 @@ tell the user the adjusted URL.
 Support operation used by `decode.render_dashboard` to inspect panel readiness
 and gaps. Normal dashboard requests should call `decode.render_dashboard`.
 
+**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string).
+
 ### decode.render_dashboard
 
 Build, shape, and render the Genomi Dashboard HTML artifact from the approved
@@ -171,6 +173,8 @@ Active Genome Index. Returns
 standard `evidence_envelope`. The `serve` block tells the host agent how to
 expose the dashboard at a localhost URL — see the "Serving the dashboard"
 section above.
+
+**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string); `output` (string).
 
 ## Cross-Capability Synthesis
 

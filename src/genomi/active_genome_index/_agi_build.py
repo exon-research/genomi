@@ -174,6 +174,7 @@ def create_active_genome_index(
             )
             _create_query_indexes(connection)
             _insert_stat_rows(connection, stats)
+            defer_now = defer_now and _has_reference_tail(stats)
             if defer_now:
                 _mark_active_genome_index_variants_ready(connection)
             else:
@@ -196,6 +197,16 @@ def create_active_genome_index(
             }
         finally:
             connection.close()
+
+def _has_reference_tail(stats: ActiveGenomeIndexStats) -> bool:
+    """Whether the variants pass left non-variant rows for the reference pass.
+
+    A source whose every record is a variant is complete after the variants
+    pass; deferring would start a reference job with nothing to append.
+    """
+
+    return stats.variant_records < stats.total_records
+
 
 def _cached_active_genome_index_if_usable(
     vcf_path: Path,
@@ -345,6 +356,7 @@ def _create_active_genome_index_parallel(
         stats = _merge_active_genome_index_shards(connection, shard_results)
         _create_query_indexes(connection)
         _insert_stat_rows(connection, stats)
+        defer_reference = defer_reference and _has_reference_tail(stats)
         if defer_reference:
             _mark_active_genome_index_variants_ready(connection)
         else:

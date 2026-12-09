@@ -119,9 +119,13 @@ Example:
 genomi.invoke({"tool": "variant.resolve", "params": {"rsid": "rs429358"}})
 ```
 
-The dispatcher validates the registered operation name, runs the underlying tool's
-input-schema validation, and returns the underlying tool's response with an
-added `dispatched_tool` field.
+Each tool's section in its capability skill carries a `**Params**` line with
+the parameter names, types, required flags, enum choices, and defaults. The
+dispatcher checks `params` against that tool's input schema before running it:
+a call with an unknown or missing required parameter returns `invalid_params`
+with `unknown_params`, `missing_required_params`, and `accepted_params`, so one
+corrected call is enough. A successful call returns the underlying tool's
+response with an added `dispatched_tool` field.
 
 Operation namespaces are tool-name prefixes, not disclosure branches. Use
 namespace filters only for debugging or audits.
@@ -129,7 +133,8 @@ namespace filters only for debugging or audits.
 Resolve context, select the intent capability, read its skill markdown, call
 the smallest useful operation through `genomi.invoke` (or direct call for
 base tools), inspect evidence, journal material findings, and continue until
-the answer is supported. Use `genomi.describe_context` only when this chat
+the answer is supported. For a natural-language question about the user's own
+DNA or health, start from `skills/genomic-inquiry/SKILL.md`. Use `genomi.describe_context` only when this chat
 asks about personal context, the user's own genome/context, Active Genome Index
 context, a selected user, a genome source, or a previous run.
 
@@ -180,23 +185,28 @@ inside a zip/tar archive; or a `.genome/1.0` bundle such as
 - If it returns `status="in_progress"` with a `job_id`, poll
   `genomi.check_background_job`; don't substitute a capped parse or raw scan
   unless the user explicitly asks for a fallback.
-- **gVCFs parse in two phases.** A gVCF is ~96% reference blocks, so the parse
-  returns as soon as **every variant** is stored and indexed — the result
-  reports `variants_ready` (not yet `completed`) and the whole interpretation
-  surface (rsID, gene, region, exact-allele lookup, ClinVar, PRS, …) is already
-  correct. The reference-block tail is appended by a detached background job
+- **VCF and gVCF parses finish in two phases.** A gVCF is ~96% reference
+  blocks, so the parse returns as soon as **every variant** is stored and
+  indexed — the result reports `variants_ready` (not yet `completed`) and the
+  whole interpretation surface (rsID, gene, region, exact-allele lookup,
+  health markers, ClinVar, PRS, …) is already correct. The reference-block
+  tail is appended by a detached background job
   (`active_genome_index.build_reference_pass`) whose `job_id` is surfaced in the
   result's `next_actions`. Until that job reports `completed`, only "is this
   locus confirmed reference vs not-callable" coverage answers are provisional —
-  every readiness/coverage result carries `reference_pending` to say so. Plain
-  VCFs, small files, and capped (`max_records`) parses stay single-phase. Other
-  sources (consumer arrays, BAM/FASTQ) have no reference tail to defer.
-- **After a parse, offer to name the profile.** When the user did not pass
-  `user_nickname`, the result includes an `ask_user` next action: ask them for a
-  profile nickname and whether to set it as the machine default, then record it
-  by re-running with `user_nickname` (+ `set_default_user=true`) or via the
-  invoke-only `active_genome_index.assign_user_genome` / `set_default_user`
-  tools — exactly the offer `INSTALL_FOR_AGENTS.md` Step 8 makes.
+  every readiness/coverage result carries `reference_pending` to say so. Capped
+  (`max_records`) parses and other sources (consumer arrays, BAM/FASTQ) have no
+  reference tail to defer.
+- **A VCF that names no genome build is parsed on an assumed one.** The result
+  then carries the `genome_build_assumed:confirm_build_or_reparse_with_genome_build`
+  warning; confirm the build with the user or the file's origin before
+  position-based answers.
+- **Profile assignment.** A new or already-selected profile is assigned during
+  the parse. When several profiles exist and none is selected, the result
+  includes an `ask_user` next action: ask for a profile nickname and whether to
+  set it as the machine default, then record it with `user_nickname`
+  (+ `set_default_user=true`) or the invoke-only
+  `active_genome_index.assign_user_genome` / `set_default_user` tools.
 
 The parse/digitize/user-management **workflow** (selecting users, approving
 access, assigning a genome to a profile, lifecycle reparse) lives in the Active

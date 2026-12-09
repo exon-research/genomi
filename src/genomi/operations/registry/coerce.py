@@ -258,6 +258,10 @@ def defaults_applied_for_call(operation_name: str, params: JsonObject | None = N
             continue
         record = dict(default)
         resolved = _resolved_default_value(operation_name, parameter, safe_params)
+        if resolved is _UNRESOLVED_DEFAULT and parameter == "genome_build" and default.get("condition"):
+            # The schema declares this default as contextual: the approved
+            # Active Genome Index's build is used before the fallback value.
+            resolved = _default_genome_build_from_approved_agi(safe_params) or default.get("value")
         if resolved is _SKIP_DEFAULT:
             continue
         if resolved is not _UNRESOLVED_DEFAULT:
@@ -299,15 +303,6 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
             return _SKIP_DEFAULT
     if parameter == "genome_build" and operation_name == "prs.import_scoring_file":
         return "GRCh38"
-    if parameter == "genome_build" and operation_name in {
-        "ancestry.check_sample_overlap",
-        "ancestry.project_pca",
-        "ancestry.estimate_population_context",
-        "prs.check_score_overlap",
-        "prs.calculate_score",
-        "variant.find_gene_variants",
-    }:
-        return _default_genome_build_from_approved_agi(params) or "GRCh38"
     return _UNRESOLVED_DEFAULT
 
 

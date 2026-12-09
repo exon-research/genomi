@@ -74,7 +74,6 @@ def summarize_clinvar_matches(
                 "evidence_context": evidence_context(
                     "static",
                     reason="The static match summary can feed deterministic candidate inventory.",
-                    commands=["genomi call clinvar.scan_candidates"],
                 ),
             }
 
@@ -149,7 +148,6 @@ def summarize_clinvar_matches(
         "evidence_context": evidence_context(
             "static",
             reason="The static match summary can feed deterministic candidate inventory.",
-            commands=["genomi call clinvar.scan_candidates"],
         ),
     }
 
@@ -253,10 +251,6 @@ def build_clinvar_annotation_index(
         "evidence_context": evidence_context(
             "research",
             reason="ClinVar annotations are static source fields with explicit match provenance; interpretation still belongs in intent research.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-            ],
         ),
     }
     output_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -479,10 +473,6 @@ def build_clinvar_rsid_annotation_index(
         "evidence_context": evidence_context(
             "research",
             reason="rsID-level ClinVar annotations are static source fields; interpretation still belongs in intent research.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-                "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"gene\":\"<gene>\"}'",
-            ],
         ),
     }
     output_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")

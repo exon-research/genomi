@@ -84,6 +84,8 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using direct drug-target or mechanism evidence only.
 
+**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+
 **Use when**: Returns direct drug-target, target-mechanism, ChEMBL, DrugBank, or PharmaProjects evidence for candidate genes.
 
 **Why necessary**: Drug-target questions require direct target/mechanism evidence, which is distinct from disease association evidence.
@@ -94,8 +96,11 @@ Compare candidate genes using direct drug-target or mechanism evidence only.
 
 Retrieve disease-scoped clinical drug-target genes from Open Targets drug candidate records.
 
+**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 100); `semantic_context` (object).
+
 **Use when**: Returns Open Targets clinical drug candidate target genes for a supplied disease anchor, with optional gene_membership projection for supplied candidate genes.
 
 **Why necessary**: Clinical drug-target records answer therapeutic-target membership without implying causal genetics or treatment efficacy.
 
 **Result semantics**: Returns disease-scoped clinical drug-target records and source-local ordering; the host agent decides how they apply. mode='gene_membership' projects the same source records into per-gene membership booleans and highest observed phase for supplied genes. Does not ingest agent-supplied evidence and does not infer treatment efficacy or final causal-gene answers.
+

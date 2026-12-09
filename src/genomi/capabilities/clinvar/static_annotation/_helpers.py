@@ -147,11 +147,6 @@ def init_static_run(
         "evidence_context": evidence_context(
             "static",
             reason="Prepare the run evidence store; focused tools materialize deterministic library artifacts when those facts are needed.",
-            commands=[
-                "genomi call genomi.parse_source --params '{\"source\":\"<vcf>\"}'",
-                "genomi call clinvar.match_variants --params '{\"agi_path\":\"<agi.sqlite>\"}'",
-                "genomi call clinvar.scan_candidates",
-            ],
         ),
     }
 
@@ -259,7 +254,6 @@ def sync_static_evidence_to_shared(
             "evidence_context": evidence_context(
                 "research",
                 reason="The shared static evidence store is already the active DB; continue with intent research.",
-                commands=["genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
             ),
         }
     if not source_db.exists():
@@ -329,7 +323,6 @@ def sync_static_evidence_to_shared(
         "evidence_context": evidence_context(
             "research",
             reason="Reusable static rows are synced to shared evidence; continue with target-scoped research.",
-            commands=["genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
         ),
     }
 
@@ -443,7 +436,6 @@ def _resolve_clinvar_cache_build(
         request,
         "static",
         reason="ClinVar matching cannot run until either the matching ClinVar library is installed, or liftover-chains plus the other-build ClinVar library are installed.",
-        commands=[request["missing_library"]["install_command"]],
     )
 
 
@@ -471,7 +463,6 @@ def _ensure_clinvar_evidence(
             request,
             "static",
             reason="ClinVar matching cannot run until the matching ClinVar public library is installed.",
-            commands=[request["missing_library"]["install_command"]],
         )
     import_clinvar_vcf(
         Path(clinvar_status["required_paths"][0]),

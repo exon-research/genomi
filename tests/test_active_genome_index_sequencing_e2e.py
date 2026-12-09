@@ -333,6 +333,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
             {"chrom": "1", "pos": pos, "ref": ref, "alt": alt, "genome_build": "GRCh37"},
         )
         self.assertEqual(support["support_status"], "supported", support)
+
+        marker_screen = run("health_markers.scan_markers")
+        self.assertEqual(marker_screen["status"], "completed", marker_screen)
+        self.assertEqual(len(marker_screen["marker_calls"]), 12)
         self.assertEqual(support["sample_observation"]["agi_source_format"], source_format)
 
         with self._tiny_prs_thresholds():

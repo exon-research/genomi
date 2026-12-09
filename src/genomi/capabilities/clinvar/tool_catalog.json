@@ -94,6 +94,21 @@
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
+          "evidence_groups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "clinvar_p_lp",
+                "clinvar_conflicting",
+                "clinvar_vus",
+                "clinvar_risk_association_protective",
+                "clinvar_drug_response",
+                "clinvar_benign"
+              ]
+            },
+            "description": "ClinVar evidence groups to inventory. Omit to inventory every group."
+          },
           "force": {
             "$ref": "#/schema_fragments/properties/force"
           }

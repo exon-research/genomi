@@ -116,11 +116,6 @@ def assess_sample_qc_from_agi(
         "evidence_context": evidence_context(
             "research",
             reason="Sample QC is available; intent research must use it to decide whether observed or absent alleles can support report claims.",
-            commands=[
-                "genomi call active_genome_index.classify_genotype_support --params '{\"agi_path\":\"<agi.sqlite>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\",\"reference_fasta\":\"<GRCh38.fa>\"}'",
-                "genomi call active_genome_index.classify_region_callability --params '{\"agi_path\":\"<agi.sqlite>\",\"region\":\"<chrom:start-end>\"}'",
-                "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-            ],
         ),
     }
     if extra_payload:
@@ -224,9 +219,6 @@ def assess_genotype_support_from_agi(
         "evidence_context": evidence_context(
             "research",
             reason="Genotype support is classified; intent research can decide whether this allele may be interpreted, downgraded, or excluded from claims.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
     if extra_payload:
@@ -323,9 +315,6 @@ def assess_region_callability_from_agi(
         "evidence_context": evidence_context(
             "research",
             reason="Region callability is classified; intent research can use it for scoped absence/reference claims.",
-            commands=[
-                "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            ],
         ),
     }
     if extra_payload:

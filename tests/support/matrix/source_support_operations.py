@@ -47,6 +47,10 @@ def _assert_source_context_operations(testcase: SupportsAssertions, seen_operati
     seen_operations.add("ancestry.list_reference_panels")
     testcase.assertEqual(ancestry_panels["status"], "completed")
 
+    marker_domains = call_operation("health_markers.list_domains")
+    seen_operations.add("health_markers.list_domains")
+    testcase.assertEqual(marker_domains["coverage_state"], "data_returned")
+
     prs_context = call_operation("prs.build_source_context")
     seen_operations.add("prs.build_source_context")
     testcase.assertEqual(prs_context["status"], "completed")

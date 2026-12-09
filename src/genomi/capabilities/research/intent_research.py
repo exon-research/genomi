@@ -78,10 +78,6 @@ def source_catalog(target_type: str | None = None, source_id: str | None = None)
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Use the source catalog to choose target-specific packets, focused review, and reviewed-source write-back.",
-        commands=[
-            "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     return payload
 
@@ -122,11 +118,6 @@ def evidence_packet(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="The target packet frames local/static/stored context for focused review, write-back, or source gathering when needed.",
-        commands=[
-            "genomi call variant.gather_allele_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"chrom\":\"<chrom>\",\"pos\":123,\"ref\":\"<ref>\",\"alt\":\"<alt>\"}'",
-            "genomi call variant.gather_gene_context --params '{\"db\":\"<evidence.sqlite>\",\"matches\":\"<clinvar.matches.jsonl>\",\"gene\":\"<gene>\"}'",
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     payload["evidence_envelope"] = _target_packet_envelope(payload)
     return payload
@@ -206,9 +197,6 @@ def gather_allele_context(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Variant context is assembled; record any reviewed-source findings before final interpretation.",
-        commands=[
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     return payload
 
@@ -234,10 +222,6 @@ def gather_gene_context(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Gene context is assembled; record any reviewed-source findings, then reassess claims.",
-        commands=[
-            "genomi call research.build_target_packet --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     return payload
 
@@ -420,11 +404,6 @@ def find_screen_gene_source_records_context(
             "Verified source records can be passed to functional_genomics.compare_gene_perturbation; "
             "inspect native retrieval only when source coverage or availability needs review."
         ),
-        commands=[
-            "genomi call functional_genomics.compare_gene_perturbation --params '{\"context\":\"<perturbation context>\",\"genes\":[\"<GENE>\"]}'",
-            "genomi call functional_genomics.retrieve_perturbation_records --params '{\"context\":\"<perturbation context>\",\"genes\":[\"<GENE>\"]}'",
-            "genomi call functional_genomics.query_geo --params '{\"context\":\"<GEO/GSE context>\",\"genes\":[\"<GENE>\"]}'",
-        ],
     )
     return payload
 
@@ -628,11 +607,6 @@ def risk_investigation_context(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Risk investigation guidance is assembled; record reviewed source findings before final interpretation.",
-        commands=[
-            "genomi call research.list_sources --params '{\"target_type\":\"gene\"}'",
-            "genomi call research.record --params '{\"payload\":{...},\"scope\":\"shared\"}'",
-            "genomi call variant.gather_gene_context --params '{\"gene\":\"<GENE>\"}'",
-        ],
     )
     return payload
 
@@ -660,9 +634,6 @@ def record_reviewed_research(
         result,
         "research",
         reason="Reviewed research is persisted; query stored findings so downstream output consumes stored evidence.",
-        commands=[
-            "genomi call research.query --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'",
-        ],
     )
 
 
@@ -718,9 +689,6 @@ def query_reviewed_research(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Stored reviewed findings are retrieved; use them to close research gaps before final interpretation.",
-        commands=[
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     return payload
 
@@ -746,9 +714,6 @@ def search_reviewed_research(
     payload["evidence_context"] = evidence_context(
         "research",
         reason="Stored reviewed findings are retrieved for the agent's inspection; use them to close gaps or record more precise findings.",
-        commands=[
-            "genomi call research.record --params '{\"db\":\"<evidence.sqlite>\",\"input\":\"<finding.json>\",\"scope\":\"shared\"}'",
-        ],
     )
     return payload
 
@@ -780,7 +745,6 @@ def _sync_research_to_shared(
             "evidence_context": evidence_context(
                 "research",
                 reason="Shared sync is disabled; continue in private/user research context.",
-                commands=["genomi call research.query --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
             ),
         }
     if scope != "shared":
@@ -790,7 +754,6 @@ def _sync_research_to_shared(
             "evidence_context": evidence_context(
                 "research",
                 reason="Private research was stored only in the user/run DB; continue with research context.",
-                commands=["genomi call research.query --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
             ),
         }
     if Path(evidence_db).resolve() == shared_db.resolve():
@@ -800,7 +763,6 @@ def _sync_research_to_shared(
             "evidence_context": evidence_context(
                 "research",
                 reason="The active DB is already the shared evidence DB; continue with research context.",
-                commands=["genomi call research.query --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
             ),
         }
     init_evidence_db(shared_db)
@@ -813,7 +775,6 @@ def _sync_research_to_shared(
         "evidence_context": evidence_context(
             "research",
             reason="Reusable reviewed findings are synced to shared evidence; continue with research context.",
-            commands=["genomi call research.query --params '{\"db\":\"<evidence.sqlite>\",\"target_type\":\"gene\",\"gene\":\"<gene>\"}'"],
         ),
     }
 

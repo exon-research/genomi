@@ -634,7 +634,8 @@ A few pointers so they can actually use Genomi:
    Genomi's skills and tools; no jargon required.
 3. **Focused capability skills** were dropped into your host's skill
    directories — including GenomiLab, pharmacogenomics, ancestry, GWAS, rare
-   disease, cancer risk, nutrigenomics, ClinVar lookup, gnomAD frequencies,
+   disease, cancer risk, established health markers, nutrigenomics, ClinVar
+   lookup, gnomAD frequencies,
    PRS, functional genomics, sequence utilities, and a journal for
    investigation memory.
 4. **Privacy stays local.** Every reference library is cached on disk;

@@ -203,8 +203,8 @@ class InstallForAgentsTests(unittest.TestCase):
             )
 
             payload = json.loads(result.stdout)
-            self.assertEqual(payload["active_genome_index"], None)
-            self.assertEqual(payload["users"], [])
+            self.assertFalse(payload["has_active_genome_index"])
+            self.assertEqual(payload["active_genome_index_registry"]["known_user_count"], 0)
 
     def test_main_verifies_through_stable_genomi_command_shim(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

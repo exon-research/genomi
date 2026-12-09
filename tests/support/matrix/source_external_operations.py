@@ -23,7 +23,45 @@ def assert_external_source_operations(
     _assert_gwas_fetcher(testcase, seen_operations)
     _assert_functional_genomics_fetchers(testcase, ctx, seen_operations)
     _assert_phenotype_fetchers(testcase, contract, seen_operations)
+    _assert_rsid_coordinate_fetch(testcase, allele_locus, seen_operations)
     return seen_operations
+
+
+def _assert_rsid_coordinate_fetch(
+    testcase: SupportsAssertions,
+    allele_locus: LocusContract,
+    seen_operations: set[str],
+) -> None:
+    record = {
+        "name": allele_locus.rsid,
+        "var_class": "SNP",
+        "mappings": [
+            {
+                "assembly_name": "GRCh38",
+                "seq_region_name": allele_locus.chrom,
+                "start": allele_locus.pos,
+                "end": allele_locus.pos,
+                "strand": 1,
+                "allele_string": f"{allele_locus.ref}/{allele_locus.alt}",
+            }
+        ],
+    }
+
+    def _fetch(base_url: str, path: str, *, raw_calls: list[dict], **_: object) -> dict:
+        raw_calls.append({"url": f"{base_url}/{path}", "status": 200})
+        return record
+
+    with mock.patch("genomi.capabilities.variant.rsid_coordinates.fetch_json_with_trace", side_effect=_fetch):
+        result = call_operation(
+            "variant.fetch_rsid_coordinates",
+            {"rsid": allele_locus.rsid, "genome_build": "GRCh38"},
+        )
+    seen_operations.add("variant.fetch_rsid_coordinates")
+    testcase.assertEqual(result["status"], "completed", result)
+    testcase.assertEqual(
+        result["evidence_envelope"]["next_actions"][0]["params"],
+        {"chrom": allele_locus.chrom, "pos": allele_locus.pos, "ref": allele_locus.ref, "alt": allele_locus.alt},
+    )
 
 
 def _assert_gnomad_fetch(

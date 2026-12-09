@@ -417,7 +417,6 @@ def _cmd_workflow(args: argparse.Namespace) -> dict[str, Any]:
         "evidence_context": evidence_context(
             "static",
             reason="If the user provided a genome source or asks to inspect an Active Genome Index, start with source intake. Otherwise choose the target-specific tool directly.",
-            commands=['genomi.invoke({"tool":"genomi.parse_source","params":{"source":"<source>"}})'],
         ),
     }
 

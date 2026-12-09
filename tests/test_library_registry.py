@@ -67,6 +67,8 @@ class LibraryRegistryTests(unittest.TestCase):
                 "chembl",
                 "clinpgx",
                 "depmap",
+                "ensembl-variation",
+                "ensembl-variation-grch37",
                 "fda-pgx",
                 "gnomad",
                 "gwas-catalog",

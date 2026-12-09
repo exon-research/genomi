@@ -239,10 +239,14 @@ that portal revocation cancelled the host task.
 Check the current user and query-ready AGI, bind the current MCP host, and
 return the loopback portal link when requested.
 
+**Params**: `open_portal` (boolean, default true).
+
 ### genomilab.create_investigation
 
 Create the durable investigation record for the patient's question. This does
 not create or start another agent task.
+
+**Params**: `question` (string, required); `disease_scope` (string).
 
 ### genomilab.form_specialist_board
 
@@ -250,6 +254,8 @@ Record the 2–5 persistent logical specialist IDs, explicit roles, and bounded
 initial tasks for the
 native board formed by the chair. Call once for a new investigation; reuse the
 recorded board on resume.
+
+**Params**: `investigation_id` (string, required); `specialists` (array of object, required).
 
 ### genomilab.report_specialist_progress
 
@@ -259,12 +265,16 @@ monitoring. Completion is terminal within that round but the same persistent
 specialist can receive a new assignment in the next round. This is not
 agent-message, reasoning, token, or native-task streaming.
 
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `specialist_id` (string, required); `status` (string, required, one of working | blocked | completed); `current_work` (string, required).
+
 ### genomilab.record_specialist_report
 
 Commit one immutable findings-and-gaps report for a specialist assigned to the
 current round. Findings cite exact current-round evidence or profile records;
 gaps may identify still-missing evidence. This report is synthesis only and
 cannot substitute for an evidence record.
+
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `specialist_id` (string, required); `report` (object, required).
 
 ### genomilab.inspect_investigation
 
@@ -273,6 +283,8 @@ capability catalog, context-bound brief authoring schema, and next actions.
 Before current-session authorization, an existing board is only a structural
 redacted marker; inspect again after authorization to read its full assignments.
 
+**Params**: `investigation_id` (string, required).
+
 ### genomilab.prepare_authorization
 
 Prepare the exact context candidate for patient review in the portal. Omit
@@ -280,10 +292,14 @@ Prepare the exact context candidate for patient review in the portal. Omit
 investigation. For an initial authorization, omit it only when every current
 profile fact is relevant.
 
+**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string); `purpose` (string).
+
 ### genomilab.record_patient_observations
 
 Record patient-provided facts for either initial onboarding or a later turn,
 then prepare the required initial or delta context authorization.
+
+**Params**: `investigation_id` (string, required); `observations` (array of object, required).
 
 ### genomilab.submit_plan
 
@@ -292,13 +308,19 @@ advertised capability names with their exact catalog parameters as immutable
 request IDs. The accepted plan version and investigation round are the same
 unit of work.
 
+**Params**: `investigation_id` (string, required); `focus_question` (string, required); `specialist_assignments` (array of object, required); `requests` (array of object, required).
+
 ### genomilab.execute_request
 
 Execute one accepted request ID. Never alter or resend its parameters here.
 
+**Params**: `investigation_id` (string, required); `request_id` (string, required).
+
 ### genomilab.check_request
 
 Poll the same accepted request ID only after it returns `in_progress`.
+
+**Params**: `investigation_id` (string, required); `request_id` (string, required).
 
 ### genomilab.submit_brief
 
@@ -306,11 +328,15 @@ Commit the exact `brief` advertised by the latest authorized inspection. Claims
 cite current evidence, profile, hypothesis, and gap identifiers; GenomiLab
 derives modality badges and preserves the clinical boundary.
 
+**Params**: `investigation_id` (string, required); `brief` (object, required).
+
 ### genomilab.submit_research_artifact
 
 Persist a round-bound unverified host artifact with its
 exact method, model, versions, input/output digests, and provenance. This route
 never verifies scientific or provider execution.
+
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `origin` (string, required, one of host_supplied_unverified); `artifact` (any, required).
 
 ### genomilab.verify_sequence_substitution
 
@@ -318,15 +344,21 @@ Verify an intended protein substitution against a supplied public reference
 protein sequence using deterministic local Genomi rules. The sequence is
 transient; the ledger stores only hashes and normalized descriptors.
 
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `gene` (string, required); `transcript_accession` (string, required); `protein_accession` (string, required); `coding_change` (string, required); `protein_substitution` (string, required); `public_reference_protein_sequence` (string, required); `reference_source_label` (string, required); `reference_source_version` (string, required); `reference_source_record_id` (string, required).
+
 ### genomilab.run_esm_substitution_analysis
 
 Run the same-round verified substitution through the configured bounded local
 ESM executor. Treat `status="unavailable"` as no execution and no result.
 
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `sequence_verification_artifact_id` (string, required); `public_reference_protein_sequence` (string, required).
+
 ### genomilab.run_proto_blinded_experiment_design
 
 Run a bounded same-round blinded-design request through the configured local
 Proto executor. Treat `status="unavailable"` as no execution and no result.
+
+**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `sequence_verification_artifact_id` (string, required); `objective` (string, required); `required_arm_classes` (array of assay_negative_control | functional_loss_control | test_variant | wild_type_reference, required); `readouts` (array of string, required).
 
 ### genomilab.list_research_artifacts
 
@@ -335,12 +367,19 @@ including their method, model, version, input/output, provenance, and fixed use
 boundaries. These records are not evidence, hypothesis support, brief claims,
 answer-readiness inputs, or clinician-export content.
 
+**Params**: `investigation_id` (string, required).
+
 ### genomilab.list_research_tools
 
 Inspect provider connection state and scientific-operation availability as
 separate facts. Connection readiness never proves scientific execution.
 
+**Params**: none.
+
 ### genomilab.revoke_context
 
 Revoke future GenomiLab access to the investigation's private context. Use the
 host's own controls separately if the native task must stop.
+
+**Params**: `investigation_id` (string, required).
+

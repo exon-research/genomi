@@ -116,6 +116,8 @@ unexamined is a host-agent failure mode.
 
 Explain nutrigenomic catalogue provenance, domain definitions, evidence-tier meanings, method limitations, and the non-prescription boundary.
 
+**Params**: none.
+
 **Use when**: The user or agent asks what the nutrigenomics catalogue is, where the records come from, what evidence tiers mean, or why the capability refuses diet prescriptions.
 
 **Why necessary**: Nutrigenomic language is easy to overstate. Explicit source context grounds the agent in the boundary before it interprets records.
@@ -129,6 +131,8 @@ Explain nutrigenomic catalogue provenance, domain definitions, evidence-tier mea
 ### nutrigenomics.list_domains
 
 List declared nutrigenomic domains with evidence-tier coverage and explicit out-of-scope-by-construction notes.
+
+**Params**: none.
 
 **Use when**: The user asks what nutrigenomic domains Genomi covers, or the host agent needs to validate that a domain is in scope before retrieving markers.
 
@@ -144,6 +148,8 @@ List declared nutrigenomic domains with evidence-tier coverage and explicit out-
 
 Retrieve curated single-marker records for a declared nutrigenomic domain, filtered by minimum evidence tier.
 
+**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established); `semantic_context` (object).
+
 **Use when**: The host agent needs curated single-marker evidence for a declared domain (folate_metabolism, lactose_tolerance, iron_storage, vitamin_d_status, lipid_diet_response, obesity_predisposition).
 
 **Why necessary**: Returns evidence-tiered records with explicit out_of_scope_claims so the agent can ground a nutrient/tolerance discussion without propagating pseudoscience claims about the variant.
@@ -158,6 +164,8 @@ Retrieve curated single-marker records for a declared nutrigenomic domain, filte
 
 Retrieve any nutrigenomic catalogue records referencing a specific rsID.
 
+**Params**: `rsid` (string, required).
+
 **Use when**: The host agent has a specific variant identifier and wants to know whether the nutrigenomic catalogue carries any records for it.
 
 **Why necessary**: A variant may participate in more than one declared domain. Variant-anchored lookup surfaces all matching curated records at once.
@@ -167,3 +175,4 @@ Retrieve any nutrigenomic catalogue records referencing a specific rsID.
 **Example prompts**: What does Genomi say about rs1801133 nutrigenomically? Are there nutrigenomic records for rs429358?
 
 **Result semantics**: Returns one or more curated records referencing the variant. coverage_status='in_scope_empty' when the variant is not in the catalogue; absence is not evidence of negligible effect.
+
