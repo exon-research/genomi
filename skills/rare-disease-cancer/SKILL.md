@@ -39,6 +39,12 @@ hereditary cancer.
 Support both public-only questions and selected active genome evidence.
 
 - Public-only questions stay public-only.
+- A variant the user reports from another test or report is a claim until it
+  is read from their selected genome. A public-only plan carries
+  `personal_genome_not_consulted:verify_reported_variant_in_genome_before_personal_interpretation`
+  and the verifying reads in `next_actions`. When the variant cannot be read
+  (not on the array, not callable, no genome selected), say so, give public
+  context only, and recommend clinical confirmation of the original report.
 - Active genome evidence is used only when the current chat has selected or
   approved active genome access.
 - GeneCards and MalaCards are context sources, not clinical-validity sources by

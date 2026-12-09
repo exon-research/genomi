@@ -349,14 +349,20 @@ def _build_risk_envelope(
         )
 
     if rankings:
-        return _env.evidence_present(
+        envelope = _env.evidence_present(
             operation="phenotype.plan_risk_investigation",
             query_scope=query_scope,
             personal_context=personal_context,
             coverage=coverage,
             observations=observations,
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION,
+            next_actions=_genome_verification_actions(target) if context_scope == "public_only" else None,
         )
+        if context_scope == "public_only":
+            # The plan is built from public sources alone. A variant the user
+            # reports from another test has not been read from their genome.
+            envelope["guidance"] = [PERSONAL_GENOME_NOT_CONSULTED_GUIDANCE, *envelope["guidance"]]
+        return envelope
 
     return _env.not_assessed(
         operation="phenotype.plan_risk_investigation",
@@ -366,6 +372,33 @@ def _build_risk_envelope(
         coverage=coverage,
         observations=observations,
     )
+
+
+PERSONAL_GENOME_NOT_CONSULTED_GUIDANCE = (
+    "personal_genome_not_consulted:verify_reported_variant_in_genome_before_personal_interpretation"
+)
+
+
+def _genome_verification_actions(target: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reads that check a reported variant against the selected genome."""
+
+    actions: list[dict[str, Any]] = [
+        {
+            "action": "read_reported_variant_from_genome",
+            "operation": "variant.resolve",
+            "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+        }
+    ]
+    genes = list(target.get("genes") or [])
+    if genes:
+        actions.append(
+            {
+                "action": "find_genome_variants_in_named_genes",
+                "operation": "variant.find_gene_variants",
+                "params": {"genes": genes},
+            }
+        )
+    return actions
 
 
 def risk_investigation_type_choices() -> list[str]:

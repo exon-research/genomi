@@ -450,6 +450,36 @@ def get_operation(name: str) -> Operation:
         raise _unknown_operation_error(name) from exc
 
 
+def require_params_in_input_schema(name: str, params: JsonObject, *, details: JsonObject | None = None) -> None:
+    """Refuse a host call whose parameter names do not fit the tool's input schema.
+
+    Every problem is reported at once with the accepted parameters, so one
+    failed call is enough for the host to correct the shape.
+    """
+
+    input_schema = get_operation(name).tool_definition()["inputSchema"]
+    properties: JsonObject = input_schema.get("properties") or {}
+    unknown_params = sorted(set(params) - set(properties))
+    missing_required_params = [
+        required for required in input_schema.get("required") or [] if params.get(required) in (None, "", [])
+    ]
+    if not unknown_params and not missing_required_params:
+        return
+    raise OperationError(
+        "invalid_params",
+        f"{name} params do not fit its input schema.",
+        details={
+            **(details or {}),
+            "unknown_params": unknown_params,
+            "missing_required_params": missing_required_params,
+            "accepted_params": {
+                accepted: {key: prop[key] for key in ("type", "enum", "items", "default") if key in prop}
+                for accepted, prop in properties.items()
+            },
+        },
+    )
+
+
 def _unknown_operation_error(name: str) -> OperationError:
     """Name the registered operations the host can choose from instead."""
 

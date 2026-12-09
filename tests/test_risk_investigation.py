@@ -61,6 +61,39 @@ class RiskInvestigationTests(unittest.TestCase):
         self.assertEqual(result["candidate_matrix"][0]["candidate_id"], "gene:BRCA1")
         self.assertEqual(result["candidate_matrix"][0]["best_evidence_lane"], "direct_source_match")
 
+    def test_public_only_plan_names_the_reads_that_verify_a_reported_variant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = prepare_risk_investigation(
+                Path(tmp) / "evidence.sqlite",
+                question="My 23andMe report says I have a BRCA2 variant. What is my cancer risk?",
+                gene="BRCA2",
+                investigation_type="cancer_risk",
+            )
+
+        envelope = result["evidence_envelope"]
+        self.assertEqual(result["context_scope"], "public_only")
+        self.assertFalse(envelope["personal_context"]["uses_personal_dna"])
+        self.assertEqual(envelope["answer_readiness"], "needs_clinical_confirmation")
+        self.assertEqual(
+            envelope["guidance"][0],
+            "personal_genome_not_consulted:verify_reported_variant_in_genome_before_personal_interpretation",
+        )
+        self.assertEqual(
+            envelope["next_actions"],
+            [
+                {
+                    "action": "read_reported_variant_from_genome",
+                    "operation": "variant.resolve",
+                    "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+                },
+                {
+                    "action": "find_genome_variants_in_named_genes",
+                    "operation": "variant.find_gene_variants",
+                    "params": {"genes": ["BRCA2"]},
+                },
+            ],
+        )
+
     def test_active_index_rare_disease_investigation_summarizes_matching_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"

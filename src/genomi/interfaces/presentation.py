@@ -540,7 +540,7 @@ def _present_health_marker_scan(result: JsonObject) -> JsonObject:
     """
 
     presented = _present_generic("health_markers.scan_markers", result)
-    for key in ("marker_calls", "marker_evidence"):
+    for key in ("marker_calls", "marker_evidence", "clinical_measurements"):
         if isinstance(result.get(key), list):
             presented[key] = result[key]
     return presented

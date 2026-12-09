@@ -150,6 +150,15 @@ class CorrectableToolErrorTests(GenomiRuntimeTestCase):
         self.assertEqual(payload["missing_required_params"], [])
         self.assertIn("venous_thrombosis", payload["accepted_params"]["domain_ids"]["items"]["enum"])
 
+    def test_direct_call_with_a_wrong_param_name_reports_the_accepted_params(self) -> None:
+        outcome = _tool_call("genomi.parse_source", {"path": "sample.vcf"})
+
+        self.assertTrue(outcome["is_error"])
+        payload = outcome["payload"]
+        self.assertEqual(payload["status"], "invalid_params")
+        self.assertEqual(payload["unknown_params"], ["path"])
+        self.assertEqual(payload["accepted_params"]["source"], {"type": "string"})
+
     def test_error_message_is_reported_once_in_envelope_notes(self) -> None:
         payload = OperationError("needs_input", "gene is required").to_json(operation="variant.resolve")
 

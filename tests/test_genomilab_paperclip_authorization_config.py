@@ -70,6 +70,9 @@ class PaperclipAuthorizationConfigTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.path = Path(self.temporary.name) / "paperclip-authorization.json"
+        # Owner-only from the start, whatever umask the suite runs under; the
+        # loader refuses a group- or world-writable configuration.
+        self.path.touch(mode=0o600)
 
     def _write(self, payload: object) -> None:
         self.path.write_text(json.dumps(payload), encoding="utf-8")

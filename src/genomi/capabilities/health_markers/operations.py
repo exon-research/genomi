@@ -64,6 +64,7 @@ def scan_markers(
     marker_calls: list[JsonObject] = []
     marker_evidence: list[JsonObject] = []
     haplotype_calls: list[JsonObject] = []
+    clinical_measurements: list[JsonObject] = []
     call_state_counts = dict.fromkeys(genotyping.CALL_STATES, 0)
     effect_allele_markers = 0
     for domain_id in selected_domains:
@@ -92,6 +93,12 @@ def scan_markers(
             )
             if "observed_genotype" in observation:
                 marker_evidence.append(_evidence_row(record))
+        if any(
+            observation["call_state"] == genotyping.GENOTYPE_OBSERVED for observation in observations_by_rsid.values()
+        ):
+            clinical_measurements.extend(
+                {"domain_id": domain_id, **measurement} for measurement in definition.get("clinical_measurements", [])
+            )
         if definition.get("haplotype_system") == "apoe_epsilon":
             haplotype_calls.append({"domain_id": domain_id, **genotyping.apoe_epsilon_call(observations_by_rsid)})
 
@@ -105,6 +112,7 @@ def scan_markers(
         "marker_calls": marker_calls,
         "haplotype_calls": haplotype_calls,
         "marker_evidence": marker_evidence,
+        "clinical_measurements": clinical_measurements,
         "not_covered_by_marker_screen": list(catalog.NOT_COVERED_BY_MARKER_SCREEN),
     }
     envelope_fields: JsonObject = {
@@ -118,11 +126,15 @@ def scan_markers(
             "call_state_counts": call_state_counts,
         },
     }
-    unread_guidance = []
+    scan_guidance = []
     if call_state_counts[genotyping.LOW_QUALITY_GENOTYPE]:
-        unread_guidance.append("low_quality_genotype:report_as_unconfirmed_and_recommend_clinical_test")
+        scan_guidance.append("low_quality_genotype:report_as_unconfirmed_and_recommend_clinical_test")
     if genotyped + call_state_counts[genotyping.LOW_QUALITY_GENOTYPE] < marker_count:
-        unread_guidance.append("marker_not_genotyped:do_not_report_as_effect_allele_absent")
+        scan_guidance.append("marker_not_genotyped:do_not_report_as_effect_allele_absent")
+    if clinical_measurements:
+        # A routine lab value shows whether a marker's effect is being
+        # expressed; the genotype alone does not.
+        scan_guidance.append("clinical_measurements_listed:relate_genotype_to_user_supplied_measurements")
     other_build = _other_build_with_marker_reads(reader, selected_domains, genome_build) if not marker_evidence else None
     if other_build:
         # Nothing was read on the index's build, yet called records carry marker
@@ -143,7 +155,7 @@ def scan_markers(
     elif not genotyped:
         result["evidence_envelope"] = _env.not_assessed(
             reason="no curated marker has a confident genotype in this Active Genome Index",
-            guidance=unread_guidance,
+            guidance=scan_guidance,
             **envelope_fields,
         )
     elif not effect_allele_markers:
@@ -151,7 +163,7 @@ def scan_markers(
             guidance=[
                 "effect_allele_not_observed:state_per_marker_without_ruling_out_condition",
                 "marker_screen_scope:report_what_was_not_screened",
-                *unread_guidance,
+                *scan_guidance,
             ],
             **envelope_fields,
         )
@@ -161,7 +173,7 @@ def scan_markers(
             guidance=[
                 "single_marker_evidence:do_not_present_as_diagnosis_or_overall_risk",
                 "marker_screen_scope:report_what_was_not_screened",
-                *unread_guidance,
+                *scan_guidance,
             ],
             **envelope_fields,
         )

@@ -36,6 +36,11 @@ screened.
   - `marker_evidence`: the cited record for each marker a genotype was read at
     (`established_effect`, `established_caveats`, `out_of_scope_claims`,
     `sources`), joined to `marker_calls` by `rsid`.
+  - `clinical_measurements`: for each domain with a genotype, the routine lab
+    measurements (with LOINC codes) that show whether the marker's effect is
+    being expressed in the body: serum ferritin and transferrin saturation for
+    HFE, Lp(a) concentration for LPA, HbA1c and fasting glucose for TCF7L2,
+    serum alpha-1 antitrypsin for SERPINA1.
 - `effect_allele_copies` (0, 1, or 2) counts the named effect allele in the
   observed genotype. It means the same thing on GRCh37 and GRCh38, including
   where the reference sequence itself carries the effect allele.
@@ -61,6 +66,14 @@ Lead with markers where the effect allele was observed, then say which markers
 showed no effect allele, which could not be read, and what was not screened.
 Use each record's own effect and caveat text; these are single markers, not an
 overall risk estimate or a diagnosis.
+
+When the user has shared lab results, a health record, or wearable data, set
+each value named in `clinical_measurements` beside the genotype for its domain.
+The measurement shows current status; the genotype shows predisposition. A
+flagged measurement with no effect allele is not explained by these markers,
+and an effect allele with a normal measurement is a predisposition that is not
+currently expressed. When a listed measurement has not been shared, name it as
+the test that would show whether the marker matters for this person.
 
 ## Tools
 

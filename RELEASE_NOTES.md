@@ -96,6 +96,18 @@
   libraries) together with the ready-to-run genotype read. `variant.resolve`
   names it as the next action when an rsID has no coordinates and the genome
   has no record labelled with it. Only the public rsID is sent.
+- A public-only `phenotype.plan_risk_investigation` result carries
+  `personal_genome_not_consulted:verify_reported_variant_in_genome_before_personal_interpretation`
+  and names the reads that verify a user-reported variant in `next_actions`,
+  so a hereditary-disease or cancer-risk answer is not built on an unread
+  genotype.
+- `health_markers.scan_markers` and `health_markers.list_domains` return
+  `clinical_measurements`: the routine lab measurements, with LOINC codes, that
+  show whether a marker's effect is being expressed (ferritin and transferrin
+  saturation for HFE, Lp(a) for LPA, HbA1c and fasting glucose for TCF7L2,
+  alpha-1 antitrypsin for SERPINA1), so a host can relate a genotype to lab
+  values the user has shared.
+- Direct MCP tool calls get the same parameter check as dispatched ones.
 - `genomi.describe_context` returns live session state only. The static
   selection, access, and digitization rules it repeated on every call are in
   the root skill, and unset fields are left out.

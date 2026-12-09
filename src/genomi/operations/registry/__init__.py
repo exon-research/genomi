@@ -262,6 +262,7 @@ from .table import (
     all_operations,
     call_operation,
     get_operation,
+    require_params_in_input_schema,
     list_operations,
     load_params,
     operation_discovery_payload,

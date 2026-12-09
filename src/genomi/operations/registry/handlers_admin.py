@@ -552,7 +552,7 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
     tool name and params.
     """
     from .model import _operation_capability
-    from .table import call_operation, get_operation
+    from .table import call_operation, get_operation, require_params_in_input_schema
 
     tool_name = params.get("tool")
     inner_params = params.get("params")
@@ -580,40 +580,11 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
             f"{tool_name!r} is a base tool (capability={target_capability!r}); call it directly via MCP rather than through genomi.invoke",
         )
 
-    _require_params_in_input_schema(tool_name, target.tool_definition()["inputSchema"], inner_params)
+    require_params_in_input_schema(tool_name, inner_params, details={"dispatched_tool": tool_name})
     result = call_operation(tool_name, inner_params)
     if isinstance(result, dict):
         result = {"dispatched_tool": tool_name, **result}
     return result
-
-
-def _require_params_in_input_schema(tool_name: str, input_schema: JsonObject, params: JsonObject) -> None:
-    """Refuse a dispatched call whose parameter names do not fit the tool's input schema.
-
-    Every problem is reported at once with the accepted parameters, so one
-    failed call is enough for the host to correct the shape.
-    """
-
-    properties: JsonObject = input_schema.get("properties") or {}
-    unknown_params = sorted(set(params) - set(properties))
-    missing_required_params = [
-        name for name in input_schema.get("required") or [] if params.get(name) in (None, "", [])
-    ]
-    if not unknown_params and not missing_required_params:
-        return
-    raise OperationError(
-        "invalid_params",
-        f"{tool_name} params do not fit its input schema.",
-        details={
-            "dispatched_tool": tool_name,
-            "unknown_params": unknown_params,
-            "missing_required_params": missing_required_params,
-            "accepted_params": {
-                name: {key: prop[key] for key in ("type", "enum", "items", "default") if key in prop}
-                for name, prop in properties.items()
-            },
-        },
-    )
 
 
 def _resources_list(_: JsonObject) -> JsonObject:

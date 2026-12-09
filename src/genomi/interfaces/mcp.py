@@ -12,8 +12,8 @@ from ..operations import (
     OperationError,
     call_operation,
     defaults_applied_for_call,
-    get_operation,
     operation_discovery_payload,
+    require_params_in_input_schema,
 )
 from ..runtime import background_jobs
 from .presentation import present_error, present_result
@@ -129,7 +129,7 @@ def handle_request(
 
 
 def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObject:
-    get_operation(name)
+    require_params_in_input_schema(name, arguments)
     if _background_enabled() and name not in BACKGROUND_DIRECT_OPERATIONS and not name.startswith("genomilab."):
         timeout_seconds = background_jobs.background_timeout_seconds()
         job = background_jobs.start_operation_job(name, arguments)
