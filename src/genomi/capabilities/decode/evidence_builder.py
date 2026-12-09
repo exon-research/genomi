@@ -107,6 +107,10 @@ def build_dashboard_evidence(
             review_result = run("pharmacogenomics.review_medication", target)
             _append_panel_result(evidence, panel_states, "pgx", "pharmacogenomics.review_medication", review_result)
 
+    if "health_markers" in panels:
+        result = run("health_markers.scan_markers")
+        _store_panel(evidence, panel_states, "health_markers", "health_markers.scan_markers", result)
+
     if "risk" in panels:
         evidence["risk"] = []
         risk_review_types = _risk_review_types(safe_params)
@@ -337,19 +341,16 @@ def _risk_review_types(params: JsonObject) -> list[str]:
 
 
 def _risk_review_requests(*, review_types: list[str], clinvar_result: JsonObject | None) -> list[JsonObject]:
-    if not review_types:
-        return []
+    # A review reads the ClinVar matches the scan produced. When the scan was
+    # blocked (for example its library is not installed) there is nothing to
+    # review; the scan's own state is what the risk panel reports.
     matches = _clinvar_matches_source(clinvar_result)
-    requests: list[JsonObject] = []
-    for review_type in review_types:
-        params = {
-            "investigation_type": review_type,
-            "include_active_genome_index": True,
-        }
-        if matches:
-            params["matches"] = matches
-        requests.append(params)
-    return requests
+    if not review_types or not matches:
+        return []
+    return [
+        {"investigation_type": review_type, "include_active_genome_index": True, "matches": matches}
+        for review_type in review_types
+    ]
 
 
 def _clinvar_matches_source(result: JsonObject | None) -> str | None:
@@ -498,6 +499,9 @@ def _panel_state(
 
 
 def _panel_status(panel: str, value: Any) -> str:
+    # A blocked source produced nothing for the panel whatever shape it returned.
+    if isinstance(value, dict) and str(value.get("status") or "") in _BLOCKED_STATUSES:
+        return str(value["status"])
     if _is_empty_panel_value(panel, value):
         if isinstance(value, dict):
             status = str(value.get("status") or value.get("coverage_state") or "")

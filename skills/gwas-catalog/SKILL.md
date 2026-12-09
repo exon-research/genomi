@@ -61,7 +61,7 @@ Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-a
 
 Compare candidate rsIDs by population-trait GWAS Catalog association evidence.
 
-**Params**: `phenotype` (string, required); `variants` (array of string, required); `association_limit` (integer, default 200); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api); `semantic_context` (object).
+**Params**: `phenotype` (string, required); `variants` (array of string, required); `association_limit` (integer, default 200); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Use when**: Returns GWAS Catalog population-trait association records for candidate rsIDs, ranked by trait match and p-value.
 

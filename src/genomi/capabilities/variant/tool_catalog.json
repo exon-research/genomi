@@ -169,7 +169,8 @@
         "db",
         "shared_db",
         "agi_id",
-        "active_genome_index"
+        "active_genome_index",
+        "genome_build"
       ],
       "privacy_scope": "target_scoped",
       "operation_scope": "read",

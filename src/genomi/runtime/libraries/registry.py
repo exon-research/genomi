@@ -372,10 +372,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         size_class="online",
         source=Source(
             api_base="https://www.ebi.ac.uk/gwas/rest/api/v2",
-            urls=(
-                "https://www.ebi.ac.uk/gwas/",
-                "https://www.ebi.ac.uk/gwas/rest/api",
-            ),
+            urls=("https://www.ebi.ac.uk/gwas/",),
         ),
         freshness=Freshness.LIVE,
     ),

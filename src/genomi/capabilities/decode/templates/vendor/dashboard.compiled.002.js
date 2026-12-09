@@ -1,5 +1,43 @@
 // AUTO-GENERATED chunk 2/3 from dashboard sources by scripts/build_dashboard.py - do not edit by hand.
-// source-sha256: 6b67c316a73ac2de502e8c7ea6094d3a343890b34b3b786fc33461b695712cc5
+// source-sha256: ed08d89f160e5fba8d81d49e6e84e406d11ffce7a3f56d43ff7f1280028f798c
+    }, v.evidenceQuality || ''));
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      height: Math.max(0, (rows.length - endIdx) * ROW_H)
+    }
+  })), rows.length > 0 && /*#__PURE__*/React.createElement("div", {
+    style: {
+      padding: '9px 14px',
+      borderTop: '1px solid var(--border)',
+      fontSize: 11,
+      color: 'var(--text3)',
+      display: 'flex',
+      justifyContent: 'space-between',
+      gap: 12,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("span", null, rows.length.toLocaleString(), " variants"), /*#__PURE__*/React.createElement("span", null, "Scroll to explore \xB7 rendering ", Math.min(endIdx - startIdx, rows.length), " rows")));
+}
+function VariantsView() {
+  const hasPlp = VARIANTS_DATA && VARIANTS_DATA.length > 0;
+  const hasAll = VARIANTS_ALL_DATA && VARIANTS_ALL_DATA.length > 0;
+  if (!hasPlp && !hasAll) return /*#__PURE__*/React.createElement(EmptyPanel, {
+    title: "Variants",
+    panel: "variants"
+  });
+  const [search, setSearch] = React.useState('');
+  const [sigFilter, setSigFilter] = React.useState('all');
+  function matchesSearch(v) {
+    if (!search) return true;
+    const s = search.toLowerCase();
+    return (v.rsid || '').toLowerCase().includes(s) || (v.gene || '').toLowerCase().includes(s) || (v.conditionShort || '').toLowerCase().includes(s) || (v.clinvarSignificance || '').toLowerCase().includes(s);
+  }
+  function matchesSigFilter(v) {
+    if (sigFilter === 'all') return true;
+    const s = (v.clinvarSignificance || '').toLowerCase();
+    if (sigFilter === 'plp') return s.includes('pathogenic');
+    if (sigFilter === 'vus') return s.includes('uncertain');
+    if (sigFilter === 'benign') return s.includes('benign');
     if (sigFilter === 'other') return !s.includes('pathogenic') && !s.includes('uncertain') && !s.includes('benign');
     return true;
   }
@@ -764,15 +802,70 @@ function AncestryView() {
     }
   }, "Broad reference clusters"), centroidRows(superpopulationCentroids, true))))));
 }
-function NutrigenomicsView() {
-  if (!NUTRI_DATA) return /*#__PURE__*/React.createElement(EmptyPanel, {
-    title: "Nutrigenomics",
-    panel: "nutrigenomics"
+
+// One entry per screened condition, in screen order, with the marker rows
+// read for it. `finding` says what the genome shows across those markers.
+function healthMarkerConditions(rows) {
+  const conditions = [];
+  const byId = {};
+  rows.forEach(row => {
+    const id = row.domainId || row.condition || row.rsid;
+    if (!byId[id]) {
+      byId[id] = {
+        id,
+        condition: row.condition || row.gene || row.rsid,
+        haplotype: row.haplotype || null,
+        measurements: Array.isArray(row.measurements) ? row.measurements : [],
+        markers: []
+      };
+      conditions.push(byId[id]);
+    }
+    byId[id].markers.push(row);
   });
-  const tierColors = {
-    established: '#10b981',
-    probable: '#f59e0b',
-    emerging: '#8b5cf6'
+  conditions.forEach(c => {
+    const read = c.markers.filter(m => m.callState === 'genotype_observed');
+    c.found = read.filter(m => Number(m.effectAlleleCopies) > 0);
+    if (c.found.length > 0) c.finding = 'found';else if (read.length === c.markers.length) c.finding = 'not_found';else if (read.length > 0) c.finding = 'partly_read';else c.finding = 'not_read';
+  });
+  const order = {
+    found: 0,
+    partly_read: 1,
+    not_read: 2,
+    not_found: 3
+  };
+  return conditions.slice().sort((a, b) => order[a.finding] - order[b.finding]);
+}
+function HealthMarkersView() {
+  if (!HEALTH_DATA) return /*#__PURE__*/React.createElement(EmptyPanel, {
+    title: "Health Markers",
+    panel: "health_markers"
+  });
+  const conditions = healthMarkerConditions(HEALTH_DATA);
+  const readCount = HEALTH_DATA.filter(m => m.callState === 'genotype_observed').length;
+  const foundCount = conditions.filter(c => c.finding === 'found').length;
+  const findings = {
+    found: {
+      label: 'Effect allele found',
+      color: '#f59e0b'
+    },
+    not_found: {
+      label: 'Effect allele not found',
+      color: '#10b981'
+    },
+    partly_read: {
+      label: 'Partly read',
+      color: '#888888'
+    },
+    not_read: {
+      label: 'Not read from this file',
+      color: '#888888'
+    }
+  };
+  const unreadLabels = {
+    no_call: 'No call in this file',
+    not_covered: 'Not in this file',
+    low_quality_genotype: 'Low-quality call',
+    unexpected_alleles: 'Unexpected alleles'
   };
   return /*#__PURE__*/React.createElement("div", {
     className: "view-content"
@@ -780,121 +873,28 @@ function NutrigenomicsView() {
     className: "view-header"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h2", {
     className: "view-title"
-  }, "Nutrition Marker Reference"), /*#__PURE__*/React.createElement("p", {
+  }, "Health Markers"), /*#__PURE__*/React.createElement("p", {
     className: "view-subtitle"
-  }, "Research context for gene\u2013nutrition markers"))), /*#__PURE__*/React.createElement("div", {
-    className: "card",
-    style: {
-      padding: '14px 18px',
-      marginBottom: 20,
-      color: '#aaa',
-      fontSize: 12,
-      lineHeight: 1.6
-    }
-  }, /*#__PURE__*/React.createElement("strong", {
-    style: {
-      color: '#e5e5e5'
-    }
-  }, "Use these records as nutrition research background."), " Personal interpretation begins with genotype evidence at each marker. A qualified clinician or dietitian can connect confirmed results with diet or supplement decisions."), /*#__PURE__*/React.createElement("div", {
-    className: "nutri-grid"
-  }, NUTRI_DATA.map((d, i) => {
-    const tc = tierColors[d.evidenceTier] || '#666';
-    return /*#__PURE__*/React.createElement("div", {
-      key: i,
-      className: "nutri-card"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "nutri-card-title-row",
-      style: {
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        gap: 10
-      }
-    }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-      style: {
-        color: '#e5e5e5',
-        fontWeight: 600,
-        fontSize: 14
-      }
-    }, d.marker), /*#__PURE__*/React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 8,
-        marginTop: 4,
-        alignItems: 'center'
-      }
-    }, /*#__PURE__*/React.createElement("span", {
-      className: "mono-text",
-      style: {
-        color: '#3b82f6'
-      }
-    }, d.gene), /*#__PURE__*/React.createElement("span", {
-      className: "mono-text"
-    }, d.rsid), d.status && /*#__PURE__*/React.createElement("span", {
-      className: "genotype-badge"
-    }, d.status))), /*#__PURE__*/React.createElement("span", {
-      className: "badge",
-      style: {
-        background: tc + '18',
-        color: tc,
-        borderColor: tc + '30'
-      }
-    }, d.evidenceTier)), /*#__PURE__*/React.createElement("div", {
-      style: {
-        color: '#666',
-        fontSize: 10,
-        textTransform: 'uppercase',
-        letterSpacing: '0.05em',
-        marginTop: 12
-      }
-    }, "What research reports"), /*#__PURE__*/React.createElement("div", {
-      style: {
-        color: '#999',
-        fontSize: 12,
-        lineHeight: 1.6,
-        marginTop: 5
-      }
-    }, d.recommendation));
-  })));
-}
-function Sidebar({
-  active,
-  onNav
-}) {
-  let lastSection = '';
-  return /*#__PURE__*/React.createElement("div", {
-    className: "sidebar"
+  }, "Well-established single markers read from your genome"))), /*#__PURE__*/React.createElement("div", {
+    className: "stats-grid health-stats"
   }, /*#__PURE__*/React.createElement("div", {
-    className: "sidebar-logo"
-  }, /*#__PURE__*/React.createElement("img", {
-    className: "sidebar-logo-icon",
-    alt: "Genomi",
-    src: "__GENOMI_LOGO_DATA_URL__"
-  }), /*#__PURE__*/React.createElement("span", {
-    className: "sidebar-logo-text"
-  }, "Genomi"), /*#__PURE__*/React.createElement("span", {
-    className: "sidebar-logo-version"
-  }, "v0.4")), /*#__PURE__*/React.createElement("nav", {
-    className: "sidebar-nav"
-  }, AVAILABLE_NAV.map(item => {
-    const showSection = item.section !== lastSection;
-    lastSection = item.section;
-    return /*#__PURE__*/React.createElement(React.Fragment, {
-      key: item.id
-    }, showSection && /*#__PURE__*/React.createElement("div", {
-      className: "sidebar-section-label"
-    }, item.section), /*#__PURE__*/React.createElement("div", {
-      className: `nav-item ${active === item.id ? 'active' : ''}`,
-      onClick: () => onNav(item.id)
-    }, /*#__PURE__*/React.createElement("span", {
-      className: "nav-icon"
-    }, item.icon), /*#__PURE__*/React.createElement("span", null, item.label)));
-  })), /*#__PURE__*/React.createElement("div", {
-    className: "sidebar-footer"
-  }, "Experimental \xB7 Research use only", /*#__PURE__*/React.createElement("br", null), "Clinical confirmation supports health decisions", RENDERED_AT && /*#__PURE__*/React.createElement("span", {
-    className: "timestamp"
-  }, "rendered ", RENDERED_AT)));
-}
-function MobileNav({
-  active,
-  onNav
+    className: "stat-card"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "stat-value",
+    style: {
+      color: '#f59e0b'
+    }
+  }, foundCount), /*#__PURE__*/React.createElement("div", {
+    className: "stat-label"
+  }, "Conditions with an effect allele"), /*#__PURE__*/React.createElement("div", {
+    className: "stat-sub"
+  }, "of ", conditions.length, " screened")), /*#__PURE__*/React.createElement("div", {
+    className: "stat-card"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "stat-value",
+    style: {
+      color: '#3b82f6'
+    }
+  }, readCount), /*#__PURE__*/React.createElement("div", {
+    className: "stat-label"
+  }, "Markers read"), /*#__PURE__*/React.createElement("div", {

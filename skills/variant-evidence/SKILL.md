@@ -163,7 +163,7 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 
 Resolve one variant target and return deterministic public, local sample, and stored evidence facts.
 
-**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38); `agi_id` (string, taken from the session when omitted); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
+**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
 
 **Use when**: The user gives an rsID, chromosome coordinate, allele string, locus, region, or mixed variant text and needs deterministic facts before interpretation. The agent wants one lookup that can check the selected Active Genome Index and optionally approved previously parsed Active Genome Index records.
 

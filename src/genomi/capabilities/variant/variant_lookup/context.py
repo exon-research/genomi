@@ -404,6 +404,22 @@ def _build_variant_envelope(
             coverage=coverage,
             observations=observations,
         )
+    if not (has_sample or has_public or has_support) and any(
+        action["action"] == "fetch_rsid_coordinates" for action in next_actions
+    ):
+        # Nothing located the rsID: the installed sources hold no coordinates for
+        # it and the genome was searched by label only. The position was never
+        # read, so this is not "not observed".
+        return _env.not_assessed(
+            operation="variant.resolve",
+            reason="The rsID has no coordinates in the installed sources, so the genome was not read at its position.",
+            query_scope=query_scope,
+            personal_context=personal_context,
+            coverage=coverage,
+            observations=observations,
+            next_actions=next_actions,
+            guidance=["rsid_position_not_read:fetch_rsid_coordinates_then_read_the_genome_by_position"],
+        )
     if has_sample or has_public or has_support:
         return _env.evidence_present(
             operation="variant.resolve",

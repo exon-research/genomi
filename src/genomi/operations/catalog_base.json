@@ -140,7 +140,7 @@
             "description": "Optional subset of dashboard panels to gather. Omitted means every dashboard panel.",
             "items": {
               "type": "string",
-              "enum": ["overview", "variants", "variants_all", "pgx", "risk", "ancestry", "nutrigenomics"]
+              "enum": ["overview", "variants", "variants_all", "pgx", "health_markers", "risk", "ancestry", "nutrigenomics"]
             },
             "uniqueItems": true
           },

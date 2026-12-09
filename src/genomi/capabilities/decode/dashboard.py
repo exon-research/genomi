@@ -29,9 +29,11 @@ from .panel_adapters import (
     PanelNormalizationError,
     is_native_empty_panel,
     native_panel_rows,
+    normalize_health_markers_panel,
     normalize_pgx_panel,
     normalize_risk_panel,
 )
+from .health_marker_panel_rows import HEALTH_MARKER_ROW_FIELDS
 from .panel_states import build_dashboard_metadata
 
 JsonObject = dict[str, Any]
@@ -41,6 +43,7 @@ PANEL_KEYS: tuple[str, ...] = (
     "variants",
     "variants_all",
     "pgx",
+    "health_markers",
     "risk",
     "ancestry",
     "nutrigenomics",
@@ -530,6 +533,7 @@ _PANEL_NORMALIZERS: dict[str, Any] = {
     "variants": _normalize_variants,
     "variants_all": _normalize_variants_all,
     "pgx": normalize_pgx_panel,
+    "health_markers": normalize_health_markers_panel,
     "risk": normalize_risk_panel,
     "nutrigenomics": _normalize_nutrigenomics,
 }
@@ -627,6 +631,7 @@ _PANEL_SCHEMAS: dict[str, dict[str, Any]] = {
         "kind": "list",
         "row_fields": ("marker", "gene", "rsid", "status", "recommendation", "evidenceTier"),
     },
+    "health_markers": {"kind": "list", "required": ("rsid", "callState"), "row_fields": HEALTH_MARKER_ROW_FIELDS},
 }
 
 

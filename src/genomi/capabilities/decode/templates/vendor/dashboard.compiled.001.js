@@ -1,5 +1,5 @@
 // AUTO-GENERATED chunk 1/3 from dashboard sources by scripts/build_dashboard.py - do not edit by hand.
-// source-sha256: 6b67c316a73ac2de502e8c7ea6094d3a343890b34b3b786fc33461b695712cc5
+// source-sha256: ed08d89f160e5fba8d81d49e6e84e406d11ffce7a3f56d43ff7f1280028f798c
 const PGX_IMPACT_COLORS = {
   normal: '#10b981',
   moderate: '#f59e0b',
@@ -156,6 +156,7 @@ const PGX_DATA = Array.isArray(EV.pgx) ? EV.pgx : null;
 const PRS_DATA = Array.isArray(EV.risk) ? EV.risk : null;
 const ANCESTRY_DATA = EV.ancestry || null;
 const NUTRI_DATA = Array.isArray(EV.nutrigenomics) ? EV.nutrigenomics : null;
+const HEALTH_DATA = Array.isArray(EV.health_markers) ? EV.health_markers : null;
 const VARIANTS_ALL_DATA = Array.isArray(EV.variants_all) ? EV.variants_all : null;
 const DASHBOARD_META = EV.__dashboard || {};
 const UNAVAILABLE_PANELS = Array.isArray(DASHBOARD_META.unavailablePanels) ? DASHBOARD_META.unavailablePanels : [];
@@ -178,6 +179,12 @@ const NAV_ITEMS = [{
   icon: '◉',
   section: 'Genomics',
   panel: 'pgx'
+}, {
+  id: 'health',
+  label: 'Health Markers',
+  icon: '◍',
+  section: 'Genomics',
+  panel: 'health_markers'
 }, {
   id: 'risk',
   label: 'Risk Review',
@@ -315,7 +322,8 @@ function OverviewView({
   const riskHi = PRS_DATA && PRS_DATA.length > 0 ? PRS_DATA.slice(0, 3) : null;
   const ancestryHi = ANCESTRY_DATA && ANCESTRY_DATA.closestSuperpopulation && ANCESTRY_DATA.closestPopulation ? ANCESTRY_DATA : null;
   const nutriHi = NUTRI_DATA && NUTRI_DATA.length > 0 ? NUTRI_DATA.slice(0, 3) : null;
-  const anyHighlights = !!(variantsHi || pgxHi || riskHi || ancestryHi || nutriHi);
+  const healthHi = HEALTH_DATA && HEALTH_DATA.length > 0 ? healthMarkerConditions(HEALTH_DATA) : null;
+  const anyHighlights = !!(variantsHi || pgxHi || riskHi || ancestryHi || nutriHi || healthHi);
   return /*#__PURE__*/React.createElement("div", {
     className: "view-content"
   }, /*#__PURE__*/React.createElement("div", {
@@ -664,7 +672,37 @@ function OverviewView({
       marginTop: 10,
       lineHeight: 1.5
     }
-  }, "Reference-dataset comparison; ancestry percentages use a different method.")), nutriHi && /*#__PURE__*/React.createElement(HighlightCard, {
+  }, "Reference-dataset comparison; ancestry percentages use a different method.")), healthHi && /*#__PURE__*/React.createElement(HighlightCard, {
+    title: "Health markers",
+    onNav: onNav ? () => onNav('health') : null
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      color: '#e5e5e5',
+      fontSize: 18,
+      fontWeight: 700
+    }
+  }, healthHi.filter(c => c.finding === 'found').length, " of ", healthHi.length, " conditions with an effect allele"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 6,
+      marginTop: 10
+    }
+  }, healthHi.filter(c => c.finding === 'found').slice(0, 3).map(c => /*#__PURE__*/React.createElement("div", {
+    key: c.id,
+    style: {
+      color: '#aaa',
+      fontSize: 12,
+      lineHeight: 1.5
+    }
+  }, c.condition, c.haplotype ? ` · ${c.haplotype}` : ''))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      color: '#555',
+      fontSize: 10,
+      marginTop: 10,
+      lineHeight: 1.5
+    }
+  }, "One factor each, not a diagnosis. Markers that could not be read are unknown, not absent.")), nutriHi && /*#__PURE__*/React.createElement(HighlightCard, {
     title: "Nutrition marker reference",
     onNav: onNav ? () => onNav('nutrigenomics') : null
   }, /*#__PURE__*/React.createElement("div", {
@@ -860,41 +898,3 @@ function VirtualVariantTable({
         color: '#777',
         fontSize: 11
       }
-    }, v.evidenceQuality || ''));
-  }), /*#__PURE__*/React.createElement("div", {
-    style: {
-      height: Math.max(0, (rows.length - endIdx) * ROW_H)
-    }
-  })), rows.length > 0 && /*#__PURE__*/React.createElement("div", {
-    style: {
-      padding: '9px 14px',
-      borderTop: '1px solid var(--border)',
-      fontSize: 11,
-      color: 'var(--text3)',
-      display: 'flex',
-      justifyContent: 'space-between',
-      gap: 12,
-      flexWrap: 'wrap'
-    }
-  }, /*#__PURE__*/React.createElement("span", null, rows.length.toLocaleString(), " variants"), /*#__PURE__*/React.createElement("span", null, "Scroll to explore \xB7 rendering ", Math.min(endIdx - startIdx, rows.length), " rows")));
-}
-function VariantsView() {
-  const hasPlp = VARIANTS_DATA && VARIANTS_DATA.length > 0;
-  const hasAll = VARIANTS_ALL_DATA && VARIANTS_ALL_DATA.length > 0;
-  if (!hasPlp && !hasAll) return /*#__PURE__*/React.createElement(EmptyPanel, {
-    title: "Variants",
-    panel: "variants"
-  });
-  const [search, setSearch] = React.useState('');
-  const [sigFilter, setSigFilter] = React.useState('all');
-  function matchesSearch(v) {
-    if (!search) return true;
-    const s = search.toLowerCase();
-    return (v.rsid || '').toLowerCase().includes(s) || (v.gene || '').toLowerCase().includes(s) || (v.conditionShort || '').toLowerCase().includes(s) || (v.clinvarSignificance || '').toLowerCase().includes(s);
-  }
-  function matchesSigFilter(v) {
-    if (sigFilter === 'all') return true;
-    const s = (v.clinvarSignificance || '').toLowerCase();
-    if (sigFilter === 'plp') return s.includes('pathogenic');
-    if (sigFilter === 'vus') return s.includes('uncertain');
-    if (sigFilter === 'benign') return s.includes('benign');

@@ -69,6 +69,11 @@ The renderer normalizes native upstream-op shapes internally:
 - `variants` — adapts `clinvar.scan_candidates` variant inventory rows;
   `clinvar.match_variants` JSONL rows (`{sample_variant, clinvar}`) are also
   handled. Carrier/condition review groups render under `risk`, not variants.
+- `health_markers` — adapts `health_markers.scan_markers`: one row per curated
+  marker with the genotype read, the copies of the effect allele, the cited
+  effect record for markers that were read, the APOE combined genotype, and the
+  lab measurements that show whether an effect is being expressed. The view
+  groups rows by condition and lists conditions with an effect allele first.
 - `nutrigenomics` — adapts `nutrigenomics.retrieve_domain_markers`; it extracts
   `gene.symbol`, `variant.rsid`, `established_effect.claim` (→ `recommendation`),
   `evidence_tier`, and domain label (→ `marker`).
@@ -163,7 +168,7 @@ tell the user the adjusted URL.
 Support operation used by `decode.render_dashboard` to inspect panel readiness
 and gaps. Normal dashboard requests should call `decode.render_dashboard`.
 
-**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, taken from the session when omitted); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string, taken from the session when omitted).
+**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, taken from the session when omitted); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string, taken from the session when omitted).
 
 ### decode.render_dashboard
 
@@ -174,7 +179,7 @@ standard `evidence_envelope`. The `serve` block tells the host agent how to
 expose the dashboard at a localhost URL — see the "Serving the dashboard"
 section above.
 
-**Params**: `panels` (array of overview | variants | variants_all | pgx | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string); `output` (string).
+**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string); `output` (string).
 
 ## Cross-Capability Synthesis
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
+from genomi.capabilities.decode import dashboard as decode_dashboard
 from genomi.capabilities.decode import evidence_builder
 from genomi.evidence import init_evidence_db
 from genomi.interfaces.presentation import present_result
@@ -107,6 +108,11 @@ class DecodeDashboardEvidenceBuilderTests(unittest.TestCase):
                             "variant": {"rsid": "rs1801133"},
                         }
                     ],
+                }
+            if operation == "health_markers.scan_markers":
+                return {
+                    "coverage_state": "data_returned",
+                    "marker_calls": [{"rsid": "rs6025", "gene": "F5", "call_state": "no_call"}],
                 }
             raise AssertionError(f"unexpected operation {operation}")
 
@@ -387,6 +393,131 @@ class DecodeDashboardEvidenceBuilderTests(unittest.TestCase):
                 "prs.calculate_score",
                 "phenotype.plan_risk_investigation",
                 "phenotype.plan_risk_investigation",
+            ],
+        )
+
+    def test_risk_panel_reports_a_blocked_clinvar_scan_and_requests_no_review(self) -> None:
+        calls: list[str] = []
+
+        def run(operation: str, params: dict | None = None) -> dict:
+            calls.append(operation)
+            if operation == "clinvar.scan_candidates":
+                return {"status": "requires_library_install", "missing_library": {"library": "clinvar-grch37"}}
+            if operation == "prs.list_imported_scores":
+                return {"status": "completed", "scores": []}
+            raise AssertionError(f"unexpected operation {operation}")
+
+        result = evidence_builder.build_dashboard_evidence(params={"panels": ["risk"]}, run_operation=run)
+
+        self.assertEqual(calls, ["clinvar.scan_candidates", "prs.list_imported_scores"])
+        self.assertEqual(result["panels_blocked"], ["risk"])
+        self.assertEqual(
+            [(state["source_operation"], state["status"]) for state in result["panel_states"]],
+            [
+                ("clinvar.scan_candidates", "requires_library_install"),
+                ("prs.calculate_score", "requires_score_import"),
+            ],
+        )
+
+    def test_health_markers_panel_is_built_from_the_marker_screen(self) -> None:
+        scan = {
+            "status": "completed",
+            "coverage_state": "data_returned",
+            "marker_calls": [
+                {
+                    "rsid": "rs1800562",
+                    "gene": "HFE",
+                    "allele_name": "HFE C282Y",
+                    "condition": "HFE-related hemochromatosis",
+                    "domain_id": "hfe_hemochromatosis",
+                    "call_state": "genotype_observed",
+                    "observed_genotype": "G/A",
+                    "effect_allele": "A",
+                    "effect_allele_copies": 1,
+                },
+                {
+                    "rsid": "rs7903146",
+                    "gene": "TCF7L2",
+                    "allele_name": "TCF7L2 rs7903146 T",
+                    "condition": "Type 2 diabetes risk (TCF7L2)",
+                    "domain_id": "type_2_diabetes_tcf7l2",
+                    "call_state": "no_call",
+                    "effect_allele": "T",
+                },
+            ],
+            "marker_evidence": [
+                {
+                    "rsid": "rs1800562",
+                    "evidence_tier": "established",
+                    "established_effect": "Two copies of C282Y cause most HFE hemochromatosis.",
+                    "established_caveats": ["Most carriers of one copy never develop iron overload"],
+                    "sources": [{"source": "GeneReviews: HFE Hemochromatosis", "url": "https://example.org/hfe"}],
+                }
+            ],
+            "clinical_measurements": [
+                {
+                    "domain_id": "hfe_hemochromatosis",
+                    "measurement": "serum_ferritin",
+                    "label": "Serum ferritin",
+                    "loinc": "2276-4",
+                }
+            ],
+        }
+
+        def run(operation: str, params: dict | None = None) -> dict:
+            self.assertEqual(operation, "health_markers.scan_markers")
+            return scan
+
+        result = evidence_builder.build_dashboard_evidence(params={"panels": ["health_markers"]}, run_operation=run)
+
+        self.assertEqual(result["panels_ready"], ["health_markers"])
+        self.assertEqual(
+            result["panel_states"],
+            [
+                {
+                    "panel": "health_markers",
+                    "source_operation": "health_markers.scan_markers",
+                    "status": "data_returned",
+                    "row_count": 2,
+                }
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dashboard.html"
+            decode_dashboard.render_dashboard(
+                evidence={"overview": {"sampleId": "HG-HEALTH", "variantCount": 2}, **result["render_params"]["evidence"]},
+                mode="full",
+                output=out,
+            )
+            rows = _extract_evidence(out.read_text(encoding="utf-8"))["health_markers"]
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "domainId": "hfe_hemochromatosis",
+                    "condition": "HFE-related hemochromatosis",
+                    "gene": "HFE",
+                    "rsid": "rs1800562",
+                    "alleleName": "HFE C282Y",
+                    "callState": "genotype_observed",
+                    "genotype": "G/A",
+                    "effectAllele": "A",
+                    "effectAlleleCopies": 1,
+                    "effect": "Two copies of C282Y cause most HFE hemochromatosis.",
+                    "caveats": ["Most carriers of one copy never develop iron overload"],
+                    "evidenceTier": "established",
+                    "sources": [{"source": "GeneReviews: HFE Hemochromatosis", "url": "https://example.org/hfe"}],
+                    "measurements": [{"label": "Serum ferritin", "loinc": "2276-4"}],
+                },
+                {
+                    "domainId": "type_2_diabetes_tcf7l2",
+                    "condition": "Type 2 diabetes risk (TCF7L2)",
+                    "gene": "TCF7L2",
+                    "rsid": "rs7903146",
+                    "alleleName": "TCF7L2 rs7903146 T",
+                    "callState": "no_call",
+                    "effectAllele": "T",
+                },
             ],
         )
 

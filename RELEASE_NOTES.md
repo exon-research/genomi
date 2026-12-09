@@ -127,6 +127,24 @@
   genome's build and offers the gene-interval scan only when that genome is a
   variant callset.
 - Skill `**Params**` lines mark the parameters Genomi fills from the session.
+- The Genomi Dashboard has a Health Markers section built from
+  `health_markers.scan_markers`: conditions with an effect allele first, the
+  genotype and effect-allele copies per marker, the cited effect and caveats
+  for carried markers, the APOE combined genotype, and the lab measurements
+  that show whether an effect is being expressed. `panels` accepts
+  `health_markers`.
+- The dashboard no longer fails when the ClinVar library is not installed:
+  the risk panel reports the blocked ClinVar scan and skips the reviews that
+  read its matches.
+- `gwas.compare_variant_associations` reads the current GWAS Catalog API
+  (`/v2/associations?rs_id=`), strongest associations first. The legacy API it
+  called has been retired by the GWAS Catalog and answered HTTP 410. Records
+  carry `effect.odds_ratio`, `effect.beta`, and `effect.confidence_interval`
+  as the catalog reports them.
+- `variant.resolve` reports `not_assessed` with
+  `rsid_position_not_read:fetch_rsid_coordinates_then_read_the_genome_by_position`
+  when an rsID has no coordinates in the installed sources and the genome
+  carries no rsID labels, instead of `not_observed_in_consulted_scope`.
 - `genomi.describe_context` returns live session state only. The static
   selection, access, and digitization rules it repeated on every call are in
   the root skill, and unset fields are left out.

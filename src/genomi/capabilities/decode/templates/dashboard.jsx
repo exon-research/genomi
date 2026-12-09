@@ -10,6 +10,7 @@
     const PRS_DATA = Array.isArray(EV.risk) ? EV.risk : null;
     const ANCESTRY_DATA = EV.ancestry || null;
     const NUTRI_DATA = Array.isArray(EV.nutrigenomics) ? EV.nutrigenomics : null;
+    const HEALTH_DATA = Array.isArray(EV.health_markers) ? EV.health_markers : null;
     const VARIANTS_ALL_DATA = Array.isArray(EV.variants_all) ? EV.variants_all : null;
     const DASHBOARD_META = EV.__dashboard || {};
     const UNAVAILABLE_PANELS = Array.isArray(DASHBOARD_META.unavailablePanels) ? DASHBOARD_META.unavailablePanels : [];
@@ -20,6 +21,7 @@
       { id: 'overview', label: 'Overview', icon: '◫', section: 'Dashboard', panel: 'overview' },
       { id: 'variants', label: 'Variants', icon: '◇', section: 'Dashboard', panel: 'variants' },
       { id: 'pharmacogenomics', label: 'Medication Response', icon: '◉', section: 'Genomics', panel: 'pgx' },
+      { id: 'health', label: 'Health Markers', icon: '◍', section: 'Genomics', panel: 'health_markers' },
       { id: 'risk', label: 'Risk Review', icon: '◈', section: 'Genomics', panel: 'risk' },
       { id: 'ancestry', label: 'Ancestry', icon: '◎', section: 'Genomics', panel: 'ancestry' },
       { id: 'nutrigenomics', label: 'Nutrigenomics', icon: '◆', section: 'Genomics', panel: 'nutrigenomics' },
@@ -132,8 +134,9 @@
       const riskHi = PRS_DATA && PRS_DATA.length > 0 ? PRS_DATA.slice(0, 3) : null;
       const ancestryHi = ANCESTRY_DATA && ANCESTRY_DATA.closestSuperpopulation && ANCESTRY_DATA.closestPopulation ? ANCESTRY_DATA : null;
       const nutriHi = NUTRI_DATA && NUTRI_DATA.length > 0 ? NUTRI_DATA.slice(0, 3) : null;
+      const healthHi = HEALTH_DATA && HEALTH_DATA.length > 0 ? healthMarkerConditions(HEALTH_DATA) : null;
 
-      const anyHighlights = !!(variantsHi || pgxHi || riskHi || ancestryHi || nutriHi);
+      const anyHighlights = !!(variantsHi || pgxHi || riskHi || ancestryHi || nutriHi || healthHi);
 
       return (
         <div className="view-content">
@@ -270,6 +273,21 @@
                     Closest named group: <strong style={{ color: '#e5e5e5' }}>{POP_LABELS[ancestryHi.closestPopulation.label] || ancestryHi.closestPopulation.label || '-'}</strong>
                   </div>
                   <div style={{ color: '#555', fontSize: 10, marginTop: 10, lineHeight: 1.5 }}>Reference-dataset comparison; ancestry percentages use a different method.</div>
+                </HighlightCard>
+              )}
+              {healthHi && (
+                <HighlightCard title="Health markers" onNav={onNav ? () => onNav('health') : null}>
+                  <div style={{ color: '#e5e5e5', fontSize: 18, fontWeight: 700 }}>
+                    {healthHi.filter(c => c.finding === 'found').length} of {healthHi.length} conditions with an effect allele
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+                    {healthHi.filter(c => c.finding === 'found').slice(0, 3).map(c => (
+                      <div key={c.id} style={{ color: '#aaa', fontSize: 12, lineHeight: 1.5 }}>
+                        {c.condition}{c.haplotype ? ` · ${c.haplotype}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ color: '#555', fontSize: 10, marginTop: 10, lineHeight: 1.5 }}>One factor each, not a diagnosis. Markers that could not be read are unknown, not absent.</div>
                 </HighlightCard>
               )}
               {nutriHi && (
@@ -780,6 +798,139 @@
       );
     }
 
+    // One entry per screened condition, in screen order, with the marker rows
+    // read for it. `finding` says what the genome shows across those markers.
+    function healthMarkerConditions(rows) {
+      const conditions = [];
+      const byId = {};
+      rows.forEach(row => {
+        const id = row.domainId || row.condition || row.rsid;
+        if (!byId[id]) {
+          byId[id] = {
+            id,
+            condition: row.condition || row.gene || row.rsid,
+            haplotype: row.haplotype || null,
+            measurements: Array.isArray(row.measurements) ? row.measurements : [],
+            markers: [],
+          };
+          conditions.push(byId[id]);
+        }
+        byId[id].markers.push(row);
+      });
+      conditions.forEach(c => {
+        const read = c.markers.filter(m => m.callState === 'genotype_observed');
+        c.found = read.filter(m => Number(m.effectAlleleCopies) > 0);
+        if (c.found.length > 0) c.finding = 'found';
+        else if (read.length === c.markers.length) c.finding = 'not_found';
+        else if (read.length > 0) c.finding = 'partly_read';
+        else c.finding = 'not_read';
+      });
+      const order = { found: 0, partly_read: 1, not_read: 2, not_found: 3 };
+      return conditions.slice().sort((a, b) => order[a.finding] - order[b.finding]);
+    }
+
+    function HealthMarkersView() {
+      if (!HEALTH_DATA) return <EmptyPanel title="Health Markers" panel="health_markers" />;
+      const conditions = healthMarkerConditions(HEALTH_DATA);
+      const readCount = HEALTH_DATA.filter(m => m.callState === 'genotype_observed').length;
+      const foundCount = conditions.filter(c => c.finding === 'found').length;
+      const findings = {
+        found: { label: 'Effect allele found', color: '#f59e0b' },
+        not_found: { label: 'Effect allele not found', color: '#10b981' },
+        partly_read: { label: 'Partly read', color: '#888888' },
+        not_read: { label: 'Not read from this file', color: '#888888' },
+      };
+      const unreadLabels = {
+        no_call: 'No call in this file',
+        not_covered: 'Not in this file',
+        low_quality_genotype: 'Low-quality call',
+        unexpected_alleles: 'Unexpected alleles',
+      };
+      return (
+        <div className="view-content">
+          <div className="view-header">
+            <div>
+              <h2 className="view-title">Health Markers</h2>
+              <p className="view-subtitle">Well-established single markers read from your genome</p>
+            </div>
+          </div>
+          <div className="stats-grid health-stats">
+            <div className="stat-card"><div className="stat-value" style={{ color: '#f59e0b' }}>{foundCount}</div><div className="stat-label">Conditions with an effect allele</div><div className="stat-sub">of {conditions.length} screened</div></div>
+            <div className="stat-card"><div className="stat-value" style={{ color: '#3b82f6' }}>{readCount}</div><div className="stat-label">Markers read</div><div className="stat-sub">of {HEALTH_DATA.length} in the screen</div></div>
+            <div className="stat-card"><div className="stat-value" style={{ color: '#888' }}>{HEALTH_DATA.length - readCount}</div><div className="stat-label">Markers not read</div><div className="stat-sub">unknown, not absent</div></div>
+          </div>
+          <div className="card" style={{ padding: '14px 18px', marginBottom: 20, color: '#aaa', fontSize: 12, lineHeight: 1.6 }}>
+            <strong style={{ color: '#e5e5e5' }}>A first-pass screen, one marker at a time.</strong> Each result is one factor among many and is not a diagnosis or an overall risk estimate. Rare variants, medication response and polygenic scores have their own sections. Confirm any result that matters to a health decision with clinical testing.
+          </div>
+          <div className="health-grid">
+            {conditions.map(c => {
+              const f = findings[c.finding];
+              return (
+                <div key={c.id} className="health-card">
+                  <div className="health-card-title-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                    <div>
+                      <div style={{ color: '#e5e5e5', fontWeight: 600, fontSize: 14 }}>{c.condition}</div>
+                      {c.haplotype && <div style={{ color: '#aaa', fontSize: 12, marginTop: 4 }}>Combined genotype <span className="genotype-badge">{c.haplotype}</span></div>}
+                    </div>
+                    <span className="badge" style={{ background: f.color + '18', color: f.color, borderColor: f.color + '30', textTransform: 'none' }}>{f.label}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+                    {c.markers.map(m => {
+                      const read = m.callState === 'genotype_observed';
+                      const copies = Number(m.effectAlleleCopies) || 0;
+                      return (
+                        <div key={m.rsid} className="health-marker-row">
+                          <div>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <span className="mono-text" style={{ color: '#3b82f6' }}>{m.gene}</span>
+                              <span className="mono-text">{m.rsid}</span>
+                            </div>
+                            {m.alleleName && <div style={{ color: '#888', fontSize: 11, marginTop: 3 }}>{m.alleleName}</div>}
+                          </div>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {read && m.genotype && <span className="genotype-badge">{m.genotype}</span>}
+                            <span style={{ color: read && copies > 0 ? '#f59e0b' : '#888', fontSize: 11, whiteSpace: 'nowrap' }}>
+                              {read
+                                ? `${copies} ${copies === 1 ? 'copy' : 'copies'} of ${m.effectAllele}`
+                                : (unreadLabels[m.callState] || 'Not read')}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {c.found.map(m => (
+                    <div key={m.rsid} style={{ marginTop: 14 }}>
+                      <div style={{ color: '#666', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>What research reports · {m.gene} {m.rsid}</div>
+                      <div style={{ color: '#999', fontSize: 12, lineHeight: 1.6, marginTop: 5 }}>{m.effect}</div>
+                      {Array.isArray(m.caveats) && m.caveats.length > 0 && (
+                        <ul className="health-caveats">
+                          {m.caveats.map((caveat, i) => <li key={i}>{caveat}</li>)}
+                        </ul>
+                      )}
+                      {Array.isArray(m.sources) && m.sources.length > 0 && (
+                        <div style={{ color: '#555', fontSize: 10, lineHeight: 1.5, marginTop: 6 }}>
+                          Sources: {m.sources.map(source => source.source).filter(Boolean).join('; ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {c.finding === 'found' && c.measurements.length > 0 && (
+                    <div style={{ marginTop: 14 }}>
+                      <div style={{ color: '#666', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Lab values that show whether it is active</div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                        {c.measurements.map(measurement => <span key={measurement.loinc || measurement.label} className="drug-chip">{measurement.label}</span>)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     function NutrigenomicsView() {
       if (!NUTRI_DATA) return <EmptyPanel title="Nutrigenomics" panel="nutrigenomics" />;
       const tierColors = { established: '#10b981', probable: '#f59e0b', emerging: '#8b5cf6' };
@@ -889,6 +1040,7 @@
           case 'overview': return <OverviewView onNav={navigate} />;
           case 'variants': return <VariantsView />;
           case 'pharmacogenomics': return <PharmacogenomicsView />;
+          case 'health': return <HealthMarkersView />;
           case 'risk': return <RiskScoresView />;
           case 'ancestry': return <AncestryView />;
           case 'nutrigenomics': return <NutrigenomicsView />;

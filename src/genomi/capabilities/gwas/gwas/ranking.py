@@ -407,7 +407,6 @@ def _candidate_evidence_summary(record: dict[str, Any]) -> dict[str, Any]:
         "pvalue": record.get("pvalue"),
         "risk_alleles": record.get("risk_alleles"),
         "mapped_genes": record.get("mapped_genes"),
-        "reported_genes": record.get("reported_genes"),
         "finding": record.get("finding"),
     }
 

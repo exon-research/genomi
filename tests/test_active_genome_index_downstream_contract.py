@@ -41,11 +41,14 @@ from tests.support.matrix.source_external_operations import assert_external_sour
 from tests.support.matrix.source_runtime_operations import assert_stateful_runtime_operations
 from tests.support.matrix.source_support_operations import assert_source_support_operations
 
+from genomi.capabilities.health_markers import catalog as health_marker_catalog
+
 DECODE_DASHBOARD_MATRIX_PANELS = [
     "overview",
     "variants",
     "variants_all",
     "pgx",
+    "health_markers",
     "risk",
     "ancestry",
     "nutrigenomics",
@@ -848,6 +851,11 @@ class ActiveGenomeIndexDownstreamContractTests(
             self.assertTrue(dashboard["ancestry"]["populationCentroids"])
             self.assertEqual(dashboard["nutrigenomics"][0]["rsid"], "rs1801133")
             self.assertEqual(dashboard["nutrigenomics"][0]["gene"], "MTHFR")
+            self.assertEqual(
+                [row["rsid"] for row in dashboard["health_markers"]],
+                [record["rsid"] for record in health_marker_catalog.marker_records()],
+            )
+            self.assertTrue(all(row["callState"] for row in dashboard["health_markers"]))
 
     def _assert_decode_dashboard_metadata_contract(
         self,
@@ -870,6 +878,7 @@ class ActiveGenomeIndexDownstreamContractTests(
         self.assertEqual(states_by_panel["risk"]["status"], "data_returned")
         self.assertEqual(states_by_panel["ancestry"]["status"], "data_returned")
         self.assertEqual(states_by_panel["nutrigenomics"]["status"], "data_returned")
+        self.assertEqual(states_by_panel["health_markers"]["status"], "data_returned")
         self.assertEqual(states_by_panel["pgx"]["status"], "requires_library_install")
         unavailable_by_panel = {
             item["panel"]: item

@@ -65,3 +65,37 @@ def _v2_association(trait: str, gene: str, pvalue: float, association_id: str) -
         "pubmed_id": "123",
         "_links": {"self": {"href": f"https://www.ebi.ac.uk/gwas/rest/api/v2/associations/{association_id}"}},
     }
+
+
+def _variant_association(
+    rsid: str,
+    trait: str,
+    pvalue: float,
+    risk_allele: str,
+    gene: str,
+    accession: str,
+    association_id: str,
+) -> dict:
+    """One record of the GWAS Catalog associations-by-rsID response."""
+
+    mantissa, exponent = f"{pvalue:e}".split("e")
+    return {
+        "association_id": int(association_id),
+        "p_value": pvalue,
+        "pvalue_mantissa": int(float(mantissa)),
+        "pvalue_exponent": int(exponent),
+        "risk_frequency": "NR",
+        "beta": "-",
+        "range": "[1.31-1.35]",
+        "or_value": "1.33",
+        "reported_trait": [trait],
+        "efo_traits": [{"efo_id": "EFO_0004340", "efo_trait": trait}],
+        "accession_id": accession,
+        "locations": ["4:186236880"],
+        "mapped_genes": [gene],
+        "pubmed_id": "123",
+        "first_author": "Researcher A",
+        "snp_effect_allele": [risk_allele],
+        "snp_allele": [{"rs_id": rsid, "effect_allele": risk_allele.rsplit("-", 1)[-1]}],
+        "_links": {"self": {"href": f"https://www.ebi.ac.uk/gwas/rest/api/v2/associations/{association_id}"}},
+    }

@@ -450,6 +450,12 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
             result["unanswered_answer_components"],
         )
         envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "not_assessed")
+        self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
+        self.assertEqual(
+            envelope["guidance"][0],
+            "rsid_position_not_read:fetch_rsid_coordinates_then_read_the_genome_by_position",
+        )
         self.assertEqual(
             envelope["next_actions"][0],
             {

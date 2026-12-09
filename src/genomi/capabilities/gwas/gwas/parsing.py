@@ -19,13 +19,11 @@ from .text_utils import (
     _dedupe_text,
     _embedded_list,
     _link_href,
-    _locations,
     _mapped_genes,
     _normalize_genes,
     _pvalue_from_parts,
     _record_research_payload,
     _reported_genes,
-    _risk_alleles,
 )
 
 
@@ -262,60 +260,62 @@ def _association_record(
     *,
     phenotype_queries: Iterable[str] | None = None,
 ) -> dict[str, Any]:
-    study = association.get("study") if isinstance(association.get("study"), dict) else {}
-    disease_trait = study.get("diseaseTrait") if isinstance(study.get("diseaseTrait"), dict) else {}
-    publication = study.get("publicationInfo") if isinstance(study.get("publicationInfo"), dict) else {}
-    snps = association.get("snps") if isinstance(association.get("snps"), list) else []
-    loci = association.get("loci") if isinstance(association.get("loci"), list) else []
-    traits = _association_traits(association)
-    disease_trait_text = _clean_text(disease_trait.get("trait"))
-    trait_texts = [trait for trait in [disease_trait_text, *traits] if trait]
+    """One GWAS Catalog association of an rsID, scored against the phenotype."""
+
+    reported_traits = [_clean_text(trait) for trait in association.get("reported_trait") or []]
+    efo_traits = [
+        _clean_text(trait.get("efo_trait")) for trait in association.get("efo_traits") or [] if isinstance(trait, dict)
+    ]
+    trait_texts = list(dict.fromkeys(trait for trait in [*reported_traits, *efo_traits] if trait))
+    disease_trait_text = trait_texts[0] if trait_texts else ""
     match = _best_phenotype_match(phenotype_queries or [phenotype], trait_texts)
-    association_url = _link_href(association, "self") or _link_href(association, "association")
-    association_id = association_url.rstrip("/").split("/")[-1] if association_url else None
+    association_url = _link_href(association, "self")
+    association_id = association.get("association_id")
+    finding = _finding_text(rsid, disease_trait_text, association)
     return {
         "variant": rsid,
-        "association_id": association_id,
+        "association_id": str(association_id) if association_id not in (None, "") else None,
         "association_url": association_url,
-        "pvalue": association.get("pvalue") or _pvalue_from_parts(association),
-        "pvalue_mantissa": association.get("pvalueMantissa"),
-        "pvalue_exponent": association.get("pvalueExponent"),
-        "risk_frequency": association.get("riskFrequency"),
+        "pvalue": _association_pvalue(association),
+        "pvalue_mantissa": association.get("pvalue_mantissa"),
+        "pvalue_exponent": association.get("pvalue_exponent"),
+        "risk_frequency": association.get("risk_frequency"),
         "effect": {
-            "or_per_copy": association.get("orPerCopyNum"),
-            "beta": association.get("betaNum"),
-            "beta_unit": association.get("betaUnit"),
-            "beta_direction": association.get("betaDirection"),
+            "odds_ratio": _reported_value(association.get("or_value")),
+            "beta": _reported_value(association.get("beta")),
+            "confidence_interval": _reported_value(association.get("range")),
         },
-        "risk_alleles": _risk_alleles(loci),
-        "reported_genes": _reported_genes(loci),
-        "mapped_genes": _mapped_genes(snps),
-        "locations": _locations(snps),
+        "risk_alleles": sorted({str(allele) for allele in association.get("snp_effect_allele") or [] if allele}),
+        "mapped_genes": sorted({str(gene).upper() for gene in association.get("mapped_genes") or [] if gene}),
+        "locations": [str(location) for location in association.get("locations") or [] if location],
         "traits": trait_texts,
         "study": {
-            "accession": study.get("accessionId"),
+            "accession": association.get("accession_id"),
             "disease_trait": disease_trait_text,
-            "initial_sample_size": study.get("initialSampleSize"),
-            "replication_sample_size": study.get("replicationSampleSize"),
-            "pubmed_id": publication.get("pubmedId"),
-            "publication_date": publication.get("publicationDate"),
-            "publication": publication.get("publication"),
-            "title": publication.get("title"),
-            "author": (publication.get("author") or {}).get("fullname") if isinstance(publication.get("author"), dict) else None,
+            "pubmed_id": association.get("pubmed_id"),
+            "author": association.get("first_author"),
         },
         "phenotype_match": match,
-        "finding": _finding_text(rsid, disease_trait_text, association),
-        "record_research_payload": _record_research_payload(
-            rsid,
-            disease_trait_text,
-            association_url,
-            _finding_text(rsid, disease_trait_text, association),
-        ),
+        "finding": finding,
+        "record_research_payload": _record_research_payload(rsid, disease_trait_text, association_url, finding),
     }
 
 
+def _association_pvalue(association: dict[str, Any]) -> float | None:
+    pvalue = association.get("p_value")
+    return pvalue if isinstance(pvalue, (int, float)) else _pvalue_from_parts(association)
+
+
+def _reported_value(value: Any) -> Any:
+    # GWAS Catalog writes "-" for an effect field a study did not report.
+    return None if value in (None, "", "-") else value
+
+
 def _finding_text(rsid: str, disease_trait: str, association: dict[str, Any]) -> str:
-    pvalue = association.get("pvalue") or _pvalue_from_parts(association)
-    risk_alleles = ", ".join(_risk_alleles(association.get("loci") or [])) or "not specified"
+    # The catalog rounds a p-value below the float range to 0, so the reported
+    # mantissa and exponent are the readable form.
+    mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
+    pvalue = f"{mantissa}e{exponent}" if mantissa is not None and exponent is not None else _association_pvalue(association)
+    risk_alleles = ", ".join(str(allele) for allele in association.get("snp_effect_allele") or []) or "not specified"
     trait = disease_trait or "trait not specified"
     return f"{rsid} is associated with {trait} in GWAS Catalog; p-value {pvalue}; reported risk allele(s): {risk_alleles}."

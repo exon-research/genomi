@@ -204,7 +204,7 @@ class RenderDashboardTests(unittest.TestCase):
         self.assertNotIn("genomi.invoke", html)
         self.assertNotIn("Not gathered yet", html)
         self.assertEqual(set(result["panels_empty"]), {
-            "variants", "variants_all", "pgx", "risk", "ancestry", "nutrigenomics",
+            "variants", "variants_all", "pgx", "health_markers", "risk", "ancestry", "nutrigenomics",
         })
         self.assertEqual(result["panels_rendered"], ["overview"])
 

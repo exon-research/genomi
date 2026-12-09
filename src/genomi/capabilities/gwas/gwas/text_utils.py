@@ -80,17 +80,6 @@ def _embedded_list(response: dict[str, Any], name: str) -> list[dict[str, Any]]:
     return [value for value in values if isinstance(value, dict)] if isinstance(values, list) else []
 
 
-def _risk_alleles(loci: Iterable[Any]) -> list[str]:
-    alleles: list[str] = []
-    for locus in loci:
-        if not isinstance(locus, dict):
-            continue
-        for allele in locus.get("strongestRiskAlleles") or []:
-            if isinstance(allele, dict) and allele.get("riskAlleleName"):
-                alleles.append(str(allele["riskAlleleName"]))
-    return sorted(set(alleles))
-
-
 def _reported_genes(loci: Iterable[Any]) -> list[str]:
     genes: list[str] = []
     for locus in loci:
@@ -113,23 +102,6 @@ def _mapped_genes(snps: Iterable[Any]) -> list[str]:
             if isinstance(context, dict) and isinstance(context.get("gene"), dict) and context["gene"].get("geneName"):
                 genes.append(str(context["gene"]["geneName"]).upper())
     return sorted(set(genes))
-
-
-def _locations(snps: Iterable[Any]) -> list[dict[str, Any]]:
-    locations: list[dict[str, Any]] = []
-    for snp in snps:
-        if not isinstance(snp, dict):
-            continue
-        for location in snp.get("locations") or []:
-            if isinstance(location, dict):
-                locations.append(
-                    {
-                        "chrom": location.get("chromosomeName"),
-                        "pos": location.get("chromosomePosition"),
-                        "region": (location.get("region") or {}).get("name") if isinstance(location.get("region"), dict) else None,
-                    }
-                )
-    return locations
 
 
 def _record_research_payload(rsid: str, trait: str, association_url: str | None, finding_text: str) -> dict[str, Any]:

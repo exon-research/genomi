@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from tests.support.capabilities.gwas import _association
+from tests.support.capabilities.gwas import _variant_association
 
 from genomi.capabilities.gwas.gwas import (
     compare_gwas_variant_evidence,
@@ -17,7 +17,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rs3738934",
                                 "bradykinin level",
                                 1e-8,
@@ -26,7 +26,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                                 "GCST1",
                                 "101",
                             ),
-                            _association(
+                            _variant_association(
                                 "rs3738934",
                                 "white blood cell count",
                                 1e-20,
@@ -42,7 +42,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rs7700133",
                                 "bradykinin level",
                                 5e-7,
@@ -85,7 +85,21 @@ class GwasCatalogVariantTests(unittest.TestCase):
         self.assertEqual(result["unmatched_candidates"], ["rs1280"])
         self.assertEqual(result["top_association"]["study"]["disease_trait"], "bradykinin level")
         self.assertEqual(result["top_association"]["risk_alleles"], ["rs3738934-C"])
-        self.assertEqual(result["top_association"]["reported_genes"], ["KLKB1"])
+        self.assertEqual(result["top_association"]["mapped_genes"], ["KLKB1"])
+        self.assertEqual(
+            result["top_association"]["effect"],
+            {"odds_ratio": "1.33", "beta": None, "confidence_interval": "[1.31-1.35]"},
+        )
+        self.assertEqual(result["top_association"]["study"]["accession"], "GCST1")
+        self.assertEqual(
+            result["top_association"]["finding"],
+            "rs3738934 is associated with bradykinin level in GWAS Catalog; p-value 1e-8; "
+            "reported risk allele(s): rs3738934-C.",
+        )
+        self.assertEqual(
+            result["variant_summaries"][0]["queried_url"],
+            "https://www.ebi.ac.uk/gwas/rest/api/v2/associations?rs_id=rs7700133&sort=p_value&direction=asc&size=200",
+        )
         self.assertEqual(result["top_record_research_payload"]["finding"]["type"], "gwas_association")
         self.assertIn("rs3738934", result["top_record_research_payload"]["target"]["topic"])
         self.assertEqual(result["evidence_context"]["skill_contract"]["path"], "SKILL.md")
@@ -130,7 +144,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rs4921914",
                                 "5-acetylamino-6-formylamino-3-methyluracil levels",
                                 2e-54,
@@ -161,7 +175,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rsExact",
                                 "D-glucose levels",
                                 1e-8,
@@ -177,7 +191,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rsNearby",
                                 "fasting insulin and glucose metabolism",
                                 1e-100,
@@ -208,7 +222,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rs2160860",
                                 "X-12100--hydroxytryptophan levels",
                                 7e-11,
@@ -224,7 +238,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rs4921914",
                                 "5-acetylamino-6-formylamino-3-methyluracil levels",
                                 2e-54,
@@ -253,7 +267,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rsTransformed",
                                 "high density lipoprotein cholesterol (HDLC, mean, inv-norm transformed)",
                                 3e-43,
@@ -269,7 +283,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association(
+                            _variant_association(
                                 "rsLevels",
                                 "high density lipoprotein cholesterol levels",
                                 2e-9,
@@ -300,7 +314,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
                 return {
                     "_embedded": {
                         "associations": [
-                            _association("rs429358", "Alzheimer disease", 1e-10, "rs429358-C", "APOE", "GCSTAD", "201")
+                            _variant_association("rs429358", "Alzheimer disease", 1e-10, "rs429358-C", "APOE", "GCSTAD", "201")
                         ]
                     }
                 }

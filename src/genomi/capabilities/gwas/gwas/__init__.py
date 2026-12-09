@@ -12,8 +12,6 @@ from .compare import (
     compare_gwas_variant_evidence,
 )
 from .constants import (
-    GWAS_CATALOG_API_URL,
-    GWAS_CATALOG_PROJECTION,
     GWAS_CATALOG_SOURCE_URL,
     GWAS_CATALOG_V2_API_URL,
     GWAS_GENE_FIELD_EVIDENCE_INTENT,
@@ -80,7 +78,6 @@ from .text_utils import (
     _embedded_list,
     _expanded_trait_token,
     _link_href,
-    _locations,
     _mapped_genes,
     _meaningful_tokens,
     _normalize_gene,
@@ -90,13 +87,10 @@ from .text_utils import (
     _pvalue_sort_value,
     _record_research_payload,
     _reported_genes,
-    _risk_alleles,
     _tokens,
 )
 
 __all__ = [
-    "GWAS_CATALOG_API_URL",
-    "GWAS_CATALOG_PROJECTION",
     "GWAS_CATALOG_SOURCE_URL",
     "GWAS_CATALOG_V2_API_URL",
     "GWAS_GENE_FIELD_EVIDENCE_INTENT",

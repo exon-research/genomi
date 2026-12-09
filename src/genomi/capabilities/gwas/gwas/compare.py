@@ -18,8 +18,6 @@ from ....evidence.task_profiles import (
 from ....retrieval import semantic as retrieval_semantic
 from ....runtime.handoff import evidence_context
 from .constants import (
-    GWAS_CATALOG_API_URL,
-    GWAS_CATALOG_PROJECTION,
     GWAS_CATALOG_SOURCE_URL,
     GWAS_CATALOG_V2_API_URL,
     GWAS_GENE_FIELD_EVIDENCE_INTENT,
@@ -60,13 +58,17 @@ def compare_gwas_variant_evidence(
     phenotype: str,
     variants: Iterable[str],
     *,
-    api_url: str = GWAS_CATALOG_API_URL,
+    api_url: str = GWAS_CATALOG_V2_API_URL,
     association_limit: int = 200,
     timeout: int = 30,
     fetch_json: Callable[[str], dict[str, Any]] | None = None,
     semantic_context: object = None,
 ) -> dict[str, Any]:
-    """Rank candidate rsIDs by GWAS Catalog associations for the requested phenotype."""
+    """Rank candidate rsIDs by GWAS Catalog associations for the requested phenotype.
+
+    Each rsID's associations are read strongest first, so a variant with more
+    associations than ``association_limit`` keeps its most significant ones.
+    """
     normalized_phenotype = _clean_text(phenotype)
     if not normalized_phenotype:
         raise ValueError("phenotype is required")
@@ -87,8 +89,8 @@ def compare_gwas_variant_evidence(
     errors: list[dict[str, str]] = []
     for rsid in rsids:
         url = (
-            f"{api_base}/singleNucleotidePolymorphisms/{quote(rsid)}/associations"
-            f"?projection={quote(GWAS_CATALOG_PROJECTION)}&size={association_limit}"
+            f"{api_base}/associations?rs_id={quote(rsid)}"
+            f"&sort=p_value&direction=asc&size={association_limit}"
         )
         try:
             response = fetch(url)
@@ -178,7 +180,6 @@ def compare_gwas_variant_evidence(
             "title": "GWAS Catalog",
             "url": GWAS_CATALOG_SOURCE_URL,
             "api_url": api_base,
-            "projection": GWAS_CATALOG_PROJECTION,
         },
         "query": {
             "phenotype": normalized_phenotype,

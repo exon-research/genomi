@@ -154,7 +154,6 @@ class LibraryRegistryTests(unittest.TestCase):
             manager.source_url("gwas-catalog"),
         )
         self.assertEqual(gwas.GWAS_CATALOG_SOURCE_URL, manager.source_url("gwas-catalog"))
-        self.assertEqual(gwas.GWAS_CATALOG_API_URL, manager.source_url("gwas-catalog", 1))
         self.assertEqual(gwas.GWAS_CATALOG_V2_API_URL, manager.api_base("gwas-catalog"))
         self.assertEqual(
             gene_identification.OPENTARGETS_GRAPHQL_API_URL,
@@ -184,7 +183,7 @@ class LibraryRegistryTests(unittest.TestCase):
         ]["properties"]
 
         self.assertEqual(gnomad_properties["api_url"]["default"], manager.api_base("gnomad"))
-        self.assertEqual(gwas_variant_properties["api_url"]["default"], manager.source_url("gwas-catalog", 1))
+        self.assertEqual(gwas_variant_properties["api_url"]["default"], manager.api_base("gwas-catalog"))
         self.assertEqual(gwas_gene_properties["api_url"]["default"], manager.api_base("gwas-catalog"))
         self.assertEqual(
             trait_gene_properties["opentargets_api_url"]["default"],

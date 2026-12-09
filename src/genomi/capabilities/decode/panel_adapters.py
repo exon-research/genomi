@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...evidence.store.candidate_groups import missing_interpretation_gates
+from .health_marker_panel_rows import health_marker_rows_from_scan, normalize_dashboard_health_marker_row
 from .pgx_panel_rows import (
     merge_dashboard_pgx_rows,
     normalize_dashboard_pgx_row,
@@ -37,6 +38,23 @@ def normalize_pgx_panel(raw: Any) -> list[JsonObject] | None:
     if isinstance(raw, dict) and _is_native_pgx_result(raw):
         return _pgx_rows_from_native(raw) or None
     return None
+
+
+def normalize_health_markers_panel(raw: Any) -> list[JsonObject] | None:
+    if isinstance(raw, dict):
+        return health_marker_rows_from_scan(raw) or None
+    if not isinstance(raw, list):
+        return None
+    rows: list[JsonObject] = []
+    for index, item in enumerate(raw):
+        normalized = normalize_dashboard_health_marker_row(item)
+        if not normalized:
+            raise PanelNormalizationError(
+                f"Panel 'health_markers' row {index} has no recognized dashboard field. "
+                "Expected a dashboard health-marker row or a native health_markers.scan_markers result."
+            )
+        rows.append(normalized)
+    return rows or None
 
 
 def normalize_risk_panel(raw: Any) -> list[JsonObject] | None:
@@ -74,6 +92,8 @@ def native_panel_rows(panel: str, raw: Any) -> list[JsonObject] | None:
         return _native_clinvar_rows(raw)
     if panel == "nutrigenomics":
         return _native_nutrigenomics_rows(raw)
+    if panel == "health_markers":
+        return health_marker_rows_from_scan(raw)
     return None
 
 
@@ -88,7 +108,7 @@ def is_native_empty_panel(panel: str, raw: Any) -> bool:
         return not _risk_rows_from_phenotype_review(raw)
     if panel == "risk" and isinstance(raw, dict) and _is_native_clinvar_risk_result(raw):
         return not _risk_rows_from_clinvar_result(raw)
-    if panel in {"variants", "variants_all", "nutrigenomics"} and isinstance(raw, dict):
+    if panel in {"variants", "variants_all", "nutrigenomics", "health_markers"} and isinstance(raw, dict):
         rows = native_panel_rows(panel, raw)
         if rows is not None:
             return not rows

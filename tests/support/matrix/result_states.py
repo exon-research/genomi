@@ -18,8 +18,8 @@ EvidenceFactory = Callable[[str], object]
 
 DECODE_RESULT_STATE_OPERATION = "decode.render_dashboard"
 DECODE_RESULT_STATE_MODES = frozenset({"fresh_render", "update_clears_stale"})
-DECODE_NATIVE_STATUS_PANELS = frozenset({"ancestry", "variants", "variants_all", "nutrigenomics"})
-DECODE_COVERAGE_STATE_PANELS = frozenset({"variants", "variants_all", "nutrigenomics"})
+DECODE_NATIVE_STATUS_PANELS = frozenset({"ancestry", "variants", "variants_all", "nutrigenomics", "health_markers"})
+DECODE_COVERAGE_STATE_PANELS = frozenset({"variants", "variants_all", "nutrigenomics", "health_markers"})
 DECODE_PGX_STATUS_PANELS = frozenset({"pgx"})
 DECODE_PRS_STATUS_PANELS = frozenset({"risk"})
 
@@ -146,12 +146,12 @@ def _stale_panel(panel: str) -> object:
         return [{"rsid": "rs1", "gene": "GENE1"}]
     if panel == "nutrigenomics":
         return [{"marker": "Folate Metabolism", "gene": "MTHFR"}]
+    if panel == "health_markers":
+        return [{"rsid": "rs6025", "gene": "F5", "callState": "no_call"}]
     if panel == "pgx":
         return [{"gene": "CYP2C19", "phenotype": "Intermediate"}]
     if panel == "risk":
         return [{"trait": "T2D", "score": 1.0}]
-    if panel == "journal":
-        return [{"kind": "observation", "title": "Stale note", "ts": "2026-05-24"}]
     raise AssertionError(f"unknown panel: {panel}")
 
 
@@ -168,6 +168,8 @@ def _native_status_evidence(panel: str) -> EvidenceFactory:
             return {"status": status, "missing_library": {"library": "clinvar-grch38"}}
         if panel == "nutrigenomics":
             return {"status": status, "markers": []}
+        if panel == "health_markers":
+            return {"status": status, "marker_calls": []}
         raise AssertionError(f"unsupported native status panel: {panel}")
 
     return build
@@ -179,6 +181,8 @@ def _coverage_state_evidence(panel: str) -> EvidenceFactory:
             return {"coverage_state": coverage_state, "candidate_inventory": []}
         if panel == "nutrigenomics":
             return {"coverage_state": coverage_state, "markers": []}
+        if panel == "health_markers":
+            return {"coverage_state": coverage_state, "marker_calls": []}
         raise AssertionError(f"unsupported coverage-state panel: {panel}")
 
     return build
@@ -266,8 +270,19 @@ def _data_returned_evidence(panel: str) -> object:
         }
     if panel == "nutrigenomics":
         return [{"marker": "Folate Metabolism", "gene": "MTHFR", "rsid": "rs1801133"}]
-    if panel == "journal":
-        return [{"kind": "observation", "title": "Current note", "ts": "2026-05-25"}]
+    if panel == "health_markers":
+        return [
+            {
+                "domainId": "venous_thrombosis",
+                "condition": "Venous thrombosis risk",
+                "gene": "F5",
+                "rsid": "rs6025",
+                "callState": "genotype_observed",
+                "genotype": "C/T",
+                "effectAllele": "T",
+                "effectAlleleCopies": 1,
+            }
+        ]
     raise AssertionError(f"unknown panel: {panel}")
 
 
@@ -281,11 +296,11 @@ def _data_returned_payload_tokens(panel: str) -> tuple[str, ...]:
     if panel == "risk":
         return ("Synthetic common trait", "2.0", "PGS900001")
     if panel == "ancestry":
-        return ("EUR", "0.9")
+        return ("EUR", "GBR", "0.4")
     if panel == "nutrigenomics":
         return ("Folate Metabolism", "MTHFR", "rs1801133")
-    if panel == "journal":
-        return ("observation", "Current note", "2026-05-25")
+    if panel == "health_markers":
+        return ("Venous thrombosis risk", "rs6025", "genotype_observed", "C/T")
     raise AssertionError(f"unknown panel: {panel}")
 
 
@@ -293,17 +308,17 @@ def _data_returned_ui_tokens(panel: str) -> tuple[str, ...]:
     if panel == "overview":
         return ("Genomi Dashboard", "Variants Indexed")
     if panel in {"variants", "variants_all"}:
-        return ("Variants", "All ClinVar Variants")
+        return ("Variant Explorer", "Full ClinVar match inventory")
     if panel == "pgx":
         return ("Pharmacogenomics", "pgx-grid")
     if panel == "risk":
         return ("Polygenic score calculations", "risk-grid")
     if panel == "ancestry":
-        return ("Ancestry Context", "Dominant Ancestry")
+        return ("Ancestry Context", "Closest named comparison groups")
     if panel == "nutrigenomics":
         return ("Nutrigenomics", "nutri-card")
-    if panel == "journal":
-        return ("Investigation Journal", "journal-entry")
+    if panel == "health_markers":
+        return ("Health Markers", "health-card", "Effect allele found")
     raise AssertionError(f"unknown panel: {panel}")
 
 
