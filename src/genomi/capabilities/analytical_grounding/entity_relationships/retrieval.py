@@ -208,6 +208,7 @@ def retrieve_gene_relationships(
         records = _dedupe_records(records)
         records = _filter_records(records, relationship_types=relationship_types or [], evidence_classes=evidence_classes or [])
         records = _sort_records_source_local(records)
+        truncated = len(records) >= return_limit
         records = records[:return_limit]
         coverage_state = "data_returned" if records else "in_scope_empty"
         relationship_summary = _relationship_summary(records)
@@ -220,6 +221,8 @@ def retrieve_gene_relationships(
             "resolved_entities": resolved_entities,
             "coverage": {
                 "returned_record_count": len(records),
+                # Sources are read up to the limit, so more records may exist.
+                **({"truncated": True} if truncated else {}),
                 "resolved_entity_count": len(resolved_entities),
                 "supported_entity_types": SUPPORTED_ENTITY_TYPES,
                 "supported_sources": SUPPORTED_SOURCES,

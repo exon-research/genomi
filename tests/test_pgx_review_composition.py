@@ -436,6 +436,10 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
         self.assertEqual(result["interpretation_readiness"]["personal_statement_support"], "public_source_evidence_only")
         self.assertFalse(result["sample_evidence"]["sample_context_requested"])
         self.assertFalse(result["evidence_state"]["sample_context_requested"])
+        self.assertEqual(
+            result["answer_support"]["technical_sample_support"]["status"],
+            "sample_context_not_requested",
+        )
         self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
         self.assertFalse(result["evidence_envelope"]["query_scope"]["sample_context_requested"])
         self.assertFalse(result["evidence_envelope"]["query_scope"]["clinical_context_requested"])

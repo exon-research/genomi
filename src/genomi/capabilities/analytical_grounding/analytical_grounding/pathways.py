@@ -106,8 +106,9 @@ def _retrieve_kegg_pathway_members(
     entry = resolved.get("entry") or kegg.parse_flat_entry(
         fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(pathway['id'], safe=':')}", {}))
     )
+    genes = kegg.pathway_genes(entry)
     members: list[dict[str, Any]] = []
-    for gene_ref, gene_symbol in kegg.pathway_genes(entry):
+    for gene_ref, gene_symbol in genes[:limit]:
         members.append(
             {
                 "gene_symbol": gene_symbol,
@@ -120,9 +121,8 @@ def _retrieve_kegg_pathway_members(
                 },
             }
         )
-        if len(members) >= limit:
-            break
     return _pathway_response(
+        matched_count=len(genes),
         status="pathway_members_found" if members else "no_pathway_members",
         coverage_state="data_returned" if members else "in_scope_empty",
         query=query,
@@ -181,6 +181,7 @@ def _retrieve_msigdb_hallmark_members(
                 for gene in genes[:limit]
             ]
             return _pathway_response(
+                matched_count=len(genes),
                 status="pathway_members_found" if members else "no_pathway_members",
                 coverage_state="data_returned" if members else "in_scope_empty",
                 query=query,

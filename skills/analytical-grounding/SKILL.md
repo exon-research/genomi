@@ -73,7 +73,7 @@ unexamined is a host-agent failure mode.
 
 Retrieve canonical marker genes for a controlled cell-type source entity.
 
-**Params**: `cell_type_id_or_name` (string); `cell_type_id` (string); `cell_type_name` (string); `source` (string, one of hpa | cellmarker | panglaodb | encode); `species` (string); `marker_table` (path); `hpa_api_base` (string, default https://www.proteinatlas.org/api); `limit` (integer, default 100); `semantic_context` (object).
+**Params**: `cell_type_id_or_name` (string); `cell_type_id` (string); `cell_type_name` (string); `source` (string, one of hpa | cellmarker | panglaodb | encode); `species` (string); `marker_table` (path); `hpa_api_base` (string, default https://www.proteinatlas.org/api); `limit` (integer, default 100); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: cell_type_id_or_name; cell_type_id; cell_type_name.
 
 **Use when**: Returns source-declared marker genes for HPA single-cell records or supplied CellMarker, PanglaoDB, or ENCODE marker tables.
 
@@ -85,7 +85,7 @@ Retrieve canonical marker genes for a controlled cell-type source entity.
 
 Retrieve canonical member genes for a controlled pathway or gene-set source entity.
 
-**Params**: `pathway_id_or_name` (string); `pathway_id` (string); `pathway_name` (string); `source` (string, one of reactome | kegg | msigdb_hallmark); `species` (string); `reactome_api_base` (string, default https://reactome.org/ContentService); `kegg_api_base` (string, default https://rest.kegg.jp); `msigdb_gmt` (path); `msigdb_gmt_url` (string); `msigdb_version` (string); `limit` (integer, default 500); `semantic_context` (object).
+**Params**: `pathway_id_or_name` (string); `pathway_id` (string); `pathway_name` (string); `source` (string, one of reactome | kegg | msigdb_hallmark); `species` (string); `reactome_api_base` (string, default https://reactome.org/ContentService); `kegg_api_base` (string, default https://rest.kegg.jp); `msigdb_gmt` (path); `msigdb_gmt_url` (string); `msigdb_version` (string); `limit` (integer, default 500); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: pathway_id_or_name; pathway_id; pathway_name.
 
 **Use when**: Returns source-declared member genes for Reactome pathways, KEGG human pathways, or supplied MSigDB Hallmark GMT gene sets.
 

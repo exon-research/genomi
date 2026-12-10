@@ -55,6 +55,27 @@ class AnalyticalGroundingTests(unittest.TestCase):
             },
         )
 
+    def test_pathway_members_cut_at_the_limit_state_how_many_matched(self) -> None:
+        result = analytical_grounding.retrieve_pathway_member_genes(
+            pathway_id_or_name="hsa00010",
+            source="kegg",
+            limit=1,
+            fetch_text=_fake_fetch_text,
+        )
+
+        self.assertEqual([member["gene_symbol"] for member in result["members"]], ["HK1"])
+        self.assertEqual(
+            result["coverage"],
+            {"returned_member_count": 1, "source": "kegg", "matched_member_count": 2, "truncated": True},
+        )
+
+        whole = analytical_grounding.retrieve_pathway_member_genes(
+            pathway_id_or_name="hsa00010",
+            source="kegg",
+            fetch_text=_fake_fetch_text,
+        )
+        self.assertEqual(whole["coverage"], {"returned_member_count": 2, "source": "kegg"})
+
     def test_pathway_members_use_host_semantic_pathway_hint(self) -> None:
         result = analytical_grounding.retrieve_pathway_member_genes(
             pathway_id_or_name="nitrogen waste pathway",

@@ -381,6 +381,7 @@ def review_medication_interaction(
         stored_research=stored_research,
         sample_lookups=sample_lookups,
         star_allele_calls=star_allele_calls,
+        sample_context_requested=sample_context_requested,
     )
     evidence_components = _evidence_components(
         selected_drug=selected_drug,

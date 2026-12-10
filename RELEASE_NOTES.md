@@ -292,6 +292,21 @@
   `source_result` at the top of the result.
 - `prs.fetch_score_metadata` lists each sample set's cohorts by short name and
   leaves out fields the catalog left empty.
+- A list that stops at `limit` says so. `pathway.retrieve_members`,
+  `cell_type.retrieve_markers`, `region.retrieve_features`, and gene
+  relationship retrieval add `coverage.truncated`, with the matched count where
+  the source reports every match (`matched_member_count`,
+  `matched_feature_count`). A GWAS gene ranking row adds `listed_evidence_count`
+  when it lists fewer records than `evidence_count` read.
+- `pharmacogenomics.review_medication` states each source recommendation as a
+  matrix row and a source record, no longer a third time under
+  `answer_support`; matrix `traceability` gives the row counts. A review made
+  without sample context reports `technical_sample_support.status` as
+  `sample_context_not_requested`.
+- Result fields holding only a local path are left out instead of presented as
+  `[omitted_local_path]`.
+- Skill parameter lines state a tool's either-or input requirement, such as a
+  drug, drug class, or mechanism for `phenotype.compare_drug_target_evidence`.
 
 # Genomi 0.1.0 Release Notes
 

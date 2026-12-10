@@ -68,7 +68,10 @@ class PgxPresentationTests(unittest.TestCase):
                 "medication_review_matrix": {
                     "policy_id": "pgx_medication_review_matrix_v1",
                     "row_count": 2,
-                    "traceability": {"row_ids": ["pgxrow_1", "pgxrow_2"]},
+                    "traceability": {
+                        "row_ids": ["pgxrow_1", "pgxrow_2"],
+                        "row_type_counts": {"drug_gene_diplotype": 1, "drug_gene_phenotype": 1},
+                    },
                     "rows": [
                         {
                             "row_id": "pgxrow_1",
@@ -149,8 +152,18 @@ class PgxPresentationTests(unittest.TestCase):
             [{"summary": "Use alternate therapy."}],
         )
         self.assertEqual(
-            presented["answer_support"]["source_recommendation_summaries"],
-            [{"summary": "Use alternate therapy."}],
+            presented["answer_support"],
+            {
+                "status": "source_and_sample_evidence_present",
+                "public_signal_count": 1,
+                "sample_signal_count": 1,
+                "matched_variant_associations": [],
+                "star_diplotype_summaries": [],
+            },
+        )
+        self.assertEqual(
+            presented["medication_review_matrix"]["traceability"],
+            {"row_type_counts": {"drug_gene_diplotype": 1, "drug_gene_phenotype": 1}},
         )
         self.assertEqual(presented["medication_review_matrix"]["row_count"], 2)
         self.assertEqual(

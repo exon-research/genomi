@@ -745,7 +745,11 @@ def _compact_pgx_matrix(value: object) -> JsonObject | None:
         {
             "policy_id": value.get("policy_id"),
             "row_count": value.get("row_count"),
-            "traceability": _compact_generic_value(value.get("traceability")),
+            # The rows carry their own ids; the trace states how the rows divide.
+            "traceability": _select(
+                value.get("traceability") if isinstance(value.get("traceability"), dict) else {},
+                ("row_type_counts", "sample_relevance_state_counts"),
+            ),
             # What a personal reading of any row still requires; the review sets it
             # once for all rows.
             "clinical_boundary": next((row["clinical_boundary"] for row in rows if row.get("clinical_boundary")), None),
@@ -890,10 +894,8 @@ def _compact_answer_support(answer_support: JsonObject) -> JsonObject:
         _truncate_record(item)
         for item in answer_support.get("star_diplotype_summaries") or []
     ]
-    compact["source_recommendation_summaries"] = [
-        _truncate_record(item)
-        for item in answer_support.get("source_recommendation_summaries") or []
-    ]
+    # Each source recommendation is a matrix row and a source record; it is not
+    # stated a third time here.
     return compact
 
 
@@ -972,7 +974,7 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
     if isinstance(value, dict):
         compact: JsonObject = {}
         for key, item in value.items():
-            if _omit_key(str(key)):
+            if _omit_key(str(key)) or _is_local_path_value(item):
                 continue
             compact[str(key)] = _compact_generic_value(item, depth=depth + 1)
         return compact
@@ -1011,7 +1013,7 @@ def _compact_shallow_scalar_dict(value: object) -> JsonObject:
     return {
         str(key): _compact_scalar_value(item)
         for key, item in value.items()
-        if not _omit_key(str(key))
+        if not _omit_key(str(key)) and not _is_local_path_value(item)
     }
 
 
@@ -1080,6 +1082,12 @@ def _omit_key(key: str) -> bool:
         or lowered.endswith("_bed")
         or lowered in {"output", "path", "db", "manifest_path"}
     )
+
+
+def _is_local_path_value(value: object) -> bool:
+    """A field that holds nothing but a local path says nothing to the host and is left out."""
+
+    return isinstance(value, str) and _looks_like_local_path(value)
 
 
 def _looks_like_local_path(value: str) -> bool:

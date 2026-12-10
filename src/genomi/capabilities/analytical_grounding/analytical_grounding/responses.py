@@ -38,6 +38,18 @@ def _rows_and_source_evidence(rows: list[dict[str, Any]]) -> tuple[list[dict[str
     ], source_wide
 
 
+def _limit_coverage(matched_key: str, *, returned: int, matched: int | None, limit: object) -> dict[str, Any]:
+    """Coverage facts for a list that stopped at `limit`.
+
+    A source that reports every match gives the matched count; a source read only
+    up to the limit can say no more than that the limit was reached.
+    """
+
+    if matched is not None:
+        return {matched_key: matched, "truncated": True} if matched > returned else {}
+    return {"truncated": True} if isinstance(limit, int) and returned >= limit else {}
+
+
 def _pathway_response(
     *,
     status: str,
@@ -46,6 +58,7 @@ def _pathway_response(
     pathway: dict[str, Any],
     members: list[dict[str, Any]],
     source_coverage: dict[str, Any] | None = None,
+    matched_count: int | None = None,
 ) -> dict[str, Any]:
     rows, source_evidence = _rows_and_source_evidence(_dedupe_members(members))
     return {
@@ -60,6 +73,9 @@ def _pathway_response(
         "coverage": {
             "returned_member_count": len(rows),
             "source": pathway.get("source"),
+            **_limit_coverage(
+                "matched_member_count", returned=len(members), matched=matched_count, limit=query.get("limit")
+            ),
         },
         "source_coverage": source_coverage
         or _source_coverage(coverage_state, consulted=[_pathway_source_label(pathway.get("source"))], unavailable=[], not_integrated=NOT_INTEGRATED_PATHWAY_SOURCES),
@@ -98,6 +114,7 @@ def _cell_marker_response(
     cell_type: dict[str, Any],
     markers: list[dict[str, Any]],
     source_coverage: dict[str, Any] | None = None,
+    matched_count: int | None = None,
 ) -> dict[str, Any]:
     deduped, source_evidence = _rows_and_source_evidence(_dedupe_markers(markers))
     return {
@@ -112,6 +129,9 @@ def _cell_marker_response(
         "coverage": {
             "returned_marker_count": len(deduped),
             "source": cell_type.get("source"),
+            **_limit_coverage(
+                "matched_marker_count", returned=len(markers), matched=matched_count, limit=query.get("limit")
+            ),
         },
         "source_coverage": source_coverage
         or _source_coverage(coverage_state, consulted=[_cell_marker_source_label(cell_type.get("source"))], unavailable=[], not_integrated=NOT_INTEGRATED_CELL_MARKER_SOURCES),

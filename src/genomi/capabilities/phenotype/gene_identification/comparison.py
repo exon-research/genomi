@@ -475,13 +475,16 @@ def _evidence_prior_panel(source_prior: str, genes: list[str], result: dict[str,
 def _ranking_row(source_prior: str, row: dict[str, Any]) -> dict[str, Any]:
     evidence = row.get("supporting_evidence") if isinstance(row.get("supporting_evidence"), list) else []
     best_record = evidence[0] if evidence and isinstance(evidence[0], dict) else {}
+    evidence_count = int(row.get("supporting_evidence_count") or len(evidence))
     return {
         "candidate": row.get("candidate_id"),
         "rank": row.get("rank"),
         "support": _support_label(source_prior, row),
         "score": row.get("score", 0),
         "evidence_support_level": row.get("evidence_support_level", "none"),
-        "evidence_count": row.get("supporting_evidence_count", len(evidence)),
+        "evidence_count": evidence_count,
+        # A source may read more records than it lists for a candidate.
+        **({"listed_evidence_count": len(evidence)} if evidence_count > len(evidence) else {}),
         "evidence_discriminators": _row_evidence_discriminators(source_prior, row),
         "best_record": best_record,
         "why_ranked_here": _why_ranked_here(source_prior, row, best_record),

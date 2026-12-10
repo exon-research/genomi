@@ -45,6 +45,7 @@ from .pathways import (
 )
 from .regions import _read_encode_ccre_bed, _read_gencode_gtf
 from .responses import (
+    _limit_coverage,
     _cell_marker_capability_contract,
     _cell_marker_empty,
     _cell_marker_source_label,
@@ -361,6 +362,7 @@ def retrieve_region_feature_annotation(
         except OSError as exc:
             unavailable.append({"source": "ENCODE cCRE BED", "error": str(exc)})
 
+    matched_feature_count = len(features)
     features = sorted(features, key=_feature_order_key)[:return_limit]
     nearest_tss = _nearest_tss(tss_candidates, region_start, region_end)
     if not features and not nearest_tss and unavailable:
@@ -394,6 +396,9 @@ def retrieve_region_feature_annotation(
         },
         "coverage": {
             "returned_feature_count": len(features),
+            **_limit_coverage(
+                "matched_feature_count", returned=len(features), matched=matched_feature_count, limit=return_limit
+            ),
             "consulted_source_count": len(set(consulted)),
             "unavailable_source_count": len(unavailable),
         },

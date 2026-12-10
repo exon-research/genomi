@@ -166,7 +166,7 @@ Compare supplied or primary gene-derived diseases against phenotype/HPO evidence
 
 Compare candidate genes using phenotype, HPO, and curated rare-disease annotation evidence only.
 
-**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path, taken from the session when omitted); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path, taken from the session when omitted); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: phenotype; phenotype_text; text; hpo_ids.
 
 **Use when**: Returns phenotype, HPO, OMIM, Orphanet, and rare-disease annotation evidence for candidate genes.
 
@@ -194,7 +194,7 @@ Normalize phenotype text and HPO IDs into public evidence-review targets.
 
 Plan rare disease, cancer risk, carrier-relevance, or observed-condition investigation from public targets and optionally selected Active Genome Index evidence.
 
-**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: question; gene; genes; condition; topic; matches; include_active_genome_index.
 
 **Use when**: Returns rare disease, hereditary disease, hereditary cancer, cancer-risk-gene, carrier-relevance, observed-condition, and disease-gene source-review plans. Can include selected active-genome-index review targets when explicitly supplied or approved.
 
@@ -208,7 +208,7 @@ Plan rare disease, cancer risk, carrier-relevance, or observed-condition investi
 
 Retrieve primary gene-disease associations from GenCC for supplied gene symbols.
 
-**Params**: `genes` (array of string); `gene_symbols` (array of string); `semantic_context` (object); `gencc_file` (path); `classifications` (array of string); `limit` (integer, default 100).
+**Params**: `genes` (array of string); `gene_symbols` (array of string); `semantic_context` (object); `gencc_file` (path); `classifications` (array of string); `limit` (integer, default 100). Input constraint: provide at least one of these requirement groups: genes; gene_symbols.
 
 **Use when**: Returns GenCC primary gene-disease associations for supplied genes, filtered to declared validity classifications.
 

@@ -166,6 +166,7 @@ def _answer_support(
     stored_research: JsonObject,
     sample_lookups: list[JsonObject],
     star_allele_calls: list[JsonObject],
+    sample_context_requested: bool,
 ) -> JsonObject:
     matched_associations = _matched_pgxdb_associations(pgxdb_result, sample_lookups)
     star_summaries = _star_diplotype_summaries(star_allele_calls)
@@ -192,6 +193,7 @@ def _answer_support(
         user_sample_signal_count=len(user_sample_summaries),
         pharmcat_sample_signal_count=len(pharmcat_sample_summaries),
         sample_signal_count=sample_signal_count,
+        sample_context_requested=sample_context_requested,
     )
     if source_evidence_count and sample_signal_count and technical_status == "needs_genotype_support":
         status = "source_and_sample_evidence_present_technical_support_pending"
@@ -236,6 +238,7 @@ def _answer_technical_status(
     user_sample_signal_count: int,
     pharmcat_sample_signal_count: int,
     sample_signal_count: int,
+    sample_context_requested: bool,
 ) -> str:
     if technical_support_count:
         return "ready"
@@ -251,7 +254,7 @@ def _answer_technical_status(
         return "known_sample_pgx_evidence_available"
     if sample_signal_count:
         return "observed_genotype_available"
-    return "pending_sample_match"
+    return "pending_sample_match" if sample_context_requested else "sample_context_not_requested"
 
 
 def _sequencing_star_marker_count(star_allele_calls: list[JsonObject]) -> int:

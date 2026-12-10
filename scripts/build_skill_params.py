@@ -41,7 +41,7 @@ def params_line(tool: str) -> str:
     ordered = [*required, *(name for name in properties if name not in required)]
     if not ordered:
         return PARAMS_PREFIX + "none."
-    return (
+    line = (
         PARAMS_PREFIX
         + "; ".join(
             _param(name, properties.get(name) or {}, required=name in required, from_session=name in from_session)
@@ -49,6 +49,9 @@ def params_line(tool: str) -> str:
         )
         + "."
     )
+    # The tool definition states its either-or input requirements here.
+    constraint = str(schema.get("description") or "").strip()
+    return f"{line} {constraint}" if constraint else line
 
 
 def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: bool) -> str:

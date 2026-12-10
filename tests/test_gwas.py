@@ -560,6 +560,21 @@ class GwasCatalogTests(unittest.TestCase):
             ["111", "112", "113"],
         )
 
+    def test_gwas_gene_ranking_states_records_read_and_records_listed(self) -> None:
+        result = gene_identification.compare_gwas_catalog_gene_evidence(
+            "LDL cholesterol",
+            ["PCSK9"],
+            source_records=[
+                _association(f"rs{index}", "LDL cholesterol", 1e-9, f"rs{index}-A", "PCSK9", f"GCST{index}", str(index))
+                for index in range(1, 13)
+            ],
+        )
+
+        row = result["ranking"][0]
+        self.assertEqual(row["evidence_count"], 12)
+        self.assertEqual(row["listed_evidence_count"], 10)
+        self.assertEqual(len(result["evidence_records"]), 10)
+
     def test_gwas_gene_operation_uses_native_contract(self) -> None:
         native_result = {
             "status": "completed",

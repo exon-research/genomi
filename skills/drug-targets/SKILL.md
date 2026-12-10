@@ -84,7 +84,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using direct drug-target or mechanism evidence only.
 
-**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path, taken from the session when omitted); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path, taken from the session when omitted); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: drug; drug_class; mechanism.
 
 **Use when**: Returns direct drug-target, target-mechanism, ChEMBL, DrugBank, or PharmaProjects evidence for candidate genes.
 
@@ -96,7 +96,7 @@ Compare candidate genes using direct drug-target or mechanism evidence only.
 
 Retrieve disease-scoped clinical drug-target genes from Open Targets drug candidate records.
 
-**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: disease; disease_id.
 
 **Use when**: Returns Open Targets clinical drug candidate target genes for a supplied disease anchor, with optional gene_membership projection for supplied candidate genes.
 
