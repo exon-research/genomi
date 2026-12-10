@@ -5,10 +5,13 @@ import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
+from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH, NEARBY_TRAIT_MATCH
 from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
 from ....retrieval import semantic as retrieval_semantic
+from ....retrieval import trait_terms
 
 from ._base import (
+    CLINICAL_STAGE_RANK,
     OPENTARGETS_DISEASE_SEARCH_LIMIT,
     OPENTARGETS_GRAPHQL_API_URL,
     _as_list,
@@ -34,7 +37,7 @@ def retrieve_disease_clinical_drug_targets(
     minimum_clinical_stage: str = "PHASE_2",
     api_url: str = OPENTARGETS_GRAPHQL_API_URL,
     fetch_opentargets_graphql: Any | None = None,
-    limit: int = 100,
+    limit: int = 25,
     semantic_context: object = None,
 ) -> dict[str, Any]:
     semantic = retrieval_semantic.parse_semantic_context(semantic_context)
@@ -45,6 +48,8 @@ def retrieve_disease_clinical_drug_targets(
         disease_label = _first_semantic_text(semantic, "disease", "condition", "trait_or_condition", "phenotype")
     if not disease_label and not efo_id:
         raise ValueError("phenotype.retrieve_disease_drug_targets requires disease or disease_id")
+    if _clean_text(minimum_clinical_stage) and not _clinical_stage_rank(minimum_clinical_stage):
+        raise ValueError(f"minimum_clinical_stage must be one of {', '.join(CLINICAL_STAGE_RANK)}")
     disease_queries = _semantic_disease_queries(semantic, disease_label)
     mode = _normalize_retrieval_mode(mode)
     if mode == "gene_membership" and not candidate_genes:
@@ -81,8 +86,7 @@ def retrieve_disease_clinical_drug_targets(
         source_records: list[dict[str, Any]] = []
         queried_diseases: list[dict[str, Any]] = []
         raw_candidate_count = 0
-        return_limit = max(1, int(limit or 100))
-        internal_record_limit = None if mode == "gene_membership" else return_limit
+        return_limit = max(1, int(limit or 25))
         for hit in disease_hits[:1]:
             retrieval = _opentargets_disease_drug_target_records(
                 fetch,
@@ -90,12 +94,15 @@ def retrieve_disease_clinical_drug_targets(
                 disease_name=_clean_text(hit.get("name") or disease_label),
                 candidate_genes=candidate_genes,
                 minimum_clinical_stage=minimum_clinical_stage,
-                limit=internal_record_limit,
             )
-            queried_diseases.append({"id": hit.get("id"), "name": hit.get("name"), "score": hit.get("score")})
+            queried_diseases.append({key: hit[key] for key in ("id", "name", "score", "trait_match") if key in hit})
             raw_candidate_count += int(retrieval.get("clinical_candidate_count") or 0)
             source_records.extend(record for record in retrieval.get("source_records", []) if isinstance(record, dict))
-        targets = _group_disease_drug_targets(source_records, candidate_genes=candidate_genes, limit=return_limit)
+        # Every record is read so the strongest clinical stages lead; `limit`
+        # then bounds the targets and the records delivered.
+        all_targets = _group_disease_drug_targets(source_records, candidate_genes=candidate_genes)
+        targets = all_targets[:return_limit]
+        source_records = _records_in_target_order(source_records, all_targets)
         gene_membership = _gene_membership_rows(candidate_genes, source_records) if mode == "gene_membership" else []
         status = "completed" if targets else "no_clinical_drug_targets"
         coverage_state = "data_returned" if targets else "in_scope_empty"
@@ -118,6 +125,8 @@ def retrieve_disease_clinical_drug_targets(
                 "sources_not_integrated": ["DrugBank direct licensed target table", "ChEMBL direct REST mechanism table"],
             },
             raw_candidate_count=raw_candidate_count,
+            targets_available=len(all_targets),
+            source_records_available=len(source_records),
         )
         if semantic.has_hints:
             response["query"]["semantic_disease_queries"] = disease_queries
@@ -171,9 +180,29 @@ def _opentargets_disease_search(fetch: Any, query_text: str, *, limit: int) -> l
     ]
 
 
+def resolve_trait_entries(fetch: Any, query_text: str, *, limit: int) -> list[dict[str, Any]]:
+    """Open Targets entries for a trait or disease, the entries that name it first.
+
+    Search ranks narrower entries above the trait itself for short lab wording
+    ("LDL cholesterol" returns LDL subfraction measurements first), so the
+    spelled-out form is searched as well and every hit says whether it names
+    the queried trait or a nearby one.
+    """
+
+    hits: list[dict[str, Any]] = []
+    for text in dict.fromkeys(filter(None, (query_text, trait_terms.spelled_out_trait(query_text)))):
+        hits.extend(_opentargets_disease_search(fetch, text, limit=limit))
+    hits = _dedupe_dicts(hits, key_fields=("id",))
+    for hit in hits:
+        hit["trait_match"] = (
+            EXACT_TRAIT_MATCH if trait_terms.names_same_trait(query_text, hit["name"]) else NEARBY_TRAIT_MATCH
+        )
+    return sorted(hits, key=lambda hit: hit["trait_match"] != EXACT_TRAIT_MATCH)
+
+
 def _first_disease_hits(fetch: Any, queries: Iterable[str], *, limit: int) -> list[dict[str, Any]]:
     for query in queries:
-        hits = _opentargets_disease_search(fetch, query, limit=limit)
+        hits = resolve_trait_entries(fetch, query, limit=limit)
         if hits:
             return hits
     return []
@@ -216,7 +245,12 @@ def _disease_drug_target_semantic_usage(
         semantic,
         term_matches=retrieval_semantic.matched_terms(
             semantic,
-            [*_record_context_values(records), disease],
+            [
+                *_normalize_terms(
+                    record[key] for record in records for key in ("drug", "indication", "mechanism", "gene") if record.get(key)
+                ),
+                disease,
+            ],
             match_type="matched_open_targets_disease_or_drug_target_record",
             source="Open Targets Platform",
         ),
@@ -236,7 +270,6 @@ def _opentargets_disease_drug_target_records(
     disease_name: str,
     candidate_genes: list[str],
     minimum_clinical_stage: str,
-    limit: int | None,
 ) -> dict[str, Any]:
     payload = fetch(
         """
@@ -320,23 +353,16 @@ def _opentargets_disease_drug_target_records(
                         "record_id": f"opentargets:clinical-drug-target:{disease_id}:{drug_id}:{symbol}:{_record_digest({'moa': mechanism, 'action': action_type})[:8]}",
                         "source_id": "opentargets",
                         "source_type": "clinical drug target",
-                        "source_title": "Open Targets Platform disease drug and clinical candidates",
                         "source_url": f"https://platform.opentargets.org/disease/{disease_id}/drug",
                         "gene": symbol,
-                        "genes": [symbol],
-                        "disease": disease_label,
-                        "condition": disease_label,
                         "indication": disease_label,
                         "drug": drug_name,
-                        "drugs": [drug_name],
                         "drug_id": drug_id,
                         "drug_type": _clean_text((drug or {}).get("drugType")),
                         "mechanism": mechanism,
-                        "mechanisms": [mechanism] if mechanism else [],
                         "action_type": action_type,
                         "target_name": target_name,
                         "max_clinical_stage": stage,
-                        "clinical_stage_rank": _clinical_stage_rank(stage),
                         "clinical_report": report,
                         "references": references,
                         "finding": source_text,
@@ -348,24 +374,12 @@ def _opentargets_disease_drug_target_records(
                             "mechanisms": [mechanism] if mechanism else [],
                             "target_relationships": ["clinical drug target", action_type, mechanism],
                         },
-                        "support_spans": [
-                            {"field": "gene", "value": symbol, "source_text": source_text},
-                            {"field": "drug", "value": drug_name, "source_text": source_text},
-                            {"field": "indication", "value": disease_label, "source_text": source_text},
-                            {"field": "mechanism", "value": mechanism, "source_text": source_text},
-                        ],
                         "target": {
-                            "gene": symbol,
                             "ensembl_id": _clean_text(target.get("id")),
                             "approved_name": _clean_text(target.get("approvedName")),
                         },
                     }
                 )
-                if limit is not None and len(records) >= limit:
-                    return {
-                        "clinical_candidate_count": (disease.get("drugAndClinicalCandidates") or {}).get("count", len(rows)),
-                        "source_records": _dedupe_records(records),
-                    }
     return {
         "clinical_candidate_count": (disease.get("drugAndClinicalCandidates") or {}).get("count", len(rows)),
         "source_records": _dedupe_records(records),
@@ -376,7 +390,6 @@ def _group_disease_drug_targets(
     source_records: list[dict[str, Any]],
     *,
     candidate_genes: list[str],
-    limit: int,
 ) -> list[dict[str, Any]]:
     grouped: dict[str, dict[str, Any]] = {}
     for record in source_records:
@@ -391,24 +404,21 @@ def _group_disease_drug_targets(
                 "approved_name": _clean_text((record.get("target") or {}).get("approved_name")),
                 "candidate_match": gene in candidate_genes if candidate_genes else None,
                 "max_clinical_stage": _clean_text(record.get("max_clinical_stage")),
-                "clinical_stage_rank": _clinical_stage_rank(record.get("max_clinical_stage")),
                 "drug_count": 0,
                 "mechanism_count": 0,
                 "clinical_report_count": 0,
+                "source_record_count": 0,
                 "drugs": [],
                 "mechanisms": [],
-                "source_record_ids": [],
             },
         )
-        if _clinical_stage_rank(record.get("max_clinical_stage")) > int(item.get("clinical_stage_rank") or 0):
+        if _clinical_stage_rank(record.get("max_clinical_stage")) > _clinical_stage_rank(item["max_clinical_stage"]):
             item["max_clinical_stage"] = _clean_text(record.get("max_clinical_stage"))
-            item["clinical_stage_rank"] = _clinical_stage_rank(record.get("max_clinical_stage"))
         drug = {
             "drug": _clean_text(record.get("drug")),
             "drug_id": _clean_text(record.get("drug_id")),
             "drug_type": _clean_text(record.get("drug_type")),
             "max_clinical_stage": _clean_text(record.get("max_clinical_stage")),
-            "clinical_stage_rank": _clinical_stage_rank(record.get("max_clinical_stage")),
         }
         if drug["drug"]:
             item["drugs"] = _dedupe_dicts([*item["drugs"], drug], key_fields=("drug_id", "drug"))
@@ -421,17 +431,33 @@ def _group_disease_drug_targets(
             item["mechanisms"] = _dedupe_dicts([*item["mechanisms"], mechanism], key_fields=("mechanism", "action_type", "target_name"))
         if record.get("clinical_report"):
             item["clinical_report_count"] = int(item.get("clinical_report_count") or 0) + 1
-        item["source_record_ids"] = _dedupe([*item["source_record_ids"], _clean_text(record.get("record_id"))])
+        item["source_record_count"] += 1
         item["drug_count"] = len(item["drugs"])
         item["mechanism_count"] = len(item["mechanisms"])
     return sorted(
         grouped.values(),
         key=lambda item: (
-            -int(item.get("clinical_stage_rank") or 0),
+            -_clinical_stage_rank(item["max_clinical_stage"]),
             -int(item.get("drug_count") or 0),
             str(item.get("gene") or ""),
         ),
-    )[:limit]
+    )
+
+
+def _records_in_target_order(source_records: list[dict[str, Any]], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each target's most advanced record in target order, then each target's next record.
+
+    A `limit` on the records then keeps a record behind every leading target
+    instead of spending all of them on the target with the most drugs.
+    """
+
+    by_gene: dict[str, list[dict[str, Any]]] = {target["gene"]: [] for target in targets}
+    for record in source_records:
+        by_gene[record["gene"]].append(record)
+    for records in by_gene.values():
+        records.sort(key=lambda record: -_clinical_stage_rank(record.get("max_clinical_stage")))
+    depth = max((len(records) for records in by_gene.values()), default=0)
+    return [records[index] for index in range(depth) for records in by_gene.values() if index < len(records)]
 
 
 def _gene_membership_rows(candidate_genes: list[str], source_records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -450,7 +476,6 @@ def _gene_membership_rows(candidate_genes: list[str], source_records: list[dict[
                 "is_clinical_target": bool(records),
                 "highest_phase": stage,
                 "evidence_record_count": len(records),
-                "source_record_ids": [_clean_text(record.get("record_id")) for record in records if _clean_text(record.get("record_id"))],
             }
         )
     return rows
@@ -478,6 +503,8 @@ def _disease_drug_target_response(
     gene_membership: list[dict[str, Any]] | None = None,
     source_coverage: dict[str, Any],
     raw_candidate_count: int = 0,
+    targets_available: int = 0,
+    source_records_available: int = 0,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -493,7 +520,6 @@ def _disease_drug_target_response(
         },
         "disease_hits": disease_hits,
         "targets": targets,
-        "targets_by_gene": {target["gene"]: target for target in targets},
         "gene_membership": gene_membership or [],
         "source_records": source_records,
         "coverage": {
@@ -501,7 +527,9 @@ def _disease_drug_target_response(
             "disease_hits": len(disease_hits),
             "raw_clinical_candidate_count": raw_candidate_count,
             "source_record_count": len(source_records),
+            "source_records_available": source_records_available,
             "target_count": len(targets),
+            "targets_available": targets_available,
             "gene_membership_count": len(gene_membership or []),
         },
         "source_coverage": source_coverage,

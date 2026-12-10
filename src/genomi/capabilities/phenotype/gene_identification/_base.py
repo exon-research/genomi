@@ -287,9 +287,34 @@ def _coverage_note(result: dict[str, Any]) -> str:
     return "candidate evidence found"
 
 
-def _strip_large_top_level(result: dict[str, Any]) -> dict[str, Any]:
-    omitted = {"evidence_view", "candidate_matrix", "source_records", "association_records"}
-    return {key: value for key, value in result.items() if key not in omitted}
+# What a source-prior response already states from the source's result: its
+# candidates (ranking, ordering, decision evidence, evidence records), its
+# envelope and its state. The rest are the source's own facts about the read.
+_STATED_BY_SOURCE_PRIOR_RESPONSE = frozenset(
+    {
+        "evidence_view",
+        "candidate_matrix",
+        "rankings",
+        "top_observed",
+        "top_observed_candidate",
+        "decision_evidence",
+        "source_local_ordering",
+        "direct_match_candidates",
+        "adjacent_match_candidates",
+        "plausibility_only_candidates",
+        "unmatched_candidates",
+        "evidence_envelope",
+        "status",
+        "coverage_state",
+        "warnings",
+        "source_records",
+        "association_records",
+    }
+)
+
+
+def _source_read_facts(result: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in result.items() if key not in _STATED_BY_SOURCE_PRIOR_RESPONSE}
 
 
 def _source_review_plan(phenotype_text: str, drug_context: dict[str, str]) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import urllib.parse
 from collections.abc import Iterable
 from typing import Any
 
+from ....evidence.envelope import SOURCE_ACCESS_NOT_CONFIGURED
 from ....runtime.http_json import fetch_json as _fetch_json
 from ....retrieval import semantic as retrieval_semantic
 from .helpers import (
@@ -92,12 +93,13 @@ def retrieve_public_screen_records(
     consulted: list[str] = []
     consulted_empty: list[str] = []
     unavailable: list[dict[str, str]] = []
+    not_configured: list[dict[str, str]] = []
     return_limit = max(1, int(limit or 100))
 
     if "biogrid_orcs" in requested_sources:
         access_key = _clean_text(biogrid_orcs_access_key or os.environ.get(BIOGRID_ORCS_ACCESS_KEY_ENV))
         if not access_key:
-            unavailable.append({"source": "BioGRID ORCS", "error": f"missing {BIOGRID_ORCS_ACCESS_KEY_ENV}"})
+            not_configured.append({"source": "BioGRID ORCS", "setting": BIOGRID_ORCS_ACCESS_KEY_ENV})
         else:
             try:
                 orcs_records = _retrieve_biogrid_orcs_screen_records(
@@ -119,7 +121,7 @@ def retrieve_public_screen_records(
         gene_effect_url = _clean_text(depmap_gene_effect_url or os.environ.get(DEPMAP_CRISPR_GENE_EFFECT_URL_ENV))
         model_url = _clean_text(depmap_model_url or os.environ.get(DEPMAP_MODEL_URL_ENV))
         if not gene_effect_url:
-            unavailable.append({"source": "DepMap CRISPR gene effect", "error": f"missing {DEPMAP_CRISPR_GENE_EFFECT_URL_ENV}"})
+            not_configured.append({"source": "DepMap CRISPR gene effect", "setting": DEPMAP_CRISPR_GENE_EFFECT_URL_ENV})
         else:
             try:
                 depmap_records = _retrieve_depmap_crispr_records(
@@ -147,10 +149,15 @@ def retrieve_public_screen_records(
         status = "no_matching_screen_records"
         coverage_state = "in_scope_empty"
         empty_reason = "Native functional-genomics perturbation sources were consulted but returned no records for the supplied genes and context."
-    else:
+    elif unavailable:
         status = "source_unavailable"
         coverage_state = "source_unavailable"
         empty_reason = "No native functional-genomics perturbation source could be queried for this input."
+    else:
+        # Nothing was asked of any source: retrying cannot change that, the access setting can.
+        status = SOURCE_ACCESS_NOT_CONFIGURED
+        coverage_state = SOURCE_ACCESS_NOT_CONFIGURED
+        empty_reason = None
     return _public_screen_response(
         query=query,
         requested_sources=requested_sources,
@@ -160,6 +167,7 @@ def retrieve_public_screen_records(
         sources_consulted=consulted,
         sources_consulted_and_empty=consulted_empty,
         sources_consulted_but_unavailable=unavailable,
+        sources_not_configured=not_configured,
         empty_reason=empty_reason,
         semantic_context=semantic,
     )
@@ -261,6 +269,7 @@ def _public_screen_response(
     sources_consulted: list[str],
     sources_consulted_and_empty: list[str],
     sources_consulted_but_unavailable: list[dict[str, str]],
+    sources_not_configured: list[dict[str, str]] | None = None,
     empty_reason: str | None = None,
     semantic_context: retrieval_semantic.SemanticContext | None = None,
 ) -> dict[str, Any]:
@@ -280,6 +289,7 @@ def _public_screen_response(
             "sources_consulted": sources_consulted,
             "sources_consulted_and_empty": sources_consulted_and_empty,
             "sources_consulted_but_unavailable": sources_consulted_but_unavailable,
+            "sources_not_configured": sources_not_configured or [],
             "sources_not_integrated": [
                 "Mendeley, Zenodo, and journal supplementary perturbation table discovery",
                 "GEO/ArrayExpress perturbation-table discovery",
@@ -293,7 +303,11 @@ def _public_screen_response(
     if source_records:
         payload["source_records"] = source_records
         payload["direct_perturbation_source_records"] = source_records
-        payload["records_by_gene"] = _records_by_gene(source_records)
+    if status == SOURCE_ACCESS_NOT_CONFIGURED:
+        payload["next_actions"] = [
+            *({"action": "configure_source_access", **source} for source in sources_not_configured or []),
+            {"action": "import_perturbation_table", "operation": "functional_genomics.import_perturbation_table"},
+        ]
     if empty_reason:
         payload["empty_reason"] = empty_reason
     if semantic_context and semantic_context.has_hints:
@@ -445,11 +459,3 @@ def _dedupe_native_records(records: list[dict[str, Any]]) -> list[dict[str, Any]
         seen.add(key)
         output.append(record)
     return output
-
-
-def _records_by_gene(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for record in records:
-        for gene in record.get("genes") or []:
-            grouped.setdefault(gene, []).append(record)
-    return grouped

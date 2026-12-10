@@ -33,7 +33,7 @@ from ._base import (
     _record_count,
     _record_gene_values,
     _source_review_plan,
-    _strip_large_top_level,
+    _source_read_facts,
 )
 from .trait_records import (
     _candidate_gene_for_trait_record,
@@ -46,7 +46,6 @@ from .trait_records import (
     _normalize_trait_causal_source_record,
     _retrieve_opentargets_trait_targets,
     _semantic_trait_queries,
-    _trait_causal_record_for_comparison,
     _trait_causal_record_reasons,
     _trait_causal_record_text,
     _trait_gene_record_row,

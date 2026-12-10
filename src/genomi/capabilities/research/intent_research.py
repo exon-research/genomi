@@ -481,11 +481,12 @@ def answer_screen_gene_context(
 
 def _sync_candidate_envelope_with_retrieval(ranking: dict[str, Any], retrieval: dict[str, Any]) -> None:
     coverage_state = retrieval.get("coverage_state")
-    if coverage_state not in {"in_scope_empty", "source_unavailable"}:
+    not_asked_states = {"source_unavailable", evidence_envelope.SOURCE_ACCESS_NOT_CONFIGURED}
+    if coverage_state not in {"in_scope_empty", *not_asked_states}:
         return
     source_coverage = retrieval.get("source_coverage") if isinstance(retrieval.get("source_coverage"), dict) else None
-    if coverage_state == "source_unavailable":
-        ranking["status"] = "source_unavailable"
+    if coverage_state in not_asked_states:
+        ranking["status"] = coverage_state
     ranking["coverage_state"] = coverage_state
     if source_coverage is not None:
         ranking["source_coverage"] = source_coverage
@@ -495,6 +496,8 @@ def _sync_candidate_envelope_with_retrieval(ranking: dict[str, Any], retrieval: 
     view["coverage_state"] = coverage_state
     if source_coverage is not None:
         view["source_coverage"] = source_coverage
+    if retrieval.get("next_actions"):
+        view["next_actions"] = retrieval["next_actions"]
     ranking["evidence_envelope"] = envelope_from_evidence_view(
         view,
         operation="functional_genomics.compare_gene_perturbation",

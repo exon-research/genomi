@@ -18,6 +18,7 @@ from ....evidence.task_profiles import (
     GWAS_GENE_PRIORITIZATION,
     GWAS_VARIANT_PRIORITIZATION,
 )
+from .constants import GWAS_MAX_EMITTED_GENE_EVIDENCE
 from .text_utils import _normalize_gene, _normalize_genes, _pvalue_sort_value
 
 
@@ -27,6 +28,7 @@ def _gene_candidate_matrix(genes: list[str], records: list[dict[str, Any]]) -> l
         [candidate for candidate in candidates if candidate["score"] > 0],
         key=lambda candidate: (
             -float(candidate["score"]),
+            candidate["best_trait_match"] != EXACT_TRAIT_MATCH,
             -int(candidate.get("source_gene_match_strength") or 0),
             _pvalue_sort_value(candidate["best_pvalue"]),
             candidate["candidate_id"].casefold(),
@@ -41,32 +43,39 @@ def _gene_candidate_matrix(genes: list[str], records: list[dict[str, Any]]) -> l
 
 
 def _gene_candidate_row(gene: str, records: list[dict[str, Any]]) -> dict[str, Any]:
-    supported = [
-        record
-        for record in records
-        if gene.upper() in {item.upper() for item in record.get("genes") or []}
-        and int(record["phenotype_match"]["score"]) > 0
-    ]
-    best_record = min(
-        supported,
+    # Strongest first: the trait itself before a nearby trait, the author-reported
+    # gene field before the mapped one, then p-value.
+    supported = sorted(
+        (
+            record
+            for record in records
+            if gene.upper() in {item.upper() for item in record.get("genes") or []}
+            and int(record["phenotype_match"]["score"]) > 0
+        ),
         key=lambda record: (
             -_gene_lane_weight(record["phenotype_match"].get("evidence_lane")),
             -int(_source_gene_match(gene, record)["strength"]),
             _pvalue_sort_value(record.get("pvalue")),
             record.get("association_id") or "",
         ),
-        default=None,
     )
+    best_record = supported[0] if supported else None
     lanes = empty_lanes()
     score = 0.0
     best_lane = None
+    best_trait_match = None
     best_pvalue = None
     source_gene_match = _empty_source_gene_match()
     if best_record:
-        best_lane = best_record["phenotype_match"].get("evidence_lane")
-        score = _gene_lane_weight(best_lane)
-        best_pvalue = best_record.get("pvalue")
+        best_lane = best_trait_match = best_record["phenotype_match"].get("evidence_lane")
         source_gene_match = _source_gene_match(gene, best_record)
+        score = _gene_lane_weight(best_lane)
+        if best_lane == NEARBY_TRAIT_MATCH and source_gene_match.get("field") != "reported_genes":
+            # A related trait naming the candidate only in a mapped or generic gene
+            # field cannot outweigh the queried trait doing the same.
+            field_lane = SAME_GENE_OR_LOCUS if source_gene_match.get("field") == "mapped_genes" else LITERATURE_PLAUSIBILITY
+            score = min(score, _gene_lane_weight(field_lane))
+        best_pvalue = best_record.get("pvalue")
         matched_text = best_record["phenotype_match"].get("matched_trait")
         source_id = best_record["study"].get("accession") or best_record.get("association_id")
         if best_lane:
@@ -123,11 +132,15 @@ def _gene_candidate_row(gene: str, records: list[dict[str, Any]]) -> dict[str, A
         "evidence_support_level": evidence_support_level_for_score(score),
         "answerability": answerability_for_lane(best_lane),
         "best_evidence_lane": best_lane,
+        "best_trait_match": best_trait_match,
         "best_pvalue": best_pvalue,
         "source_gene_match": source_gene_match,
         "source_gene_match_strength": source_gene_match["strength"],
         "evidence_lanes": lanes,
-        "supporting_evidence": [_gene_evidence_summary(record, candidate_gene=gene) for record in supported],
+        "supporting_evidence_count": len(supported),
+        "supporting_evidence": [
+            _gene_evidence_summary(record, candidate_gene=gene) for record in supported[:GWAS_MAX_EMITTED_GENE_EVIDENCE]
+        ],
         "counter_evidence": [],
         "why_not_selected": [],
     }
@@ -141,11 +154,9 @@ def _gene_evidence_summary(record: dict[str, Any], *, candidate_gene: str | None
         "matched_trait": record["phenotype_match"].get("matched_trait"),
         "evidence_lane": record["phenotype_match"].get("evidence_lane"),
         "pvalue": record.get("pvalue"),
-        "genes": record.get("genes"),
         "reported_genes": record.get("reported_genes") or [],
         "mapped_genes": record.get("mapped_genes") or [],
-        "source_gene_fields": record.get("source_gene_fields") or {},
-        "candidate_source_gene_match": source_gene_match,
+        "candidate_source_gene_match": {key: source_gene_match[key] for key in ("field", "strength", "meaning")},
         "study_accession": record["study"].get("accession"),
         "finding": record.get("finding"),
     }

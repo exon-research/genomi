@@ -20,17 +20,12 @@ from .constants import (
     _CAUSAL_GENE_REQUEST_TERMS,
     _EXPLICIT_GWAS_GENE_FIELD_TERMS,
     _LOCUS_GENE_REQUEST_TERMS,
-    _LOW_INFORMATION_TRAIT_TOKENS,
-    _TOKEN_RE,
-    _TRAIT_TOKEN_ALIASES,
 )
 from .parsing import (
     _association_record,
     _causal_gene_task_text,
     _dedupe_gene_records,
     _explicit_gwas_gene_field_task_text,
-    _fetch_gwas_catalog_records,
-    _fetch_gwas_efo_traits,
     _fetch_json,
     _finding_text,
     _gene_association_record,
@@ -40,8 +35,6 @@ from .parsing import (
     _gene_record_study,
     _gene_record_traits,
     _gene_reported_genes,
-    _generic_association_records,
-    _generic_efo_trait_records,
 )
 from .phenotype_match import (
     _association_traits,
@@ -76,10 +69,8 @@ from .text_utils import (
     _clean_text,
     _dedupe_text,
     _embedded_list,
-    _expanded_trait_token,
     _link_href,
     _mapped_genes,
-    _meaningful_tokens,
     _normalize_gene,
     _normalize_genes,
     _normalize_rsids,
@@ -87,7 +78,6 @@ from .text_utils import (
     _pvalue_sort_value,
     _record_research_payload,
     _reported_genes,
-    _tokens,
 )
 
 __all__ = [

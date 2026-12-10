@@ -263,15 +263,13 @@ class GwasCatalogTests(unittest.TestCase):
         by_gene = {row["gene"]: row for row in result["gene_records"]}
         self.assertEqual(by_gene["PCSK9"]["direct_record_count"], 0)
         self.assertEqual(by_gene["SLC18A1"]["association_record_count"], 0)
-        self.assertEqual(result["comparison_inputs"]["source_records"], [])
-        self.assertEqual(result["source_records"], [])
 
     def test_trait_gene_records_retrieves_opentargets_records_natively(self) -> None:
         calls = []
 
         def fake_fetch(query: str, variables: dict) -> dict:
             calls.append(variables)
-            if "SearchDiseases" in query:
+            if "DiseaseSearch" in query:
                 return {
                     "data": {
                         "search": {
@@ -321,12 +319,16 @@ class GwasCatalogTests(unittest.TestCase):
         by_gene = {row["gene"]: row for row in result["gene_records"]}
         self.assertTrue(by_gene["PCSK9"]["direct_record_count"])
         self.assertEqual(result["coverage"]["native_retrieval"]["status"], "completed")
-        self.assertEqual(result["source_records"][0]["source_id"], "opentargets")
+        self.assertEqual(by_gene["PCSK9"]["records"][0]["source_id"], "opentargets")
+        self.assertEqual(
+            result["coverage"]["native_retrieval"]["disease_hits"],
+            [{"id": "EFO_0004611", "name": "low density lipoprotein cholesterol measurement", "trait_match": "exact_trait_match"}],
+        )
         self.assertTrue(calls)
 
     def test_trait_gene_records_can_run_without_gene_filter(self) -> None:
         def fake_fetch(query: str, variables: dict) -> dict:
-            if "SearchDiseases" in query:
+            if "DiseaseSearch" in query:
                 return {
                     "data": {
                         "search": {
@@ -370,7 +372,7 @@ class GwasCatalogTests(unittest.TestCase):
 
     def test_trait_gene_records_includes_clinical_drug_target_records(self) -> None:
         def fake_fetch(query: str, variables: dict) -> dict:
-            if "SearchDiseases" in query or "DiseaseSearch" in query:
+            if "DiseaseSearch" in query:
                 return {
                     "data": {
                         "search": {
@@ -442,7 +444,7 @@ class GwasCatalogTests(unittest.TestCase):
         by_gene = {row["gene"]: row for row in result["gene_records"]}
         self.assertEqual(by_gene["ADRB2"]["direct_record_count"], 1)
         self.assertEqual(result["coverage"]["clinical_drug_target_retrieval"]["status"], "completed")
-        self.assertEqual(result["source_records"][0]["finding_type"], "clinical_drug_target")
+        self.assertEqual(by_gene["ADRB2"]["records"][0]["source_type"], "clinical drug target")
 
     def test_gene_comparison_attaches_trait_gene_records_without_answering(self) -> None:
         result = compare_candidate_payload({
@@ -684,6 +686,91 @@ class GwasCatalogTests(unittest.TestCase):
         self.assertIn("/efo-traits?", result["source"]["queried_url"])
         self.assertTrue(any("mapped_gene=MC4R" in url for url in result["source"]["queried_urls"]))
         self.assertEqual(result["association_records"][0]["traits"][0], "height-adjusted body mass index")
+
+    def test_each_gene_is_read_for_the_trait_itself_strongest_first(self) -> None:
+        queried: list[str] = []
+
+        def fake_fetch(url: str) -> dict:
+            queried.append(url)
+            if "efo_trait=ldl%20cholesterol" in url:
+                return {"_embedded": {"efo_traits": [{"efo_id": "EFO_0007930", "efo_trait": "LDL cholesterol:HDL cholesterol ratio"}]}}
+            if "/efo-traits?" in url:
+                return {
+                    "_embedded": {
+                        "efo_traits": [{"efo_id": "EFO_0004611", "efo_trait": "low density lipoprotein cholesterol measurement"}]
+                    }
+                }
+            return {
+                "_embedded": {
+                    "associations": [
+                        _v2_association("low density lipoprotein cholesterol measurement", "PCSK9", 1e-300, "3001"),
+                        _v2_association("LDL cholesterol change measurement", "PCSK9", 1e-320, "3002"),
+                    ]
+                },
+                "page": {"totalElements": 248, "totalPages": 2},
+            }
+
+        result = compare_gwas_gene_evidence("LDL cholesterol", ["PCSK9"], fetch_json=fake_fetch)
+
+        base = "https://www.ebi.ac.uk/gwas/rest/api/v2"
+        self.assertEqual(
+            queried,
+            [
+                f"{base}/efo-traits?efo_trait=ldl%20cholesterol&size=10",
+                f"{base}/efo-traits?efo_trait=low%20density%20lipoprotein%20cholesterol&size=10",
+                f"{base}/associations?mapped_gene=PCSK9&sort=p_value&direction=asc&size=25"
+                "&efo_id=EFO_0004611&show_child_trait=true",
+            ],
+        )
+        self.assertEqual(
+            result["summary"]["catalog_traits"],
+            [
+                {"efo_id": "EFO_0004611", "efo_trait": "low density lipoprotein cholesterol measurement", "trait_match": "exact_trait_match"},
+                {"efo_id": "EFO_0007930", "efo_trait": "LDL cholesterol:HDL cholesterol ratio", "trait_match": "nearby_trait_match"},
+            ],
+        )
+        self.assertEqual(
+            result["summary"]["gene_reads"],
+            [{"gene": "PCSK9", "associations_read": 2, "catalog_association_count": 248}],
+        )
+        top = result["top_observed"]
+        self.assertEqual(top["supporting_evidence_count"], 2)
+        self.assertEqual(
+            [(record["matched_trait"], record["evidence_lane"]) for record in top["supporting_evidence"]],
+            [
+                ("low density lipoprotein cholesterol measurement", "exact_trait_match"),
+                ("ldl cholesterol change measurement", "nearby_trait_match"),
+            ],
+        )
+
+    def test_the_queried_trait_outranks_a_nearby_trait_in_the_same_gene_field(self) -> None:
+        result = compare_gwas_gene_evidence(
+            "LDL cholesterol",
+            ["APOB", "PCSK9"],
+            source_records=[
+                _v2_association("VLDL cholesterol levels", "APOB", 1e-200, "4001"),
+                _v2_association("LDL cholesterol levels", "PCSK9", 1e-20, "4002"),
+            ],
+        )
+
+        self.assertEqual(
+            [(row["candidate_id"], row["best_trait_match"], row["score"]) for row in result["candidate_matrix"]],
+            [("PCSK9", "exact_trait_match", 0.25), ("APOB", "nearby_trait_match", 0.25)],
+        )
+
+    def test_supporting_evidence_is_bounded_and_counted(self) -> None:
+        result = compare_gwas_gene_evidence(
+            "LDL cholesterol",
+            ["PCSK9"],
+            source_records=[
+                _v2_association("LDL cholesterol levels", "PCSK9", 10.0 ** -(index + 9), str(5000 + index)) for index in range(14)
+            ],
+        )
+
+        top = result["top_observed"]
+        self.assertEqual(top["supporting_evidence_count"], 14)
+        self.assertEqual(len(top["supporting_evidence"]), 10)
+        self.assertEqual(top["supporting_evidence"][0]["pvalue"], 10.0**-22)
 
     def test_gwas_catalog_is_marked_as_implemented_adapter(self) -> None:
         catalog = evidence_source_catalog(source_id="gwas_catalog")

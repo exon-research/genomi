@@ -338,7 +338,7 @@ def _gwas_compare_trait_gene_evidence(params: JsonObject) -> JsonObject:
         _str(params, "phenotype"),
         _list_str(params, "genes"),
         api_url=_str(params, "api_url", gwas.GWAS_CATALOG_V2_API_URL),
-        association_limit=_int(params, "association_limit", 200),
+        association_limit=_int(params, "association_limit", 25),
         task_text=params.get("task_text") or params.get("question") or params.get("text"),
         evidence_intent=evidence_intent,
         semantic_context=params.get("semantic_context"),
@@ -369,7 +369,7 @@ def _disease_retrieve_clinical_drug_targets(params: JsonObject) -> JsonObject:
         mode=_str(params, "mode", "records"),
         minimum_clinical_stage=_str(params, "minimum_clinical_stage", "PHASE_2"),
         api_url=_str(params, "opentargets_api_url", targets.OPENTARGETS_GRAPHQL_API_URL),
-        limit=_int(params, "limit", 100),
+        limit=_int(params, "limit", 25),
         semantic_context=params.get("semantic_context"),
     )
 

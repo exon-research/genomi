@@ -51,7 +51,6 @@
       "produces": [
         "source_records",
         "direct_perturbation_source_records",
-        "records_by_gene",
         "coverage_state",
         "source_coverage"
       ],
@@ -112,7 +111,6 @@
         "download_candidates",
         "source_records",
         "direct_perturbation_source_records",
-        "records_by_gene",
         "coverage_state",
         "source_coverage"
       ],

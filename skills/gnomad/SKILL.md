@@ -72,5 +72,5 @@ Fetch reusable gnomAD public population frequency for one allele and write it in
 
 **Example prompts**: What's the gnomAD frequency of rs429358? Is rs1042522 rare in East Asian populations?
 
-**Result semantics**: Returns the gnomAD record with population-stratified counts and frequencies plus a `populations` block; writes to the local evidence database for reuse.
+**Result semantics**: Returns one `populations` table: allele count, allele number, allele frequency and homozygote count for the global set and each ancestry group, for gnomAD exomes and genomes. Sex-split and reference-subpopulation rows are written to the local evidence database for reuse and counted in `rows_in_evidence_storage`.
 

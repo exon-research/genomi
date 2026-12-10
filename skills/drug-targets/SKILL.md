@@ -96,7 +96,7 @@ Compare candidate genes using direct drug-target or mechanism evidence only.
 
 Retrieve disease-scoped clinical drug-target genes from Open Targets drug candidate records.
 
-**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 100); `semantic_context` (object).
+**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Returns Open Targets clinical drug candidate target genes for a supplied disease anchor, with optional gene_membership projection for supplied candidate genes.
 

@@ -11,7 +11,75 @@ from genomi.capabilities.phenotype.targets import (
 from genomi.operations import call_operation
 
 
+def _candidate_row(drug: str, stage: str, gene: str) -> dict:
+    return {
+        "maxClinicalStage": stage,
+        "drug": {
+            "id": f"CHEMBL-{drug}",
+            "name": drug,
+            "mechanismsOfAction": {
+                "rows": [
+                    {
+                        "mechanismOfAction": f"{gene} inhibitor",
+                        "actionType": "INHIBITOR",
+                        "targetName": gene,
+                        "targets": [{"id": f"ENSG-{gene}", "approvedSymbol": gene, "approvedName": gene}],
+                        "references": [],
+                    }
+                ]
+            },
+        },
+        "clinicalReports": [],
+    }
+
+
 class DrugTargetEvidenceComparisonTests(unittest.TestCase):
+    def test_limit_keeps_the_most_advanced_targets_and_counts_the_rest(self) -> None:
+        rows = [
+            _candidate_row("early", "PHASE_2", "GENEA"),
+            _candidate_row("mid", "PHASE_3", "GENEB"),
+            _candidate_row("approved", "APPROVAL", "GENEC"),
+        ]
+
+        def fake_fetch(query: str, variables: dict) -> dict:
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "MONDO_0004979", "name": "asthma", "entity": "disease", "score": 9.0}]}}}
+            return {"data": {"disease": {"name": "asthma", "drugAndClinicalCandidates": {"count": 3, "rows": rows}}}}
+
+        result = retrieve_disease_clinical_drug_targets(disease="asthma", limit=2, fetch_opentargets_graphql=fake_fetch)
+
+        self.assertEqual([target["gene"] for target in result["targets"]], ["GENEC", "GENEB"])
+        self.assertEqual([record["gene"] for record in result["source_records"]], ["GENEC", "GENEB"])
+        self.assertEqual(result["coverage"]["targets_available"], 3)
+        self.assertEqual(result["coverage"]["source_records_available"], 3)
+        self.assertEqual(result["disease_hits"][0]["trait_match"], "exact_trait_match")
+
+    def test_open_targets_stage_names_rank_approved_drugs_above_trials(self) -> None:
+        rows = [
+            _candidate_row("trial", "PHASE_2_3", "GENEA"),
+            _candidate_row("filed", "PREAPPROVAL", "GENEB"),
+            _candidate_row("marketed", "APPROVAL", "GENEC"),
+            _candidate_row("early", "IND", "GENED"),
+        ]
+
+        def fake_fetch(query: str, variables: dict) -> dict:
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "MONDO_0004979", "name": "asthma", "entity": "disease", "score": 9.0}]}}}
+            return {"data": {"disease": {"name": "asthma", "drugAndClinicalCandidates": {"count": 4, "rows": rows}}}}
+
+        result = retrieve_disease_clinical_drug_targets(disease="asthma", fetch_opentargets_graphql=fake_fetch)
+
+        self.assertEqual(
+            [(target["gene"], target["max_clinical_stage"]) for target in result["targets"]],
+            [("GENEC", "APPROVAL"), ("GENEB", "PREAPPROVAL"), ("GENEA", "PHASE_2_3")],
+        )
+
+    def test_unrecognised_minimum_stage_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "minimum_clinical_stage must be one of"):
+            retrieve_disease_clinical_drug_targets(
+                disease="asthma", minimum_clinical_stage="late", fetch_opentargets_graphql=lambda query, variables: {}
+            )
+
     def test_retrieve_disease_clinical_drug_targets_from_opentargets(self) -> None:
         calls = []
 
@@ -241,7 +309,7 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         self.assertTrue(result["gene_membership"][0]["is_clinical_target"])
         self.assertEqual(result["gene_membership"][0]["highest_phase"], "PHASE_3")
         self.assertEqual(result["gene_membership"][0]["evidence_record_count"], 1)
-        self.assertTrue(result["gene_membership"][0]["source_record_ids"])
+        self.assertEqual(result["gene_membership"][0]["evidence_record_count"], 1)
         self.assertEqual(result["gene_membership"][1]["gene_symbol"], "GENE1")
         self.assertTrue(result["gene_membership"][1]["is_clinical_target"])
         self.assertEqual(result["gene_membership"][1]["highest_phase"], "PHASE_2")

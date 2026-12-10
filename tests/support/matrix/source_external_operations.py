@@ -97,7 +97,7 @@ def _assert_gnomad_fetch(
         )
     seen_operations.add("gnomad.fetch_population_frequency")
     testcase.assertEqual(result["status"], "completed", result)
-    testcase.assertEqual(result["population_frequency"]["count"], 1)
+    testcase.assertEqual([row["population"] for row in result["populations"]], ["global"])
 
 
 def _assert_pgx_fetchers(testcase: SupportsAssertions, seen_operations: set[str]) -> None:
@@ -190,7 +190,6 @@ def _assert_functional_genomics_fetchers(
             "download_candidates": [],
             "source_records": [],
             "direct_perturbation_source_records": [],
-            "records_by_gene": {},
         },
     ):
         geo = call_operation("functional_genomics.query_geo", {"context": "GSE12345 A549 CRISPR dependency", "accession": "GSE12345"})

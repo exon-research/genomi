@@ -76,7 +76,6 @@ from .text_utils import (
     _https_url,
     _meaningful_tokens,
     _normalize_genes,
-    _records_by_gene,
     _table_key,
     _tokens,
     _value_supported_by_text,

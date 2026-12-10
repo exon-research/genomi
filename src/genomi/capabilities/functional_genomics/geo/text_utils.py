@@ -43,14 +43,6 @@ def _meaningful_tokens(value: str) -> list[str]:
     ]
 
 
-def _records_by_gene(records: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for record in records:
-        for gene in record.get("genes") or []:
-            grouped.setdefault(str(gene), []).append(record)
-    return grouped
-
-
 def _extract_accessions(*values: Any) -> list[str]:
     output: list[str] = []
     seen: set[str] = set()

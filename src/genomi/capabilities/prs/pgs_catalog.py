@@ -70,7 +70,6 @@ def get_score_metadata(pgs_id: str) -> JsonObject:
         "status": "completed",
         "pgs_id": clean_id,
         "metadata": _score_summary(metadata),
-        "raw_metadata": metadata,
         "source_urls": {
             **source_context.source_urls(),
             "score_rest": score_rest_url(clean_id),
@@ -518,6 +517,8 @@ def _score_summary(metadata: JsonObject) -> JsonObject:
         "name": metadata.get("name"),
         "reported_trait": metadata.get("trait_reported") or metadata.get("reported_trait"),
         "mapped_traits": metadata.get("trait_efo") or metadata.get("mapped_traits"),
+        "development_method": metadata.get("method_name"),
+        "development_details": metadata.get("method_params"),
         "original_genome_build": metadata.get("genome_build"),
         "variant_count": metadata.get("variants_number"),
         "weight_type": metadata.get("weight_type"),
@@ -533,6 +534,7 @@ def _score_summary(metadata: JsonObject) -> JsonObject:
         "matches_publication": metadata.get("matches_publication"),
         "ftp_scoring_file": metadata.get("ftp_scoring_file"),
         "ftp_harmonized_scoring_files": metadata.get("ftp_harmonized_scoring_files"),
+        "license_terms": metadata.get("license"),
         "ancestry_distribution": {
             "development": metadata.get("samples_variants"),
             "training": metadata.get("samples_training"),

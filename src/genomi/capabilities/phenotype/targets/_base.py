@@ -10,7 +10,7 @@ from ....retrieval import semantic as retrieval_semantic
 from ....runtime.libraries import manager as library_manager
 
 OPENTARGETS_GRAPHQL_API_URL = library_manager.api_base("opentargets")
-OPENTARGETS_DISEASE_SEARCH_LIMIT = 3
+OPENTARGETS_DISEASE_SEARCH_LIMIT = 10
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 LOW_INFORMATION_TOKENS = {
     "a",
@@ -51,13 +51,20 @@ DRUG_TARGET_SOURCE_TOKENS = {
     "drug",
 }
 ASSOCIATION_ONLY_SOURCE_TOKENS = {"opentargets", "gwas-catalog", "association", "associations", "tractability"}
+# Open Targets stage names (APPROVAL, PREAPPROVAL, PHASE_2_3, IND, ...) beside
+# the trial-registry names other sources use (APPROVED, PHASE_4).
 CLINICAL_STAGE_RANK = {
+    "APPROVAL": 100,
     "APPROVED": 100,
+    "PREAPPROVAL": 95,
     "PHASE_4": 90,
     "PHASE_3": 80,
+    "PHASE_2_3": 75,
     "PHASE_2": 70,
+    "PHASE_1_2": 65,
     "PHASE_1": 60,
     "EARLY_PHASE_1": 50,
+    "IND": 40,
     "PRECLINICAL": 20,
 }
 

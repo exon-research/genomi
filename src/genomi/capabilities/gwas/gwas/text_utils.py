@@ -4,13 +4,7 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
-from .constants import (
-    GWAS_CATALOG_SOURCE_URL,
-    _LOW_INFORMATION_TRAIT_TOKENS,
-    _TOKEN_RE,
-    _TRAIT_PHRASE_ALIASES,
-    _TRAIT_TOKEN_ALIASES,
-)
+from .constants import GWAS_CATALOG_SOURCE_URL
 
 
 def _normalize_rsids(variants: Iterable[str]) -> list[str]:
@@ -174,30 +168,3 @@ def _clean_text(value: Any) -> str:
     return " ".join(str(value or "").strip().split()).casefold()
 
 
-def _tokens(value: str) -> list[str]:
-    tokens = _TOKEN_RE.findall(value.casefold())
-    merged: list[str] = []
-    index = 0
-    while index < len(tokens):
-        phrase = next(
-            (phrase for phrase in _TRAIT_PHRASE_ALIASES if tuple(tokens[index : index + len(phrase)]) == phrase), None
-        )
-        merged.append(_TRAIT_PHRASE_ALIASES[phrase] if phrase else tokens[index])
-        index += len(phrase) if phrase else 1
-    return merged
-
-
-def _meaningful_tokens(value: str) -> list[str]:
-    meaningful: list[str] = []
-    for raw_token in _tokens(value):
-        token = _TRAIT_TOKEN_ALIASES.get(raw_token, raw_token)
-        if len(token) <= 1 or token.isnumeric() or token in _LOW_INFORMATION_TRAIT_TOKENS:
-            continue
-        meaningful.extend(_expanded_trait_token(token))
-    return meaningful
-
-
-def _expanded_trait_token(token: str) -> list[str]:
-    if token.startswith("hydroxy") and len(token) > len("hydroxy") + 2:
-        return ["hydroxy", token[len("hydroxy"):]]
-    return [token]

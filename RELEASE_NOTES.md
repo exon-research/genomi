@@ -208,6 +208,48 @@
   reports `source_records_required` / `not_assessed` with
   `source_records_required:supply_or_retrieve_source_records_before_comparing`
   instead of an empty "not observed" ranking.
+- Result lists are delivered whole. The presenter cut every list to its first
+  eight rows whatever the tool's `limit`, so a 67-gene pathway arrived as eight
+  genes and a variant's gnomAD table as eight exome rows; a result's own record
+  lists are now bounded by the tool and its `limit`, and only detail lists
+  nested inside a record are capped. MCP results are sent as compact JSON, and
+  a finished background job's result is no longer compacted a second time.
+- `gnomad.fetch_population_frequency` returns one `populations` table of the
+  ancestry groups (global first) for exomes and genomes, and counts the
+  sex-split and reference-subpopulation rows it stored
+  (`rows_in_evidence_storage`) instead of listing all ~300 of them.
+- Open Targets reads resolve a trait to the entry that names it. "LDL
+  cholesterol" used to resolve to five LDL-subfraction measurements; the
+  spelled-out form is now searched as well and each entry is marked
+  `exact_trait_match` or `nearby_trait_match`. GWAS Catalog trait resolution
+  uses the same rule (its trait search has the same gap), from one shared
+  trait-wording module.
+- `phenotype.retrieve_disease_drug_targets` ranks Open Targets' current stage
+  names. Approved drugs are labelled `APPROVAL`, which Genomi ranked as stage 0
+  and dropped under the default Phase 2 minimum, so asthma's targets came back
+  without beta agonists or corticosteroids. `limit` (default 25) now keeps the
+  most advanced targets with a record behind each, `coverage` counts the rest,
+  and an unrecognised `minimum_clinical_stage` is refused.
+- `phenotype.retrieve_trait_gene_records` returns each gene once, strongest
+  association first (`gene_records`), bounded by `limit`; the gene-keyed copy,
+  the comparison copy and the raw source rows are gone (1.6 MB to about 28 KB
+  for LDL cholesterol).
+- `gwas.compare_gene_associations` reads each candidate gene for the trait
+  itself, strongest association first, with the catalog's own count
+  (`summary.gene_reads`). It used to read the first 200 unordered associations
+  per gene, so PCSK9's best "LDL cholesterol" record was a VLDL trait; it took
+  up to 200 s and returned 200 KB. A nearby trait naming a gene only in the
+  mapped-gene field no longer outranks the queried trait doing the same, p-values
+  below the float range keep their reported form, and each candidate lists its
+  ten strongest records with `supporting_evidence_count`.
+- `functional_genomics.retrieve_perturbation_records` and
+  `compare_gene_perturbation` report `source_access_not_configured`
+  (`source_access_not_configured:ask_user_to_configure_source_access`, with the
+  setting each source needs) when BioGRID ORCS or DepMap access is not set up,
+  instead of `source_unavailable:retry_or_use_alternate_source`. GEO hits and
+  perturbation records are delivered once.
+- `prs.fetch_score_metadata` returns the score metadata once, with its
+  development method and licence terms.
 
 # Genomi 0.1.0 Release Notes
 

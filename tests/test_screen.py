@@ -173,7 +173,7 @@ class ScreenGeneTests(unittest.TestCase):
 
         self.assertEqual(result["coverage_state"], "data_returned")
         self.assertEqual(result["source_records"][0]["source_type"], "BioGRID ORCS CRISPR screen")
-        self.assertEqual(result["records_by_gene"]["EGFR"][0]["screen_id"], "178")
+        self.assertEqual(result["source_records"][0]["screen_id"], "178")
 
     def test_retrieve_public_screen_records_from_depmap_gene_effect_table(self) -> None:
         def fake_fetch_text(url: str) -> str:
@@ -197,20 +197,47 @@ class ScreenGeneTests(unittest.TestCase):
         self.assertEqual(result["source_records"][0]["genes"], ["EGFR"])
         self.assertEqual(result["source_records"][0]["source_type"], "DepMap CRISPR screen")
 
-    def test_retrieve_public_screen_records_reports_missing_native_sources_as_unavailable(self) -> None:
+    def test_a_source_without_its_access_setting_is_reported_as_not_configured(self) -> None:
+        with mock.patch.dict("os.environ", {}, clear=True):
+            result = call_operation(
+                "functional_genomics.retrieve_perturbation_records",
+                {"context": "A549 CRISPR dependency", "genes": ["EGFR", "MYC"], "perturbation_sources": ["depmap"]},
+            )
+
+        self.assertEqual(result["status"], "source_access_not_configured")
+        self.assertEqual(
+            result["source_coverage"]["sources_not_configured"],
+            [{"source": "DepMap CRISPR gene effect", "setting": "DEPMAP_CRISPR_GENE_EFFECT_URL"}],
+        )
+        self.assertEqual(result["source_coverage"]["sources_consulted_but_unavailable"], [])
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "not_assessed")
+        self.assertEqual(envelope["guidance"], ["source_access_not_configured:ask_user_to_configure_source_access"])
+        self.assertEqual(
+            envelope["next_actions"],
+            [
+                {"action": "configure_source_access", "source": "DepMap CRISPR gene effect", "setting": "DEPMAP_CRISPR_GENE_EFFECT_URL"},
+                {"action": "import_perturbation_table", "operation": "functional_genomics.import_perturbation_table"},
+            ],
+        )
+
+    def test_a_configured_source_that_fails_is_reported_as_unavailable(self) -> None:
+        def failing_fetch(url: str) -> str:
+            raise OSError("connection refused")
+
         result = retrieve_public_screen_records(
             context="A549 CRISPR dependency",
             genes=["EGFR", "MYC"],
-            cell_line="A549",
-            perturbation="CRISPR knockout",
-            phenotype="dependency",
             sources=["depmap"],
+            depmap_gene_effect_url="https://example.test/gene_effect.csv",
+            fetch_text=failing_fetch,
         )
 
         self.assertEqual(result["status"], "source_unavailable")
-        self.assertEqual(result["coverage_state"], "source_unavailable")
-        unavailable = result["source_coverage"]["sources_consulted_but_unavailable"]
-        self.assertEqual(unavailable[0]["source"], "DepMap CRISPR gene effect")
+        self.assertEqual(
+            result["source_coverage"]["sources_consulted_but_unavailable"],
+            [{"source": "DepMap CRISPR gene effect", "error": "connection refused"}],
+        )
 
     def test_query_geo_parses_accession_metadata_and_table_records(self) -> None:
         seen_urls: list[str] = []
@@ -261,7 +288,11 @@ class ScreenGeneTests(unittest.TestCase):
         self.assertEqual(result["summary"]["direct_perturbation_record_count"], 2)
         self.assertEqual(result["geo_hits"][0]["accession"], "GSE12345")
         self.assertEqual(result["coverage_state"], "data_returned")
-        self.assertEqual(result["records_by_gene"]["EGFR"][0]["geo_accession"], "GSE12345")
+        self.assertEqual(result["source_records"][0]["geo_accession"], "GSE12345")
+        self.assertEqual(
+            sorted(result["geo_hits"][0]),
+            ["accession", "ftp_link", "geo_type", "organism", "source_url", "summary", "title", "uid"],
+        )
         self.assertEqual(result["direct_perturbation_source_records"][0]["verification"]["status"], "verified")
 
     def test_query_geo_reports_skipped_download_candidates(self) -> None:
@@ -324,7 +355,6 @@ class ScreenGeneTests(unittest.TestCase):
                 "download_candidates": [],
                 "source_records": [],
                 "direct_perturbation_source_records": [],
-                "records_by_gene": {},
             },
         ) as query_geo:
             result = call_operation(
@@ -426,14 +456,13 @@ class ScreenGeneTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(result["status"], "source_unavailable")
-        self.assertEqual(result["coverage_state"], "source_unavailable")
-        self.assertEqual(result["evidence_view"]["coverage_state"], "source_unavailable")
+        self.assertEqual(result["status"], "source_access_not_configured")
+        self.assertEqual(result["evidence_view"]["coverage_state"], "source_access_not_configured")
         envelope = result["evidence_envelope"]
         self.assertEqual(envelope["finding_state"], "not_assessed")
-        self.assertIn("source_unavailable:retry_or_use_alternate_source", envelope["guidance"])
+        self.assertEqual(envelope["guidance"], ["source_access_not_configured:ask_user_to_configure_source_access"])
         self.assertIn("DepMap CRISPR gene effect", envelope["coverage"]["unavailable_sources"])
-        self.assertNotIn("unexpected coverage_state", " ".join(envelope["notes"]))
+        self.assertEqual(envelope["next_actions"][0]["setting"], "DEPMAP_CRISPR_GENE_EFFECT_URL")
         query_geo.assert_not_called()
 
     def test_compare_screen_experiment_evidence_does_not_treat_unverified_generic_literature_as_direct(self) -> None:

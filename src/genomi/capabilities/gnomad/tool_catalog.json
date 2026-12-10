@@ -56,7 +56,8 @@
         "allele"
       ],
       "produces": [
-        "population_frequency"
+        "populations",
+        "rows_in_evidence_storage"
       ],
       "context_optional": [
         "db",

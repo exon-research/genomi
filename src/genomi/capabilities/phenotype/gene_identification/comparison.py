@@ -28,7 +28,7 @@ from ._base import (
     _normalize_genes,
     _record_count,
     _source_review_plan,
-    _strip_large_top_level,
+    _source_read_facts,
 )
 from .trait_records import retrieve_trait_gene_records
 from .locus import (
@@ -62,7 +62,7 @@ def compare_candidate_evidence(
     hpo_gene_file: str | Path | None = None,
     include_gwas: bool = True,
     gwas_api_url: str = gwas.GWAS_CATALOG_V2_API_URL,
-    association_limit: int = 200,
+    association_limit: int = 25,
     use_opentargets: bool = True,
     opentargets_api_url: str = OPENTARGETS_GRAPHQL_API_URL,
     limit: int = 25,
@@ -213,7 +213,7 @@ def compare_gwas_catalog_gene_evidence(
     genes: Iterable[str],
     *,
     api_url: str = gwas.GWAS_CATALOG_V2_API_URL,
-    association_limit: int = 200,
+    association_limit: int = 25,
     source_records: Iterable[dict[str, Any]] | None = None,
     task_text: str | None = None,
     evidence_intent: str | None = None,
@@ -314,11 +314,7 @@ def source_prior_evidence_response(source_prior: str, result: dict[str, Any]) ->
         "limitations": panel["limitations"],
         "conflicts": panel["conflicts"],
         "warnings": result.get("warnings") or [],
-        "details": {
-            "evidence_view": result.get("evidence_view"),
-            "candidate_matrix": result.get("candidate_matrix"),
-            "source_result": _strip_large_top_level(result),
-        },
+        "details": {"source_result": _source_read_facts(result)},
         "telemetry": {
             "tool_family": "candidate_gene",
             "source_prior": source_prior,
@@ -460,7 +456,7 @@ def _ranking_row(source_prior: str, row: dict[str, Any]) -> dict[str, Any]:
         "support": _support_label(source_prior, row),
         "score": row.get("score", 0),
         "evidence_support_level": row.get("evidence_support_level", "none"),
-        "evidence_count": len(evidence),
+        "evidence_count": row.get("supporting_evidence_count", len(evidence)),
         "evidence_discriminators": _row_evidence_discriminators(source_prior, row),
         "best_record": best_record,
         "why_ranked_here": _why_ranked_here(source_prior, row, best_record),

@@ -3907,7 +3907,7 @@ Compare candidate genes using direct drug-target or mechanism evidence only.
 
 Retrieve disease-scoped clinical drug-target genes from Open Targets drug candidate records.
 
-**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 100); `semantic_context` (object).
+**Params**: `disease` (string); `disease_id` (string); `genes` (array of string); `mode` (string, one of records | gene_membership, default records); `minimum_clinical_stage` (string, default PHASE_2); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Returns Open Targets clinical drug candidate target genes for a supplied disease anchor, with optional gene_membership projection for supplied candidate genes.
 
@@ -4371,7 +4371,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-association evidence.
 
-**Params**: `phenotype` (string, required); `genes` (array of string, required); `association_limit` (integer, default 200); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
+**Params**: `phenotype` (string, required); `genes` (array of string, required); `association_limit` (integer, default 25); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Use when**: The user gives a phenotype or trait plus candidate genes and asks for GWAS Catalog gene-field association support.
 

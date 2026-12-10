@@ -5,6 +5,7 @@ import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
+from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH
 from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
 from ....retrieval import semantic as retrieval_semantic
 from .. import targets
@@ -23,6 +24,9 @@ from ._base import (
     _normalize_genes,
     _record_gene_values,
 )
+
+
+_NEARBY_TRAIT_ENTRY_LIMIT = 5
 
 
 def retrieve_trait_gene_records(
@@ -57,6 +61,7 @@ def retrieve_trait_gene_records(
     ]
     clinical_drug_target_retrieval = _combined_clinical_drug_target_records(
         trait_queries,
+        [hit for hit in native_retrieval.get("disease_hits", []) if hit.get("trait_match") == EXACT_TRAIT_MATCH],
         normalized_genes,
         api_url=opentargets_api_url,
         fetch_graphql=fetch_opentargets_graphql,
@@ -94,6 +99,10 @@ def retrieve_trait_gene_records(
 
     result_genes = normalized_genes or sorted({record["gene"] for record in matched_records if record.get("gene")})
     gene_records = [_trait_gene_record_row(gene, matched_records) for gene in result_genes]
+    if not normalized_genes:
+        # Unfiltered retrieval returns the genes with the strongest records first, so `limit` keeps those.
+        gene_records.sort(key=_gene_record_strength, reverse=True)
+        result_genes = [row["gene"] for row in gene_records]
     direct_count = sum(row["direct_record_count"] for row in gene_records)
     association_count = sum(row["association_record_count"] for row in gene_records)
     if matched_records:
@@ -140,19 +149,9 @@ def retrieve_trait_gene_records(
             "genes_filter": normalized_genes,
             "semantic_trait_queries": trait_queries if semantic.has_hints else [],
         },
-        "gene_records": gene_records,
-        "records_by_gene": {row["gene"]: row for row in gene_records},
-        "source_records": matched_records[:limit],
-        "comparison_inputs": {
-            "phenotype": query_trait,
-            "genes": result_genes,
-            "source_records": [
-                _trait_causal_record_for_comparison(record)
-                for record in matched_records
-                if record.get("evidence_regime") == "curated_mechanism_or_target"
-            ][:limit],
-        },
+        "gene_records": gene_records[:limit],
         "coverage": {
+            "gene_count": len(gene_records),
             "records_examined": len(source_record_rows),
             "records_matching_trait_and_gene_filter": len(matched_records),
             "direct_record_count": direct_count,
@@ -240,6 +239,7 @@ def _combined_opentargets_trait_targets(
 
 def _combined_clinical_drug_target_records(
     traits: Iterable[str],
+    trait_entries: list[dict[str, Any]],
     genes: list[str],
     *,
     api_url: str,
@@ -253,9 +253,13 @@ def _combined_clinical_drug_target_records(
     hits: list[dict[str, Any]] = []
     statuses: list[str] = []
     coverage_state = "in_scope_empty"
-    for trait in traits:
+    # The entries that name the trait are read by id; a trait with none is searched by its wording.
+    lookups = [{"disease": hit["name"], "disease_id": hit["id"]} for hit in trait_entries] or [
+        {"disease": trait} for trait in traits
+    ]
+    for lookup in lookups:
         result = targets.retrieve_disease_clinical_drug_targets(
-            disease=trait,
+            **lookup,
             genes=genes or None,
             minimum_clinical_stage="PHASE_2",
             api_url=api_url,
@@ -291,21 +295,7 @@ def _retrieve_opentargets_trait_targets(
         return {"status": "not_applicable", "records": [], "disease_hits": [], "error": None}
     fetch = fetch_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
     try:
-        search_payload = fetch(
-            """
-            query SearchDiseases($queryString: String!) {
-              search(queryString: $queryString, entityNames: ["disease"]) {
-                hits { id name entity }
-              }
-            }
-            """,
-            {"queryString": trait},
-        )
-        hits = [
-            hit
-            for hit in (((search_payload.get("data") or {}).get("search") or {}).get("hits") or [])
-            if isinstance(hit, dict) and hit.get("id") and str(hit.get("entity") or "").casefold() == "disease"
-        ][:5]
+        hits = _trait_entries(fetch, trait)
         records: list[dict[str, Any]] = []
         for hit in hits:
             association_payload = fetch(
@@ -374,11 +364,19 @@ def _retrieve_opentargets_trait_targets(
         return {
             "status": "completed" if records else "searched_empty",
             "records": _dedupe_by_key(records, ("record_id", "gene", "condition")),
-            "disease_hits": [{"id": hit.get("id"), "name": hit.get("name")} for hit in hits],
+            "disease_hits": [{key: hit[key] for key in ("id", "name", "trait_match")} for hit in hits],
             "error": None,
         }
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
         return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc)}
+
+
+def _trait_entries(fetch: Any, trait: str) -> list[dict[str, Any]]:
+    """The Open Targets entries read for a trait: the entries naming it, else its nearest ones."""
+
+    hits = targets.resolve_trait_entries(fetch, trait, limit=targets.OPENTARGETS_DISEASE_SEARCH_LIMIT)
+    exact = [hit for hit in hits if hit["trait_match"] == EXACT_TRAIT_MATCH]
+    return exact or hits[:_NEARBY_TRAIT_ENTRY_LIMIT]
 
 
 def _normalize_trait_causal_source_record(record: dict[str, Any], *, source: str) -> dict[str, Any]:
@@ -401,7 +399,7 @@ def _normalize_trait_causal_source_record(record: dict[str, Any], *, source: str
         "source_title": _clean_text(record.get("source_title") or source_info.get("title")),
         "source_url": _clean_text(record.get("source_url") or source_info.get("url")),
         "gene": _clean_text(record.get("gene") or target_info.get("gene")),
-        "trait": _clean_text(record.get("trait") or record.get("phenotype") or record.get("condition") or target_info.get("condition") or target_info.get("topic")),
+        "trait": _clean_text(record.get("trait") or record.get("phenotype") or record.get("condition") or record.get("indication") or target_info.get("condition") or target_info.get("topic")),
         "finding": _clean_text(finding_info.get("text") or finding_info.get("summary") or record.get("finding") or record.get("summary") or record.get("description")),
         "finding_type": _clean_text(record.get("finding_type") or finding_info.get("type")),
         "verified_fields": verified_fields,
@@ -543,8 +541,35 @@ def _trait_gene_record_row(gene: str, records: list[dict[str, Any]]) -> dict[str
             if context_records
             else "no_matching_records"
         ),
+        "strongest_association_score": max(
+            (_association_score(record) for record in gene_records), default=0.0
+        ),
         "records": [*_compact_trait_causal_records(direct_records), *_compact_trait_causal_records(association_records), *_compact_trait_causal_records(context_records)],
     }
+
+
+_REGIME_STRENGTH = {
+    "curated_mechanism_or_target": 3,
+    "association_only_not_causal": 2,
+    "context_only": 1,
+    "no_matching_records": 0,
+}
+
+
+def _association_score(record: dict[str, Any]) -> float:
+    raw = record.get("raw_record") if isinstance(record.get("raw_record"), dict) else {}
+    try:
+        return float(raw.get("association_score") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _gene_record_strength(row: dict[str, Any]) -> tuple[int, float, int]:
+    return (
+        _REGIME_STRENGTH[row["strongest_evidence_regime"]],
+        row["strongest_association_score"],
+        row["direct_record_count"],
+    )
 
 
 def _compact_trait_causal_records(records: list[dict[str, Any]], *, limit: int = 5) -> list[dict[str, Any]]:
@@ -553,7 +578,6 @@ def _compact_trait_causal_records(records: list[dict[str, Any]], *, limit: int =
             "record_id": record.get("record_id"),
             "source_id": record.get("source_id"),
             "source_type": record.get("source_type"),
-            "source_title": record.get("source_title"),
             "source_url": record.get("source_url"),
             "evidence_regime": record.get("evidence_regime"),
             "evidence_strength": record.get("evidence_strength"),
@@ -561,26 +585,9 @@ def _compact_trait_causal_records(records: list[dict[str, Any]], *, limit: int =
             "matched_trait_terms": record.get("matched_trait_terms") or [],
             "why_record_matters": record.get("why_record_matters") or [],
             "limitations": record.get("limitations") or [],
-            "support_spans": record.get("support_spans") or [],
         }
         for record in records[:limit]
     ]
-
-
-def _trait_causal_record_for_comparison(record: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "record_id": record.get("record_id"),
-        "source_id": record.get("source_id") or record.get("source_title"),
-        "source_type": record.get("source_type") or "trait causal/mechanism evidence",
-        "source_title": record.get("source_title"),
-        "source_url": record.get("source_url"),
-        "gene": record.get("gene"),
-        "condition": record.get("trait"),
-        "finding": record.get("finding"),
-        "verified_fields": record.get("verified_fields") or {},
-        "support_spans": record.get("support_spans") or [],
-        "evidence_regime": record.get("evidence_regime"),
-    }
 
 
 def _trait_gene_records_warnings(status: str) -> list[str]:

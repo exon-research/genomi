@@ -601,7 +601,7 @@
             "default": "https://api.platform.opentargets.org/api/v4/graphql"
           },
           "limit": {
-            "$ref": "#/schema_fragments/properties/limit_100"
+            "$ref": "#/schema_fragments/properties/limit_25"
           },
           "semantic_context": {
             "$ref": "#/schema_fragments/properties/semantic_context"
@@ -629,7 +629,6 @@
       ],
       "produces": [
         "targets",
-        "targets_by_gene",
         "gene_membership",
         "source_records",
         "coverage_state",
@@ -684,10 +683,7 @@
       ],
       "produces": [
         "gene_records",
-        "records_by_gene",
         "coverage_state",
-        "source_records",
-        "comparison_inputs",
         "coverage",
         "source_coverage",
         "telemetry"

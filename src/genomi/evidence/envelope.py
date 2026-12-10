@@ -189,6 +189,10 @@ def _personal_context(
 
 
 LIBRARY_NOT_INSTALLED_GUIDANCE = "evidence_library_not_installed:do_not_read_its_missing_records_as_no_record"
+# A source that needs an access setting the host has not supplied was never
+# asked: a retry cannot help, and nothing was learned about the query.
+SOURCE_ACCESS_NOT_CONFIGURED = "source_access_not_configured"
+SOURCE_ACCESS_NOT_CONFIGURED_GUIDANCE = "source_access_not_configured:ask_user_to_configure_source_access"
 SOURCE_RECORDS_REQUIRED_GUIDANCE = "source_records_required:supply_or_retrieve_source_records_before_comparing"
 
 
@@ -822,7 +826,14 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             notes=_string_notes(result),
             guidance=_status_guidance(status),
         )
-    if status in {"source_unavailable", "source_unavailable_no_evidence", "error", "unavailable", "failed"}:
+    if status in {
+        "source_unavailable",
+        "source_unavailable_no_evidence",
+        "error",
+        "unavailable",
+        "failed",
+        SOURCE_ACCESS_NOT_CONFIGURED,
+    }:
         return not_assessed(
             operation=operation,
             reason=f"Operation reported status={status!r}; no evidence to interpret.",
@@ -930,6 +941,8 @@ def _status_guidance(status: str) -> list[str]:
         return ["blocked_missing_library:ask_user_to_install"]
     if status in {"source_unavailable", "source_unavailable_no_evidence", "unavailable"}:
         return ["source_unavailable:retry_or_use_alternate_source"]
+    if status == SOURCE_ACCESS_NOT_CONFIGURED:
+        return [SOURCE_ACCESS_NOT_CONFIGURED_GUIDANCE]
     if status in {"failed", "error"} or status.endswith("_failed"):
         return ["operation_failed:inspect_error_before_retry"]
     if status.startswith("invalid"):

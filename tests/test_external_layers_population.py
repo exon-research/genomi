@@ -14,6 +14,7 @@ from genomi.evidence import (
     init_evidence_db,
     query_population_frequency,
 )
+from genomi.evidence.store.population import ancestry_group_frequencies
 from genomi.operations import call_operation
 from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.capabilities.external_layers import (
@@ -56,6 +57,39 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
         self.assertEqual(batch[0][10], 0.1)
         self.assertEqual(batch[1][7], "nfe")
         self.assertEqual(batch[1][10], 0.04)
+
+    def test_frequency_table_lists_ancestry_groups_and_counts_the_finer_splits(self) -> None:
+        def record(source: str, population: str, frequency: float) -> dict[str, object]:
+            return {
+                "source": source,
+                "source_version": "gnomad_r4",
+                "population": population,
+                "allele_frequency": frequency,
+                "allele_count": 1,
+                "allele_number": 10,
+                "homozygote_count": 0,
+                "imported_at": "2026-01-01T00:00:00+00:00",
+            }
+
+        table = ancestry_group_frequencies(
+            {
+                "records": [
+                    record("gnomad_r4_exome", "global", 0.15),
+                    record("gnomad_r4_exome", "XX", 0.15),
+                    record("gnomad_r4_exome", "eas", 0.09),
+                    record("gnomad_r4_exome", "eas_XY", 0.09),
+                    record("gnomad_r4_genome", "global", 0.16),
+                    record("gnomad_r4_genome", "1kg:jpt", 0.1),
+                    record("gnomad_r4_genome", "hgdp:bedouin_XX", 0.06),
+                ]
+            }
+        )
+
+        self.assertEqual(
+            [(row["source"], row["population"], row["allele_frequency"]) for row in table["populations"]],
+            [("gnomad_r4_exome", "global", 0.15), ("gnomad_r4_exome", "eas", 0.09), ("gnomad_r4_genome", "global", 0.16)],
+        )
+        self.assertEqual(table["rows_in_evidence_storage"], {"sex_split": 3, "reference_subpopulation": 1})
 
     def test_fetch_population_writes_directly_to_shared_for_linked_run_db(self) -> None:
         variant = {
@@ -156,7 +190,7 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
 
             self.assertEqual(fetched["status"], "completed")
             self.assertEqual(fetched["summary"]["record_count"], 2)
-            self.assertEqual(fetched["population_frequency"]["count"], 2)
+            self.assertEqual([row["population"] for row in fetched["populations"]], ["global", "nfe"])
             self.assertEqual(fetched["evidence_envelope"]["finding_state"], "evidence_present")
             self.assertEqual(post.call_count, 1)
 
@@ -200,7 +234,7 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["summary"]["record_count"], 0)
             self.assertFalse(result["found"])
-            self.assertEqual(result["population_frequency"]["count"], 0)
+            self.assertEqual(result["populations"], [])
             self.assertEqual(result["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
 
     def test_fetch_population_returns_structured_status_when_gnomad_unavailable(self) -> None:
@@ -224,7 +258,7 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
             self.assertEqual(result["status"], "source_unavailable")
             self.assertEqual(result["summary"]["record_count"], 0)
             self.assertEqual(result["inserted_rows"], 0)
-            self.assertEqual(result["population_frequency"]["count"], 0)
+            self.assertEqual(result["populations"], [])
             self.assertIn("offline", result["error"])
             self.assertEqual(result["shared_sync"]["status"], "direct_shared_write")
 
@@ -250,7 +284,7 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
 
             self.assertEqual(result["status"], "source_unavailable")
             self.assertEqual(result["summary"]["record_count"], 0)
-            self.assertEqual(result["population_frequency"]["count"], 0)
+            self.assertEqual(result["populations"], [])
             self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
 
 

@@ -22,6 +22,8 @@ from typing import Any
 JsonObject = dict[str, Any]
 
 MAX_LIST_ITEMS = 8
+# Depth of a list held directly by the result (1) or by one of its top-level objects (2).
+_RECORD_LIST_DEPTH = 2
 CLINVAR_SCAN_TABLE_ROWS = 72
 MAX_GENOMILAB_NESTING = 32
 _EMBEDDED_LOCAL_PATH_RE = re.compile(
@@ -39,6 +41,11 @@ def present_result(operation: str, result: JsonObject) -> JsonObject:
             dispatched_tool, {key: value for key, value in result.items() if key != "dispatched_tool"}
         )
         return {**presented, "dispatched_tool": dispatched_tool}
+    if operation == "genomi.check_background_job" and isinstance(result.get("operation_result"), dict):
+        # The finished job's result was presented as its own operation; it is
+        # attached as delivered rather than compacted a second time.
+        presented = _present_generic(operation, {key: value for key, value in result.items() if key != "operation_result"})
+        return {**presented, "operation_result": result["operation_result"]}
     if operation.startswith("genomilab."):
         return _present_genomilab(operation, result)
     if operation == "genomi.parse_source":
@@ -975,14 +982,16 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
             compact[str(key)] = _compact_generic_value(item, depth=depth + 1)
         return compact
     if isinstance(value, list):
+        # A result's own record lists are bounded by the operation (its `limit`
+        # and source), so they are delivered whole; detail lists nested inside a
+        # record are capped.
+        kept = value if depth <= _RECORD_LIST_DEPTH else value[:MAX_LIST_ITEMS]
         if all(_is_shallow_scalar_dict(item) for item in value):
-            compacted = [_compact_shallow_scalar_dict(item) for item in value[:MAX_LIST_ITEMS]]
-            if len(value) > MAX_LIST_ITEMS:
-                compacted.append({"omitted_count": len(value) - MAX_LIST_ITEMS})
-            return compacted
-        compacted = [_compact_generic_value(item, depth=depth + 1) for item in value[:MAX_LIST_ITEMS]]
-        if len(value) > MAX_LIST_ITEMS:
-            compacted.append({"omitted_count": len(value) - MAX_LIST_ITEMS})
+            compacted = [_compact_shallow_scalar_dict(item) for item in kept]
+        else:
+            compacted = [_compact_generic_value(item, depth=depth + 1) for item in kept]
+        if len(value) > len(kept):
+            compacted.append({"omitted_count": len(value) - len(kept)})
         return compacted
     return _compact_scalar_value(value)
 

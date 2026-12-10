@@ -28,6 +28,7 @@ from ....evidence import (
     summarize_clinvar_matches,
 )
 from ....evidence.store.constants import DEFAULT_CANDIDATE_EVIDENCE_GROUPS
+from ....evidence.store.population import ancestry_group_frequencies
 from ....runtime.handoff import attach_evidence_context, evidence_context, workflow_step
 from ....runtime.libraries import manager as library_manager
 from ....runtime.paths import (
@@ -625,7 +626,6 @@ def fetch_static_population(
             "inserted_rows": 0,
             "found": None,
             "error": message,
-            "summary": {"record_count": 0},
             "population_frequency": {
                 "query": {
                     "chrom": chrom,
@@ -638,9 +638,10 @@ def fetch_static_population(
                 "records": [],
             },
         }
-    else:
-        population_frequency = result.get("population_frequency") if isinstance(result.get("population_frequency"), dict) else {}
-        result.setdefault("summary", {"record_count": int(population_frequency.get("count") or 0)})
+    population_frequency = result.pop("population_frequency")
+    result["summary"] = {"record_count": int(population_frequency.get("count") or 0)}
+    result["query"] = population_frequency["query"]
+    result.update(ancestry_group_frequencies(population_frequency))
     if sync_shared:
         result["run_evidence_db"] = str(run_db)
         result["public_write_db"] = str(public_write_db)

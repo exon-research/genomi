@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ....retrieval import semantic as retrieval_semantic
-from .text_utils import _dedupe_text, _extract_accessions, _records_by_gene
+from .text_utils import _dedupe_text, _extract_accessions
 
 
 def _geo_response(
@@ -35,11 +35,12 @@ def _geo_response(
                 "geo_ftp": "Bounded text-like GEO SeriesMatrix and supplementary tables.",
             },
         },
-        "geo_hits": geo_hits,
+        # The source's own row is read for download links during retrieval; the
+        # delivered hit carries the fields named from it.
+        "geo_hits": [{key: value for key, value in hit.items() if key != "raw_metadata"} for hit in geo_hits],
         "download_candidates": download_candidates,
         "source_records": source_records,
         "direct_perturbation_source_records": direct_records,
-        "records_by_gene": _records_by_gene(source_records),
         "summary": {
             "record_count": len(source_records),
             "direct_perturbation_record_count": len(direct_records),

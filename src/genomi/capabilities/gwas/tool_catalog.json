@@ -86,7 +86,7 @@
             "$ref": "#/schema_fragments/properties/string_array"
           },
           "association_limit": {
-            "$ref": "#/schema_fragments/properties/limit_200"
+            "$ref": "#/schema_fragments/properties/limit_25"
           },
           "api_url": {
             "type": "string",

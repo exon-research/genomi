@@ -4,10 +4,9 @@ import json
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
-from .catalog_reads import _fetch_gwas_response
 from .constants import (
     _CAUSAL_GENE_REQUEST_TERMS,
     _EXPLICIT_GWAS_GENE_FIELD_TERMS,
@@ -18,7 +17,6 @@ from .text_utils import (
     _as_list,
     _clean_text,
     _dedupe_text,
-    _embedded_list,
     _link_href,
     _mapped_genes,
     _normalize_genes,
@@ -43,49 +41,6 @@ def _fetch_json(url: str, *, timeout: int) -> dict[str, Any]:
     return {}
 
 
-def _generic_association_records(response: dict[str, Any]) -> list[dict[str, Any]]:
-    records = _embedded_list(response, "associations")
-    if records:
-        return records
-    data = response.get("data")
-    if isinstance(data, list):
-        return [item for item in data if isinstance(item, dict)]
-    associations = response.get("associations")
-    if isinstance(associations, list):
-        return [item for item in associations if isinstance(item, dict)]
-    return []
-
-
-def _generic_efo_trait_records(response: dict[str, Any]) -> list[dict[str, Any]]:
-    embedded = response.get("_embedded") if isinstance(response.get("_embedded"), dict) else {}
-    for key in ("efo_traits", "efoTraitDtoes", "efo-traits"):
-        values = embedded.get(key)
-        if isinstance(values, list):
-            return [value for value in values if isinstance(value, dict)]
-    values = response.get("efo_traits")
-    if isinstance(values, list):
-        return [value for value in values if isinstance(value, dict)]
-    return []
-
-
-def _fetch_gwas_efo_traits(
-    url: str,
-    *,
-    fetch: Callable[[str], dict[str, Any]],
-    errors: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    return _generic_efo_trait_records(_fetch_gwas_response(url, fetch=fetch, errors=errors))
-
-
-def _fetch_gwas_catalog_records(
-    url: str,
-    *,
-    fetch: Callable[[str], dict[str, Any]],
-    errors: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    return _generic_association_records(_fetch_gwas_response(url, fetch=fetch, errors=errors))
-
-
 def _gene_association_record(
     record: dict[str, Any],
     phenotype: str,
@@ -99,7 +54,7 @@ def _gene_association_record(
     mapped_genes = _gene_mapped_genes(record)
     named_genes = _gene_record_genes(record)
     genes = _normalize_genes([*reported_genes, *mapped_genes, *named_genes])
-    pvalue = record.get("pvalue") or record.get("p_value") or record.get("pValue") or _pvalue_from_parts(record)
+    pvalue = record.get("pvalue") or _association_pvalue(record) or record.get("pValue") or _pvalue_from_parts(record)
     association_url = _link_href(record, "self") or _link_href(record, "association") or record.get("association_url") or record.get("url")
     association_id = str(record.get("association_id") or record.get("id") or "").strip() or (str(association_url).rstrip("/").split("/")[-1] if association_url else None)
     return {

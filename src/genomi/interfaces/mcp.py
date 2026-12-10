@@ -123,7 +123,7 @@ def handle_request(
         _FAILED_CALL_COUNTS.pop(_call_key(name, arguments), None)
         return _result(
             request_id,
-            {"content": [{"type": "text", "text": json.dumps(presented, indent=2, sort_keys=False)}]},
+            {"content": [{"type": "text", "text": _result_text(presented)}]},
         )
     return _error(request_id, -32601, f"Method not found: {method}")
 
@@ -167,6 +167,12 @@ _FAILED_CALL_COUNTS_LIMIT = 256
 REPEATED_FAILED_CALL_GUIDANCE = "repeated_identical_failed_call:change_arguments_or_ask_user"
 
 
+def _result_text(presented: dict[str, Any]) -> str:
+    # The reader is a host agent: the result is one compact JSON object, with no
+    # indentation spent on its context window.
+    return json.dumps(presented, separators=(",", ":"))
+
+
 def _call_key(name: str, arguments: JsonObject) -> str:
     return json.dumps([name, arguments], sort_keys=True, default=str)
 
@@ -186,7 +192,7 @@ def _tool_error(request_id: Any, name: str, arguments: JsonObject, exc: Operatio
     return _result(
         request_id,
         {
-            "content": [{"type": "text", "text": json.dumps(present_error(payload), indent=2)}],
+            "content": [{"type": "text", "text": _result_text(present_error(payload))}],
             "isError": True,
         },
     )

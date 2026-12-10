@@ -20,6 +20,27 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertEqual(imported["status"], "completed")
         self.assertEqual(imported["score_count"], 0)
 
+    def test_score_metadata_names_each_source_field_once(self) -> None:
+        source = {
+            "id": "PGS000013",
+            "name": "GPS_CAD",
+            "trait_reported": "Coronary artery disease",
+            "method_name": "LDpred",
+            "method_params": "rho=0.001",
+            "genome_build": "hg19",
+            "variants_number": 6630150,
+            "license": "PGS Catalog terms",
+            "publication": {"id": "PGP000006", "PMID": 30104762},
+        }
+        with mock.patch.object(prs_pgs_catalog, "_fetch_json", return_value=source):
+            result = call_operation("prs.fetch_score_metadata", {"pgs_id": "PGS000013"})
+
+        self.assertEqual(sorted(result), ["limitations", "metadata", "pgs_id", "source_urls", "status"])
+        self.assertEqual(result["metadata"]["development_method"], "LDpred")
+        self.assertEqual(result["metadata"]["development_details"], "rho=0.001")
+        self.assertEqual(result["metadata"]["license_terms"], "PGS Catalog terms")
+        self.assertEqual(result["metadata"]["publication"]["pmid"], 30104762)
+
     def test_search_scores_uses_host_semantic_terms_without_hardcoded_synonyms(self) -> None:
         rows = [
             self._pgs_metadata_row(

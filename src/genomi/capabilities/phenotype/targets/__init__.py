@@ -45,6 +45,7 @@ from .disease_targets import (
     _representative_clinical_report,
     _semantic_disease_queries,
     _semantic_drug_target_fields,
+    resolve_trait_entries,
     retrieve_disease_clinical_drug_targets,
 )
 from .comparison import (
@@ -89,5 +90,6 @@ __all__ = [
     "OPENTARGETS_GRAPHQL_API_URL",
     "OPENTARGETS_DISEASE_SEARCH_LIMIT",
     "compare_target_gene_evidence",
+    "resolve_trait_entries",
     "retrieve_disease_clinical_drug_targets",
 ]

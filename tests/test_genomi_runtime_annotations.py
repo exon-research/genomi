@@ -205,7 +205,7 @@ class GenomiRuntimeAnnotationsTests(GenomiRuntimeTestCase):
         self.assertNotIn("search_stored_research", trait_schema["properties"])
         self.assertNotIn("db", trait_schema["properties"])
         self.assertIn("gene_records", trait_gene_records["produces"])
-        self.assertIn("records_by_gene", trait_gene_records["produces"])
+        self.assertIn("gene_records", trait_gene_records["produces"])
 
         gwas_gene = by_name["gwas.compare_gene_associations"]["annotations"]
         gwas_schema = by_name["gwas.compare_gene_associations"]["inputSchema"]

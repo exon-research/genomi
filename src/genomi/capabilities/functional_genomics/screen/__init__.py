@@ -43,7 +43,6 @@ from .native_sources import (
     _depmap_row_matches_cell_line,
     _native_support_spans,
     _public_screen_response,
-    _records_by_gene,
     _retrieve_biogrid_orcs_screen_records,
     _retrieve_depmap_crispr_records,
     _sort_native_records,

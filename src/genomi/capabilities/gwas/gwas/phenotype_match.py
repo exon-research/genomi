@@ -8,7 +8,8 @@ from ....evidence.candidate_evidence import (
     NEARBY_TRAIT_MATCH,
 )
 from ....retrieval import semantic as retrieval_semantic
-from .text_utils import _clean_text, _meaningful_tokens
+from ....retrieval.trait_terms import names_same_trait, trait_tokens
+from .text_utils import _clean_text
 
 
 def _association_traits(association: dict[str, Any]) -> list[str]:
@@ -23,21 +24,15 @@ def _association_traits(association: dict[str, Any]) -> list[str]:
 
 
 def _phenotype_match(phenotype: str, trait_texts: Iterable[str]) -> dict[str, Any]:
-    query_tokens = set(_meaningful_tokens(phenotype))
+    query_tokens = set(trait_tokens(phenotype))
     best_score = 0
     best_trait = None
     best_tokens: list[str] = []
     best_lane = None
     best_reason = "no meaningful phenotype-token overlap"
     for trait in trait_texts:
-        trait_tokens = set(_meaningful_tokens(trait))
-        overlap = sorted(query_tokens & trait_tokens)
-        # The trait is the queried phenotype when it names nothing beyond it. A
-        # trait that adds further terms ("LDL cholesterol" inside "free
-        # cholesterol to total lipids in small LDL percentage") is a different,
-        # narrower measurement and is a nearby match.
-        same_trait = bool(query_tokens) and query_tokens <= trait_tokens and trait_tokens - query_tokens <= {"level"}
-        if phenotype == trait or same_trait:
+        overlap = sorted(query_tokens & set(trait_tokens(trait)))
+        if phenotype == trait or names_same_trait(phenotype, trait):
             score = 100 + len(overlap)
             evidence_lane = EXACT_TRAIT_MATCH
             reason = "query phenotype exactly matched GWAS trait text"

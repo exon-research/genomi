@@ -342,7 +342,7 @@ def envelope_from_evidence_view(
                     consulted.append(str(item["source_id"]))
                 elif isinstance(item, dict) and item.get("source"):
                     consulted.append(str(item["source"]))
-        for key in ("unavailable", "missing", "not_integrated", "sources_consulted_but_unavailable"):
+        for key in ("unavailable", "missing", "not_integrated", "sources_consulted_but_unavailable", "sources_not_configured"):
             for item in source_coverage.get(key) or []:
                 if isinstance(item, str):
                     unavailable.append(item)
@@ -392,6 +392,17 @@ def envelope_from_evidence_view(
             observations=observations,
             guidance=["source_unavailable:retry_or_use_alternate_source"],
         )
+    if coverage_state == _env.SOURCE_ACCESS_NOT_CONFIGURED:
+        return _env.not_assessed(
+            operation=operation,
+            reason="No candidate-evidence source was asked: source access is not configured.",
+            query_scope=query_scope,
+            personal_context=personal_context,
+            coverage=coverage_payload,
+            observations=observations,
+            next_actions=view.get("next_actions"),
+            guidance=[_env.SOURCE_ACCESS_NOT_CONFIGURED_GUIDANCE],
+        )
     return _env.not_assessed(
         operation=operation,
         reason=f"unexpected coverage_state={coverage_state!r}",
@@ -438,7 +449,7 @@ def _candidate_evidence_trace(
             "best_source_family": candidate.get("best_source_family"),
         },
         "present_evidence_lanes": _present_evidence_lanes(candidate.get("evidence_lanes")),
-        "supporting_evidence_count": len(supporting_evidence),
+        "supporting_evidence_count": candidate.get("supporting_evidence_count", len(supporting_evidence)),
         "counter_evidence_count": len(counter_evidence),
         "supporting_record_ids": _record_ids(supporting_evidence),
         "counter_record_ids": _record_ids(counter_evidence),

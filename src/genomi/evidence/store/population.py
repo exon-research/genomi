@@ -257,6 +257,35 @@ def summarize_population_frequency(population_frequency: dict[str, Any]) -> dict
     }
 
 
+def ancestry_group_frequencies(population_frequency: dict[str, Any]) -> dict[str, Any]:
+    """The frequency table a reader needs: overall and per genetic-ancestry group.
+
+    gnomAD also splits every group by sex and reports 1000 Genomes and HGDP
+    sub-populations; those rows stay in evidence storage and are counted here.
+    """
+
+    rows: list[dict[str, Any]] = []
+    sex_split_count = 0
+    subpopulation_count = 0
+    for record in population_frequency.get("records") or []:
+        population = str(record.get("population") or "")
+        if population in {"XX", "XY"} or population.endswith(("_XX", "_XY")):
+            sex_split_count += 1
+        elif ":" in population:
+            subpopulation_count += 1
+        else:
+            row = _compact_population_record(record)
+            del row["source_version"]
+            rows.append(row)
+    return {
+        "populations": rows,
+        "rows_in_evidence_storage": {
+            "sex_split": sex_split_count,
+            "reference_subpopulation": subpopulation_count,
+        },
+    }
+
+
 def _compact_population_record(record: dict[str, Any]) -> dict[str, Any]:
     return {
         "source": record.get("source"),
