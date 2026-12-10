@@ -339,7 +339,7 @@ def source_prior_evidence_response(source_prior: str, result: dict[str, Any]) ->
         "limitations": panel["limitations"],
         "conflicts": panel["conflicts"],
         "warnings": result.get("warnings") or [],
-        "details": {"source_result": _source_read_facts(result)},
+        "source_result": _source_read_facts(result),
         "telemetry": {
             "tool_family": "candidate_gene",
             "source_prior": source_prior,

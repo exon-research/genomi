@@ -67,8 +67,8 @@ class PgxPresentationTests(unittest.TestCase):
                 },
                 "medication_review_matrix": {
                     "policy_id": "pgx_medication_review_matrix_v1",
-                    "row_count": 1,
-                    "traceability": {"row_ids": ["pgxrow_1"]},
+                    "row_count": 2,
+                    "traceability": {"row_ids": ["pgxrow_1", "pgxrow_2"]},
                     "rows": [
                         {
                             "row_id": "pgxrow_1",
@@ -86,7 +86,22 @@ class PgxPresentationTests(unittest.TestCase):
                             "user_supplied_evidence_ids": ["known_sample_1"],
                             "sample_relevance": {"state": "sample_target_observed"},
                             "readiness": "needs_clinical_confirmation",
-                        }
+                            "clinical_boundary": ["clinician or pharmacist confirmation"],
+                        },
+                        {
+                            "row_id": "pgxrow_2",
+                            "row_type": "drug_gene_phenotype",
+                            "drug": "clopidogrel",
+                            "gene": "CYP2C19",
+                            "rsid": None,
+                            "recommendation_text": "Consider genotype.",
+                            "source_counts": {"ClinPGx": 1, "FDA": 0},
+                            "source_evidence_ids": ["clinpgx_guideline_1"],
+                            "sample_evidence_ids": [],
+                            "sample_relevance": {"state": "sample_context_not_requested", "matched_sample_evidence_ids": []},
+                            "readiness": "scoped_answer_only",
+                            "clinical_boundary": ["clinician or pharmacist confirmation"],
+                        },
                     ],
                 },
             },
@@ -137,7 +152,7 @@ class PgxPresentationTests(unittest.TestCase):
             presented["answer_support"]["source_recommendation_summaries"],
             [{"summary": "Use alternate therapy."}],
         )
-        self.assertEqual(presented["medication_review_matrix"]["row_count"], 1)
+        self.assertEqual(presented["medication_review_matrix"]["row_count"], 2)
         self.assertEqual(
             presented["medication_review_matrix"]["rows"][0]["sample_relevance"],
             {"state": "sample_target_observed"},
@@ -148,6 +163,24 @@ class PgxPresentationTests(unittest.TestCase):
         self.assertEqual(row["sample_evidence_ids"], ["sample_lookup_1"])
         self.assertEqual(row["stored_research_evidence_ids"], ["stored_research_1"])
         self.assertEqual(row["user_supplied_evidence_ids"], ["known_sample_1"])
+        self.assertEqual(
+            presented["medication_review_matrix"]["clinical_boundary"],
+            ["clinician or pharmacist confirmation"],
+        )
+        self.assertEqual(
+            presented["medication_review_matrix"]["rows"][1],
+            {
+                "row_id": "pgxrow_2",
+                "row_type": "drug_gene_phenotype",
+                "drug": "clopidogrel",
+                "gene": "CYP2C19",
+                "recommendation_text": "Consider genotype.",
+                "source_evidence_ids": ["clinpgx_guideline_1"],
+                "source_counts": {"ClinPGx": 1},
+                "sample_relevance": {"state": "sample_context_not_requested"},
+                "readiness": "scoped_answer_only",
+            },
+        )
 
 
 if __name__ == "__main__":

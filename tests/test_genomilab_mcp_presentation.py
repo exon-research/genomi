@@ -583,19 +583,17 @@ class GenomiLabMcpPresentationTests(unittest.TestCase):
         )
         self.assertNotIn("private-candidate-receipt", payload["portal"]["launch_url"])
 
-    def test_non_genomilab_generic_redaction_is_unchanged(self) -> None:
+    def test_generic_presentation_delivers_nested_values_without_local_keys(self) -> None:
         payload = present_result(
             "example.operation",
             {
-                "workspace": {"domain_value": "still omitted generically"},
-                "nested": {"a": {"b": {"c": {"d": {"e": "too deep"}}}}},
+                "workspace": {"domain_value": "omitted generically"},
+                "nested": {"a": {"b": {"c": {"d": {"e": "deep value"}}}}},
                 "artifact_path": "/Users/private/artifact.json",
             },
         )
 
-        self.assertNotIn("workspace", payload)
-        self.assertNotIn("artifact_path", payload)
-        self.assertIn("[omitted_nested_value]", json.dumps(payload))
+        self.assertEqual(payload, {"nested": {"a": {"b": {"c": {"d": {"e": "deep value"}}}}}})
 
 
 if __name__ == "__main__":

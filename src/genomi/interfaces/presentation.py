@@ -21,7 +21,7 @@ from typing import Any
 
 JsonObject = dict[str, Any]
 
-MAX_LIST_ITEMS = 8
+MAX_LIST_ITEMS = 25
 # Depth of a list held directly by the result (1) or by one of its top-level objects (2).
 _RECORD_LIST_DEPTH = 2
 CLINVAR_SCAN_TABLE_ROWS = 72
@@ -656,7 +656,7 @@ def _compact_risk_source_plan(source_plan: JsonObject) -> JsonObject:
     compact = _select(source_plan, ("status", "investigation_type", "safe_external_targets", "write_back_rule"))
     compact["sources"] = [
         _select(source, ("source_id", "title", "query_mode", "best_for", "official_url"))
-        for source in (source_plan.get("source_order") or [])[:MAX_LIST_ITEMS]
+        for source in source_plan.get("source_order") or []
         if isinstance(source, dict)
     ]
     compact["review_steps"] = source_plan.get("review_steps") or []
@@ -695,7 +695,7 @@ def _compact_evidence_view(evidence: JsonObject) -> JsonObject:
                 "best_evidence_lane",
             ),
         )
-        for candidate in (evidence.get("rankings") or [])[:MAX_LIST_ITEMS]
+        for candidate in evidence.get("rankings") or []
         if isinstance(candidate, dict)
     ]
     return compact
@@ -708,51 +708,62 @@ def _compact_active_risk_evidence(active_evidence: JsonObject) -> JsonObject:
     )
     compact["candidate_summaries"] = [
         _select(candidate, ("candidate_id", "variant", "genes", "conditions", "evidence_groups", "target_match_status"))
-        for candidate in (active_evidence.get("candidate_summaries") or [])[:MAX_LIST_ITEMS]
+        for candidate in active_evidence.get("candidate_summaries") or []
         if isinstance(candidate, dict)
     ]
     compact["candidate_review_groups"] = _compact_candidate_review_groups(active_evidence.get("candidate_review_groups"))
     return compact
 
 
+_PGX_MATRIX_ROW_FIELDS = (
+    "row_id",
+    "row_type",
+    "drug",
+    "gene",
+    "rsid",
+    "variant_or_haplotype",
+    "diplotype",
+    "phenotype",
+    "activity_score",
+    "recommendation_text",
+    "evidence_classes",
+    "source_evidence_ids",
+    "sample_evidence_ids",
+    "stored_research_evidence_ids",
+    "user_supplied_evidence_ids",
+    "source_counts",
+    "sample_relevance",
+    "readiness",
+)
+
+
 def _compact_pgx_matrix(value: object) -> JsonObject | None:
     if not isinstance(value, dict):
         return None
+    rows = [row for row in value.get("rows") or [] if isinstance(row, dict)]
     return _drop_none(
         {
             "policy_id": value.get("policy_id"),
             "row_count": value.get("row_count"),
             "traceability": _compact_generic_value(value.get("traceability")),
-            "rows": [
-                _select(
-                    row,
-                    (
-                        "row_id",
-                        "row_type",
-                        "drug",
-                        "gene",
-                        "rsid",
-                        "variant_or_haplotype",
-                        "diplotype",
-                        "phenotype",
-                        "activity_score",
-                        "recommendation_text",
-                        "evidence_classes",
-                        "source_evidence_ids",
-                        "sample_evidence_ids",
-                        "stored_research_evidence_ids",
-                        "user_supplied_evidence_ids",
-                        "source_counts",
-                        "sample_relevance",
-                        "readiness",
-                        "clinical_boundary",
-                    ),
-                )
-                for row in (value.get("rows") or [])[:MAX_LIST_ITEMS]
-                if isinstance(row, dict)
-            ],
+            # What a personal reading of any row still requires; the review sets it
+            # once for all rows.
+            "clinical_boundary": next((row["clinical_boundary"] for row in rows if row.get("clinical_boundary")), None),
+            "rows": [_stated_fields(_select(row, _PGX_MATRIX_ROW_FIELDS)) for row in rows],
         }
     )
+
+
+def _stated_fields(row: JsonObject) -> JsonObject:
+    """The row's fields that state something: unset fields, empty lists and zero counts are left out."""
+
+    stated: JsonObject = {}
+    for key, value in row.items():
+        if isinstance(value, dict):
+            value = {name: item for name, item in value.items() if item not in (None, [], 0)}
+        if value not in (None, [], {}):
+            stated[key] = value
+    return stated
 
 
 def _compact_candidate_review_groups(value: object) -> JsonObject | None:
@@ -782,7 +793,7 @@ def _compact_candidate_review_groups(value: object) -> JsonObject | None:
                         "target_match_status",
                     ),
                 )
-                for group in (value.get("groups") or [])[:MAX_LIST_ITEMS]
+                for group in value.get("groups") or []
                 if isinstance(group, dict)
             ],
         }
@@ -827,9 +838,7 @@ def _compact_source_result(value: JsonObject) -> JsonObject:
     for key in ("guideline_annotations", "clinical_annotations", "label_annotations", "pgx_records", "rows"):
         records = value.get(key)
         if isinstance(records, list):
-            compact[key] = [_truncate_record(item) for item in records[:MAX_LIST_ITEMS]]
-            if len(records) > MAX_LIST_ITEMS:
-                compact[f"{key}_omitted_count"] = len(records) - MAX_LIST_ITEMS
+            compact[key] = [_truncate_record(item) for item in records]
     return compact
 
 
@@ -858,9 +867,7 @@ def _compact_sample_evidence(sample_evidence: JsonObject) -> JsonObject:
     compact["star_allele_calls"] = _star_call_summaries(sample_evidence.get("star_allele_calls") or [])
     known_sample_evidence = sample_evidence.get("known_sample_pgx_evidence") or []
     if known_sample_evidence:
-        compact["known_sample_pgx_evidence"] = [
-            _truncate_record(item) for item in known_sample_evidence[:MAX_LIST_ITEMS]
-        ]
+        compact["known_sample_pgx_evidence"] = [_truncate_record(item) for item in known_sample_evidence]
     return compact
 
 
@@ -877,15 +884,15 @@ def _compact_answer_support(answer_support: JsonObject) -> JsonObject:
     )
     compact["matched_variant_associations"] = [
         _truncate_record(item)
-        for item in (answer_support.get("matched_variant_associations") or [])[:MAX_LIST_ITEMS]
+        for item in answer_support.get("matched_variant_associations") or []
     ]
     compact["star_diplotype_summaries"] = [
         _truncate_record(item)
-        for item in (answer_support.get("star_diplotype_summaries") or [])[:MAX_LIST_ITEMS]
+        for item in answer_support.get("star_diplotype_summaries") or []
     ]
     compact["source_recommendation_summaries"] = [
         _truncate_record(item)
-        for item in (answer_support.get("source_recommendation_summaries") or [])[:MAX_LIST_ITEMS]
+        for item in answer_support.get("source_recommendation_summaries") or []
     ]
     return compact
 
@@ -916,7 +923,7 @@ def _variant_match_summaries(lookups: list[object]) -> list[JsonObject]:
                     ),
                 )
             )
-    return matches[:MAX_LIST_ITEMS]
+    return matches
 
 
 def _star_call_summaries(calls: list[object]) -> list[JsonObject]:
@@ -954,26 +961,14 @@ def _star_call_summaries(calls: list[object]) -> list[JsonObject]:
                     ),
                 )
             )
-        summary["marker_calls"] = marker_calls[:MAX_LIST_ITEMS]
+        summary["marker_calls"] = marker_calls
         summaries.append(summary)
-    return summaries[:MAX_LIST_ITEMS]
+    return summaries
 
 
 def _compact_generic_value(value: object, *, depth: int = 0) -> object:
-    if depth > 4 and isinstance(value, dict):
-        return "[omitted_nested_value]"
-    if depth > 4 and isinstance(value, list):
-        if all(not isinstance(item, (dict, list)) for item in value):
-            compacted = [_compact_scalar_value(item) for item in value[:MAX_LIST_ITEMS]]
-            if len(value) > MAX_LIST_ITEMS:
-                compacted.append({"omitted_count": len(value) - MAX_LIST_ITEMS})
-            return compacted
-        if all(_is_shallow_scalar_dict(item) for item in value):
-            compacted = [_compact_shallow_scalar_dict(item) for item in value[:MAX_LIST_ITEMS]]
-            if len(value) > MAX_LIST_ITEMS:
-                compacted.append({"omitted_count": len(value) - MAX_LIST_ITEMS})
-            return compacted
-        return "[omitted_nested_value]"
+    # A record's nested objects are part of the record and are delivered with it,
+    # however deep the operation placed them.
     if isinstance(value, dict):
         compact: JsonObject = {}
         for key, item in value.items():

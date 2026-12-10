@@ -289,7 +289,8 @@ def _coverage_note(result: dict[str, Any]) -> str:
 
 # What a source-prior response already states from the source's result: its
 # candidates (ranking, ordering, decision evidence, evidence records), its
-# envelope and its state. The rest are the source's own facts about the read.
+# envelope (which carries the next actions) and its state. The rest are the
+# source's own facts about the read.
 _STATED_BY_SOURCE_PRIOR_RESPONSE = frozenset(
     {
         "evidence_view",
@@ -304,6 +305,7 @@ _STATED_BY_SOURCE_PRIOR_RESPONSE = frozenset(
         "plausibility_only_candidates",
         "unmatched_candidates",
         "evidence_envelope",
+        "next_actions",
         "status",
         "coverage_state",
         "warnings",

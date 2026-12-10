@@ -276,6 +276,22 @@
   envelope: it normalizes wording and observes nothing.
 - A missing-library result no longer lists local paths, and the MSigDB install
   command shows `--msigdb-gmt <h.all.symbols.gmt>` for the user's own download.
+- Results deliver their nested objects. Anything more than four levels deep
+  used to arrive as `[omitted_nested_value]`: a variant's genotype source
+  record in `variant.resolve`, genotype support and population evidence on
+  ClinVar candidates, PharmCAT diplotypes, and the fields a
+  `source_records_required` result asks the host to fill in. Detail lists nested
+  inside a record are capped at 25 items (was 8) with `omitted_count`.
+- `pharmacogenomics.review_medication` shows every matrix row, sample genotype
+  match, star-allele marker call, and source record it found; each list was cut
+  to eight without a count (a clopidogrel review showed 8 of 24 rows). Rows
+  leave out unset fields, and the matrix states `clinical_boundary` once.
+  `phenotype.plan_risk_investigation` likewise shows every candidate summary,
+  review group, ranking row, and planned source.
+- Candidate-gene comparisons place the source's own read facts in
+  `source_result` at the top of the result.
+- `prs.fetch_score_metadata` lists each sample set's cohorts by short name and
+  leaves out fields the catalog left empty.
 
 # Genomi 0.1.0 Release Notes
 

@@ -31,6 +31,17 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
             "variants_number": 6630150,
             "license": "PGS Catalog terms",
             "publication": {"id": "PGP000006", "PMID": 30104762},
+            "samples_variants": [
+                {
+                    "sample_number": 184305,
+                    "sample_cases": None,
+                    "ancestry_broad": "European",
+                    "cohorts": [
+                        {"name_short": "ARIC", "name_full": "Atherosclerosis Risk in Communities Study", "name_others": None},
+                        {"name_short": "WTCCC", "name_full": "Wellcome Trust Case Control Consortium", "name_others": None},
+                    ],
+                }
+            ],
         }
         with mock.patch.object(prs_pgs_catalog, "_fetch_json", return_value=source):
             result = call_operation("prs.fetch_score_metadata", {"pgs_id": "PGS000013"})
@@ -40,6 +51,10 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertEqual(result["metadata"]["development_details"], "rho=0.001")
         self.assertEqual(result["metadata"]["license_terms"], "PGS Catalog terms")
         self.assertEqual(result["metadata"]["publication"]["pmid"], 30104762)
+        self.assertEqual(
+            result["metadata"]["ancestry_distribution"]["development"],
+            [{"sample_number": 184305, "ancestry_broad": "European", "cohorts": ["ARIC", "WTCCC"]}],
+        )
 
     def test_search_scores_uses_host_semantic_terms_without_hardcoded_synonyms(self) -> None:
         rows = [

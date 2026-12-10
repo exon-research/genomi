@@ -8,6 +8,7 @@ from genomi.capabilities.phenotype.targets import (
     compare_target_gene_evidence,
     retrieve_disease_clinical_drug_targets,
 )
+from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 
 
@@ -330,6 +331,30 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         self.assertEqual(envelope["guidance"], ["source_records_required:supply_or_retrieve_source_records_before_comparing"])
         self.assertEqual(result["unmatched_candidates"], ["ADRB2", "IL13"])
         self.assertEqual(envelope["next_actions"][0]["operation"], "research.list_sources")
+
+    def test_drug_target_comparison_without_records_presents_what_to_review_and_record(self) -> None:
+        result = call_operation(
+            "phenotype.compare_drug_target_evidence",
+            {"drug_class": "beta agonist", "genes": ["ADRB2", "IL13"], "search_stored_research": False},
+        )
+
+        presented = present_result("phenotype.compare_drug_target_evidence", result)
+
+        self.assertEqual(presented["status"], "source_records_required")
+        self.assertEqual(
+            presented["evidence_envelope"]["next_actions"][0],
+            {
+                "operation": "research.list_sources",
+                "params": {"target_type": "gene"},
+                "reason": "identify drug-target and mechanism sources to review",
+            },
+        )
+        source_result = presented["source_result"]
+        self.assertEqual(
+            [template["target"] for template in source_result["record_research_templates"]],
+            [{"type": "gene", "gene": "ADRB2"}, {"type": "gene", "gene": "IL13"}],
+        )
+        self.assertEqual(source_result["source_review_plan"]["source_order"][0]["source_id"], "chembl")
 
     def test_compare_drug_target_prefers_direct_mechanism_source(self) -> None:
         result = compare_target_gene_evidence(

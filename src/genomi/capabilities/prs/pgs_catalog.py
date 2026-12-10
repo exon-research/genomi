@@ -536,11 +536,31 @@ def _score_summary(metadata: JsonObject) -> JsonObject:
         "ftp_harmonized_scoring_files": metadata.get("ftp_harmonized_scoring_files"),
         "license_terms": metadata.get("license"),
         "ancestry_distribution": {
-            "development": metadata.get("samples_variants"),
-            "training": metadata.get("samples_training"),
-            "evaluation": metadata.get("samples_evaluation"),
+            "development": _sample_sets(metadata.get("samples_variants")),
+            "training": _sample_sets(metadata.get("samples_training")),
+            "evaluation": _sample_sets(metadata.get("samples_evaluation")),
         },
     }
+
+
+def _sample_sets(samples: object) -> list[JsonObject] | None:
+    """Each sample set with the fields the catalog filled in and its cohorts by short name."""
+
+    if not isinstance(samples, list):
+        return None
+    sets: list[JsonObject] = []
+    for sample in samples:
+        if not isinstance(sample, dict):
+            continue
+        stated = {key: value for key, value in sample.items() if value not in (None, "", [])}
+        if isinstance(stated.get("cohorts"), list):
+            stated["cohorts"] = [
+                cohort.get("name_short") or cohort.get("name_full")
+                for cohort in stated["cohorts"]
+                if isinstance(cohort, dict)
+            ]
+        sets.append(stated)
+    return sets
 
 
 def _score_summary_from_csv(row: JsonObject) -> JsonObject:
