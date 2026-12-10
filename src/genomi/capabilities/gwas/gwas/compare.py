@@ -76,9 +76,7 @@ def compare_gwas_variant_evidence(
     rsids = _normalize_rsids(variants)
     if not rsids:
         raise ValueError("at least one rsID variant is required")
-    if association_limit < 1:
-        raise ValueError("association_limit must be positive")
-    association_limit = min(int(association_limit), GWAS_MAX_ASSOCIATION_LIMIT)
+    association_limit = _bounded_association_limit(association_limit)
 
     fetch = fetch_json or (lambda url: _fetch_json(url, timeout=timeout))
     api_base = api_url.rstrip("/")
@@ -230,6 +228,15 @@ def compare_gwas_variant_evidence(
 _GENE_READ_WORKERS = 4
 
 
+def _bounded_association_limit(association_limit: int) -> int:
+    """The catalog page size a comparison reads; a size the catalog does not serve is refused."""
+
+    limit = int(association_limit)
+    if not 1 <= limit <= GWAS_MAX_ASSOCIATION_LIMIT:
+        raise ValueError(f"association_limit must be between 1 and {GWAS_MAX_ASSOCIATION_LIMIT}")
+    return limit
+
+
 def compare_gwas_gene_evidence(
     phenotype: str,
     genes: Iterable[str],
@@ -252,7 +259,7 @@ def compare_gwas_gene_evidence(
     candidate_genes = _normalize_genes(genes)
     if not candidate_genes:
         raise ValueError("at least one candidate gene is required")
-    association_limit = min(max(1, int(association_limit or GWAS_GENE_READ_SIZE)), GWAS_MAX_ASSOCIATION_LIMIT)
+    association_limit = _bounded_association_limit(association_limit)
     if _causal_gene_task_text(task_text) and not _explicit_gwas_gene_field_task_text(task_text):
         return _wrong_gwas_gene_evidence_regime(
             normalized_phenotype,
@@ -307,6 +314,11 @@ def compare_gwas_gene_evidence(
         )
         source_status = "queried_gwas_catalog"
     matrix = _gene_candidate_matrix(candidate_genes, records)
+    # The catalog's own count of each gene's associations for the read traits.
+    catalog_counts = {read["gene"]: read["catalog_association_count"] for read in gene_reads}
+    for candidate in matrix:
+        if candidate["candidate_id"] in catalog_counts:
+            candidate["catalog_association_count"] = catalog_counts[candidate["candidate_id"]]
     selected = next((candidate for candidate in matrix if candidate["rank"] == 1), None)
     decision_policy = {
         "policy_id": "gwas_gene_candidate_matrix_v1",

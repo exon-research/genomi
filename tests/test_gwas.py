@@ -560,6 +560,10 @@ class GwasCatalogTests(unittest.TestCase):
             ["111", "112", "113"],
         )
 
+    def test_gwas_association_limit_beyond_the_catalog_page_size_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "association_limit must be between 1 and 500"):
+            gene_identification.compare_gwas_catalog_gene_evidence("LDL cholesterol", ["PCSK9"], association_limit=1000)
+
     def test_gwas_gene_ranking_states_records_read_and_records_listed(self) -> None:
         result = gene_identification.compare_gwas_catalog_gene_evidence(
             "LDL cholesterol",
@@ -775,6 +779,12 @@ class GwasCatalogTests(unittest.TestCase):
         )
         top = result["top_observed"]
         self.assertEqual(top["supporting_evidence_count"], 2)
+        self.assertEqual(top["catalog_association_count"], 248)
+        presented_as_prior = gene_identification.source_prior_evidence_response("gwas_catalog_association", result)
+        self.assertEqual(
+            presented_as_prior["ranking"][0]["evidence_discriminators"]["catalog_association_count"], 248
+        )
+        self.assertEqual(presented_as_prior["coverage"]["records_examined"], 2)
         self.assertEqual(
             [(record["matched_trait"], record["evidence_lane"]) for record in top["supporting_evidence"]],
             [

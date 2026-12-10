@@ -307,6 +307,13 @@
   `[omitted_local_path]`.
 - Skill parameter lines state a tool's either-or input requirement, such as a
   drug, drug class, or mechanism for `phenotype.compare_drug_target_evidence`.
+- `gwas.compare_gene_associations` puts the catalog's own count of a gene's
+  associations for the trait on its ranking row
+  (`evidence_discriminators.catalog_association_count`), and
+  `coverage.records_examined` counts every record read; it stopped at the 25
+  records delivered.
+- GWAS `association_limit` declares its range (1 to 500). A larger value is
+  refused; it was lowered to 500 without notice.
 
 # Genomi 0.1.0 Release Notes
 

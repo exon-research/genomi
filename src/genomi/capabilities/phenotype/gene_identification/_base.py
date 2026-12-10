@@ -262,14 +262,16 @@ def _finding_text_from_record(record: dict[str, Any]) -> Any:
 
 
 def _record_count(result: dict[str, Any]) -> int:
-    for key in ("association_records", "source_records"):
-        records = result.get(key)
-        if isinstance(records, list):
-            return len(records)
+    # The source's own count covers every record it read; its record list may
+    # deliver only the strongest of them.
     summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
     for key in ("association_record_count", "source_record_count", "record_count"):
         if summary.get(key) is not None:
             return int(summary[key])
+    for key in ("association_records", "source_records"):
+        records = result.get(key)
+        if isinstance(records, list):
+            return len(records)
     return 0
 
 

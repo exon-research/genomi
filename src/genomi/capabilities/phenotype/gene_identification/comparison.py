@@ -688,6 +688,8 @@ def _row_evidence_discriminators(source_prior: str, row: dict[str, Any]) -> dict
     }
     if source_prior == GWAS_PRIOR and isinstance(row.get("source_gene_match"), dict):
         discriminators["source_gene_match"] = row["source_gene_match"]
+    if source_prior == GWAS_PRIOR:
+        discriminators["catalog_association_count"] = row.get("catalog_association_count")
     if source_prior == PHENOTYPE_PRIOR and isinstance(row.get("phenotype_match_detail"), dict):
         discriminators["phenotype_match_detail"] = row["phenotype_match_detail"]
     return {key: value for key, value in discriminators.items() if value not in (None, {}, [])}

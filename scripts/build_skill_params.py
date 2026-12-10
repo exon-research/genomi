@@ -62,6 +62,8 @@ def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: b
         facts.append("one of " + " | ".join(str(value) for value in schema["enum"]))
     if "default" in schema:
         facts.append(f"default {_literal(schema['default'])}")
+    if "maximum" in schema:
+        facts.append(f"at most {_literal(schema['maximum'])}")
     if from_session:
         # Genomi fills these from the selected session context; a host omits them.
         facts.append("taken from the session when omitted")
