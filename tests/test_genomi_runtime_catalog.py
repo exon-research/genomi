@@ -130,7 +130,11 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             "genomi": {"genomi.invoke", "genomi.check_libraries", "genomi.parse_source"},
             "clinvar": {"clinvar.match_variants", "clinvar.scan_candidates"},
             "nutrigenomics": {"nutrigenomics.list_domains", "nutrigenomics.retrieve_domain_markers"},
-            "health_markers": {"health_markers.list_domains", "health_markers.scan_markers"},
+            "health_markers": {
+                "health_markers.list_domains",
+                "health_markers.scan_markers",
+                "health_markers.relate_measurements",
+            },
             "evidence_updates": {
                 "evidence_updates.record_finding_snapshot",
                 "evidence_updates.compare_finding_snapshot",
@@ -367,6 +371,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             "rank",
             "record",
             "refresh",
+            "relate",
             "report",
             "render",
             "rename",

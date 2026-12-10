@@ -173,6 +173,7 @@ from .handlers_evidence_updates import (
     _evidence_updates_record_finding_snapshot,
 )
 from .handlers_health_markers import (
+    _health_markers_relate_measurements,
     _health_markers_scan_markers,
     _health_markers_list_domains,
 )

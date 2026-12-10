@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import measurement_catalog
+
 CAPABILITY_ID = "health-markers"
 
 SUPPORTED_GENOME_BUILDS = ("GRCh37", "GRCh38")
@@ -81,25 +83,14 @@ DOMAIN_DEFINITIONS: dict[str, dict[str, Any]] = {
     "hfe_hemochromatosis": {
         "label": "HFE-related hemochromatosis",
         "scope": "HFE p.Cys282Tyr (C282Y) and p.His63Asp (H63D).",
-        "clinical_measurements": [
-            {"measurement": "serum_ferritin", "label": "Serum ferritin", "loinc": "2276-4"},
-            {"measurement": "transferrin_saturation", "label": "Transferrin (iron) saturation", "loinc": "2502-3"},
-        ],
     },
     "alpha_1_antitrypsin_deficiency": {
         "label": "Alpha-1 antitrypsin deficiency",
         "scope": "SERPINA1 Pi*Z and Pi*S deficiency alleles.",
-        "clinical_measurements": [
-            {"measurement": "serum_alpha_1_antitrypsin", "label": "Serum alpha-1 antitrypsin level", "loinc": "1825-9"},
-        ],
     },
     "lipoprotein_a": {
         "label": "Lipoprotein(a) and coronary disease risk",
         "scope": "Two LPA markers associated with raised lipoprotein(a).",
-        "clinical_measurements": [
-            {"measurement": "lipoprotein_a_mass", "label": "Lipoprotein(a), mass concentration", "loinc": "10835-7"},
-            {"measurement": "lipoprotein_a_molar", "label": "Lipoprotein(a), molar concentration", "loinc": "43583-4"},
-        ],
     },
     "coronary_artery_disease_9p21": {
         "label": "Coronary artery disease risk (9p21)",
@@ -108,10 +99,6 @@ DOMAIN_DEFINITIONS: dict[str, dict[str, Any]] = {
     "type_2_diabetes_tcf7l2": {
         "label": "Type 2 diabetes risk (TCF7L2)",
         "scope": "The TCF7L2 common type 2 diabetes association.",
-        "clinical_measurements": [
-            {"measurement": "hemoglobin_a1c", "label": "Hemoglobin A1c", "loinc": "4548-4"},
-            {"measurement": "fasting_glucose", "label": "Fasting plasma glucose", "loinc": "1558-6"},
-        ],
     },
 }
 
@@ -172,7 +159,7 @@ MARKER_RECORDS: list[dict[str, Any]] = [
         ],
         "out_of_scope_claims": [
             "Ruling out future Alzheimer disease",
-            "Lipid or cardiovascular conclusions",
+            "Predicting a cholesterol level or cardiovascular risk from the genotype",
         ],
     },
     {
@@ -530,7 +517,7 @@ def domain_summary() -> list[dict[str, Any]]:
                 "domain_id": domain_id,
                 "label": definition["label"],
                 "scope": definition["scope"],
-                "clinical_measurements": definition.get("clinical_measurements", []),
+                "clinical_measurements": measurement_catalog.clinical_measurements(domain_id),
                 "markers": [
                     {"rsid": record["rsid"], "gene": record["gene"], "allele_name": record["allele_name"]}
                     for record in MARKER_RECORDS

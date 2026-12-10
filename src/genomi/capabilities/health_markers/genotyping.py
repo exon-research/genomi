@@ -143,8 +143,8 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
     remaining diplotype is the call.
     """
 
-    e4_copies = _confident_copies(observations_by_rsid.get(_APOE_E4_RSID))
-    e2_copies = _confident_copies(observations_by_rsid.get(_APOE_E2_RSID))
+    e4_copies = confident_copies(observations_by_rsid.get(_APOE_E4_RSID))
+    e2_copies = confident_copies(observations_by_rsid.get(_APOE_E2_RSID))
     call: JsonObject = {
         "system": "apoe_epsilon",
         "e4_copies": e4_copies,
@@ -170,7 +170,7 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
     return call
 
 
-def _confident_copies(observation: JsonObject | None) -> int | None:
+def confident_copies(observation: JsonObject | None) -> int | None:
     if not observation or observation["call_state"] != GENOTYPE_OBSERVED:
         return None
     return int(observation["effect_allele_copies"])

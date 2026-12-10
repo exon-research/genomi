@@ -337,6 +337,13 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         marker_screen = run("health_markers.scan_markers")
         self.assertEqual(marker_screen["status"], "completed", marker_screen)
         self.assertEqual(len(marker_screen["marker_calls"]), 12)
+        related = run(
+            "health_markers.relate_measurements",
+            {"measurements": [{"analyte": "hemoglobin_a1c", "value": 5.4, "unit": "%", "date": "2024-03-01"}]},
+        )
+        self.assertEqual(related["status"], "completed", related)
+        self.assertEqual(related["pairings"][0]["measurement_level"], "no_cited_threshold_met")
+        self.assertEqual(related["genotypes"][0]["domain_id"], "type_2_diabetes_tcf7l2")
         self.assertEqual(support["sample_observation"]["agi_source_format"], source_format)
 
         with self._tiny_prs_thresholds():

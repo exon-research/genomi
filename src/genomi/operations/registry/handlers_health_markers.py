@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import date
+
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.health_markers import catalog as health_marker_catalog
+from ...capabilities.health_markers import measurement_catalog, measurement_intake, measurement_pairing
 from ...capabilities.health_markers import operations as health_marker_operations
 from ...runtime import liftover
 from .agi_access import open_agi
@@ -25,6 +28,36 @@ def _health_markers_scan_markers(params: JsonObject) -> JsonObject:
         agi_reader,
         genome_build=_agi_marker_build(agi_reader.genome_build),
         domain_ids=_list_str(params, "domain_ids") or None,
+        reference_fasta=_optional_path(resolved, "reference_fasta"),
+    )
+
+
+def _health_markers_relate_measurements(params: JsonObject) -> JsonObject:
+    measurements = params.get("measurements")
+    if not isinstance(measurements, list) or not measurements:
+        raise OperationError("invalid_params", "measurements must be a non-empty array")
+    if len(measurements) > measurement_catalog.MAX_MEASUREMENTS:
+        raise OperationError(
+            "invalid_params",
+            f"measurements holds more than {measurement_catalog.MAX_MEASUREMENTS} entries",
+            details={"max_measurements": measurement_catalog.MAX_MEASUREMENTS},
+        )
+    accepted, refused = measurement_intake.validate_measurements(measurements, today=date.today())
+    if not accepted:
+        # Nothing is inside the declared scope, so no genome is read.
+        return measurement_pairing.refuse_measurements(refused)
+    agi_reader = open_agi(
+        need=ActiveGenomeIndexNeed.REFERENCE,
+        action="genotyping curated health markers beside supplied lab measurements",
+        params=params,
+    )
+    agi_reader.ensure_ready()
+    resolved = _with_context(params, reference_fasta=True)
+    return measurement_pairing.relate_measurements(
+        agi_reader,
+        genome_build=_agi_marker_build(agi_reader.genome_build),
+        accepted=accepted,
+        refused=refused,
         reference_fasta=_optional_path(resolved, "reference_fasta"),
     )
 

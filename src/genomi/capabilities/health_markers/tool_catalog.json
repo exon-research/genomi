@@ -2,17 +2,19 @@
   "capabilities": {
     "health-markers": {
       "title": "Established Health Markers",
-      "start_when": "The user wants a first-pass read of what their genome says about their health, or asks about a well-known named marker such as APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y, alpha-1 antitrypsin Pi*Z, Lp(a), 9p21, or TCF7L2.",
+      "start_when": "The user wants a first-pass read of what their genome says about their health, asks about a well-known named marker such as APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y, alpha-1 antitrypsin Pi*Z, Lp(a), 9p21, or TCF7L2, or shares a lab result (ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin level, HbA1c, fasting glucose) to set beside one of those markers.",
       "skill_documents": [
         "skills/health-markers/SKILL.md"
       ],
       "entry_operations": [
         "health_markers.list_domains",
-        "health_markers.scan_markers"
+        "health_markers.scan_markers",
+        "health_markers.relate_measurements"
       ],
       "operations": [
         "health_markers.list_domains",
-        "health_markers.scan_markers"
+        "health_markers.scan_markers",
+        "health_markers.relate_measurements"
       ]
     }
   },
@@ -20,7 +22,7 @@
     "health_markers.list_domains": {
       "capability": "health-markers",
       "namespace": "health_markers",
-      "description": "List the curated established health-marker domains, their markers, and what a marker screen does not cover.",
+      "description": "List the curated established health-marker domains, their markers, the lab measurements Genomi accepts beside them with units and cited thresholds, and what a marker screen does not cover.",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -32,6 +34,8 @@
       "requires": [],
       "produces": [
         "health_marker_domain_catalog",
+        "measurement_analytes",
+        "measurement_sources",
         "not_covered_by_marker_screen"
       ],
       "context_optional": [],
@@ -88,6 +92,103 @@
         "marker_evidence",
         "clinical_measurements",
         "not_covered_by_marker_screen",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path",
+        "reference_fasta"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "health_markers.relate_measurements": {
+      "capability": "health-markers",
+      "namespace": "health_markers",
+      "description": "Set user-supplied lab measurements beside the curated marker genotype that bears on each one in an approved Active Genome Index, and compare them where a cited threshold supports it.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "measurements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "properties": {
+                "analyte": {
+                  "type": "string",
+                  "enum": [
+                    "serum_ferritin",
+                    "transferrin_saturation",
+                    "serum_alpha_1_antitrypsin",
+                    "lipoprotein_a_mass",
+                    "lipoprotein_a_molar",
+                    "hemoglobin_a1c",
+                    "fasting_glucose",
+                    "ldl_cholesterol"
+                  ]
+                },
+                "value": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "µg/L",
+                    "ng/mL",
+                    "%",
+                    "mg/dL",
+                    "g/L",
+                    "µmol/L",
+                    "nmol/L",
+                    "mmol/L",
+                    "mmol/mol"
+                  ]
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                }
+              },
+              "required": [
+                "analyte",
+                "value",
+                "unit",
+                "date"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "reference_fasta": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          }
+        },
+        "required": [
+          "measurements"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/health-markers/SKILL.md",
+      "area": "health_markers",
+      "requires": [
+        "approved_active_genome_index"
+      ],
+      "produces": [
+        "pairings",
+        "genotypes",
+        "sources",
+        "analytes_not_supplied",
+        "refused_measurements",
         "evidence_envelope"
       ],
       "context_optional": [

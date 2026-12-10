@@ -729,6 +729,26 @@ class ActiveGenomeIndexDownstreamContractTests(
             self.assertEqual(observations["call_state_counts"]["not_covered"], observations["marker_count"])
             self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
 
+        with self.subTest(source=contract.case_id, contract="health_markers.relate_measurements"):
+            related = call_operation(
+                "health_markers.relate_measurements",
+                {
+                    "measurements": [
+                        {"analyte": "serum_ferritin", "value": 120, "unit": "µg/L", "date": "2024-03-01"},
+                    ]
+                },
+            )
+            self.assertEqual(related["status"], "completed", related)
+            # The measurement is accepted for every source format; the HFE
+            # markers are away from the synthetic contract loci, so the
+            # genotype side is not assessed and no comparison is made.
+            self.assertEqual(related["coverage_state"], "in_scope_empty")
+            self.assertEqual(related["pairings"][0]["value"], 120)
+            self.assertEqual(related["pairings"][0]["comparison"], "not_compared")
+            self.assertEqual(related["pairings"][0]["not_compared_reason"], "genotype_not_assessed")
+            self.assertEqual(related["genotypes"][0]["genotype_state"], "not_assessed")
+            self.assertEqual(related["evidence_envelope"]["finding_state"], "not_assessed")
+
     def _assert_evidence_updates_contract(self, contract: SourceContractCase) -> None:
         """A ClinVar refresh must reclassify the same carried allele for every source format."""
 

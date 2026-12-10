@@ -6,7 +6,8 @@ from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
-from . import catalog, genotyping
+from . import catalog, genotyping, measurement_catalog
+from .measurement_pairing import RELATE_MEASUREMENTS_OPERATION
 
 JsonObject = dict[str, Any]
 
@@ -19,6 +20,8 @@ def list_domains() -> JsonObject:
     return {
         "capability": catalog.CAPABILITY_ID,
         "domains": catalog.domain_summary(),
+        "measurement_analytes": measurement_catalog.analyte_summary(),
+        "measurement_sources": measurement_catalog.cited_sources(list(measurement_catalog.SOURCES)),
         "supported_genome_builds": list(catalog.SUPPORTED_GENOME_BUILDS),
         "not_covered_by_marker_screen": list(catalog.NOT_COVERED_BY_MARKER_SCREEN),
         "coverage_state": "data_returned",
@@ -65,6 +68,7 @@ def scan_markers(
     marker_evidence: list[JsonObject] = []
     haplotype_calls: list[JsonObject] = []
     clinical_measurements: list[JsonObject] = []
+    genotyped_domains: list[str] = []
     call_state_counts = dict.fromkeys(genotyping.CALL_STATES, 0)
     effect_allele_markers = 0
     for domain_id in selected_domains:
@@ -96,8 +100,10 @@ def scan_markers(
         if any(
             observation["call_state"] == genotyping.GENOTYPE_OBSERVED for observation in observations_by_rsid.values()
         ):
+            genotyped_domains.append(domain_id)
             clinical_measurements.extend(
-                {"domain_id": domain_id, **measurement} for measurement in definition.get("clinical_measurements", [])
+                {"domain_id": domain_id, **measurement}
+                for measurement in measurement_catalog.clinical_measurements(domain_id)
             )
         if definition.get("haplotype_system") == "apoe_epsilon":
             haplotype_calls.append({"domain_id": domain_id, **genotyping.apoe_epsilon_call(observations_by_rsid)})
@@ -135,6 +141,16 @@ def scan_markers(
         # A routine lab value shows whether a marker's effect is being
         # expressed; the genotype alone does not.
         scan_guidance.append("clinical_measurements_listed:relate_genotype_to_user_supplied_measurements")
+    relatable_analytes = [
+        pair["analyte"] for pair in measurement_catalog.MEASUREMENT_PAIRS if pair["domain"] in genotyped_domains
+    ]
+    next_actions = [
+        {
+            "action": "relate_user_supplied_measurements",
+            "operation": RELATE_MEASUREMENTS_OPERATION,
+            "analytes": relatable_analytes,
+        }
+    ] if relatable_analytes else []
     other_build = _other_build_with_marker_reads(reader, selected_domains, genome_build) if not marker_evidence else None
     if other_build:
         # Nothing was read on the index's build, yet called records carry marker
@@ -156,6 +172,7 @@ def scan_markers(
         result["evidence_envelope"] = _env.not_assessed(
             reason="no curated marker has a confident genotype in this Active Genome Index",
             guidance=scan_guidance,
+            next_actions=next_actions,
             **envelope_fields,
         )
     elif not effect_allele_markers:
@@ -165,6 +182,7 @@ def scan_markers(
                 "marker_screen_scope:report_what_was_not_screened",
                 *scan_guidance,
             ],
+            next_actions=next_actions,
             **envelope_fields,
         )
     else:
@@ -175,6 +193,7 @@ def scan_markers(
                 "marker_screen_scope:report_what_was_not_screened",
                 *scan_guidance,
             ],
+            next_actions=next_actions,
             **envelope_fields,
         )
     return result
