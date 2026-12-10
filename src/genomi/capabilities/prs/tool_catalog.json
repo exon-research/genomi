@@ -15,6 +15,7 @@
         "prs.calculate_score",
         "prs.check_score_overlap",
         "prs.fetch_score_metadata",
+        "prs.import_reference_genotypes",
         "prs.import_scoring_file",
         "prs.list_imported_scores",
         "prs.search_scores"
@@ -181,6 +182,50 @@
       ],
       "discovery_role": "focused_tool"
     },
+    "prs.import_reference_genotypes": {
+      "capability": "polygenic-score",
+      "namespace": "prs",
+      "description": "Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "pgs_id": {
+            "type": "string"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
+          }
+        },
+        "required": [
+          "pgs_id"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/prs/SKILL.md",
+      "area": "polygenic_score",
+      "requires": [
+        "imported_scoring_file",
+        "score_within_reference_retrieval_limit"
+      ],
+      "produces": [
+        "local_reference_genotype_cache",
+        "reference_panel_variant_accounting"
+      ],
+      "context_optional": [
+        "genome_build"
+      ],
+      "privacy_scope": "public_score_variants_only",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [
+        "igsr_1000_genomes_ftp"
+      ],
+      "data_access": [
+        "local_public_score_cache",
+        "local_reference_genotype_cache"
+      ],
+      "discovery_role": "focused_tool"
+    },
     "prs.list_imported_scores": {
       "capability": "polygenic-score",
       "namespace": "prs",
@@ -265,7 +310,7 @@
     "prs.calculate_score": {
       "capability": "polygenic-score",
       "namespace": "prs",
-      "description": "Apply a published polygenic score to an approved Active Genome Index and return raw weighted score plus QC.",
+      "description": "Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -284,12 +329,6 @@
           "skip_ambiguous_palindromic": {
             "type": "boolean",
             "default": true
-          },
-          "score_mean": {
-            "type": "number"
-          },
-          "score_sd": {
-            "type": "number"
           }
         },
         "required": [],
@@ -304,6 +343,8 @@
       ],
       "produces": [
         "raw_polygenic_score",
+        "reference_distribution_z_score_and_percentile",
+        "development_population_distance",
         "prs_variant_overlap",
         "sample_qc",
         "source_bound_interpretation",
@@ -313,9 +354,7 @@
         "agi_path",
         "pgs_id",
         "score_dir",
-        "genome_build",
-        "score_mean",
-        "score_sd"
+        "genome_build"
       ],
       "privacy_scope": "local_private_prs_score",
       "operation_scope": "read",
@@ -323,7 +362,9 @@
       "external_io": [],
       "data_access": [
         "active_genome_index",
-        "local_public_score_cache"
+        "local_public_score_cache",
+        "local_reference_genotype_cache",
+        "installed_public_reference_panel"
       ],
       "discovery_role": "entry_tool"
     },

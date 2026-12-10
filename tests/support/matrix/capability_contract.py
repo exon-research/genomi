@@ -122,6 +122,7 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "pharmacogenomics.validate_outside_call_tsv": "PharmCAT input artifact validation",
     "prs.build_source_context": "source-format support metadata",
     "prs.fetch_score_metadata": "PGS catalog/library metadata lookup",
+    "prs.import_reference_genotypes": "reference-genotype library setup operation",
     "prs.import_scoring_file": "score-library setup operation",
     "prs.list_imported_scores": "installed score-library inventory",
     "prs.search_scores": "PGS catalog/library metadata lookup",

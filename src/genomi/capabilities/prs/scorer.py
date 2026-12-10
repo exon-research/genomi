@@ -7,9 +7,21 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
-from . import harmonize, scoring_files, source_context
+from . import harmonize, reference_distribution, scoring_files, source_context
 
 JsonObject = dict[str, Any]
+
+RAW_SCORE_GUIDANCE = "prs_raw_score:do_not_infer_absolute_risk"
+RAW_SCORE_ONLY_GUIDANCE = "prs_raw_score_only:do_not_state_percentile_or_risk"
+REFERENCE_GUIDANCE = {
+    "completed": "prs_reference_percentile:do_not_infer_absolute_risk_or_clinical_category",
+    "requires_reference_genotypes": "prs_reference_genotypes_missing:ask_user_to_import_before_stating_percentile",
+    "requires_library_install": "prs_ancestry_panel_missing:ask_user_to_install_before_stating_percentile",
+    "not_comparable_genotype_source_omits_reference_calls": (
+        "prs_genotype_source_omits_reference_calls:do_not_state_percentile_or_risk"
+    ),
+    "outside_reference_retrieval_limit": "out_of_scope_for_input:choose_score_within_reference_retrieval_limit",
+}
 MIN_SCORE_VARIANTS = 10
 MIN_OVERLAP_FRACTION = 0.10
 MODERATE_OVERLAP_FRACTION = 0.50
@@ -54,8 +66,6 @@ def calculate_score(
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
-    score_mean: float | None = None,
-    score_sd: float | None = None,
 ) -> JsonObject:
     collected = collect_score_context(
         agi_reader,
@@ -83,11 +93,16 @@ def calculate_score(
         result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result)
         return result
 
-    score_result = _score_result(
-        collected["matched_variants"],
-        score_mean=score_mean,
-        score_sd=score_sd,
+    reference = reference_distribution.build_reference_distribution(
+        agi_reader,
+        score_manifest=collected["score_manifest"],
+        score_variants=collected["score_variants"],
+        matched=collected["matched_variants"],
+        missing=collected["missing_variants"],
+        genome_build=sample_qc["genome_build"],
+        min_compared_variants=MIN_SCORE_VARIANTS,
     )
+    score_result = _score_result(collected["matched_variants"], reference)
     result = {
         "status": "completed",
         "personal_context": {"uses_personal_dna": True},
@@ -97,8 +112,10 @@ def calculate_score(
         "variant_accounting": collected["variant_accounting"],
         "interpretation": _interpretation(sample_qc, score_result=score_result),
         "limitations": source_context.limitations(),
-        "next_actions": _score_next_actions(sample_qc, collected["polygenic_score"], score_result),
+        "next_actions": _score_next_actions(sample_qc, collected["polygenic_score"], reference),
     }
+    if isinstance(reference.get("ask_user"), dict):
+        result["ask_user"] = reference["ask_user"]
     result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result)
     return result
 
@@ -150,7 +167,8 @@ def collect_score_context(
     score_build = scoring_files.normalize_build(str(manifest.get("genome_build") or normalized_build))
     score_summary = _polygenic_score_summary(cache["score_dir"], manifest)
 
-    variants = scoring_files.load_variants(cache["score_dir"])
+    score_variants = scoring_files.load_variants(cache["score_dir"])
+    variants = score_variants
     original_variant_count = len(variants)
     lift_summary: JsonObject | None = None
     liftover_excluded: list[JsonObject] = []
@@ -226,6 +244,8 @@ def collect_score_context(
     return {
         "status": "completed",
         "polygenic_score": score_summary,
+        "score_manifest": manifest,
+        "score_variants": score_variants,
         "sample_qc": sample_qc,
         "matched_variants": matched,
         "missing_variants": missing,
@@ -333,33 +353,13 @@ def _active_genome_index_build_mismatch(
     return result
 
 
-def _score_result(
-    matched: list[JsonObject],
-    *,
-    score_mean: float | None,
-    score_sd: float | None,
-) -> JsonObject:
-    raw_score = sum(float(item["contribution"]) for item in matched)
-    weighted_allele_count = sum(float(item["effect_allele_dosage"]) for item in matched)
-    result: JsonObject = {
-        "raw_weighted_score": raw_score,
-        "weighted_allele_count": weighted_allele_count,
+def _score_result(matched: list[JsonObject], reference: JsonObject) -> JsonObject:
+    return {
+        "raw_weighted_score": sum(float(item["contribution"]) for item in matched),
+        "weighted_allele_count": sum(float(item["effect_allele_dosage"]) for item in matched),
         "matched_variant_count": len(matched),
-        "calibration": {
-            "status": "not_provided",
-            "meaning": "Raw score only; no absolute risk, percentile, or clinical category is inferred.",
-        },
+        "reference_distribution": {key: value for key, value in reference.items() if key != "ask_user"},
     }
-    if score_mean is not None and score_sd is not None and float(score_sd) > 0:
-        z = (raw_score - float(score_mean)) / float(score_sd)
-        result["calibration"] = {
-            "status": "standardized_from_supplied_parameters",
-            "mean": float(score_mean),
-            "sd": float(score_sd),
-            "z_score": z,
-            "meaning": "Standardized against user-supplied parameters only; this is not an absolute clinical risk model.",
-        }
-    return result
 
 
 def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> JsonObject:
@@ -472,17 +472,24 @@ def _interpretation(sample_qc: JsonObject, *, score_result: JsonObject | None) -
             "summary": "No polygenic score was calculated because score overlap was insufficient or setup was incomplete.",
             "claim_boundary": "This is not negative evidence for disease risk.",
         }
-    calibration = score_result.get("calibration") or {}
-    if calibration.get("status") == "standardized_from_supplied_parameters":
-        detail = f" The supplied calibration gives z={calibration['z_score']:.4g}."
+    reference = score_result.get("reference_distribution") or {}
+    if reference.get("status") == "completed":
+        detail = (
+            f" Among {reference['adjustment']['reference_sample_count']} 1000 Genomes reference samples scored on the same "
+            f"{reference['compared_variants']['count']} variants, the ancestry-adjusted score is z={reference['z_score']:.2f} "
+            f"(percentile {reference['percentile']:.1f}). No absolute risk or clinical category was inferred."
+        )
     else:
-        detail = " No absolute risk, percentile, or clinical category was inferred."
+        detail = " No percentile, absolute risk, or clinical category was inferred."
     return {
         "summary": (
             f"The raw weighted polygenic score was calculated from {sample_qc['matched_variant_count']} "
             f"matched score variants with {sample_qc['overlap_quality']} overlap quality.{detail}"
         ),
-        "claim_boundary": "Use as source-bound quantitative context only; clinical risk needs validated calibration and clinical review.",
+        "claim_boundary": (
+            "A percentile is a position among reference samples, not a probability of disease; "
+            "clinical risk needs a validated risk model and clinical review."
+        ),
     }
 
 
@@ -495,10 +502,39 @@ def _overlap_next_actions(sample_qc: JsonObject, score: JsonObject) -> list[Json
     ]
 
 
-def _score_next_actions(sample_qc: JsonObject, score: JsonObject, score_result: JsonObject) -> list[JsonObject]:
+def _score_next_actions(sample_qc: JsonObject, score: JsonObject, reference: JsonObject) -> list[JsonObject]:
     actions: list[JsonObject] = []
-    if (score_result.get("calibration") or {}).get("status") == "not_provided":
-        actions.append({"action": "supply_validated_calibration_parameters_if_available", "parameters": ["score_mean", "score_sd"]})
+    reference_status = reference.get("status")
+    missing_library = reference.get("missing_library") if isinstance(reference.get("missing_library"), dict) else {}
+    if reference_status == "requires_reference_genotypes":
+        actions.append(
+            {
+                "action": "import_reference_genotypes",
+                "operation": "prs.import_reference_genotypes",
+                "params": {"pgs_id": score.get("pgs_id"), "genome_build": score.get("genome_build")},
+                "install_command": missing_library.get("install_command"),
+            }
+        )
+    elif reference_status == "requires_library_install":
+        actions.append(
+            {
+                "action": "install_library",
+                "library": missing_library.get("library"),
+                "install_command": missing_library.get("install_command"),
+            }
+        )
+    elif reference_status == "not_comparable_genotype_source_omits_reference_calls":
+        actions.append({"action": "use_genotype_source_with_reference_calls"})
+    elif reference_status == "outside_reference_retrieval_limit":
+        actions.append(
+            {
+                "action": "choose_score_within_reference_retrieval_limit",
+                "operation": "prs.search_scores",
+                "reference_retrieval_variant_limit": reference.get("reference_retrieval_variant_limit"),
+            }
+        )
+    elif reference_status == "ancestry_placement_unavailable":
+        actions.append({"action": "check_ancestry_marker_overlap", "operation": "ancestry.check_sample_overlap"})
     if sample_qc.get("overlap_quality") in {"low", "insufficient"}:
         actions.append({"action": "use_more_complete_or_matching_genotype_source"})
     actions.append({"action": "review_score_metadata", "operation": "prs.fetch_score_metadata", "pgs_id": score.get("pgs_id")})
@@ -624,32 +660,67 @@ def _liftover_setup_required_envelope(
 def _prs_envelope(operation: str, result: JsonObject) -> JsonObject:
     sample_qc = result.get("sample_qc") if isinstance(result.get("sample_qc"), dict) else {}
     score = result.get("polygenic_score") if isinstance(result.get("polygenic_score"), dict) else {}
+    score_result = result.get("score_result") if isinstance(result.get("score_result"), dict) else {}
+    reference = score_result.get("reference_distribution") if isinstance(score_result.get("reference_distribution"), dict) else {}
+    query_scope = {"method": "published_polygenic_score", "pgs_id": score.get("pgs_id"), "genome_build": sample_qc.get("genome_build")}
+    score_library = {"library": str(score.get("pgs_id") or "local_prs_score"), "state": "installed"}
     if result.get("status") == "completed" or sample_qc.get("calculation_allowed"):
-        return evidence_envelope.evidence_present(
+        observations: JsonObject = {
+            "matched_variant_count": sample_qc.get("matched_variant_count"),
+            "overlap_fraction": sample_qc.get("overlap_fraction"),
+        }
+        libraries = [score_library]
+        consulted = ["local_active_genome_index", "local_prs_score_cache"]
+        guidance = RAW_SCORE_GUIDANCE
+        if reference:
+            observations["reference_distribution_status"] = reference.get("status")
+            guidance = REFERENCE_GUIDANCE.get(str(reference.get("status")), RAW_SCORE_ONLY_GUIDANCE)
+        if reference.get("status") == "completed":
+            observations["z_score"] = reference.get("z_score")
+            observations["percentile"] = reference.get("percentile")
+            observations["compared_variant_fraction"] = reference["compared_variants"]["fraction_of_score_variants"]
+            observations["development_population_relative_distance"] = reference["development_population_distance"].get(
+                "relative_distance"
+            )
+            ancestry_library = str(reference["ancestry_placement"]["library"])
+            libraries.extend(
+                [
+                    {"library": f"prs-reference-genotypes:{score.get('pgs_id')}", "state": "installed"},
+                    {"library": ancestry_library, "state": "installed"},
+                ]
+            )
+            consulted.extend(["prs_reference_genotype_cache", ancestry_library])
+        envelope = evidence_envelope.evidence_present(
             operation=operation,
-            query_scope={"method": "published_polygenic_score", "pgs_id": score.get("pgs_id"), "genome_build": sample_qc.get("genome_build")},
+            query_scope=query_scope,
             personal_context={"uses_personal_dna": True},
             coverage={
-                "libraries": [{"library": str(score.get("pgs_id") or "local_prs_score"), "state": "installed"}],
-                "consulted_sources": ["local_active_genome_index", "local_prs_score_cache"],
+                "libraries": libraries,
+                "consulted_sources": consulted,
                 "unavailable_sources": [],
                 "materialization": [],
             },
-            observations={
-                "matched_variant_count": sample_qc.get("matched_variant_count"),
-                "overlap_fraction": sample_qc.get("overlap_fraction"),
-            },
+            observations=observations,
             answer_readiness=evidence_envelope.SCOPED_ANSWER_ONLY,
             next_actions=result.get("next_actions") or [],
-            guidance=["prs_raw_score:do_not_infer_absolute_risk"],
+            guidance=[guidance],
         )
+        missing_library = reference.get("missing_library")
+        if isinstance(missing_library, dict):
+            envelope["coverage"]["libraries"].append(
+                {
+                    **{key: missing_library[key] for key in ("library", "title", "install_command", "helps") if missing_library.get(key)},
+                    "state": "missing",
+                }
+            )
+        return envelope
     return evidence_envelope.not_assessed(
         operation=operation,
         reason=str(sample_qc.get("note") or result.get("message") or "PRS score was not assessed."),
-        query_scope={"method": "published_polygenic_score", "pgs_id": score.get("pgs_id"), "genome_build": sample_qc.get("genome_build")},
+        query_scope=query_scope,
         personal_context={"uses_personal_dna": True},
         coverage={
-            "libraries": [{"library": str(score.get("pgs_id") or "local_prs_score"), "state": "installed"}],
+            "libraries": [score_library],
             "consulted_sources": ["local_active_genome_index", "local_prs_score_cache"],
             "unavailable_sources": [],
             "materialization": [],

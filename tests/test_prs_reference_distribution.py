@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from genomi.capabilities.prs import reference_distribution
+from genomi.interfaces.presentation import present_result
+from genomi.operations import call_operation
+from genomi.runtime.libraries import reference_genotypes as panel_genotypes
+from tests.support.capabilities import prs_reference
+from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
+
+PGS_ID = prs_reference.PGS_ID
+
+
+def _rank_percentile(value: float, reference: np.ndarray) -> float:
+    below = float(np.sum(reference < value))
+    equal = float(np.sum(reference == value))
+    return 100.0 * (below + 0.5 * equal + 0.5) / (len(reference) + 1.0)
+
+
+class AncestryAdjustedPositionTests(unittest.TestCase):
+    """The statistics on constructed data whose right answer is known."""
+
+    def setUp(self) -> None:
+        rng = np.random.default_rng(11)
+        # Two ancestry clusters along PC1; the score mean shifts by 6 and the spread triples between them.
+        self.coordinates = np.vstack(
+            [
+                np.column_stack([rng.normal(-10.0, 0.5, 400), rng.normal(0.0, 1.0, 400)]),
+                np.column_stack([rng.normal(10.0, 0.5, 400), rng.normal(0.0, 1.0, 400)]),
+            ]
+        )
+        self.scores = np.concatenate([rng.normal(1.0, 1.0, 400), rng.normal(7.0, 3.0, 400)])
+
+    def _position(self, score: float, pc1: float) -> dict:
+        position = reference_distribution.ancestry_adjusted_position(
+            person_score=score,
+            person_coordinates=np.asarray([pc1, 0.0]),
+            reference_scores=self.scores,
+            reference_coordinates=self.coordinates,
+        )
+        assert position is not None
+        return position
+
+    def test_score_at_its_ancestry_mean_is_average_wherever_the_person_sits(self) -> None:
+        first = self._position(1.0, -10.0)
+        second = self._position(7.0, 10.0)
+
+        self.assertAlmostEqual(first["z_score"], 0.0, delta=0.2)
+        self.assertAlmostEqual(second["z_score"], 0.0, delta=0.2)
+        self.assertAlmostEqual(first["percentile"], 50.0, delta=8.0)
+        self.assertAlmostEqual(second["percentile"], 50.0, delta=8.0)
+
+    def test_same_raw_score_reads_differently_by_ancestry(self) -> None:
+        high_for_first_cluster = self._position(4.0, -10.0)
+        low_for_second_cluster = self._position(4.0, 10.0)
+
+        self.assertAlmostEqual(high_for_first_cluster["z_score"], 3.0, delta=0.5)
+        self.assertAlmostEqual(low_for_second_cluster["z_score"], -1.0, delta=0.3)
+        self.assertGreater(high_for_first_cluster["percentile"], 97.0)
+        self.assertAlmostEqual(low_for_second_cluster["percentile"], 16.0, delta=6.0)
+
+    def test_variance_is_adjusted_as_well_as_mean(self) -> None:
+        # Three raw units above the mean is 3 SD in the tight cluster and 1 SD in the wide one.
+        self.assertAlmostEqual(self._position(10.0, 10.0)["z_score"], 1.0, delta=0.3)
+
+    def test_percentile_stays_inside_the_open_interval_at_the_extremes(self) -> None:
+        self.assertGreater(self._position(-100.0, -10.0)["percentile"], 0.0)
+        self.assertLess(self._position(100.0, 10.0)["percentile"], 100.0)
+
+    def test_reference_scores_without_variation_give_no_position(self) -> None:
+        position = reference_distribution.ancestry_adjusted_position(
+            person_score=1.0,
+            person_coordinates=np.asarray([0.0, 0.0]),
+            reference_scores=np.full(800, 2.5),
+            reference_coordinates=self.coordinates,
+        )
+
+        self.assertIsNone(position)
+
+
+class DevelopmentPopulationDistanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        rng = np.random.default_rng(5)
+        self.labels = ["EUR"] * 100 + ["AFR"] * 100 + ["EAS"] * 100
+        centers = {"EUR": (0.0, 0.0), "AFR": (30.0, 0.0), "EAS": (0.0, 20.0)}
+        self.coordinates = np.vstack([rng.normal(centers[label], 1.0, size=(1, 2)) for label in self.labels])
+
+    def _distance(self, manifest: dict, person: tuple[float, float]) -> dict:
+        return reference_distribution.development_population_distance(
+            manifest,
+            person_coordinates=np.asarray(person),
+            reference_coordinates=self.coordinates,
+            reference_labels=self.labels,
+        )
+
+    @staticmethod
+    def _manifest(development: list[dict], training: list[dict] | None = None) -> dict:
+        return {
+            "pgs_catalog_metadata": {
+                "ancestry_distribution": {"development": development, "training": training or [], "evaluation": []}
+            }
+        }
+
+    def test_person_inside_the_development_group_is_at_typical_distance(self) -> None:
+        manifest = self._manifest([{"ancestry_broad": "European", "sample_number": 50000}])
+
+        result = self._distance(manifest, (0.5, -0.5))
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["development_reference_groups"], [{"label": "EUR", "sample_share": 1.0}])
+        self.assertLess(result["relative_distance"], 1.5)
+        self.assertLess(result["development_reference_samples_closer_fraction"], 0.9)
+        by_group = {item["label"]: item["median_relative_distance"] for item in result["reference_group_relative_distances"]}
+        self.assertAlmostEqual(by_group["EUR"], 1.0, places=6)
+        self.assertGreater(by_group["AFR"], by_group["EAS"])
+
+    def test_person_far_from_the_development_group_is_farther_than_every_development_sample(self) -> None:
+        manifest = self._manifest([{"ancestry_broad": "European", "sample_number": 50000}])
+
+        result = self._distance(manifest, (30.0, 0.0))
+
+        self.assertGreater(result["relative_distance"], 10.0)
+        self.assertEqual(result["development_reference_samples_closer_fraction"], 1.0)
+
+    def test_mixed_development_samples_are_weighted_by_sample_number(self) -> None:
+        manifest = self._manifest(
+            [{"ancestry_broad": "European", "sample_number": 3000}],
+            training=[
+                {"ancestry_broad": "African American or Afro-Caribbean", "sample_number": 1000},
+                {"ancestry_broad": "Oceanian", "sample_number": 1000},
+            ],
+        )
+
+        result = self._distance(manifest, (0.0, 0.0))
+
+        self.assertEqual(
+            result["development_reference_groups"],
+            [{"label": "AFR", "sample_share": 0.25}, {"label": "EUR", "sample_share": 0.75}],
+        )
+        self.assertAlmostEqual(result["represented_development_sample_fraction"], 0.8)
+        self.assertEqual(
+            [(item["stage"], item.get("reference_group")) for item in result["development_samples"]],
+            [("variant_association_gwas", "EUR"), ("score_training", "AFR"), ("score_training", None)],
+        )
+
+    def test_missing_or_unrepresented_development_ancestry_is_stated(self) -> None:
+        not_reported = self._distance({}, (0.0, 0.0))
+        not_represented = self._distance(
+            self._manifest([{"ancestry_broad": "Greater Middle Eastern (Middle Eastern, North African or Persian)", "sample_number": 900}]),
+            (0.0, 0.0),
+        )
+
+        self.assertEqual(not_reported, {"status": "development_ancestry_not_reported"})
+        self.assertEqual(not_represented["status"], "development_ancestry_not_represented_in_reference_panel")
+        self.assertEqual(not_represented["development_samples"][0]["sample_number"], 900)
+
+
+class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
+    """prs.calculate_score end to end on a fixture genome, a fixture ancestry panel and a fixture genotype panel."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = prs_reference.ReferenceWorld(Path(self._home_tmp.name) / "world")
+        panel = self.world.use_local_reference_panel()
+        panel.start()
+        self.addCleanup(panel.stop)
+        thresholds = self._tiny_thresholds(min_variants=5)
+        thresholds.start()
+        self.addCleanup(thresholds.stop)
+        scoring_file = self.world.write_scoring_file()
+        imported = call_operation("prs.import_scoring_file", {"pgs_id": PGS_ID, "scoring_file": str(scoring_file)})
+        self.score_dir = imported["score_cache"]["score_dir"]
+
+    def _use_person(self, name: str = "person.vcf", **kwargs: object) -> None:
+        self._select_approved_agi(self.world.write_person_vcf(name, **kwargs))
+
+    def _ready(self, *, like_group: str = "EUR") -> dict:
+        prs_reference.set_development_ancestry(
+            self.score_dir, development=[{"ancestry_broad": "European", "sample_number": 20000}]
+        )
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person(f"person_{like_group}.vcf", like_group=like_group)
+        return call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+    def test_score_is_placed_among_reference_samples_scored_on_the_same_variants(self) -> None:
+        result = self._ready()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "completed")
+        self.assertEqual(reference["coverage_state"], "data_returned")
+        self.assertEqual(
+            reference["adjustment"],
+            {
+                "method": "regression_of_reference_score_mean_and_variance_on_ancestry_principal_components",
+                "principal_component_count": 2,
+                "reference_sample_count": 120,
+            },
+        )
+        # Nine variants matched in the genome; the eight the panel also holds are the ones compared.
+        self.assertEqual(reference["compared_variants"]["count"], 8)
+        self.assertAlmostEqual(reference["compared_variants"]["fraction_of_score_variants"], 0.8)
+        self.assertEqual(reference["compared_variants"]["matched_in_genome_not_in_reference_panel_count"], 1)
+        self.assertAlmostEqual(reference["compared_variants"]["person_score"], self.world.expected_person_score())
+        self.assertEqual(reference["reference_panel"]["library"], "1000g-30x-phased-genotypes")
+        self.assertEqual(reference["reference_panel"]["sample_count"], 120)
+        self.assertEqual(reference["ancestry_placement"]["library"], "ancestry-1000g-30x-grch38")
+        self.assertEqual(reference["ancestry_placement"]["usable_marker_fraction"], 1.0)
+
+        # The nearest-group reading is an independent rank among that group's generated scores.
+        group_scores = self.world.expected_reference_scores()[self.world.group_index == 0]
+        nearest = reference["nearest_reference_group"]
+        self.assertEqual(nearest["label"], "EUR")
+        self.assertEqual(nearest["reference_sample_count"], 40)
+        self.assertAlmostEqual(
+            nearest["percentile"], _rank_percentile(self.world.expected_person_score(), group_scores)
+        )
+        self.assertAlmostEqual(
+            nearest["z_score"],
+            (self.world.expected_person_score() - group_scores.mean()) / group_scores.std(),
+        )
+        # With well-separated groups the continuous adjustment agrees with the nearest-group reading.
+        self.assertAlmostEqual(reference["z_score"], nearest["z_score"], delta=0.5)
+        self.assertGreater(reference["percentile"], 0.0)
+        self.assertLess(reference["percentile"], 100.0)
+
+    def test_completed_envelope_carries_the_percentile_and_its_limits(self) -> None:
+        result = self._ready()
+
+        envelope = result["evidence_envelope"]
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(envelope["finding_state"], "evidence_present")
+        self.assertEqual(envelope["answer_readiness"], "scoped_answer_only")
+        self.assertEqual(envelope["guidance"], ["prs_reference_percentile:do_not_infer_absolute_risk_or_clinical_category"])
+        self.assertEqual(envelope["observations"]["percentile"], reference["percentile"])
+        self.assertEqual(envelope["observations"]["compared_variant_fraction"], 0.8)
+        self.assertEqual(
+            envelope["observations"]["development_population_relative_distance"],
+            reference["development_population_distance"]["relative_distance"],
+        )
+        self.assertEqual(
+            [item["library"] for item in envelope["coverage"]["libraries"]],
+            [PGS_ID, f"prs-reference-genotypes:{PGS_ID}", "ancestry-1000g-30x-grch38"],
+        )
+        self.assertIn("not a probability of disease", result["interpretation"]["claim_boundary"])
+
+    def test_same_genotypes_read_against_the_persons_own_ancestry(self) -> None:
+        european = self._ready(like_group="EUR")["score_result"]["reference_distribution"]
+        self._use_person("person_AFR_second.vcf", like_group="AFR")
+        african = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"]
+
+        scores = self.world.expected_reference_scores()
+        self.assertEqual(european["compared_variants"]["person_score"], african["compared_variants"]["person_score"])
+        self.assertEqual(african["nearest_reference_group"]["label"], "AFR")
+        # The reference groups differ in mean score, so the same score sits at a different place in each.
+        self.assertGreater(scores[self.world.group_index == 1].mean(), scores[self.world.group_index == 0].mean() + 0.5)
+        self.assertLess(african["z_score"], european["z_score"] - 0.3)
+        self.assertLess(african["percentile"], european["percentile"])
+
+    def test_distance_from_development_population_is_reported_beside_the_percentile(self) -> None:
+        european = self._ready(like_group="EUR")["score_result"]["reference_distribution"]["development_population_distance"]
+        self._use_person("person_AFR_second.vcf", like_group="AFR")
+        african = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"][
+            "development_population_distance"
+        ]
+
+        self.assertEqual(european["status"], "completed")
+        self.assertEqual(european["development_reference_groups"], [{"label": "EUR", "sample_share": 1.0}])
+        self.assertEqual(european["development_samples"][0]["ancestry_broad"], "European")
+        self.assertLess(european["relative_distance"], 1.5)
+        self.assertGreater(african["relative_distance"], 2.0)
+        self.assertEqual(african["development_reference_samples_closer_fraction"], 1.0)
+
+    def test_score_without_development_ancestry_still_gets_a_percentile_and_says_so(self) -> None:
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person()
+
+        reference = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"]
+
+        self.assertEqual(reference["status"], "completed")
+        self.assertEqual(reference["development_population_distance"], {"status": "development_ancestry_not_reported"})
+
+    def test_missing_reference_genotypes_ask_before_any_percentile(self) -> None:
+        self.world.install_ancestry_panel()
+        self._use_person()
+
+        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+        self.assertEqual(result["status"], "completed")
+        self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "requires_reference_genotypes")
+        self.assertEqual(reference["missing_library"]["library"], f"prs-reference-genotypes:{PGS_ID}")
+        self.assertEqual(reference["missing_library"]["status"], "not_installed")
+        self.assertIn("prs.import_reference_genotypes", result["ask_user"]["install_command"])
+        self.assertEqual(result["next_actions"][0]["operation"], "prs.import_reference_genotypes")
+        self.assertEqual(result["next_actions"][0]["params"], {"pgs_id": PGS_ID, "genome_build": "GRCh38"})
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["guidance"], ["prs_reference_genotypes_missing:ask_user_to_import_before_stating_percentile"])
+        self.assertEqual(envelope["coverage"]["libraries"][-1]["state"], "missing")
+        self.assertEqual(envelope["observations"]["reference_distribution_status"], "requires_reference_genotypes")
+
+    def test_missing_ancestry_panel_is_a_library_install_request(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person()
+
+        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "requires_library_install")
+        self.assertEqual(reference["missing_library"]["library"], "ancestry-1000g-30x-grch38")
+        self.assertIn("ancestry-1000g-30x-grch38", result["ask_user"]["install_command"])
+        self.assertEqual(result["next_actions"][0], {
+            "action": "install_library",
+            "library": "ancestry-1000g-30x-grch38",
+            "install_command": reference["missing_library"]["install_command"],
+        })
+        self.assertEqual(
+            result["evidence_envelope"]["guidance"],
+            ["prs_ancestry_panel_missing:ask_user_to_install_before_stating_percentile"],
+        )
+
+    def test_genome_source_without_reference_calls_gets_no_percentile(self) -> None:
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("variants_only.vcf", reference_calls=False)
+
+        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(
+            reference,
+            {
+                "status": "not_comparable_genotype_source_omits_reference_calls",
+                "matched_variant_count": 6,
+                "variants_without_a_record_count": 4,
+            },
+        )
+        self.assertEqual(
+            result["evidence_envelope"]["guidance"],
+            ["prs_genotype_source_omits_reference_calls:do_not_state_percentile_or_risk"],
+        )
+        self.assertEqual(result["next_actions"][0], {"action": "use_genotype_source_with_reference_calls"})
+
+    def test_too_few_ancestry_markers_block_the_adjustment(self) -> None:
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("few_markers.vcf", ancestry_marker_count=2)
+
+        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "ancestry_placement_unavailable")
+        self.assertEqual(reference["ancestry_placement"]["status"], "insufficient_overlap")
+        self.assertAlmostEqual(reference["ancestry_placement"]["usable_marker_fraction"], 2 / 24)
+        self.assertEqual(result["next_actions"][0]["operation"], "ancestry.check_sample_overlap")
+        self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
+
+    def test_score_beyond_retrieval_limit_is_out_of_scope_for_a_percentile(self) -> None:
+        self.world.install_ancestry_panel()
+        self._use_person()
+
+        with mock.patch.object(panel_genotypes, "VARIANT_LIMIT", 5):
+            result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "outside_reference_retrieval_limit")
+        self.assertEqual(reference["coverage_state"], "out_of_scope_for_input")
+        self.assertEqual(reference["reference_retrieval_variant_limit"], 5)
+        self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
+        self.assertEqual(
+            result["evidence_envelope"]["guidance"],
+            ["out_of_scope_for_input:choose_score_within_reference_retrieval_limit"],
+        )
+
+    def test_presented_result_leads_with_the_envelope_and_keeps_the_reference_trace(self) -> None:
+        presented = present_result("prs.calculate_score", self._ready())
+
+        self.assertEqual(next(iter(presented)), "headline")
+        reference = presented["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "completed")
+        self.assertEqual(reference["adjustment"]["reference_sample_count"], 120)
+        self.assertEqual(reference["development_population_distance"]["status"], "completed")
+        self.assertEqual(presented["evidence_envelope"]["observations"]["percentile"], reference["percentile"])
+
+
+if __name__ == "__main__":
+    unittest.main()

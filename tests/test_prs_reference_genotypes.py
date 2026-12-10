@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from genomi.capabilities.prs import reference_genotypes as prs_reference_genotypes
+from genomi.capabilities.prs import scoring_files
+from genomi.interfaces.presentation import present_result
+from genomi.operations import call_operation, list_operations
+from genomi.runtime.libraries import manager as library_manager
+from genomi.runtime.libraries import reference_genotypes as panel_genotypes
+from genomi.runtime.libraries import tabix_range
+from tests.support.capabilities import prs_reference
+from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
+
+PGS_ID = prs_reference.PGS_ID
+
+
+class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = prs_reference.ReferenceWorld(Path(self._home_tmp.name) / "world")
+        panel = self.world.use_local_reference_panel()
+        panel.start()
+        self.addCleanup(panel.stop)
+        scoring_file = self.world.write_scoring_file()
+        self.imported = call_operation("prs.import_scoring_file", {"pgs_id": PGS_ID, "scoring_file": str(scoring_file)})
+
+    def _cached_dosages(self) -> dict:
+        return library_manager.load_prs_reference_genotypes(
+            score_id=PGS_ID, genome_build="GRCh38", variant_indexes=list(range(10))
+        )
+
+    def test_import_stores_effect_allele_dosage_for_every_reference_sample(self) -> None:
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["coverage_state"], "data_returned")
+        summary = result["reference_genotypes"]
+        self.assertEqual(summary["library"], "1000g-30x-phased-genotypes")
+        self.assertEqual(summary["sample_count"], 120)
+        self.assertEqual(summary["score_variant_count"], 10)
+        self.assertEqual(summary["found_variant_count"], 8)
+        self.assertEqual(summary["not_in_panel_variant_count"], 1)
+        self.assertEqual(summary["outside_panel_scope_variant_count"], 1)
+        self.assertIn("internationalgenome.org", summary["source_urls"]["igsr_collection"])
+        self.assertEqual(result["next_actions"][0]["operation"], "prs.calculate_score")
+        self.assertEqual(result["defaults_applied"][0]["parameter"], "genome_build")
+
+        cached = self._cached_dosages()
+        self.assertEqual(cached["samples"], self.world.sample_ids)
+        self.assertEqual(sorted(cached["dosages"]), list(range(8)))
+        for row, (_chrom, _pos, _ref, alt, effect, _other, _weight, _freq) in enumerate(prs_reference.SCORE_VARIANTS):
+            alt_counts = self.world.score_genotypes[row]
+            expected = alt_counts if effect == alt else 2 - alt_counts
+            np.testing.assert_array_equal(cached["dosages"][row], expected)
+
+    def test_import_result_presents_without_local_paths(self) -> None:
+        presented = present_result(
+            "prs.import_reference_genotypes",
+            call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID}),
+        )
+
+        self.assertEqual(presented["status"], "completed")
+        self.assertEqual(presented["reference_genotypes"]["found_variant_count"], 8)
+        self.assertEqual(
+            {key for key in presented["reference_genotypes"] if key.endswith(("_path", "_dir", "_db"))},
+            set(),
+        )
+
+    def test_repeated_import_reuses_the_cache_without_reading_the_panel(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        with mock.patch.object(tabix_range, "read_bytes", side_effect=AssertionError("cache must be reused")):
+            again = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        self.assertEqual(again["status"], "already_installed")
+        self.assertEqual(again["reference_genotypes"]["found_variant_count"], 8)
+
+    def test_interrupted_import_reports_source_unavailable_and_resumes_from_stored_windows(self) -> None:
+        real_read = tabix_range.read_window_lines
+        calls: list[tuple[str, int]] = []
+
+        def failing_on_chromosome_two(source: str, span: tabix_range.WindowRange, **kwargs: object) -> list[bytes]:
+            if span.contig == "chr2":
+                raise urllib.error.URLError("connection reset")
+            return real_read(source, span, **kwargs)
+
+        with (
+            mock.patch.object(panel_genotypes, "FETCH_ATTEMPTS", 1),
+            mock.patch.object(tabix_range, "read_window_lines", side_effect=failing_on_chromosome_two),
+        ):
+            interrupted = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        self.assertEqual(interrupted["status"], "source_unavailable")
+        self.assertEqual(interrupted["progress"], {"requested_variant_count": 10, "stored_variant_count": 7})
+        self.assertEqual(interrupted["next_actions"][0]["operation"], "prs.import_reference_genotypes")
+        self.assertTrue(interrupted["next_actions"][0]["resumes_from_stored_progress"])
+        state = library_manager.prs_reference_genotypes_status(score_id=PGS_ID, genome_build="GRCh38")
+        self.assertEqual(state["status"], "incomplete")
+        self.assertFalse(state["installed"])
+
+        def recording(source: str, span: tabix_range.WindowRange, **kwargs: object) -> list[bytes]:
+            calls.append((span.contig, span.window))
+            return real_read(source, span, **kwargs)
+
+        with mock.patch.object(tabix_range, "read_window_lines", side_effect=recording):
+            resumed = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["reference_genotypes"]["found_variant_count"], 8)
+        self.assertEqual({contig for contig, _window in calls}, {"chr2"})
+
+    def test_cache_built_for_other_score_rows_is_stale(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        variants = scoring_files.load_variants(self.imported["score_cache"]["score_dir"])
+        current = prs_reference_genotypes.variants_digest(variants)
+        changed = prs_reference_genotypes.variants_digest([{**variants[0], "effect_allele": "T"}, *variants[1:]])
+
+        installed = library_manager.prs_reference_genotypes_status(
+            score_id=PGS_ID, genome_build="GRCh38", variants_digest=current
+        )
+        stale = library_manager.prs_reference_genotypes_status(
+            score_id=PGS_ID, genome_build="GRCh38", variants_digest=changed
+        )
+
+        self.assertTrue(installed["installed"])
+        self.assertEqual(stale["status"], "stale")
+        self.assertFalse(stale["installed"])
+        self.assertIn("prs.import_reference_genotypes", stale["install_command"])
+
+    def test_score_beyond_retrieval_limit_is_out_of_scope(self) -> None:
+        with mock.patch.object(panel_genotypes, "VARIANT_LIMIT", 5):
+            result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+
+        self.assertEqual(result["status"], "out_of_scope_for_input")
+        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+        self.assertEqual(result["score_variant_count"], 10)
+        self.assertEqual(result["reference_retrieval_variant_limit"], 5)
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "not_assessed")
+        self.assertEqual(envelope["guidance"], ["out_of_scope_for_input:choose_score_within_reference_retrieval_limit"])
+        self.assertEqual(result["next_actions"][0]["action"], "choose_score_within_reference_retrieval_limit")
+
+    def test_score_with_no_variant_in_panel_is_in_scope_empty(self) -> None:
+        scoring_file = Path(self._home_tmp.name) / "PGS900003_hmPOS_GRCh38.txt"
+        scoring_file.write_text(
+            "#pgs_id=PGS900003\n"
+            "hm_chr\thm_pos\trsID\teffect_allele\tother_allele\teffect_weight\n"
+            "1\t150\trs90\tA\tG\t0.5\n"
+            "2\t64000\trs91\tT\tC\t0.2\n",
+            encoding="utf-8",
+        )
+        call_operation("prs.import_scoring_file", {"pgs_id": "PGS900003", "scoring_file": str(scoring_file)})
+
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": "PGS900003"})
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["coverage_state"], "in_scope_empty")
+        self.assertEqual(result["reference_genotypes"]["found_variant_count"], 0)
+        self.assertEqual(result["reference_genotypes"]["not_in_panel_variant_count"], 2)
+
+    def test_score_that_is_not_imported_asks_for_the_scoring_file_first(self) -> None:
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": "PGS900777"})
+
+        self.assertEqual(result["status"], "requires_score_import")
+        self.assertEqual(result["next_actions"][0]["operation"], "prs.import_scoring_file")
+        self.assertIn("ask_user", result)
+
+    def test_operation_declares_write_scope_and_public_panel_network_source(self) -> None:
+        tools = {tool["name"]: tool for tool in list_operations(capability="polygenic-score")}
+        annotations = tools["prs.import_reference_genotypes"]["annotations"]
+
+        self.assertEqual(tools["prs.import_reference_genotypes"]["inputSchema"]["required"], ["pgs_id"])
+        self.assertIn("igsr_1000_genomes_ftp", annotations["dependencyContract"]["externalNetwork"])
+        self.assertEqual(annotations["operationScope"], "write")

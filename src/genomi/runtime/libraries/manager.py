@@ -31,7 +31,7 @@ from typing import Any
 from .. import source_fetch
 from ..external import file_metadata, read_manifest, utc_now, write_manifest
 from ..paths import genomi_data_root, prs_score_dir
-from . import registry
+from . import reference_genotypes, registry
 from .spec import Freshness, Kind, LibrarySpec, Transform
 from . import transforms
 
@@ -256,6 +256,66 @@ def _prs_scoring_file_ask_user(status_payload: dict[str, Any]) -> dict[str, str]
         "install_command": str(status_payload.get("install_command") or ""),
         "decline_effect": "Skip PRS calculation for this score; do not treat the missing local score file as negative risk evidence.",
     }
+
+
+# --------------------------------------------------------------------------- #
+# per-score reference genotypes (parameterized cache over the online panel)
+# --------------------------------------------------------------------------- #
+PRS_REFERENCE_VARIANT_LIMIT = reference_genotypes.VARIANT_LIMIT
+
+
+def prs_reference_genotypes_status(
+    *,
+    score_id: str,
+    genome_build: str,
+    variants_digest: str | None = None,
+    root: str | Path | None = None,
+) -> dict[str, Any]:
+    return reference_genotypes.status(
+        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest, root=root
+    )
+
+
+def prs_reference_genotypes_missing_request(
+    *,
+    score_id: str,
+    genome_build: str,
+    variants_digest: str | None = None,
+    root: str | Path | None = None,
+) -> dict[str, Any]:
+    return reference_genotypes.missing_request(
+        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest, root=root
+    )
+
+
+def materialize_prs_reference_genotypes(
+    *,
+    score_id: str,
+    genome_build: str,
+    requests: list[reference_genotypes.VariantRequest],
+    variants_digest: str,
+    root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Fetch the panel genotypes one score still lacks. Resumes a partial cache."""
+    return reference_genotypes.materialize(
+        score_id=score_id,
+        genome_build=genome_build,
+        requests=requests,
+        variants_digest=variants_digest,
+        root=root,
+    )
+
+
+def load_prs_reference_genotypes(
+    *,
+    score_id: str,
+    genome_build: str,
+    variant_indexes: list[int],
+    root: str | Path | None = None,
+) -> dict[str, Any]:
+    return reference_genotypes.load_dosages(
+        score_id=score_id, genome_build=genome_build, variant_indexes=variant_indexes, root=root
+    )
 
 
 # --------------------------------------------------------------------------- #

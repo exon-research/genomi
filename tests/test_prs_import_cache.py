@@ -38,7 +38,7 @@ class PolygenicScoreImportCacheTests(PolygenicScoreTestBase):
         self.assertEqual(overlap["sample_qc"]["missing_variant_count"], 0)
         self.assertEqual(score["status"], "completed")
         self.assertAlmostEqual(score["score_result"]["raw_weighted_score"], 2.0)
-        self.assertEqual(score["score_result"]["calibration"]["status"], "not_provided")
+        self.assertEqual(score["score_result"]["reference_distribution"]["status"], "requires_reference_genotypes")
         self.assertIn("not an absolute risk", " ".join(score["limitations"]).lower())
         self.assertTrue(score["personal_context"]["uses_personal_dna"])
 

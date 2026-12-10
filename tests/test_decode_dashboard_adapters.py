@@ -216,7 +216,7 @@ class DecodeDashboardAdapterTests(unittest.TestCase):
                         },
                         "score_result": {
                             "raw_weighted_score": 2.0,
-                            "calibration": {"status": "not_provided"},
+                            "reference_distribution": {"status": "requires_reference_genotypes"},
                         },
                         "interpretation": {
                             "summary": "The raw weighted polygenic score was calculated from 4 matched score variants."

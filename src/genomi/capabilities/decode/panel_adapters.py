@@ -190,14 +190,10 @@ def _normalize_native_prs_row(raw: Any) -> JsonObject | None:
     score = _as_dict(raw.get("polygenic_score"))
     sample_qc = _as_dict(raw.get("sample_qc"))
     score_result = _as_dict(raw.get("score_result"))
-    calibration = _as_dict(score_result.get("calibration"))
     interpretation = _as_dict(raw.get("interpretation"))
 
     trait = _clean(_pick(score, "reported_trait", "name", "pgs_id"))
-    score_value = _pick(calibration, "z_score")
-    if score_value is None:
-        score_value = score_result.get("raw_weighted_score")
-    percentile = calibration.get("percentile")
+    score_value = score_result.get("raw_weighted_score")
     sources: list[str] = []
     pgs_id = _clean(score.get("pgs_id"))
     if not sources and pgs_id:
@@ -213,10 +209,7 @@ def _normalize_native_prs_row(raw: Any) -> JsonObject | None:
         out["score_id"] = pgs_id
     if score_value is not None:
         out["score"] = score_value
-    if percentile is not None:
-        out["percentile"] = percentile
-    if calibration:
-        out["ancestryAdjusted"] = False
+    out["ancestryAdjusted"] = False
     if overlap:
         out["overlap"] = overlap
     if sources:

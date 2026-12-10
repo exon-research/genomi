@@ -21,6 +21,10 @@ USER_AGENT = "Genomi installer/0.1 (+https://www.genomiagent.com/)"
 _MINIMAP2_VERSION = "2.28"
 _BWA_MEM2_VERSION = "2.2.1"
 _ANCESTRY_PANEL_VERSION = "1.0.0"
+_IGSR_30X_PHASED_BASE = (
+    "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/"
+    "20220422_3202_phased_SNV_INDEL_SV"
+)
 _ANCESTRY_PANEL_FILES = (
     "manifest.json",
     "samples.tsv",
@@ -528,6 +532,34 @@ _SPECS: tuple[LibrarySpec, ...] = (
         source=Source(derived_from=("pgs-catalog",)),
         freshness=Freshness.MANUAL,
         targets=(_p("reference", "prs"),),
+        required_paths=(),
+    ),
+    LibrarySpec(
+        id="1000g-30x-phased-genotypes",
+        title="1000 Genomes 30x GRCh38 phased genotype panel (IGSR, range requests)",
+        helps="serves reference-sample genotypes at chosen GRCh38 positions by byte range, so a polygenic score can be compared with reference samples scored on the same variants",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base=_IGSR_30X_PHASED_BASE,
+            urls=(
+                f"{_IGSR_30X_PHASED_BASE}/1kGP_high_coverage_Illumina.chr{{chrom}}.filtered.SNV_INDEL_SV_phased_panel.vcf.gz",
+                "https://www.internationalgenome.org/data-portal/data-collections/30x-grch38",
+                "https://doi.org/10.1016/j.cell.2022.08.004",
+                "https://www.internationalgenome.org/IGSR_disclaimer",
+            ),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="prs-reference-genotypes",
+        title="PRS reference genotype cache",
+        helps="keeps 1000 Genomes reference genotypes at one imported score's variants, so that score gets an ancestry-adjusted z-score and percentile instead of a raw number",
+        kind=Kind.PARAMETERIZED,
+        size_class="per score",
+        source=Source(derived_from=("1000g-30x-phased-genotypes", "prs-scoring-file")),
+        freshness=Freshness.MANUAL,
+        targets=(_p("reference", "prs-reference-genotypes"),),
         required_paths=(),
     ),
     LibrarySpec(

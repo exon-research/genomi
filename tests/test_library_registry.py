@@ -63,6 +63,7 @@ class LibraryRegistryTests(unittest.TestCase):
         self.assertEqual(
             {s.id for s in online},
             {
+                "1000g-30x-phased-genotypes",
                 "biogrid-orcs",
                 "chembl",
                 "clinpgx",

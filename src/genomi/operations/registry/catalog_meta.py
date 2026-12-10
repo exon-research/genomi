@@ -41,6 +41,7 @@ WRITE_OPERATIONS = {
     "pharmacogenomics.prepare_outside_call_tsv",
     "pharmacogenomics.run_pharmcat",
     "prs.import_scoring_file",
+    "prs.import_reference_genotypes",
     "journal.append_entry",
     "decode.build_dashboard_evidence",
     "decode.render_dashboard",

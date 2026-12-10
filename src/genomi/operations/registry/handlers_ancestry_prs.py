@@ -8,6 +8,7 @@ from ...capabilities.ancestry import reference_panels as ancestry_reference_pane
 from ...capabilities.ancestry import source_context as ancestry_source_context
 from ...capabilities.nutrigenomics import operations as nutrigenomics_operations
 from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
+from ...capabilities.prs import reference_genotypes as prs_reference_genotypes
 from ...capabilities.prs import scorer as prs_scorer
 from ...capabilities.prs import scoring_files as prs_scoring_files
 from ...capabilities.prs import source_context as prs_source_context
@@ -17,7 +18,6 @@ from .agi_access import open_agi
 from .coerce import (
     _bool,
     _int,
-    _optional_float,
     _optional_path,
     _optional_str,
     _str,
@@ -254,6 +254,13 @@ def _prs_import_scoring_file(params: JsonObject) -> JsonObject:
     )
 
 
+def _prs_import_reference_genotypes(params: JsonObject) -> JsonObject:
+    return prs_reference_genotypes.import_reference_genotypes(
+        pgs_id=_str(params, "pgs_id"),
+        genome_build=_str(params, "genome_build", "GRCh38"),
+    )
+
+
 def _prs_list_imported_scores(_: JsonObject) -> JsonObject:
     return prs_scoring_files.list_imported_scores()
 
@@ -281,6 +288,4 @@ def _prs_calculate_score(params: JsonObject) -> JsonObject:
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),
         skip_ambiguous_palindromic=_bool(params, "skip_ambiguous_palindromic", True),
-        score_mean=_optional_float(params, "score_mean"),
-        score_sd=_optional_float(params, "score_sd"),
     )

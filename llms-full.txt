@@ -4834,7 +4834,8 @@ Project an approved sample into the installed 1000 Genomes ancestry PCA space an
 name: prs
 description: >
   Apply published polygenic scores from PGS Catalog to approved local personal
-  DNA and return raw weighted score plus overlap QC.
+  DNA and return the score with overlap QC and an ancestry-adjusted z-score and
+  percentile among 1000 Genomes reference samples.
 tools:
   - prs.search_scores
   - prs.fetch_score_metadata
@@ -4858,11 +4859,16 @@ published scoring file to their genome.
   Active Genome Index is GRCh37/hg19.
 - Active Genome Index artifacts stay local. Public score metadata may use PGS
   Catalog, but private genotypes are not uploaded to external services.
-- A raw PRS is common-risk or trait context, not a diagnosis, absolute disease
+- A PRS is common-risk or trait context, not a diagnosis, absolute disease
   risk, treatment recommendation, or clinical category.
-- Only state standardized score context when valid `score_mean` and `score_sd`
-  are supplied for the same score, build, cohort/reference distribution, and
-  scoring convention.
+- A z-score or percentile comes only from
+  `score_result.reference_distribution` with `status` `completed`. It places
+  the score among 1000 Genomes reference samples scored on the same variants,
+  adjusted for genetic ancestry by principal components. It is a position in
+  that reference distribution, not a probability of disease.
+- Reference genotypes are fetched from the public 1000 Genomes 30x panel for
+  the score's public variant positions only. The request does not depend on
+  the person's genome.
 - Do not use PRS output for ethnicity, identity, monogenic diagnosis,
   medication response, or rare-disease causality.
 
@@ -4873,18 +4879,57 @@ published scoring file to their genome.
 2. Use `prs.fetch_score_metadata` when the source publication, build, variant
    count, scoring-file URLs, licensing, or cohort/evaluation context matters.
 3. Use `prs.calculate_score` with the chosen `pgs_id` and the user's genome
-   source to get the raw weighted score plus overlap QC.
-4. Use `prs.check_score_overlap` when you only need readiness and QC without a
+   source to get the raw weighted score, overlap QC, and the reference
+   distribution.
+4. When `reference_distribution.status` is `requires_reference_genotypes`,
+   surface `ask_user`; after approval call `prs.import_reference_genotypes`
+   with the same `pgs_id`, then calculate again. The import can run for
+   minutes; an `in_progress` result is polled with
+   `genomi.check_background_job`, and a repeated call resumes rather than
+   restarts.
+5. Use `prs.check_score_overlap` when you only need readiness and QC without a
    calculated score.
-5. Use `prs.list_imported_scores` when the user asks what scores are already
+6. Use `prs.list_imported_scores` when the user asks what scores are already
    available locally.
-6. Use `prs.build_source_context` when the user asks what PRS can or cannot
+7. Use `prs.build_source_context` when the user asks what PRS can or cannot
    tell them.
 
-## When published calibration is missing
+## Reading the reference distribution
 
-PGS Catalog rarely publishes a reference cohort mean/SD, so a raw weighted
-score has units on an arbitrary scale. Deliver a defensible directional or
+`score_result.reference_distribution` carries everything the percentile
+depends on. Report these with the number, not after it:
+
+- `adjustment.reference_sample_count` and `adjustment.method`: how many
+  reference samples, and that the score's mean and variance were regressed on
+  ancestry principal components.
+- `compared_variants`: how many of the score's variants were compared, as a
+  count, a fraction of the score's variants, and a fraction of its total
+  absolute weight. The percentile describes that subset of the score.
+- `development_population_distance`: how far the person sits from the
+  reference groups that stand for the score's development samples.
+  `relative_distance` is in units of the typical distance of those groups' own
+  samples (about 1 means inside the development population), and
+  `development_reference_samples_closer_fraction` near 1 means the person is
+  farther than nearly all of them. Score accuracy falls as this distance
+  grows, so a percentile for a distant person is weaker evidence.
+- `nearest_reference_group`: the same score read against the single nearest
+  1000 Genomes superpopulation, as a second reading. A large gap between it
+  and the adjusted percentile means the placement is unstable.
+
+Other `status` values return the raw score with no percentile:
+`requires_reference_genotypes` and `requires_library_install` are missing
+libraries, `not_comparable_genotype_source_omits_reference_calls` means the
+genome source lists only non-reference sites, `outside_reference_retrieval_limit`
+means the score has too many variants for per-score retrieval,
+`ancestry_placement_unavailable` means too few ancestry markers, and
+`no_compared_variants` or `insufficient_compared_variants` mean the reference
+panel holds too few of the matched variants.
+
+## When no percentile is returned
+
+A raw weighted score has units on an arbitrary scale. When the reference
+distribution is not `completed` and cannot be completed for this score or
+genome source, deliver a defensible directional or
 quantitative answer for this specific question by combining capabilities
 that contribute orthogonal evidence — population allele frequencies feeding
 a closed-form z, direct effect-allele dosages at well-replicated lead loci,
@@ -4898,12 +4943,18 @@ independence, ancestry of the allele-frequency source).
 
 When an Active Genome Index is scored or its overlap changes the result, report
 the score ID/source, genome build, overlap status, matched/missing/excluded
-variant counts, and whether the result is raw or calibrated. Do not add a
-routine Active Genome Index status line for public score metadata lookups.
+variant counts, and whether a reference-distribution percentile was returned.
+Do not add a routine Active Genome Index status line for public score metadata
+lookups.
 
 Use careful language:
 
 - "The raw weighted score was calculated from N matched score variants."
+- "Among N 1000 Genomes reference samples scored on the same M variants (F% of
+  the score), your ancestry-adjusted score is at about the Pth percentile."
+- "This score was developed in <development ancestry> samples; your genome
+  sits <relative_distance> times the typical distance from that group, so the
+  score is likely less accurate for you."
 - "This is source-bound PRS context, not an absolute risk estimate."
 - "Performance may not transfer across ancestry/evaluation cohorts."
 - When grounded in an analytic z from gnomAD or a multi-score consensus:
@@ -4911,15 +4962,15 @@ Use careful language:
   percentile. This is a closed-form estimate, not an empirical
   reference-cohort percentile."
 
-Directional language ("leans above population average", "in the upper
-tertile of the analytic z distribution") is appropriate when grounded in
-the orthogonal evidence the synthesis combined.
+Directional language ("leans above the reference average", "in the upper
+tertile of the reference distribution") is appropriate when grounded in a
+completed reference distribution or in the orthogonal evidence the synthesis
+combined.
 
 Avoid:
 
-- Clinical-risk category labels (high/elevated/low risk) unless a
-  validated calibration and category threshold from the same source
-  context is explicitly supplied.
+- Clinical-risk category labels (high/elevated/low risk). A percentile among
+  reference samples is not a validated risk threshold.
 - Absolute outcome probabilities ("X% chance of disease by age N") —
   these require an empirical risk-calibration model.
 - "This diagnoses", "rules out", "predicts disease", or "determines origin".
@@ -4935,13 +4986,13 @@ unexamined is a host-agent failure mode.
 
 ### prs.build_source_context
 
-Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, calibration limits, and PRS risk boundaries.
+Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, reference-distribution limits, and PRS risk boundaries.
 
 **Params**: none.
 
 **Use when**: The user asks what PRS can and cannot tell them, whether PRS means common risk analysis, or how Genomi applies published scores.
 
-**Why necessary**: PRS answers require explicit boundaries around calibration, cohort portability, missing variants, and clinical non-diagnosis.
+**Why necessary**: PRS answers require explicit boundaries around reference distributions, cohort portability, missing variants, and clinical non-diagnosis.
 
 **Not for**: Calculating a personal score; use prs.calculate_score after Active Genome Index access approval.
 
@@ -4951,19 +5002,19 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, c
 
 ### prs.calculate_score
 
-Apply a published polygenic score to an approved Active Genome Index and return raw weighted score plus QC.
+Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true); `score_mean` (number, taken from the session when omitted); `score_sd` (number, taken from the session when omitted).
+**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
-**Why necessary**: This keeps Active Genome Index local, applies only selected published weights, reports overlap and build defaults, and avoids unsupported risk-category claims.
+**Why necessary**: A raw weighted score has no scale a person can read. This keeps Active Genome Index local, applies only selected published weights, compares the score with reference samples scored on the same variants, and reports what the percentile depends on.
 
-**Not for**: Training a new PRS model. Diagnosis, monogenic disease interpretation, medication response, or absolute-risk prediction without a validated calibration model. Ancestry or identity inference.
+**Not for**: Training a new PRS model. Diagnosis, monogenic disease interpretation, medication response, absolute-risk prediction, or clinical risk categories. Ancestry or identity inference.
 
 **Example prompts**: Calculate PGS000001 for my Active Genome Index. Apply this local scoring file to my GRCh38 genome.
 
-**Result semantics**: Output is a raw weighted score and QC unless explicit calibration parameters are supplied. Do not phrase it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
+**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`; they come with the reference sample count, compared-variant fraction, and distance from the score's development population. Every other status is a raw score with a typed reason. Do not phrase any of it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
 
 ### prs.check_score_overlap
 
@@ -4996,6 +5047,22 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 **Example prompts**: Fetch metadata for PGS000001.
 
 **Result semantics**: Returns public PGS Catalog metadata only and may report source_unavailable if the external source cannot be reached.
+
+### prs.import_reference_genotypes
+
+Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.
+
+**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, taken from the session when omitted).
+
+**Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
+
+**Why necessary**: A percentile is only meaningful against reference samples scored on the same variants; the installed ancestry panel holds PCA markers, not genotypes at a score's variants.
+
+**Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
+
+**Example prompts**: Fetch the reference genotypes for PGS000001 so I can see my percentile.
+
+**Result semantics**: Reports how many score variants were found in the panel, absent from it, or outside its chromosomes. Zero found is `in_scope_empty`. `source_unavailable` keeps what was fetched and the same call resumes it. Long imports return `in_progress` with a background job.
 
 ### prs.import_scoring_file
 

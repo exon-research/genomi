@@ -301,7 +301,7 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
             return _SKIP_DEFAULT
         if parameter == "max_matches" and params.get("reference_fasta") in (None, ""):
             return _SKIP_DEFAULT
-    if parameter == "genome_build" and operation_name == "prs.import_scoring_file":
+    if parameter == "genome_build" and operation_name in {"prs.import_scoring_file", "prs.import_reference_genotypes"}:
         return "GRCh38"
     return _UNRESOLVED_DEFAULT
 

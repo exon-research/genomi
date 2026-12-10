@@ -262,6 +262,17 @@ def prs_score_dir(score_id: str, genome_build: str = "GRCh38", root: str | Path 
     return shared_prs_reference_dir(root) / clean_score.upper() / clean_build.upper()
 
 
+def prs_reference_genotypes_dir(
+    panel_id: str,
+    score_id: str,
+    genome_build: str = "GRCh38",
+    root: str | Path | None = None,
+) -> Path:
+    clean_score = _slugify(score_id) or "custom"
+    clean_build = _slugify(genome_build) or "grch38"
+    return shared_reference_dir(root) / "prs-reference-genotypes" / panel_id / clean_score.upper() / clean_build.upper()
+
+
 def run_output_path(vcf_path: str | Path, filename: str, root: str | Path | None = None) -> Path:
     return run_work_dir(vcf_path, root=root) / filename
 

@@ -191,6 +191,7 @@ from .handlers_ancestry_prs import (
     _prs_calculate_score,
     _prs_check_score_overlap,
     _prs_fetch_score_metadata,
+    _prs_import_reference_genotypes,
     _prs_import_scoring_file,
     _prs_list_imported_scores,
     _prs_search_scores,

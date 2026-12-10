@@ -205,6 +205,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "prs.search_scores": "Using Genomi to search PGS Catalog scores",
     "prs.fetch_score_metadata": "Using Genomi to fetch PGS Catalog score metadata",
     "prs.import_scoring_file": "Using Genomi to import a PRS scoring file",
+    "prs.import_reference_genotypes": "Using Genomi to fetch 1000 Genomes reference genotypes for a PRS",
     "prs.list_imported_scores": "Using Genomi to list imported PRS scores",
     "prs.check_score_overlap": "Using Genomi to check PRS score overlap",
     "prs.calculate_score": "Using Genomi to calculate a polygenic score",

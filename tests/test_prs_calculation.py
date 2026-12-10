@@ -14,23 +14,6 @@ from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
 
 class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
-    def test_calibration_uses_only_supplied_parameters(self) -> None:
-        scoring_file = self._write_scoring_file()
-        call_operation("prs.import_scoring_file", {"pgs_id": "PGS900001", "scoring_file": str(scoring_file)})
-        vcf = self._write_indexed_vcf("sample_calibrated.vcf")
-        self._select_approved_agi(vcf)
-
-        with self._tiny_thresholds():
-            result = call_operation(
-                "prs.calculate_score",
-                {"pgs_id": "PGS900001", "score_mean": 1.0, "score_sd": 0.5},
-            )
-
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["score_result"]["calibration"]["status"], "standardized_from_supplied_parameters")
-        self.assertAlmostEqual(result["score_result"]["calibration"]["z_score"], 2.0)
-        self.assertIn("user-supplied", result["score_result"]["calibration"]["meaning"])
-
     def test_cross_build_score_without_liftover_chains_prompts_install(self) -> None:
         # GRCh38 score against a GRCh37 sample, but liftover-chains library is
         # not installed in the tmp GENOMI_HOME — the runtime must surface the

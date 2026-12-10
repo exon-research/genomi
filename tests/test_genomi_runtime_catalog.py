@@ -230,6 +230,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
                 "prs.search_scores",
                 "prs.fetch_score_metadata",
                 "prs.import_scoring_file",
+                "prs.import_reference_genotypes",
                 "prs.list_imported_scores",
                 "prs.check_score_overlap",
                 "prs.calculate_score",

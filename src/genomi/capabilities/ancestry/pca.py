@@ -101,13 +101,55 @@ def estimate_population_context(
     return result
 
 
+def place_sample_among_reference(
+    agi_reader: ActiveGenomeIndexReader,
+    *,
+    genome_build: str = "GRCh38",
+    panel_root: str | Path | None = None,
+) -> JsonObject:
+    """The sample's PCA coordinates beside every reference sample's, for capabilities that adjust for ancestry.
+
+    ``status`` is ``completed``, ``panel_not_installed``, or the overlap status
+    that blocked projection; coordinates are present only when completed.
+    """
+
+    panel_or_missing = overlap._load_panel_or_missing(genome_build, panel_root)
+    if isinstance(panel_or_missing, dict) and panel_or_missing.get("status") == "panel_not_installed":
+        return {
+            "status": "panel_not_installed",
+            "reference_panel": panel_or_missing["reference_panel"],
+            "sample_qc": panel_or_missing["sample_qc"],
+        }
+    panel = panel_or_missing
+    genotype_context = overlap.collect_sample_genotypes(agi_reader, genome_build=genome_build, panel=panel)
+    sample_qc = genotype_context["sample_qc"]
+    reference_panel = overlap._reference_panel_summary(panel)
+    if not sample_qc.get("projection_allowed"):
+        return {
+            "status": str(sample_qc.get("overlap_status") or "insufficient_overlap"),
+            "reference_panel": reference_panel,
+            "sample_qc": sample_qc,
+        }
+    projection = _project_from_genotypes(panel, genotype_context["dosages"], nearest_reference_count=1)
+    component_names = list(projection["pca_projection"]["component_scores"])
+    return {
+        "status": "completed",
+        "reference_panel": reference_panel,
+        "sample_qc": sample_qc,
+        "component_names": component_names,
+        "component_scores": [float(projection["pca_projection"]["component_scores"][name]) for name in component_names],
+        "reference_samples": panel["reference_scores"],
+        "nearest_reference_groups": projection["nearest_reference_groups"],
+    }
+
+
 def _project_from_genotypes(panel: JsonObject, dosages: dict[str, float], *, nearest_reference_count: int) -> JsonObject:
     markers = list(panel["markers"])
     loadings = np.asarray(panel["loadings"], dtype=float)
     if loadings.ndim != 2 or loadings.shape[0] != len(markers):
         raise ValueError("ancestry panel PCA loadings do not match marker rows")
     z = np.zeros((len(markers),), dtype=float)
-    used_marker_count = 0
+    used = np.zeros((len(markers),), dtype=bool)
     for index, marker in enumerate(markers):
         marker_id = str(marker["marker_id"])
         if marker_id not in dosages:
@@ -116,23 +158,45 @@ def _project_from_genotypes(panel: JsonObject, dosages: dict[str, float], *, nea
         if scale <= 0:
             continue
         z[index] = (float(dosages[marker_id]) - float(marker.get("mean") or 0.0)) / scale
-        used_marker_count += 1
-    scores = z @ loadings
+        used[index] = True
+    used_marker_count = int(used.sum())
+    scores = _scores_on_full_panel_scale(z, loadings, used)
     component_names = panel.get("component_names") or [f"PC{index + 1}" for index in range(len(scores))]
     score_payload = {component_names[index]: float(scores[index]) for index in range(min(len(component_names), len(scores)))}
     nearest_samples = _nearest_reference_samples(scores, panel["reference_scores"], nearest_reference_count=nearest_reference_count)
     nearest_groups = _nearest_reference_groups(scores, panel["reference_scores"])
     return {
         "pca_projection": {
-            "method": "mean/std-normalized genotype dosage projected onto stored reference PCA loadings",
+            "method": (
+                "mean/std-normalized genotype dosage projected onto stored reference PCA loadings; "
+                "scores are solved on the usable markers and reported on the full-panel scale"
+            ),
             "component_scores": score_payload,
             "used_marker_count": used_marker_count,
-            "missing_markers_imputed_to_panel_mean": len(markers) - used_marker_count,
+            "missing_marker_count": len(markers) - used_marker_count,
             "nearest_reference_samples": nearest_samples,
             "distance_metric": "euclidean_distance_in_panel_pca_space",
         },
         "nearest_reference_groups": nearest_groups,
     }
+
+
+def _scores_on_full_panel_scale(z: np.ndarray, loadings: np.ndarray, used: np.ndarray) -> np.ndarray:
+    """Component scores comparable with the stored reference scores when markers are missing.
+
+    Summing only the usable markers shrinks every score toward the panel mean
+    in proportion to the missing fraction, which moves a sample away from its
+    own reference cluster. Solving the scores on the usable markers and mapping
+    them back through the full loadings removes that shrinkage; with every
+    marker usable it is exactly the plain projection.
+    """
+
+    plain = z @ loadings
+    if bool(used.all()) or not bool(used.any()):
+        return plain
+    usable_loadings = loadings[used]
+    usable_gram = usable_loadings.T @ usable_loadings
+    return (z[used] @ usable_loadings) @ np.linalg.pinv(usable_gram) @ (loadings.T @ loadings)
 
 
 def _nearest_reference_samples(scores: np.ndarray, reference_scores: list[JsonObject], *, nearest_reference_count: int) -> list[JsonObject]:
