@@ -90,6 +90,8 @@ class LibrarySpec:
     required_paths: tuple[Path, ...] = ()  # existence proves "installed" (offline/derived/manual)
     manual_source_required: bool = False
     platform_linux_x64_only: bool = False  # binaries skipped on macOS/ARM
+    # ``##key=`` header line of the installed file that states the source's own release.
+    release_header: str | None = None
 
     @property
     def is_offline(self) -> bool:

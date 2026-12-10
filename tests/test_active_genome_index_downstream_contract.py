@@ -15,6 +15,7 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
+from genomi.runtime.libraries import registry as library_registry
 
 from tests.support.active_genome_index.contract_cases import (
     LOCUS_CONTRACTS,
@@ -308,6 +309,7 @@ class ActiveGenomeIndexDownstreamContractTests(
         self._assert_health_marker_contract(contract)
         self._assert_pgx_contract(contract, clinvar_db)
         self._assert_decode_dashboard_contract(contract, clinvar_db)
+        self._assert_evidence_updates_contract(contract)
 
     def _assert_sequencing_source_contracts(
         self,
@@ -726,6 +728,63 @@ class ActiveGenomeIndexDownstreamContractTests(
             observations = screen["evidence_envelope"]["observations"]
             self.assertEqual(observations["call_state_counts"]["not_covered"], observations["marker_count"])
             self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
+
+    def _assert_evidence_updates_contract(self, contract: SourceContractCase) -> None:
+        """A ClinVar refresh must reclassify the same carried allele for every source format."""
+
+        first_locus = LOCUS_MODEL[0]
+        earlier_release = self._write_clinvar_fixture(Path(f"{contract.case_id}.clinvar.release.vcf")).read_text(
+            encoding="utf-8"
+        )
+        later_release = earlier_release.replace("CLNSIG=Pathogenic", "CLNSIG=Likely_benign", 1)
+        with self.subTest(source=contract.case_id, contract="evidence_updates"):
+            with self._installed_clinvar_release(earlier_release, file_date="2026-01-05"):
+                recorded = call_operation("evidence_updates.record_finding_snapshot")
+            self.assertEqual(recorded["snapshot_state"], "snapshot_recorded", recorded)
+            self.assertEqual(recorded["finding_snapshot"]["library"], "clinvar-grch37")
+            self.assertEqual(recorded["finding_snapshot"]["library_version"], "2026-01-05")
+            self.assertEqual(recorded["finding_snapshot"]["finding_count"], EXPECTED_CLINVAR_MATCHED_ALLELES)
+
+            with self._installed_clinvar_release(later_release, file_date="2026-02-02"):
+                compared = call_operation("evidence_updates.compare_finding_snapshot")
+            self.assertEqual(compared["comparison_state"], "changes_found", compared)
+            self.assertEqual(compared["current_reading"]["library_version"], "2026-02-02")
+            self.assertEqual(
+                compared["change_counts"],
+                {
+                    "reclassified": 1,
+                    "review_status_changed": 0,
+                    "newly_matched": 0,
+                    "no_longer_matched": 0,
+                    "unchanged": EXPECTED_CLINVAR_MATCHED_ALLELES - 1,
+                },
+            )
+            reclassified = compared["reclassified"][0]
+            self.assertEqual(
+                {key: reclassified[key] for key in ("chrom", "pos", "ref", "alt")},
+                {
+                    "chrom": str(first_locus["chrom"]),
+                    "pos": first_locus["pos"],
+                    "ref": first_locus["ref"],
+                    "alt": first_locus["alt"],
+                },
+            )
+            self.assertEqual(reclassified["from"]["clinical_significance"], "Pathogenic")
+            self.assertEqual(reclassified["to"]["clinical_significance"], "Likely_benign")
+
+    @contextmanager
+    def _installed_clinvar_release(self, release_text: str, *, file_date: str):
+        """Install a ClinVar release as the clinvar-grch37 library for the enclosed calls only."""
+
+        target = self.genomi_home / library_registry.get("clinvar-grch37").targets[0]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        header, body = release_text.split("\n", 1)
+        with gzip.open(target, "wt", encoding="utf-8") as handle:
+            handle.write(f"{header}\n##fileDate={file_date}\n{body}")
+        try:
+            yield
+        finally:
+            target.unlink()
 
     def _assert_pgx_contract(self, contract: SourceContractCase, clinvar_db: Path) -> dict[str, object]:
         with self.subTest(source=contract.case_id, contract="pharmacogenomics.review_medication"):

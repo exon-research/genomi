@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
+from ...capabilities.evidence_updates import operations as evidence_update_operations
+from ...capabilities.evidence_updates import snapshot_store
+from ...runtime.paths import CLINVAR_MATCHES_NAME
+from .agi_access import open_agi, resolve_agi_record
+from .coerce import _int, _optional_str, _path, _str, _with_context
+from .errors import JsonObject, OperationError
+
+
+def _evidence_updates_record_finding_snapshot(params: JsonObject) -> JsonObject:
+    reader, reading_inputs = _approved_genome_reading_inputs(
+        params, action="recording a finding snapshot for the Active Genome Index"
+    )
+    return evidence_update_operations.record_finding_snapshot(
+        reader,
+        source=_str(params, "source", evidence_update_operations.CLINVAR_SOURCE),
+        **reading_inputs,
+    )
+
+
+def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject:
+    limit = _int(params, "limit", evidence_update_operations.DEFAULT_CHANGE_LIMIT)
+    if limit < 1:
+        raise OperationError("invalid_params", "limit must be at least 1")
+    reader, reading_inputs = _approved_genome_reading_inputs(
+        params, action="comparing Active Genome Index findings against a finding snapshot"
+    )
+    return evidence_update_operations.compare_finding_snapshot(
+        reader,
+        source=_str(params, "source", evidence_update_operations.CLINVAR_SOURCE),
+        finding_snapshot_id=_optional_str(params, "finding_snapshot_id"),
+        limit=limit,
+        **reading_inputs,
+    )
+
+
+def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple[ActiveGenomeIndexReader, JsonObject]:
+    """The session-approved genome's reader and its own evidence store, match file, and snapshot store.
+
+    Snapshots live in the genome's work directory, so they are reached only
+    through an Active Genome Index this session has approved.
+    """
+
+    reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action=action, params=params)
+    agi_record = resolve_agi_record(params, require_approved=True) or {}
+    agi_work_dir = agi_record.get("work_dir")
+    if not agi_work_dir:
+        raise OperationError(
+            "missing_context",
+            f"The selected Active Genome Index has no work directory; re-run genomi.parse_source before {action}.",
+        )
+    # ClinVar is read from this genome's own evidence store and the installed library only.
+    resolved = _with_context(
+        {key: params[key] for key in ("agi_path", "agi_id") if params.get(key)},
+        db=True,
+        matches=True,
+        genome_build=True,
+        allow_shared_db_without_vcf=False,
+    )
+    return reader, {
+        "store": snapshot_store.store_path(agi_work_dir),
+        "agi_snapshot_id": reader.verified_snapshot_id or agi_record.get("agi_snapshot_id"),
+        "evidence_db": _path(resolved, "db"),
+        "matches": Path(str(resolved.get("matches") or Path(str(agi_work_dir)) / CLINVAR_MATCHES_NAME)),
+        "genome_build": _str(resolved, "genome_build", "GRCh38"),
+    }

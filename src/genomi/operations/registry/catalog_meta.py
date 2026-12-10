@@ -34,6 +34,8 @@ WRITE_OPERATIONS = {
     "active_genome_index.classify_region_callability",
     "clinvar.match_variants",
     "clinvar.scan_candidates",
+    "evidence_updates.record_finding_snapshot",
+    "evidence_updates.compare_finding_snapshot",
     "gnomad.fetch_population_frequency",
     "research.record",
     "pharmacogenomics.prepare_outside_call_tsv",
@@ -90,6 +92,8 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "prs.check_score_overlap",
         "prs.calculate_score",
         "health_markers.scan_markers",
+        "evidence_updates.record_finding_snapshot",
+        "evidence_updates.compare_finding_snapshot",
         "decode.build_dashboard_evidence",
         "decode.render_dashboard",
     }

@@ -98,6 +98,26 @@ def verify_sha256(path: Path, expected: str) -> None:
         raise ValueError(f"checksum mismatch for {path}: expected {expected}, got {actual}")
 
 
+def read_header_value(path: Path, key: str) -> str | None:
+    """The value of the ``##key=value`` line in a text file's leading header.
+
+    Reads plain or gzipped text and stops at the first line that is not a
+    ``##`` header, so a multi-gigabyte library costs a few lines.
+    """
+    prefix = f"##{key}="
+    opener = gzip.open if path.suffix == ".gz" else open
+    try:
+        with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.startswith("##"):
+                    return None
+                if line.startswith(prefix):
+                    return line[len(prefix) :].strip() or None
+    except (OSError, EOFError):
+        return None
+    return None
+
+
 def gunzip_faidx(gz_path: Path, fasta_out: Path, fai_out: Path) -> None:
     """Decompress a ``.fa.gz`` to ``fasta_out`` and build its ``.fai`` index.
 

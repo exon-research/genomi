@@ -1,0 +1,15 @@
+##fileformat=VCFv4.2
+##source=EvidenceUpdatesSyntheticFixture
+##reference=GRCh38
+##contig=<ID=1,length=248956422>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read Depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype Quality">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SYNTHETIC_SAMPLE
+1	1000	rs900001000	A	G	99	PASS	.	GT:DP:GQ	0/1:40:99
+1	2000	rs900002000	C	T	99	PASS	.	GT:DP:GQ	0/1:40:99
+1	3000	rs900003000	G	A	99	PASS	.	GT:DP:GQ	1/1:40:99
+1	4000	rs900004000	T	C	99	PASS	.	GT:DP:GQ	0/1:40:99
+1	5000	rs900005000	A	T	99	PASS	.	GT:DP:GQ	0/1:40:99
+1	6000	rs900006000	G	C	99	PASS	.	GT:DP:GQ	0/1:40:99
+1	7000	rs900007000	C	G	99	PASS	.	GT:DP:GQ	0/1:40:99

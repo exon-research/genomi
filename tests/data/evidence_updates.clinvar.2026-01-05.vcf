@@ -1,0 +1,12 @@
+##fileformat=VCFv4.2
+##fileDate=2026-01-05
+##source=EvidenceUpdatesSyntheticClinVarFixture
+##reference=GRCh38
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+1	1000	9001000	A	G	.	.	ALLELEID=9501000;CLNSIG=Uncertain_significance;CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=Synthetic_condition_one;GENEINFO=GENEA:9001
+1	2000	9002000	C	T	.	.	ALLELEID=9502000;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Synthetic_condition_two;GENEINFO=GENEB:9002
+1	3000	9003000	G	A	.	.	ALLELEID=9503000;CLNSIG=Benign;CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided;GENEINFO=GENEC:9003
+1	5000	9005000	A	T	.	.	ALLELEID=9505000;CLNSIG=Likely_benign;CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=Synthetic_condition_five;GENEINFO=GENEE:9005
+1	6000	9006000	G	C	.	.	ALLELEID=9506000;CLNSIG=drug_response;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Synthetic_drug_response;GENEINFO=GENEF:9006
+1	7000	9007000	C	G	.	.	ALLELEID=9507000;CLNSIG=Conflicting_interpretations_of_pathogenicity;CLNREVSTAT=criteria_provided,_conflicting_interpretations;CLNDN=Synthetic_condition_seven;GENEINFO=GENEG:9007
+1	8000	9008000	T	A	.	.	ALLELEID=9508000;CLNSIG=Uncertain_significance;CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=Synthetic_condition_eight;GENEINFO=GENEH:9008

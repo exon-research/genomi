@@ -87,6 +87,10 @@ from .handlers_genomilab import (
     _genomilab_run_esm_substitution_analysis,
     _genomilab_run_proto_blinded_experiment_design,
 )
+from .handlers_evidence_updates import (
+    _evidence_updates_compare_finding_snapshot,
+    _evidence_updates_record_finding_snapshot,
+)
 from .handlers_health_markers import (
     _health_markers_scan_markers,
     _health_markers_list_domains,
@@ -268,6 +272,8 @@ OPERATIONS: list[Operation] = [
     Operation('prs.build_source_context', _prs_build_source_context),
     Operation('health_markers.list_domains', _health_markers_list_domains),
     Operation('health_markers.scan_markers', _health_markers_scan_markers, agi_need=_AGI_REFERENCE),
+    Operation('evidence_updates.record_finding_snapshot', _evidence_updates_record_finding_snapshot, agi_need=_AGI_VARIANT),
+    Operation('evidence_updates.compare_finding_snapshot', _evidence_updates_compare_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('nutrigenomics.list_domains', _nutrigenomics_list_domains),
     Operation('nutrigenomics.build_source_context', _nutrigenomics_build_source_context),
     Operation('nutrigenomics.retrieve_domain_markers', _nutrigenomics_retrieve_domain_markers),

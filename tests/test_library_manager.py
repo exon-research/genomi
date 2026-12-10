@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import tempfile
 import unittest
@@ -67,6 +68,29 @@ class StatusAndInventoryTests(unittest.TestCase):
         self.assertEqual(status["status"], "not_installed")
         self.assertEqual(status["validation"]["reason"], "missing_or_invalid_manifest")
         self.assertIn("prs.import_scoring_file", status["install_command"])
+
+    def test_installed_version_reads_the_release_the_library_file_states(self) -> None:
+        target = self.root / registry.get("clinvar-grch38").targets[0]
+        target.parent.mkdir(parents=True)
+        with gzip.open(target, "wt", encoding="utf-8") as handle:
+            handle.write("##fileformat=VCFv4.2\n##fileDate=2026-02-02\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+        manager._manifest_path(target).write_text(
+            json.dumps({"downloaded_at_utc": "2026-02-03T08:00:00+00:00", "last_modified": "Mon, 02 Feb 2026 20:00:00 GMT"}),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            manager.installed_version("clinvar-grch38", root=self.root),
+            {
+                "library": "clinvar-grch38",
+                "release": "2026-02-02",
+                "retrieved_at_utc": "2026-02-03T08:00:00+00:00",
+                "source_last_modified": "Mon, 02 Feb 2026 20:00:00 GMT",
+            },
+        )
+
+    def test_installed_version_of_a_library_that_is_not_installed_names_only_the_library(self) -> None:
+        self.assertEqual(manager.installed_version("clinvar-grch37", root=self.root), {"library": "clinvar-grch37"})
 
     def test_prs_scoring_file_publish_reuses_valid_existing_cache(self) -> None:
         target = self.root / "prs" / "PGS900001" / "GRCh38"

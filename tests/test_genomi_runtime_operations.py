@@ -67,7 +67,14 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             for name, tool in by_name.items()
             if tool["annotations"].get("agiNeed") == "variant"
         }
-        self.assertEqual(actual_variant, {"variant.find_gene_variants"})
+        self.assertEqual(
+            actual_variant,
+            {
+                "variant.find_gene_variants",
+                "evidence_updates.record_finding_snapshot",
+                "evidence_updates.compare_finding_snapshot",
+            },
+        )
 
     def test_prs_reference_operations_get_reference_pending_stamp(self) -> None:
         with mock.patch(

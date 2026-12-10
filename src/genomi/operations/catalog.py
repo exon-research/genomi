@@ -24,6 +24,7 @@ CATALOG_FRAGMENT_PACKAGES = (
     "genomi.capabilities.gnomad",
     "genomi.capabilities.prs",
     "genomi.capabilities.health_markers",
+    "genomi.capabilities.evidence_updates",
     "genomi.capabilities.nutrigenomics",
     "genomi.capabilities.sequence",
     "genomi.capabilities.analytical_grounding",

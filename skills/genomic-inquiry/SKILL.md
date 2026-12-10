@@ -68,6 +68,10 @@ For "what matters in my genome?" or similar broad personal questions:
 - Drill into selected findings with `variant.gather_allele_context`,
   `variant.gather_gene_context`, `active_genome_index.classify_genotype_support`, or `active_genome_index.classify_region_callability`.
 
+For "what changed for me since last time?" or after a ClinVar library refresh,
+use `evidence_updates.compare_finding_snapshot`; it reports reclassified, newly
+matched, and no longer matched ClinVar records between two library versions.
+
 Group raw matches by actionability, clinical assertion strength,
 uncertainty/conflict, carrier context, common-risk or trait context, and
 limitations. Tell the user which steps ran, which markers or evidence groups

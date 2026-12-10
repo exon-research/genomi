@@ -167,6 +167,10 @@ from .handlers_clinvar import (
     _clinvar_scan,
     _materialize_clinvar_matches_for_scan,
 )
+from .handlers_evidence_updates import (
+    _evidence_updates_compare_finding_snapshot,
+    _evidence_updates_record_finding_snapshot,
+)
 from .handlers_health_markers import (
     _health_markers_scan_markers,
     _health_markers_list_domains,

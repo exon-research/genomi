@@ -324,6 +324,33 @@ def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]
     }
 
 
+def installed_version(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
+    """What the installed copy of an offline library records about its version.
+
+    ``release`` is the source's own release label, read from the installed file
+    for libraries that declare ``release_header``. ``retrieved_at_utc`` and
+    ``source_last_modified`` come from the manifest :func:`refresh` wrote. A
+    fact the installed copy does not record is left out.
+    """
+    spec = registry.get(library_id)
+    version: dict[str, Any] = {"library": spec.id}
+    if not spec.targets:
+        return version
+    target = _resolve(spec.targets[0], root)
+    if not target.is_file():
+        return version
+    if spec.release_header:
+        release = transforms.read_header_value(target, spec.release_header)
+        if release:
+            version["release"] = release
+    manifest = read_manifest(_manifest_path(target)) or {}
+    if manifest.get("downloaded_at_utc"):
+        version["retrieved_at_utc"] = manifest["downloaded_at_utc"]
+    if manifest.get("last_modified"):
+        version["source_last_modified"] = manifest["last_modified"]
+    return version
+
+
 def _inventory_ids() -> list[str]:
     """Every registry id except the parameterized per-key template."""
     return [spec.id for spec in registry.all_specs() if spec.kind is not Kind.PARAMETERIZED]

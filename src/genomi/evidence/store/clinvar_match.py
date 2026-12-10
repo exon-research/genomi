@@ -313,6 +313,7 @@ def match_clinvar_variants_from_active_genome_index(
                 "output": str(output_path),
                 "manifest_path": str(manifest_path),
                 "stats": cached["stats"],
+                "clinvar_evidence": clinvar_identity,
                 "evidence_context": evidence_context(
                     "static",
                     reason="Active Genome Index ClinVar matches include explicit provenance and can be summarized into deterministic candidate inventory.",

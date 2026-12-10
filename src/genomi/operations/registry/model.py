@@ -210,6 +210,8 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "prs.build_source_context": "Using Genomi to describe PRS source context",
     "health_markers.list_domains": "Using Genomi to list established health markers",
     "health_markers.scan_markers": "Using Genomi to scan established health markers",
+    "evidence_updates.record_finding_snapshot": "Using Genomi to record a finding snapshot",
+    "evidence_updates.compare_finding_snapshot": "Using Genomi to compare findings against a snapshot",
     "genomi.parse_source": "Using Genomi to parse a genome source",
     "phenotype.compare_disease_evidence": "Using Genomi to compare phenotype evidence",
     "phenotype.retrieve_disease_drug_targets": "Using Genomi to retrieve clinical drug targets",

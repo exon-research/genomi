@@ -1,0 +1,145 @@
+{
+  "capabilities": {
+    "evidence-updates": {
+      "title": "Evidence Updates",
+      "start_when": "The user asks what changed for their genome since an earlier reading: reclassified ClinVar variants, newly classified variants they carry, or whether a refreshed ClinVar library changes anything for them.",
+      "skill_documents": [
+        "skills/evidence-updates/SKILL.md"
+      ],
+      "entry_operations": [
+        "evidence_updates.record_finding_snapshot",
+        "evidence_updates.compare_finding_snapshot"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "operations": [
+        "evidence_updates.record_finding_snapshot",
+        "evidence_updates.compare_finding_snapshot"
+      ]
+    }
+  },
+  "operations": {
+    "evidence_updates.record_finding_snapshot": {
+      "capability": "evidence-updates",
+      "namespace": "evidence_updates",
+      "description": "Record the ClinVar classifications of the variants an approved Active Genome Index carries, with the ClinVar library version they were read from, as the baseline for later comparison.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "clinvar"
+            ],
+            "default": "clinvar"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/evidence-updates/SKILL.md",
+      "area": "evidence_updates",
+      "requires": [
+        "approved_active_genome_index",
+        "clinvar-grch38_or_clinvar-grch37"
+      ],
+      "produces": [
+        "finding_snapshot",
+        "finding_counts_by_evidence_group",
+        "tracked_sources",
+        "untracked_sources",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_private_match_file",
+        "local_private_finding_snapshots"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "evidence_updates.compare_finding_snapshot": {
+      "capability": "evidence-updates",
+      "namespace": "evidence_updates",
+      "description": "Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "clinvar"
+            ],
+            "default": "clinvar"
+          },
+          "finding_snapshot_id": {
+            "type": "string",
+            "description": "Omit to compare against the most recent snapshot."
+          },
+          "limit": {
+            "$ref": "#/schema_fragments/properties/limit_25"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/evidence-updates/SKILL.md",
+      "area": "evidence_updates",
+      "requires": [
+        "approved_active_genome_index",
+        "clinvar-grch38_or_clinvar-grch37"
+      ],
+      "produces": [
+        "comparison_state",
+        "earlier_snapshot",
+        "current_reading",
+        "change_counts",
+        "reclassified",
+        "review_status_changed",
+        "newly_matched",
+        "no_longer_matched",
+        "tracked_sources",
+        "untracked_sources",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_private_match_file",
+        "local_private_finding_snapshots"
+      ],
+      "discovery_role": "entry_tool"
+    }
+  }
+}

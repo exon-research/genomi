@@ -52,6 +52,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         transform=Transform.NONE,
         targets=(_p("resources", "clinvar", "GRCh38", "clinvar.vcf.gz"),),
         required_paths=(_p("resources", "clinvar", "GRCh38", "clinvar.vcf.gz"),),
+        release_header="fileDate",
     ),
     LibrarySpec(
         id="clinvar-grch37",
@@ -62,6 +63,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         source=Source(urls=("https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh37/clinvar.vcf.gz",)),
         targets=(_p("resources", "clinvar", "GRCh37", "clinvar.vcf.gz"),),
         required_paths=(_p("resources", "clinvar", "GRCh37", "clinvar.vcf.gz"),),
+        release_header="fileDate",
     ),
     LibrarySpec(
         id="hpo",
