@@ -314,7 +314,7 @@ def source_prior_evidence_response(source_prior: str, result: dict[str, Any]) ->
         },
         "ranking": panel["ranking"],
         "decision_evidence": {
-            "top_observed_candidate": panel["decision_evidence"]["top_observed_candidate"],
+            "decision_grade_candidate": panel["decision_evidence"]["decision_grade_candidate"],
             "ranked_candidate_evidence": [
                 {
                     "candidate": row["candidate"],
@@ -433,7 +433,7 @@ def _evidence_prior_panel(source_prior: str, genes: list[str], result: dict[str,
             "ranking": [],
             "source_local_ordering": ordering,
             "decision_evidence": {
-                "top_observed_candidate": None,
+                "decision_grade_candidate": None,
                 "top_observed_evidence": None,
                 "ranked_candidate_evidence": [],
             },
@@ -550,7 +550,9 @@ def _panel_decision_evidence(
     if not answer_supported:
         top = None
     return {
-        "top_observed_candidate": top.get("candidate") if top else None,
+        # The top-ranked candidate when this prior's evidence is decision grade;
+        # `top_observed_candidate` names the top-ranked one whatever its grade.
+        "decision_grade_candidate": top.get("candidate") if top else None,
         "top_observed_evidence": top,
         "ranked_candidate_evidence": ranked_evidence,
     }
@@ -579,7 +581,7 @@ def _panel_evidence_state(source_prior: str, ranking: list[dict[str, Any]], resu
 def _panel_source_local_ordering(source_prior: str, ranking: list[dict[str, Any]], result: dict[str, Any]) -> dict[str, Any]:
     if result.get("source_local_ordering") and isinstance(result.get("source_local_ordering"), dict):
         return dict(result["source_local_ordering"])
-    not_valid_for = "Host-agent answer selection unless this source prior matches the task and decision_evidence.top_observed_candidate is set."
+    not_valid_for = "Host-agent answer selection unless this source prior matches the task and decision_evidence.decision_grade_candidate is set."
     if source_prior == GWAS_PRIOR:
         not_valid_for = "Causal-gene selection; GWAS Catalog gene fields are association annotations, not causal-gene assignments."
     return evidence_source_local_ordering(
@@ -729,9 +731,9 @@ def _cross_prior_summary(evidence_panels: dict[str, dict[str, Any]], prior_fit: 
         if panel.get("ranking")
     }
     answer_supported = {
-        prior: panel["decision_evidence"]["top_observed_candidate"]
+        prior: panel["decision_evidence"]["decision_grade_candidate"]
         for prior, panel in evidence_panels.items()
-        if isinstance(panel.get("decision_evidence"), dict) and panel["decision_evidence"].get("top_observed_candidate")
+        if isinstance(panel.get("decision_evidence"), dict) and panel["decision_evidence"].get("decision_grade_candidate")
     }
     conflicts = _cross_prior_conflicts(evidence_panels)
     summary = {
@@ -797,7 +799,7 @@ def _comparison_evidence_state(evidence_panels: dict[str, dict[str, Any]]) -> st
     answer_supported = [
         prior
         for prior, panel in evidence_panels.items()
-        if isinstance(panel.get("decision_evidence"), dict) and panel["decision_evidence"].get("top_observed_candidate")
+        if isinstance(panel.get("decision_evidence"), dict) and panel["decision_evidence"].get("decision_grade_candidate")
     ]
     if answer_supported:
         return "source_local_evidence_available"

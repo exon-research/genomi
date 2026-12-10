@@ -333,6 +333,10 @@
 - `phenotype.normalize_terms` refuses a request that names no phenotype. A
   missing analytical library reports `coverage_state` `source_unavailable`.
   Lists of names nested in a record are delivered up to 200 items.
+- Candidate-gene comparisons name the decision-grade candidate as
+  `decision_evidence.decision_grade_candidate`. It shared the name
+  `top_observed_candidate` with the top-ranked candidate, so a result could show
+  a top candidate and a null one side by side.
 
 # Genomi 0.1.0 Release Notes
 

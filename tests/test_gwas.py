@@ -63,8 +63,8 @@ class GwasCatalogTests(unittest.TestCase):
         panel = result["evidence_panels"]["gwas_catalog_association"]
         self.assertEqual(panel["ranking"][0]["candidate"], "PCSK9")
         self.assertEqual(panel["evidence_records"][0]["candidate"], "PCSK9")
-        self.assertEqual(panel["decision_evidence"]["top_observed_candidate"], "PCSK9")
-        self.assertEqual(result["decision_evidence"]["gwas_catalog_association"]["top_observed_candidate"], "PCSK9")
+        self.assertEqual(panel["decision_evidence"]["decision_grade_candidate"], "PCSK9")
+        self.assertEqual(result["decision_evidence"]["gwas_catalog_association"]["decision_grade_candidate"], "PCSK9")
         self.assertEqual(result["cross_prior_summary"]["top_candidates_by_prior"]["gwas_catalog_association"], "PCSK9")
 
     def test_bare_phenotype_gene_list_returns_multi_prior_evidence(self) -> None:
@@ -237,7 +237,7 @@ class GwasCatalogTests(unittest.TestCase):
         self.assertEqual(gwas_panel["ranking"][0]["candidate"], "ADRB2")
         self.assertEqual(gwas_panel["ranking"][0]["support"], "same_gene_or_locus")
         self.assertEqual(gwas_panel["ranking"][0]["evidence_support_level"], "none")
-        self.assertIsNone(gwas_panel["decision_evidence"]["top_observed_candidate"])
+        self.assertIsNone(gwas_panel["decision_evidence"]["decision_grade_candidate"])
         self.assertEqual(gwas_panel["source_local_ordering"]["ordered_candidates"][0]["candidate"], "ADRB2")
         self.assertEqual(
             gwas_panel["evidence_records"][0]["record"]["evidence_regime"],
@@ -555,6 +555,9 @@ class GwasCatalogTests(unittest.TestCase):
             for row in result["decision_evidence"]["ranked_candidate_evidence"]
         }
         self.assertEqual(record_ids_by_candidate, {"PCSK9": ["111", "112"], "APOB": ["113"]})
+        # Mapped-gene GWAS support ranks the candidates without being decision grade.
+        self.assertEqual(result["top_observed_candidate"], candidates[0])
+        self.assertIsNone(result["decision_evidence"]["decision_grade_candidate"])
         self.assertEqual(
             sorted(record["record"]["association_id"] for record in result["evidence_records"]),
             ["111", "112", "113"],
