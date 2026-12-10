@@ -603,7 +603,8 @@ def _ranked_evidence_trace(source_prior: str, ranked: dict[str, Any], source_row
             "why_ranked_here": ranked.get("why_ranked_here") or [],
             "evidence_discriminators": ranked.get("evidence_discriminators") or {},
         },
-        "supporting_evidence_count": len(supporting_evidence),
+        # The records the source read for the candidate; it may list only the strongest.
+        "supporting_evidence_count": int(source_row.get("supporting_evidence_count") or len(supporting_evidence)),
         "counter_evidence_count": len(counter_evidence),
         "supporting_record_ids": _record_ids(supporting_evidence),
         "counter_record_ids": _record_ids(counter_evidence),

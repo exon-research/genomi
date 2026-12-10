@@ -44,7 +44,10 @@ def _normalize_kegg_pathway_id(value: Any) -> str:
     text = _clean_text(value)
     if text.startswith("path:"):
         text = text.split(":", 1)[1]
-    return text if re.fullmatch(r"hsa\d{5}", text) else ""
+    # KEGG's name search answers with reference-map ids; the human pathway
+    # carries the same number.
+    match = re.fullmatch(r"(?:hsa|map)(\d{5})", text)
+    return f"hsa{match.group(1)}" if match else ""
 
 
 def _parse_kegg_pathway_find(text: str) -> list[dict[str, str]]:

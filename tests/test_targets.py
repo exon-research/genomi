@@ -183,6 +183,17 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         self.assertEqual(result["source_records"][0]["verified_fields"]["genes"], ["ADRB2"])
         self.assertTrue(calls)
 
+        # The retrieved records go straight into the comparison and verify from
+        # the source finding each one states.
+        drug = result["source_records"][0]["drug"]
+        compared = compare_target_gene_evidence(
+            ["ADRB2", "GENE1"], drug=drug, source_records=result["source_records"], search_stored_research=False
+        )
+        top = compared["top_observed"]
+        self.assertEqual(top["candidate_id"], "ADRB2")
+        self.assertEqual(top["supporting_evidence"][0]["verification_status"], "verified")
+        self.assertEqual(top["supporting_evidence"][0]["source"], "opentargets")
+
     def test_retrieve_disease_clinical_drug_targets_returns_clean_empty(self) -> None:
         def fake_fetch(query: str, variables: dict) -> dict:
             if "DiseaseSearch" in query:

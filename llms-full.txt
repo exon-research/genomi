@@ -3564,8 +3564,9 @@ Each source returns:
 
 - `query_mode`: implemented operation or focused source review.
 - `public_target_inputs`: the fields safe to use for external review.
-- `available_operations`: Genomi tools that support the source.
-- `reviewed_finding_shape`: fields to store with `research.record`.
+- `genomi_operations`: Genomi tools that support the source.
+
+The result's `storage_contract` states the fields to store with `research.record`.
 
 For GeneCards- or MalaCards-style context, use `phenotype.plan_risk_investigation` to keep gene
 function, disease association, and clinical-validity cross-checks separated.
@@ -3866,14 +3867,17 @@ Example:
 
 ## Source Records
 
-Prefer source records with:
+The `source_records` returned by `phenotype.retrieve_disease_drug_targets` can be
+passed to `phenotype.compare_drug_target_evidence` as they are. For records from
+a reviewed source, prefer:
 
 - `genes`: candidate target genes named by the source.
 - `drug`, `drug_class`, `indication`, or `mechanism`.
 - `source_title`, `source_url`, and `source_type`.
 - `finding` or `text`: short source-backed finding.
-- `verified_fields` and `support_spans` showing where the source supports the
-  gene and drug-target or mechanism context.
+- `verified_fields` naming the gene and the drug, drug class, or mechanism the
+  finding text supports; `support_spans` when the supporting text is a separate
+  excerpt.
 
 ## Answering
 
@@ -4292,7 +4296,7 @@ Review medication pharmacogenomic evidence as medication-first rows combining Cl
 
 **Example prompts**: Does my DNA say anything about clopidogrel?
 
-**Result semantics**: Returns `medication_review_matrix` where each row carries drug, gene, variant/diplotype/phenotype, recommendation/source text, evidence IDs, sample relevance, row readiness, and clinical boundary. Public-only by default unless active-genome-index context is selected.
+**Result semantics**: Returns `medication_review_matrix` where each row carries drug, gene, variant/diplotype/phenotype, recommendation/source text, evidence IDs, sample relevance, and row readiness; the matrix states the clinical boundary once. Public-only by default unless active-genome-index context is selected.
 
 ### pharmacogenomics.run_pharmcat
 

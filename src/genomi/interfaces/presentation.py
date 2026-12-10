@@ -22,6 +22,8 @@ from typing import Any
 JsonObject = dict[str, Any]
 
 MAX_LIST_ITEMS = 25
+# Names and identifiers nested inside a record (cohorts, record ids, gene symbols).
+MAX_SCALAR_LIST_ITEMS = 200
 # Depth of a list held directly by the result (1) or by one of its top-level objects (2).
 _RECORD_LIST_DEPTH = 2
 CLINVAR_SCAN_TABLE_ROWS = 72
@@ -511,25 +513,53 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
 def _present_candidate_ranking_once(body: JsonObject) -> None:
     """Keep one copy of a candidate ranking: ``candidate_matrix``.
 
-    A candidate-evidence result carries the same ranking as ``rankings``, as
+    A candidate-evidence result carries the same rows as ``rankings``, as
     ``top_observed`` (the rank-1 row, which ``top_observed_candidate`` names),
-    and again inside ``evidence_view``. The repeats multiply the result size
-    without adding evidence, so the view's own facts move to the top level and
-    the repeats are dropped.
+    as ``source_local_ordering.ordered_candidates``, inside ``decision_evidence``
+    and inside ``evidence_view``. The repeats multiply the result size without
+    adding evidence, so the matrix states each candidate's row once and the
+    other views name the candidate and keep only what they add.
     """
 
-    view = body.get("evidence_view")
     matrix = body.get("candidate_matrix")
-    if not isinstance(view, dict) or not isinstance(matrix, list):
+    if not isinstance(matrix, list):
         return
-    for key in ("agent_decision_required", "source_coverage"):
-        if key in view and key not in body:
-            body[key] = view[key]
-    del body["evidence_view"]
+    rows = {str(row.get("candidate_id")): row for row in matrix if isinstance(row, dict)}
+    view = body.get("evidence_view")
+    if isinstance(view, dict):
+        for key in ("agent_decision_required", "source_coverage"):
+            if key in view and key not in body:
+                body[key] = view[key]
+        del body["evidence_view"]
     if body.get("rankings") == matrix:
         del body["rankings"]
-    if body.get("top_observed") in matrix:
+    top = body.get("top_observed")
+    if isinstance(top, dict) and str(top.get("candidate_id")) in rows:
         del body["top_observed"]
+    ordering = body.get("source_local_ordering")
+    if isinstance(ordering, dict) and isinstance(ordering.get("ordered_candidates"), list):
+        ordering["ordered_candidates"] = [
+            candidate.get("candidate_id") if isinstance(candidate, dict) else candidate
+            for candidate in ordering["ordered_candidates"]
+        ]
+    decision = body.get("decision_evidence")
+    if isinstance(decision, dict) and isinstance(decision.get("ranked_candidate_evidence"), list):
+        ranked = [
+            _fields_beyond_matrix_row(entry, rows) for entry in decision["ranked_candidate_evidence"] if isinstance(entry, dict)
+        ]
+        decision["ranked_candidate_evidence"] = ranked
+        top_evidence = decision.get("top_observed_evidence")
+        if isinstance(top_evidence, dict) and any(entry.get("candidate") == top_evidence.get("candidate") for entry in ranked):
+            del decision["top_observed_evidence"]
+
+
+def _fields_beyond_matrix_row(entry: JsonObject, rows: dict[str, JsonObject]) -> JsonObject:
+    """A decision-evidence entry without the fields its candidate's matrix row already states."""
+
+    row = rows.get(str(entry.get("candidate")))
+    if row is None:
+        return entry
+    return {key: value for key, value in entry.items() if key not in row or row[key] != value}
 
 
 def _present_clinvar_scan(result: JsonObject) -> JsonObject:
@@ -764,7 +794,11 @@ def _stated_fields(row: JsonObject) -> JsonObject:
     stated: JsonObject = {}
     for key, value in row.items():
         if isinstance(value, dict):
-            value = {name: item for name, item in value.items() if item not in (None, [], 0)}
+            value = {
+                name: item
+                for name, item in value.items()
+                if isinstance(item, bool) or item not in (None, [], 0)
+            }
         if value not in (None, [], {}):
             stated[key] = value
     return stated
@@ -982,7 +1016,12 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
         # A result's own record lists are bounded by the operation (its `limit`
         # and source), so they are delivered whole; detail lists nested inside a
         # record are capped.
-        kept = value if depth <= _RECORD_LIST_DEPTH else value[:MAX_LIST_ITEMS]
+        if depth <= _RECORD_LIST_DEPTH:
+            kept = value
+        elif all(not isinstance(item, (dict, list)) for item in value):
+            kept = value[:MAX_SCALAR_LIST_ITEMS]
+        else:
+            kept = value[:MAX_LIST_ITEMS]
         if all(_is_shallow_scalar_dict(item) for item in value):
             compacted = [_compact_shallow_scalar_dict(item) for item in kept]
         else:

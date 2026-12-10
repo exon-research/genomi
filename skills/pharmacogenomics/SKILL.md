@@ -216,7 +216,7 @@ Review medication pharmacogenomic evidence as medication-first rows combining Cl
 
 **Example prompts**: Does my DNA say anything about clopidogrel?
 
-**Result semantics**: Returns `medication_review_matrix` where each row carries drug, gene, variant/diplotype/phenotype, recommendation/source text, evidence IDs, sample relevance, row readiness, and clinical boundary. Public-only by default unless active-genome-index context is selected.
+**Result semantics**: Returns `medication_review_matrix` where each row carries drug, gene, variant/diplotype/phenotype, recommendation/source text, evidence IDs, sample relevance, and row readiness; the matrix states the clinical boundary once. Public-only by default unless active-genome-index context is selected.
 
 ### pharmacogenomics.run_pharmcat
 

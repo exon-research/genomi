@@ -156,8 +156,9 @@ Each source returns:
 
 - `query_mode`: implemented operation or focused source review.
 - `public_target_inputs`: the fields safe to use for external review.
-- `available_operations`: Genomi tools that support the source.
-- `reviewed_finding_shape`: fields to store with `research.record`.
+- `genomi_operations`: Genomi tools that support the source.
+
+The result's `storage_contract` states the fields to store with `research.record`.
 
 For GeneCards- or MalaCards-style context, use `phenotype.plan_risk_investigation` to keep gene
 function, disease association, and clinical-validity cross-checks separated.

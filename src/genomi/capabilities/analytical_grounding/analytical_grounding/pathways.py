@@ -103,10 +103,15 @@ def _retrieve_kegg_pathway_members(
         )
     pathway = resolved["pathway"]
     # The pathway's own entry lists its genes with their symbols.
-    entry = resolved.get("entry") or kegg.parse_flat_entry(
-        fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(pathway['id'], safe=':')}", {}))
-    )
-    genes = kegg.pathway_genes(entry)
+    genes = kegg.pathway_genes(resolved["entry"])
+    if not genes:
+        # A global or overview map lists no genes in its entry; KEGG links them.
+        links = kegg.parse_links(
+            fetch_text(_url(kegg_api_base, f"/link/hsa/{urllib.parse.quote(pathway['id'], safe=':')}", {}))
+        )
+        gene_refs = list(dict.fromkeys(gene_ref for _, gene_ref in links if gene_ref.startswith("hsa:")))
+        symbols = kegg.gene_symbols(gene_refs[:limit], api_base=kegg_api_base, fetch_text=fetch_text)
+        genes = [(gene_ref, symbols.get(gene_ref, gene_ref)) for gene_ref in gene_refs]
     members: list[dict[str, Any]] = []
     for gene_ref, gene_symbol in genes[:limit]:
         members.append(
@@ -227,11 +232,14 @@ def _resolve_kegg_pathway(target: str, *, kegg_api_base: str, fetch_text: Any) -
             "pathway": {"id": pathway_id, "name": names[0], "source": "kegg", "version": "KEGG REST current"},
             "entry": entry,
         }
-    text = fetch_text(_url(kegg_api_base, f"/find/pathway/{urllib.parse.quote(target, safe='')}", {}))
+    # KEGG searches by keyword and has no route for a name containing a slash.
+    keywords = " ".join(target.replace("/", " ").split())
+    text = fetch_text(_url(kegg_api_base, f"/find/pathway/{urllib.parse.quote(keywords, safe='')}", {}))
     candidates = _parse_kegg_pathway_find(text)
     exact = [candidate for candidate in candidates if _normalise_label(candidate["name"].split(" - ", 1)[0]) == _normalise_label(target)]
     if len(exact) == 1:
-        return {"state": "resolved", "pathway": exact[0]}
+        # Read the human pathway the name resolved to; it may not exist for this map.
+        return _resolve_kegg_pathway(exact[0]["id"], kegg_api_base=kegg_api_base, fetch_text=fetch_text)
     if candidates:
         return {
             "state": "disambiguation_required",

@@ -305,7 +305,7 @@ def _normalize_source_record(record: dict[str, Any], *, source_origin: str, quer
     normalized = {
         **record,
         "record_id": str(record.get("record_id") or record.get("finding_id") or record.get("id") or _record_digest(record)),
-        "source_title": source_title or title or "source record",
+        "source_title": source_title or title or source_id or "source record",
         "source_url": source_url,
         "source_type": source_type,
         "source_id": source_id,
@@ -348,7 +348,7 @@ def _verified_fields(record: dict[str, Any]) -> dict[str, Any]:
 def _valid_support_spans(record: dict[str, Any]) -> list[dict[str, str]]:
     spans = record.get("support_spans")
     if not isinstance(spans, list):
-        return []
+        return _support_spans_from_finding(record)
     valid: list[dict[str, str]] = []
     for span in spans:
         if not isinstance(span, dict):
@@ -389,6 +389,24 @@ def _valid_support_spans(record: dict[str, Any]) -> list[dict[str, str]]:
         }.get(field, field)
         valid.append({"field": normalized_field, "value": value, "source_text": source_text})
     return valid
+
+
+def _support_spans_from_finding(record: dict[str, Any]) -> list[dict[str, str]]:
+    """Spans for a record that states its source finding without marking spans in it.
+
+    Each verified field value the finding text itself names is supported by that text.
+    """
+
+    finding = record.get("finding")
+    source_text = _clean_text(finding if isinstance(finding, str) else record.get("text"))
+    if not source_text:
+        return []
+    return [
+        {"field": field, "value": value, "source_text": source_text}
+        for field, values in _verified_fields(record).items()
+        for value in values
+        if _value_supported_by_text(value, source_text)
+    ]
 
 
 def _verified_fields_from_spans(spans: list[dict[str, str]]) -> dict[str, Any]:

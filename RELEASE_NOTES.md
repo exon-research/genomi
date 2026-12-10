@@ -314,6 +314,25 @@
   records delivered.
 - GWAS `association_limit` declares its range (1 to 500). A larger value is
   refused; it was lowered to 500 without notice.
+- `pathway.retrieve_members` reads KEGG global and overview maps (for example
+  `hsa01100`, `hsa01200`) from their gene links; their entries list no genes and
+  the read reported a clean empty result. A KEGG pathway name now resolves to
+  its human pathway, and `map` ids are read as the human pathway of the same
+  number. An unknown pathway is reported as not assessed rather than as
+  evidence present.
+- `gwas.compare_variant_associations` states each candidate's row once, in
+  `candidate_matrix`: `top_observed`, the ordering, and `decision_evidence` name
+  the candidate and keep only what they add (an LDL comparison of two variants
+  went from 230 KB to about a third of that).
+- Records from `phenotype.retrieve_disease_drug_targets` verify when passed to
+  `phenotype.compare_drug_target_evidence`: a record's verified fields are
+  checked against the finding text it states.
+- `genomi.list_resources` lists evidence sources by id, title, purpose, and
+  operations under `resource_groups.evidence_sources`; `research.list_sources`
+  holds each source's full review contract.
+- `phenotype.normalize_terms` refuses a request that names no phenotype. A
+  missing analytical library reports `coverage_state` `source_unavailable`.
+  Lists of names nested in a record are delivered up to 200 items.
 
 # Genomi 0.1.0 Release Notes
 

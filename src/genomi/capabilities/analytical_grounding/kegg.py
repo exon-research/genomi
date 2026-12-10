@@ -62,15 +62,23 @@ def gene_symbols(
     api_base: str,
     fetch_text: Callable[[str], str],
 ) -> dict[str, str]:
-    """The symbol of each ``hsa:<number>`` gene, read a batch of genes per request."""
+    """The symbol of each ``hsa:<number>`` gene, read in one request.
+
+    KEGG names a batch of genes slowly (about ten seconds for fifty), so more
+    genes than one batch are looked up in its listing of every human gene.
+    """
 
     refs = list(dict.fromkeys(gene_refs))
     symbols = {ref: ref.split(":", 1)[-1].upper() for ref in refs}
-    for start in range(0, len(refs), _LIST_BATCH_SIZE):
-        batch = "+".join(urllib.parse.quote(ref, safe=":") for ref in refs[start : start + _LIST_BATCH_SIZE])
-        for ref, description in parse_links(fetch_text(f"{api_base.rstrip('/')}/list/{batch}")):
-            if ref in symbols:
-                symbols[ref] = _symbol(description, symbols[ref])
+    if not refs:
+        return symbols
+    listing = "hsa" if len(refs) > _LIST_BATCH_SIZE else "+".join(urllib.parse.quote(ref, safe=":") for ref in refs)
+    for line in fetch_text(f"{api_base.rstrip('/')}/list/{listing}").splitlines():
+        # A named batch answers "hsa:10<TAB>NAT2, AAC2; ..."; the whole listing puts
+        # the gene's type and position between the identifier and its names.
+        ref, _, rest = line.partition("\t")
+        if ref in symbols and rest:
+            symbols[ref] = _symbol(rest.rsplit("\t", 1)[-1], symbols[ref])
     return symbols
 
 

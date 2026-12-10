@@ -455,7 +455,7 @@
         "source_prior",
         "coverage",
         "top_observed_candidate",
-        "details",
+        "source_result",
         "telemetry"
       ],
       "context_optional": [
@@ -553,7 +553,7 @@
         "source_prior",
         "coverage",
         "top_observed_candidate",
-        "details",
+        "source_result",
         "telemetry"
       ],
       "context_optional": [

@@ -15,7 +15,7 @@ from genomi.capabilities.phenotype.phenotype import (
 )
 from genomi.evidence import envelope as evidence_envelope
 from genomi.evidence import record_research_findings
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 
 
 class PhenotypePrioritizationTests(unittest.TestCase):
@@ -28,6 +28,12 @@ class PhenotypePrioritizationTests(unittest.TestCase):
         self.assertIn("ataxia", normalized)
         self.assertIn("seizures", normalized)
         self.assertIn("microcephaly", normalized)
+
+    def test_normalize_terms_without_a_phenotype_is_refused(self) -> None:
+        with self.assertRaises(OperationError) as raised:
+            call_operation("phenotype.normalize_terms", {"text": ""})
+
+        self.assertEqual(raised.exception.code, "invalid_params")
 
     def test_normalize_phenotypes_reports_host_term_misses(self) -> None:
         result = call_operation(

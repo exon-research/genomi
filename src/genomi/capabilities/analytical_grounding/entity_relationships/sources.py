@@ -273,6 +273,8 @@ def _kegg_gene_relationship_records(
     enzyme_ids = [target for _, target in enzyme_links if target.startswith("ec:")]
     enzyme_genes: list[tuple[str, str]] = []
     for enzyme_id in enzyme_ids:
+        if len(enzyme_genes) >= limit:
+            break
         gene_links = kegg.parse_links(fetch_text(_url(kegg_api_base, f"/link/hsa/{urllib.parse.quote(enzyme_id, safe=':.')}", {})))
         enzyme_genes.extend((enzyme_id, gene_ref) for _, gene_ref in gene_links if gene_ref.startswith("hsa:"))
     enzyme_genes = enzyme_genes[:limit]

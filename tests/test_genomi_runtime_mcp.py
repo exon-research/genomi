@@ -115,7 +115,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         content = response["result"]["content"][0]
         self.assertEqual(content["type"], "text")
         payload = json.loads(content["text"])
-        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
 
     def test_resource_listing_presents_every_library_and_each_source_once(self) -> None:
@@ -127,9 +127,19 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             [row["library"] for row in presented["resource_groups"]["public_libraries"]],
             [row["library"] for row in resources["resource_groups"]["public_libraries"]],
         )
-        source_ids = [source["source_id"] for source in presented["source_catalog"]["sources"]]
-        self.assertEqual(len(source_ids), presented["source_catalog"]["summary"]["source_count"])
-        self.assertEqual(len(source_ids), len(set(source_ids)))
+        sources = presented["resource_groups"]["evidence_sources"]
+        catalog = call_operation("research.list_sources", {})
+        self.assertEqual(
+            [source["source_id"] for source in sources],
+            [source["source_id"] for source in catalog["sources"]],
+        )
+        self.assertEqual(
+            sources[0],
+            {
+                key: catalog["sources"][0][key]
+                for key in ("source_id", "title", "best_for", "genomi_operations")
+            },
+        )
 
     def test_library_inventory_presents_one_row_per_library(self) -> None:
         inventory = call_operation("genomi.check_libraries", {})
@@ -170,7 +180,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         args = parser.parse_args(["call", "genomi.list_resources"])
         payload = args.func(args)
 
-        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
 
     def test_cli_call_debug_raw_returns_raw_dict(self) -> None:
@@ -178,7 +188,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         args = parser.parse_args(["call", "genomi.list_resources", "--debug-raw"])
         payload = args.func(args)
 
-        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
         # debug-raw bypasses present_result entirely.
         self.assertNotIn("disclosure", payload)
@@ -281,7 +291,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertIsNotNone(response)
         assert response is not None
         payload = json.loads(response["result"]["content"][0]["text"])
-        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
 
     def test_runtime_check_background_job_waits_for_a_running_job_to_finish(self) -> None:
@@ -339,7 +349,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
 
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["job_id"], job_id)
-        self.assertEqual(set(result["operation_result"]), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(result["operation_result"]), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", result["operation_result"])
 
         response = handle_request(
@@ -352,7 +362,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         )
         assert response is not None
         payload = json.loads(response["result"]["content"][0]["text"])
-        self.assertEqual(set(payload["operation_result"]), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
+        self.assertEqual(set(payload["operation_result"]), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
 
     def test_background_job_reuses_active_same_operation_and_params(self) -> None:
         digest = background_jobs.operation_params_digest("genomi.list_resources", {})

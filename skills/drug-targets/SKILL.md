@@ -55,14 +55,17 @@ Example:
 
 ## Source Records
 
-Prefer source records with:
+The `source_records` returned by `phenotype.retrieve_disease_drug_targets` can be
+passed to `phenotype.compare_drug_target_evidence` as they are. For records from
+a reviewed source, prefer:
 
 - `genes`: candidate target genes named by the source.
 - `drug`, `drug_class`, `indication`, or `mechanism`.
 - `source_title`, `source_url`, and `source_type`.
 - `finding` or `text`: short source-backed finding.
-- `verified_fields` and `support_spans` showing where the source supports the
-  gene and drug-target or mechanism context.
+- `verified_fields` naming the gene and the drug, drug class, or mechanism the
+  finding text supports; `support_spans` when the supporting text is a separate
+  excerpt.
 
 ## Answering
 

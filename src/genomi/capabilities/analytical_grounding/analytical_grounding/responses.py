@@ -201,12 +201,13 @@ def _library_install_response(
     extra_libraries = [manager.status(name) for name in (additional_missing_libraries or [])]
     payload: dict[str, Any] = {
         **request,
-        "coverage_state": "out_of_scope_for_input",
+        # The input is in scope; its source is not installed, so nothing was read.
+        "coverage_state": "source_unavailable",
         "agent_decision_required": True,
         "query": query,
         "capability": capability,
         "source_coverage": _source_coverage(
-            "out_of_scope_for_input",
+            "source_unavailable",
             consulted=[],
             unavailable=[{"source": source_label, "error": f"{library} library is not installed"}],
             not_integrated=not_integrated,

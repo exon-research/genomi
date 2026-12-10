@@ -402,14 +402,21 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         resource_groups = result["resource_groups"]
         self.assertEqual(
             sorted(resource_groups),
-            ["ancestry_reference_panels", "evidence_storage", "journal", "pharmacogenomics", "polygenic_scores", "public_libraries"],
+            [
+                "ancestry_reference_panels",
+                "evidence_sources",
+                "evidence_storage",
+                "journal",
+                "pharmacogenomics",
+                "polygenic_scores",
+                "public_libraries",
+            ],
         )
         self.assertIn("clinvar-grch38", {library["library"] for library in resource_groups["public_libraries"]})
-        self.assertIn("gwas_catalog", {source["source_id"] for source in result["source_catalog"]["sources"]})
+        self.assertIn("gwas_catalog", {source["source_id"] for source in resource_groups["evidence_sources"]})
         pgx_resources = {resource["id"]: resource for resource in resource_groups["pharmacogenomics"]}
         self.assertEqual(pgx_resources["pgx_capability_inventory"]["capabilities"]["status"], "completed")
         self.assertIn("broad_vcf_pgx_calling", pgx_resources["pgx_capability_inventory"]["capabilities"]["capability_axes"])
-        self.assertIn("source_catalog", result)
         self.assertIn("context_policy", result)
         self.assertEqual(
             result["toolset_disclosure"]["default"],

@@ -93,9 +93,13 @@ def list_resources() -> dict[str, Any]:
                     "capabilities": pgx.capability_inventory(check_pharmcat=False),
                 }
             ],
+            # Which public evidence sources exist; `research.list_sources` gives each
+            # source's review inputs, limits and how reviewed findings are recorded.
+            "evidence_sources": [
+                {key: source[key] for key in ("source_id", "title", "best_for", "genomi_operations") if source.get(key)}
+                for source in evidence_source_catalog()["sources"]
+            ],
         },
-        # Public evidence sources and how reviewed findings from them are recorded.
-        "source_catalog": evidence_source_catalog(),
     }
 
 

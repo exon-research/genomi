@@ -577,6 +577,9 @@ class GwasCatalogTests(unittest.TestCase):
         row = result["ranking"][0]
         self.assertEqual(row["evidence_count"], 12)
         self.assertEqual(row["listed_evidence_count"], 10)
+        decision_row = result["decision_evidence"]["ranked_candidate_evidence"][0]
+        self.assertEqual(decision_row["supporting_evidence_count"], 12)
+        self.assertEqual(len(decision_row["supporting_record_ids"]), 10)
         self.assertEqual(len(result["evidence_records"]), 10)
 
     def test_gwas_gene_operation_uses_native_contract(self) -> None:

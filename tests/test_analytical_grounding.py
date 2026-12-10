@@ -10,7 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from genomi.capabilities.analytical_grounding import analytical_grounding
+from genomi.capabilities.analytical_grounding import analytical_grounding, kegg
+from genomi.evidence.envelope import derive_default_envelope
 from genomi.interfaces.presentation import present_result
 from genomi.operations import list_operations
 
@@ -75,6 +76,61 @@ class AnalyticalGroundingTests(unittest.TestCase):
             fetch_text=_fake_fetch_text,
         )
         self.assertEqual(whole["coverage"], {"returned_member_count": 2, "source": "kegg"})
+
+    def test_kegg_pathway_name_resolves_to_the_human_pathway(self) -> None:
+        result = analytical_grounding.retrieve_pathway_member_genes(
+            pathway_id_or_name="Glycolysis / Gluconeogenesis",
+            source="kegg",
+            fetch_text=_fake_fetch_text,
+        )
+
+        self.assertEqual(result["coverage_state"], "data_returned")
+        self.assertEqual(result["pathway"]["id"], "hsa00010")
+        self.assertEqual([member["gene_symbol"] for member in result["members"]], ["HK1", "GPI"])
+
+    def test_kegg_overview_map_members_come_from_its_gene_links(self) -> None:
+        result = analytical_grounding.retrieve_pathway_member_genes(
+            pathway_id_or_name="hsa01200",
+            source="kegg",
+            limit=2,
+            fetch_text=_fake_fetch_text,
+        )
+
+        self.assertEqual(result["coverage_state"], "data_returned")
+        self.assertEqual([member["gene_symbol"] for member in result["members"]], ["HK1", "GPI"])
+        self.assertEqual(
+            result["coverage"],
+            {"returned_member_count": 2, "source": "kegg", "matched_member_count": 3, "truncated": True},
+        )
+
+    def test_many_kegg_genes_are_named_from_one_listing(self) -> None:
+        requested: list[str] = []
+
+        def fetch_text(url: str) -> str:
+            requested.append(url)
+            return "".join(
+                f"hsa:{number}\tCDS\t8:100..200\tGENE{number}, ALIAS{number}; description\n" for number in range(1, 200)
+            )
+
+        symbols = kegg.gene_symbols(
+            [f"hsa:{number}" for number in range(1, 61)], api_base="https://rest.kegg.jp", fetch_text=fetch_text
+        )
+
+        self.assertEqual(requested, ["https://rest.kegg.jp/list/hsa"])
+        self.assertEqual(len(symbols), 60)
+        self.assertEqual(symbols["hsa:60"], "GENE60")
+
+    def test_unknown_kegg_pathway_is_reported_as_not_found(self) -> None:
+        result = analytical_grounding.retrieve_pathway_member_genes(
+            pathway_id_or_name="hsa99999",
+            source="kegg",
+            fetch_text=_fake_fetch_text,
+        )
+
+        self.assertEqual(result["status"], "pathway_not_found")
+        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+        envelope = derive_default_envelope("pathway.retrieve_members", result)
+        self.assertEqual(envelope["finding_state"], "not_assessed")
 
     def test_pathway_members_use_host_semantic_pathway_hint(self) -> None:
         result = analytical_grounding.retrieve_pathway_member_genes(
@@ -348,6 +404,11 @@ class AnalyticalGroundingTests(unittest.TestCase):
             )
 
         self.assertEqual(result["status"], "requires_library_install")
+        self.assertEqual(result["coverage_state"], "source_unavailable")
+        self.assertEqual(
+            result["source_coverage"]["sources_consulted_but_unavailable"],
+            [{"source": "MSigDB Hallmark GMT", "error": "msigdb-hallmark library is not installed"}],
+        )
         self.assertTrue(result["missing_library"]["manual_source_required"])
         self.assertIn("--msigdb-gmt", result["ask_user"]["install_command"])
         presented = present_result("pathway.retrieve_members", result)
@@ -436,6 +497,19 @@ GENE        3098  HK1; hexokinase 1 [KO:K00844] [EC:2.7.1.1]
             2821  GPI; glucose-6-phosphate isomerase [KO:K01810] [EC:5.3.1.9]
 COMPOUND    C00022  Pyruvate
 """
+    if url.endswith("/find/pathway/Glycolysis%20Gluconeogenesis"):
+        return "map00010\tGlycolysis / Gluconeogenesis\n"
+    if url.endswith("/get/hsa01200"):
+        return """ENTRY       hsa01200                    Pathway
+NAME        Carbon metabolism - Homo sapiens (human)
+CLASS       Metabolism; Global and overview maps
+"""
+    if url.endswith("/link/hsa/hsa01200"):
+        return "path:hsa01200\thsa:3098\npath:hsa01200\thsa:2821\npath:hsa01200\thsa:5315\n"
+    if url.endswith("/list/hsa:3098+hsa:2821"):
+        return "hsa:3098\tHK1, HK, HXK1; hexokinase 1\nhsa:2821\tGPI, AMF, NLK; glucose-6-phosphate isomerase\n"
+    if url.endswith("/get/hsa99999"):
+        return ""
     raise AssertionError(f"Unexpected URL: {url}")
 
 

@@ -5,6 +5,7 @@ from unittest import mock
 
 from genomi.capabilities.prs import pgs_catalog as prs_pgs_catalog
 from genomi.operations import OperationError, call_operation, list_operations
+from genomi.interfaces.presentation import present_result
 from genomi.runtime import context as runtime_context
 
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
@@ -39,6 +40,7 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
                     "cohorts": [
                         {"name_short": "ARIC", "name_full": "Atherosclerosis Risk in Communities Study", "name_others": None},
                         {"name_short": "WTCCC", "name_full": "Wellcome Trust Case Control Consortium", "name_others": None},
+                        *({"name_short": f"COHORT{index}", "name_full": f"Cohort {index}"} for index in range(40)),
                     ],
                 }
             ],
@@ -53,7 +55,18 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertEqual(result["metadata"]["publication"]["pmid"], 30104762)
         self.assertEqual(
             result["metadata"]["ancestry_distribution"]["development"],
-            [{"sample_number": 184305, "ancestry_broad": "European", "cohorts": ["ARIC", "WTCCC"]}],
+            [
+                {
+                    "sample_number": 184305,
+                    "ancestry_broad": "European",
+                    "cohorts": ["ARIC", "WTCCC", *(f"COHORT{index}" for index in range(40))],
+                }
+            ],
+        )
+        presented = present_result("prs.fetch_score_metadata", result)
+        self.assertEqual(
+            presented["metadata"]["ancestry_distribution"]["development"][0]["cohorts"],
+            result["metadata"]["ancestry_distribution"]["development"][0]["cohorts"],
         )
 
     def test_search_scores_uses_host_semantic_terms_without_hardcoded_synonyms(self) -> None:

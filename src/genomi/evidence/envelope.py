@@ -877,7 +877,9 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             continue
         positive_count += _as_count(value)
 
-    data_returned = coverage_state == "data_returned" or status.endswith("_found")
+    data_returned = coverage_state == "data_returned" or (
+        status.endswith("_found") and not status.endswith("_not_found")
+    )
     if positive_count > 0 or data_returned:
         return evidence_present(
             operation=operation,

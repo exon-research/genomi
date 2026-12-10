@@ -143,12 +143,15 @@ def _risk_investigate(params: JsonObject) -> JsonObject:
 
 
 def _phenotype_normalize(params: JsonObject) -> JsonObject:
-    return phenotype.normalize_phenotypes(
+    result = phenotype.normalize_phenotypes(
         text=params.get("text") or params.get("phenotype_text"),
         terms=_list_str(params, "terms") or _list_str(params, "phenotypes"),
         hpo_ids=_list_str(params, "hpo_ids"),
         semantic_context=params.get("semantic_context"),
     )
+    if result["status"] == "no_phenotype_terms":
+        raise OperationError("invalid_params", "text, terms, or hpo_ids must name at least one phenotype")
+    return result
 
 
 def _pathway_retrieve_member_genes(params: JsonObject) -> JsonObject:
