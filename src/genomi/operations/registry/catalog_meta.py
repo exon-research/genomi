@@ -52,6 +52,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "variant.resolve",
         "variant.find_gene_variants",
         "variant.fetch_rsid_coordinates",
+        "variant.fetch_effect_predictions",
         "phenotype.plan_risk_investigation",
         "pharmacogenomics.review_medication",
         "clinvar.scan_candidates",

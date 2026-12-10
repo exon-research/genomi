@@ -315,8 +315,8 @@ _SPECS: tuple[LibrarySpec, ...] = (
     # ---- ONLINE: live public APIs (never cached offline) ----
     LibrarySpec(
         id="gnomad",
-        title="gnomAD population allele frequencies (live API)",
-        helps="fetches public population allele frequencies for a specific variant from the gnomAD GraphQL API",
+        title="gnomAD population allele frequencies and gene constraint (live API)",
+        helps="fetches public population allele frequencies for a specific variant and loss-of-function constraint metrics for a gene from the gnomAD GraphQL API",
         kind=Kind.ONLINE,
         size_class="online",
         source=Source(
@@ -346,6 +346,36 @@ _SPECS: tuple[LibrarySpec, ...] = (
         source=Source(
             api_base="https://grch37.rest.ensembl.org",
             urls=("https://grch37.rest.ensembl.org/documentation/info/variation_id",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="ensembl-vep",
+        title="Ensembl Variant Effect Predictor, GRCh38 (live REST API)",
+        helps="annotates a variant with its transcript consequence, AlphaMissense missense score, and LOFTEE loss-of-function call on GRCh38",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://rest.ensembl.org",
+            urls=(
+                "https://rest.ensembl.org/documentation/info/vep_region_post",
+                "https://www.ensembl.org/info/about/legal/disclaimer.html",
+            ),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="ensembl-vep-grch37",
+        title="Ensembl Variant Effect Predictor, GRCh37 (live REST API)",
+        helps="annotates a variant with its transcript consequence, AlphaMissense missense score, and LOFTEE loss-of-function call on GRCh37",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://grch37.rest.ensembl.org",
+            urls=(
+                "https://grch37.rest.ensembl.org/documentation/info/vep_region_post",
+                "https://www.ensembl.org/info/about/legal/disclaimer.html",
+            ),
         ),
         freshness=Freshness.LIVE,
     ),

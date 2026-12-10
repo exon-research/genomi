@@ -24,6 +24,7 @@ def assert_external_source_operations(
     _assert_functional_genomics_fetchers(testcase, ctx, seen_operations)
     _assert_phenotype_fetchers(testcase, contract, seen_operations)
     _assert_rsid_coordinate_fetch(testcase, allele_locus, seen_operations)
+    _assert_effect_prediction_fetch(testcase, allele_locus, seen_operations)
     return seen_operations
 
 
@@ -62,6 +63,53 @@ def _assert_rsid_coordinate_fetch(
         result["evidence_envelope"]["next_actions"][0]["params"],
         {"chrom": allele_locus.chrom, "pos": allele_locus.pos},
     )
+
+
+def _assert_effect_prediction_fetch(
+    testcase: SupportsAssertions,
+    allele_locus: LocusContract,
+    seen_operations: set[str],
+) -> None:
+    variant = {"chrom": allele_locus.chrom, "pos": allele_locus.pos, "ref": allele_locus.ref, "alt": allele_locus.alt}
+    region = f"{allele_locus.chrom}:{allele_locus.pos}..{allele_locus.pos + len(allele_locus.ref) - 1}:1"
+    vcf_line = f"{allele_locus.chrom} {allele_locus.pos} . {allele_locus.ref} {allele_locus.alt} . . ."
+    annotation = {
+        "input": vcf_line,
+        "seq_region_name": allele_locus.chrom,
+        "start": allele_locus.pos,
+        "allele_string": f"{allele_locus.ref}/{allele_locus.alt}",
+        "variant_class": "SNV",
+        "most_severe_consequence": "missense_variant",
+        "transcript_consequences": [
+            {
+                "variant_allele": allele_locus.alt,
+                "consequence_terms": ["missense_variant"],
+                "gene_symbol": "GENE1",
+                "gene_id": "ENSG00000000001",
+                "transcript_id": "ENST00000000001",
+                "canonical": 1,
+                "alphamissense": {"am_pathogenicity": 0.12, "am_class": "likely_benign"},
+            }
+        ],
+    }
+
+    def _ensembl_post(url: str, payload: dict, **_: object) -> list[dict]:
+        if url.endswith("sequence/region/human"):
+            return [{"query": region, "seq": allele_locus.ref}]
+        return [annotation]
+
+    with (
+        mock.patch("genomi.capabilities.variant.effect_prediction.ensembl_vep.post_json", side_effect=_ensembl_post),
+        mock.patch("genomi.capabilities.variant.effect_prediction.ensembl_vep.fetch_json", return_value={"release": 116}),
+        mock.patch("genomi.capabilities.gnomad.gene_constraint.post_json", return_value={"data": {"gene_0": None}}),
+    ):
+        result = call_operation("variant.fetch_effect_predictions", {"variants": [variant], "genome_build": "GRCh38"})
+    seen_operations.add("variant.fetch_effect_predictions")
+    testcase.assertEqual(result["status"], "completed", result)
+    prediction = result["variant_predictions"][0]
+    testcase.assertEqual(prediction["input"], variant)
+    testcase.assertEqual(prediction["predictions"]["alphamissense"]["score"], 0.12)
+    testcase.assertEqual(prediction["gene_constraint"], {"coverage_state": "in_scope_empty"})
 
 
 def _assert_gnomad_fetch(

@@ -48,6 +48,7 @@ def lookup_variant(
     bound_agi_reader: ActiveGenomeIndexReader | None = None,
     bound_agi_record: JsonObject | None = None,
     bound_agi_selection: str = "explicit_binding",
+    clinvar_library_installed: bool = False,
 ) -> JsonObject:
     """Return deterministic facts for flexible variant-like input.
 
@@ -144,6 +145,7 @@ def lookup_variant(
         support_context=support_context,
         unanswered_components=unanswered_components,
         query_scope=query_scope,
+        clinvar_library_installed=clinvar_library_installed,
     )
     return {
         "query": query_scope,

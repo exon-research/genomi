@@ -14,7 +14,8 @@
         "variant.gather_allele_context",
         "variant.find_gene_variants",
         "variant.resolve",
-        "variant.fetch_rsid_coordinates"
+        "variant.fetch_rsid_coordinates",
+        "variant.fetch_effect_predictions"
       ]
     }
   },
@@ -332,6 +333,86 @@
       "mutating": false,
       "external_io": [
         "ensembl_variation_api"
+      ],
+      "data_access": [
+        "selected_public_variant_targets"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "variant.fetch_effect_predictions": {
+      "capability": "variant-evidence",
+      "namespace": "variant",
+      "description": "Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.",
+      "input_schema": {
+        "type": "object",
+        "description": "Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.",
+        "properties": {
+          "variants": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "properties": {
+                "rsid": {
+                  "type": "string",
+                  "pattern": "^rs[1-9][0-9]*$"
+                },
+                "chrom": {
+                  "type": "string"
+                },
+                "pos": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "alt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "genome_build": {
+            "type": "string",
+            "default": "GRCh38",
+            "enum": [
+              "GRCh37",
+              "GRCh38"
+            ],
+            "x_genomi_default": {
+              "source": "tool_default",
+              "condition": "If an approved Active Genome Index supplies genome_build, that context value is used before this fallback."
+            }
+          }
+        },
+        "required": [
+          "variants"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/variant-evidence/SKILL.md",
+      "area": "variant",
+      "requires": [
+        "rsid_or_allele"
+      ],
+      "produces": [
+        "models",
+        "variant_predictions",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "genome_build"
+      ],
+      "privacy_scope": "public_variant_only",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [
+        "ensembl_vep_api",
+        "gnomad_api"
       ],
       "data_access": [
         "selected_public_variant_targets"

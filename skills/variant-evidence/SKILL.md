@@ -8,6 +8,7 @@ tools:
   - variant.resolve
   - variant.find_gene_variants
   - variant.fetch_rsid_coordinates
+  - variant.fetch_effect_predictions
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - variant.gather_allele_context
@@ -52,7 +53,11 @@ Contract:
 - A genotype read says which alleles are carried, not what they mean.
   `next_actions` names the tool that holds the effect evidence for the variant
   that was read: `health_markers.scan_markers` for a curated marker,
-  `gwas.compare_variant_associations` for any other rsID.
+  `gwas.compare_variant_associations` for any other rsID, and
+  `variant.fetch_effect_predictions` for a variant with no ClinVar record.
+- A computational prediction is a model's output, not a clinical
+  classification. Report it with the model's name and score, and keep it
+  apart from ClinVar and curated evidence.
 - An empty ClinVar section means "no record" only when the ClinVar library for
   the genome's build is installed. When it is not, the envelope lists it under
   `coverage.libraries` with `state: missing` and carries an `install_library`
@@ -158,6 +163,28 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
 **Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries one ready-to-run `variant.resolve` read per placement (by position for a single-base substitution, by region otherwise); it returns whichever allele the genome carries there. A callset that lists only variant sites returns no record where the genome matches the reference, so confirm an absence with `active_genome_index.classify_region_callability`. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
+
+### variant.fetch_effect_predictions
+
+Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.
+
+**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
+
+**Use when**: A variant has no ClinVar record and no curated marker, and the question is what it might do. `variant.resolve` names this tool in `next_actions` for such a variant. One call scores a short list of variants.
+
+**Why necessary**: Most rare variants have no catalogue record. A model score with its stated scope is the only effect evidence there is for them.
+
+**Not for**: clinical classification or diagnosis; concluding that a variant is harmless; reading the genome. It sends each variant's rsID, or its chromosome, position, and alleles, to the Ensembl REST service, and the affected genes' Ensembl identifiers to the gnomAD API. No sample, genotype, or user detail is sent.
+
+**Example prompts**: This BRCA2 missense variant isn't in ClinVar; what do prediction models say? Score these rare variants from my genome.
+
+**Result semantics**: `evidence_kind` is `computational_prediction`. `models` states, for each model, its release, licence, published thresholds, and `covers_only`: the only variant types it scores. `variant_predictions` holds one record per alternate allele, in input order; an rsID with several alternate alleles returns one record for each, so use the record whose `alt` the genome carries. Records for an rsID spell alleles as Ensembl does (`-` for the empty side of an insertion or deletion); records for a `chrom`/`pos`/`ref`/`alt` input keep the input's spelling.
+
+Each model under `predictions` has its own `coverage_state`: `data_returned` with the score or class, `out_of_scope_for_input` when the model does not score that variant type, `in_scope_empty` when it does but the source holds no value. Neither of the last two is a benign result. AlphaMissense scores single-nucleotide missense variants only. LOFTEE rates stop-gained, frameshift, and essential splice-site variants only. No model here scores synonymous, in-frame, intronic, UTR, regulatory, or other splice-region variants; such a record is `out_of_scope_for_input` with `reason: variant_type_outside_every_model_scope`.
+
+`gene_constraint` describes how tolerant the gene is of loss-of-function variation (gnomAD LOEUF and pLI), not what this variant does; it is reported only beside a variant that a model covers. `transcript_basis` says which transcript the consequence was computed on.
+
+`reason: reference_allele_mismatch` means `ref` is not the base the stated genome build has at that position (`reference_allele` is); confirm the build and alleles before retrying. `reason: variant_not_annotated_by_source` means Ensembl does not hold the rsID. `status: source_unavailable` means Ensembl could not be reached and nothing was learned. A `gene_constraint` with `coverage_state: source_unavailable` means only the gnomAD lookup failed.
 
 ### variant.resolve
 

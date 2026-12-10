@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.clinvar import static_annotation
-from ...capabilities.variant import rsid_coordinates, variant_lookup
+from ...capabilities.variant import effect_prediction, rsid_coordinates, variant_lookup
 from ...runtime import context as runtime_context
 from . import clinvar_library_gap
 from .agi_access import open_agi
@@ -125,6 +125,14 @@ def _variant_fetch_rsid_coordinates(params: JsonObject) -> JsonObject:
     return rsid_coordinates.fetch_rsid_coordinates(rsid, genome_build=genome_build)
 
 
+def _variant_fetch_effect_predictions(params: JsonObject) -> JsonObject:
+    genome_build = _str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    try:
+        return effect_prediction.fetch_effect_predictions(params.get("variants"), genome_build=genome_build)
+    except effect_prediction.VariantInputError as exc:
+        raise OperationError("invalid_params", str(exc), details=exc.details) from exc
+
+
 def _variant_lookup(params: JsonObject) -> JsonObject:
     execution_context = current_execution_context()
     read_lease = (
@@ -158,6 +166,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
             bound_agi_reader=reader,
             bound_agi_record=dict(read_lease.agi_record),
             bound_agi_selection=read_lease.selection,
+            clinvar_library_installed=clinvar_library_gap.missing_clinvar_library(genome_build) is None,
         )
         return _with_clinvar_gap_noted(result, genome_build)
 
@@ -198,6 +207,7 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
         include_known_active_genome_indexes=include_known_active_genome_indexes,
         include_fail=_bool(params, "include_fail"),
         limit=_int(params, "limit", 20),
+        clinvar_library_installed=clinvar_library_gap.missing_clinvar_library(genome_build) is None,
     )
     return _with_clinvar_gap_noted(result, genome_build)
 

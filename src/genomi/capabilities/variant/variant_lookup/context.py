@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,8 @@ from .queries import (
 from .runs import _public_db_descriptor, _run_summary
 
 JsonObject = dict[str, Any]
+
+_NUCLEOTIDES_RE = re.compile(r"[ACGT]+")
 
 
 def _public_context(
@@ -343,6 +346,49 @@ def _has_any_context_evidence(*, sample_context: JsonObject, public_context: Jso
     )
 
 
+def _alleles_to_explain(target: JsonObject, sample_context: JsonObject) -> list[JsonObject]:
+    """The alleles whose effect a read of this target leaves open.
+
+    An exact-allele target names its allele. A position names none, so the
+    alleles the selected genome carries there are used. An rsID or region is
+    explained as a whole.
+    """
+
+    if target["target_type"] == "allele":
+        return [{"ref": target["ref"], "alt": target["alt"]}]
+    if target["target_type"] != "locus":
+        return [{}]
+    carried: list[JsonObject] = []
+    for match in (sample_context or {}).get("matches") or []:
+        ref, alt = str(match.get("ref") or ""), str(match.get("alt") or "")
+        allele = {"ref": ref, "alt": alt}
+        if (
+            match.get("pos") == target["pos"]
+            and _NUCLEOTIDES_RE.fullmatch(ref)
+            and _NUCLEOTIDES_RE.fullmatch(alt)
+            and ref != alt
+            and allele not in carried
+        ):
+            carried.append(allele)
+    return carried or [{}]
+
+
+def _clinvar_record_found(
+    target: JsonObject, allele: JsonObject, public_context: JsonObject, *, clinvar_library_installed: bool
+) -> bool | None:
+    """Whether ClinVar holds a record of the variant; None when its library was not there to consult."""
+
+    if target["target_type"] == "rsid":
+        found = any(record.get("rsid") == target["rsid"] for record in public_context.get("clinvar_by_rsid") or [])
+    else:
+        found = bool(allele) and any(
+            (record.get("pos"), record.get("ref"), record.get("alt")) == (target["pos"], allele["ref"], allele["alt"])
+            for key in ("clinvar_by_allele", "clinvar_by_locus")
+            for record in public_context.get(key) or []
+        )
+    return True if found else (False if clinvar_library_installed else None)
+
+
 def _build_variant_envelope(
     *,
     targets: list[JsonObject],
@@ -351,6 +397,7 @@ def _build_variant_envelope(
     support_context: JsonObject,
     unanswered_components: list[JsonObject],
     query_scope: JsonObject,
+    clinvar_library_installed: bool,
 ) -> JsonObject:
     has_sample = _has_any_context_evidence(
         sample_context=sample_context,
@@ -387,14 +434,20 @@ def _build_variant_envelope(
         and any(component["component"] == "rsid_coordinates" for component in unanswered_components)
     ]
     for target in targets:
-        for action in effect_evidence_actions(
-            rsid=target.get("rsid"),
-            genome_build=query_scope["genome_build"],
-            chrom=target.get("chrom"),
-            pos=target.get("pos"),
-        ):
-            if action not in next_actions:
-                next_actions.append(action)
+        for allele in _alleles_to_explain(target, sample_context):
+            for action in effect_evidence_actions(
+                rsid=target.get("rsid"),
+                genome_build=query_scope["genome_build"],
+                chrom=target.get("chrom"),
+                pos=target.get("pos"),
+                ref=allele.get("ref"),
+                alt=allele.get("alt"),
+                clinvar_record_found=_clinvar_record_found(
+                    target, allele, public_context, clinvar_library_installed=clinvar_library_installed
+                ),
+            ):
+                if action not in next_actions:
+                    next_actions.append(action)
     if not targets:
         return _env.not_assessed(
             operation="variant.resolve",

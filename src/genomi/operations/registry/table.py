@@ -175,6 +175,7 @@ from .handlers_vcf_variant import (
     _agi_genotype_support,
     _agi_qc,
     _agi_summary,
+    _variant_fetch_effect_predictions,
     _variant_fetch_rsid_coordinates,
     _variant_lookup,
 )
@@ -255,6 +256,7 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.classify_region_callability', _agi_callability, agi_need=_AGI_REFERENCE),
     Operation('variant.resolve', _variant_lookup),
     Operation('variant.fetch_rsid_coordinates', _variant_fetch_rsid_coordinates),
+    Operation('variant.fetch_effect_predictions', _variant_fetch_effect_predictions),
     Operation('variant.find_gene_variants', _variant_find_gene_variants, agi_need=_AGI_VARIANT),
     Operation('clinvar.match_variants', _clinvar_match),
     Operation('clinvar.scan_candidates', _clinvar_scan),

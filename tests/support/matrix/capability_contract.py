@@ -167,6 +167,7 @@ EXTERNAL_SOURCE_OPERATION_RATIONALES = {
     "pharmacogenomics.fetch_pgxdb": "live PGxDB source fetch",
     "phenotype.retrieve_disease_drug_targets": "live Open Targets drug-candidate query",
     "phenotype.retrieve_trait_gene_records": "live Open Targets trait-gene query",
+    "variant.fetch_effect_predictions": "live Ensembl VEP and gnomAD gene-constraint prediction fetch",
     "variant.fetch_rsid_coordinates": "live Ensembl Variation rsID coordinate lookup",
 }
 EXTERNAL_SOURCE_OPERATIONS = frozenset(EXTERNAL_SOURCE_OPERATION_RATIONALES)

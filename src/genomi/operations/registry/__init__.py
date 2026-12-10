@@ -158,6 +158,7 @@ from .handlers_vcf_variant import (
     _agi_genotype_support,
     _agi_qc,
     _agi_summary,
+    _variant_fetch_effect_predictions,
     _variant_fetch_rsid_coordinates,
     _variant_lookup,
 )
