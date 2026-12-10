@@ -305,9 +305,34 @@ def source_prior_evidence_response(source_prior: str, result: dict[str, Any]) ->
         "evidence_support_level": (top_ranked or {}).get("evidence_support_level", "none"),
         "top_observed_candidate": (top_ranked or {}).get("candidate"),
         "coverage_state": result.get("coverage_state") or ("data_returned" if panel.get("ranking") else "in_scope_empty"),
-        "source_local_ordering": panel["source_local_ordering"],
+        # One source prior has one ranking and one set of records: `ranking` holds each
+        # candidate once, `evidence_records` holds each record once, and the ordering
+        # and decision evidence name candidates and records rather than repeat them.
+        "source_local_ordering": {
+            **panel["source_local_ordering"],
+            "ordered_candidates": [row["candidate"] for row in panel["ranking"]],
+        },
         "ranking": panel["ranking"],
-        "decision_evidence": panel["decision_evidence"],
+        "decision_evidence": {
+            "top_observed_candidate": panel["decision_evidence"]["top_observed_candidate"],
+            "ranked_candidate_evidence": [
+                {
+                    "candidate": row["candidate"],
+                    "rank": row["rank"],
+                    **{
+                        key: row["evidence_trace"][key]
+                        for key in (
+                            "supporting_evidence_count",
+                            "supporting_record_ids",
+                            "counter_evidence_count",
+                            "counter_record_ids",
+                        )
+                    },
+                    "counter_evidence": row["counter_evidence"],
+                }
+                for row in panel["decision_evidence"]["ranked_candidate_evidence"]
+            ],
+        },
         "evidence_records": panel["evidence_records"],
         "unmatched_candidates": panel["unmatched_candidates"],
         "coverage": panel["coverage"],

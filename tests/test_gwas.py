@@ -12,6 +12,7 @@ from genomi.capabilities.gwas.gwas import (
 from genomi.capabilities.phenotype.gene_identification import (
     retrieve_trait_gene_records,
 )
+from genomi.capabilities.phenotype import gene_identification
 from genomi.evidence.sources import evidence_source_catalog
 from genomi.operations import call_operation
 
@@ -534,6 +535,30 @@ class GwasCatalogTests(unittest.TestCase):
         self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
         self.assertEqual(result["evidence_envelope"]["operation"], "gwas.compare_gene_associations")
         self.assertEqual(result["evidence_envelope"]["observations"]["top_observed_candidate"], "PCSK9")
+
+    def test_gwas_gene_evidence_states_each_candidate_and_record_once(self) -> None:
+        result = gene_identification.compare_gwas_catalog_gene_evidence(
+            "LDL cholesterol",
+            ["PCSK9", "APOB"],
+            source_records=[
+                _association("rs1", "LDL cholesterol", 2e-9, "rs1-A", "PCSK9", "GCST11", "111"),
+                _association("rs2", "LDL cholesterol", 3e-8, "rs2-T", "PCSK9", "GCST12", "112"),
+                _association("rs3", "LDL cholesterol", 5e-7, "rs3-G", "APOB", "GCST13", "113"),
+            ],
+        )
+
+        candidates = [row["candidate"] for row in result["ranking"]]
+        self.assertEqual(sorted(candidates), ["APOB", "PCSK9"])
+        self.assertEqual(result["source_local_ordering"]["ordered_candidates"], candidates)
+        record_ids_by_candidate = {
+            row["candidate"]: row["supporting_record_ids"]
+            for row in result["decision_evidence"]["ranked_candidate_evidence"]
+        }
+        self.assertEqual(record_ids_by_candidate, {"PCSK9": ["111", "112"], "APOB": ["113"]})
+        self.assertEqual(
+            sorted(record["record"]["association_id"] for record in result["evidence_records"]),
+            ["111", "112", "113"],
+        )
 
     def test_gwas_gene_operation_uses_native_contract(self) -> None:
         native_result = {

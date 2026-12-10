@@ -381,8 +381,9 @@ class RiskInvestigationTests(unittest.TestCase):
         self.assertIn("genecards", source_ids)
         self.assertIn("malacards", source_ids)
         genecards = next(source for source in catalog["sources"] if source["source_id"] == "genecards")
-        self.assertEqual(genecards["agent_contract"]["query_mode"], "focused_source_review")
-        self.assertIn("phenotype.plan_risk_investigation", genecards["agent_contract"]["available_operations"])
+        self.assertEqual(genecards["query_mode"], "focused_source_review")
+        self.assertIn("phenotype.plan_risk_investigation", genecards["genomi_operations"])
+        self.assertEqual(len(catalog["storage_contract"]["query_modes"]["focused_source_review"]), 3)
 
 
 if __name__ == "__main__":

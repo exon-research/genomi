@@ -60,40 +60,6 @@ def _parse_kegg_pathway_find(text: str) -> list[dict[str, str]]:
     return candidates
 
 
-def _parse_kegg_links(text: str) -> list[tuple[str, str]]:
-    pairs = []
-    for line in text.splitlines():
-        if "\t" not in line:
-            continue
-        source, target = line.split("\t", 1)
-        pairs.append((_clean_text(source), _clean_text(target)))
-    return pairs
-
-
-def _parse_kegg_flat_entry(text: str) -> dict[str, list[str]]:
-    entry: dict[str, list[str]] = {}
-    current_key = ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        key = line[:12].strip()
-        value = line[12:].strip()
-        if key:
-            current_key = key
-            entry.setdefault(current_key, []).append(value.rstrip(";"))
-        elif current_key:
-            entry.setdefault(current_key, []).append(value.rstrip(";"))
-    return entry
-
-
-def _kegg_gene_symbol(entry: dict[str, list[str]], gene_ref: str) -> str:
-    for value in entry.get("SYMBOL") or []:
-        first = _clean_text(value.split(",", 1)[0]).upper()
-        if first:
-            return first
-    return _clean_text(gene_ref.split(":", 1)[-1]).upper()
-
-
 def _parse_gmt(text: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for line in text.splitlines():

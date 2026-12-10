@@ -337,7 +337,7 @@ def _source_plan(mode: str, *, target: dict[str, Any], context_scope: str) -> di
             {
                 "source_id": source["source_id"],
                 "title": source["title"],
-                "query_mode": source["agent_contract"]["query_mode"],
+                "query_mode": source["query_mode"],
                 "best_for": source["best_for"],
                 "limitations": source["limitations"],
                 "official_url": source.get("official_url"),

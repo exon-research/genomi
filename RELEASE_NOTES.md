@@ -250,6 +250,32 @@
   perturbation records are delivered once.
 - `prs.fetch_score_metadata` returns the score metadata once, with its
   development method and licence terms.
+- `pathway.retrieve_members` reads a KEGG pathway's genes from the pathway's own
+  entry: one request instead of one per gene (`hsa00010`: 46 s to 2 s). KEGG
+  enzyme genes for a compound are named a batch per request. Pathway members and
+  cell-type markers state the source, relationship type, and evidence class once
+  per result (`source_evidence`); each row keeps its own record id and reference.
+- `gwas.compare_gene_associations`, `phenotype.compare_gene_hpo_evidence`, and
+  `phenotype.compare_drug_target_evidence` state each candidate once (`ranking`)
+  and each record once (`evidence_records`); `decision_evidence` and
+  `source_local_ordering` name candidates and record ids instead of repeating
+  rows whose records were delivered as `[omitted_nested_value]`.
+- `genomi.list_resources` lists every public library (one row each) under
+  `resource_groups.public_libraries` and every public source once under
+  `source_catalog`; groups are keyed by name. `research.list_sources` states how
+  sources are queried and how findings are recorded once per catalog
+  (`storage_contract`), with `query_mode` and `public_target_inputs` on each
+  source.
+- `pharmacogenomics.fetch_clinpgx` and `review_medication` name related genes,
+  chemicals, and haplotypes by id, symbol, and name; each record carries
+  `last_updated` in place of its curation log; sample follow-up targets are
+  delivered once (`sample_follow_up_targets`).
+- A GEO query that matches dataset descriptions but no readable table reports
+  `source_metadata_only:treat_matches_as_leads_not_evidence`.
+- `phenotype.normalize_terms` returns the normalized terms without an evidence
+  envelope: it normalizes wording and observes nothing.
+- A missing-library result no longer lists local paths, and the MSigDB install
+  command shows `--msigdb-gmt <h.all.symbols.gmt>` for the user's own download.
 
 # Genomi 0.1.0 Release Notes
 

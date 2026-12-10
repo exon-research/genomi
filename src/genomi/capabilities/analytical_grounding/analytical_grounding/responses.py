@@ -20,6 +20,24 @@ from .helpers import (
 )
 
 
+# What a source says of every row it returns, as opposed to the row's own record.
+_SOURCE_WIDE_EVIDENCE_KEYS = ("source", "relationship_type", "evidence_class")
+
+
+def _rows_and_source_evidence(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Rows carrying their own record id and reference, and the source-wide evidence stated once."""
+
+    source_wide: dict[str, Any] = {}
+    for key in _SOURCE_WIDE_EVIDENCE_KEYS:
+        values = {row["source_evidence"].get(key) for row in rows}
+        if len(values) == 1 and (value := values.pop()):
+            source_wide[key] = value
+    return [
+        {**row, "source_evidence": {key: value for key, value in row["source_evidence"].items() if key not in source_wide}}
+        for row in rows
+    ], source_wide
+
+
 def _pathway_response(
     *,
     status: str,
@@ -29,6 +47,7 @@ def _pathway_response(
     members: list[dict[str, Any]],
     source_coverage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    rows, source_evidence = _rows_and_source_evidence(_dedupe_members(members))
     return {
         "coverage_state": coverage_state,
         "status": status,
@@ -36,9 +55,10 @@ def _pathway_response(
         "query": query,
         "capability": _pathway_capability_contract(),
         "pathway": pathway,
-        "members": _dedupe_members(members),
+        "source_evidence": source_evidence,
+        "members": rows,
         "coverage": {
-            "returned_member_count": len(_dedupe_members(members)),
+            "returned_member_count": len(rows),
             "source": pathway.get("source"),
         },
         "source_coverage": source_coverage
@@ -79,7 +99,7 @@ def _cell_marker_response(
     markers: list[dict[str, Any]],
     source_coverage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    deduped = _dedupe_markers(markers)
+    deduped, source_evidence = _rows_and_source_evidence(_dedupe_markers(markers))
     return {
         "coverage_state": coverage_state,
         "status": status,
@@ -87,6 +107,7 @@ def _cell_marker_response(
         "query": query,
         "capability": _cell_marker_capability_contract(),
         "cell_type": cell_type,
+        "source_evidence": source_evidence,
         "markers": deduped,
         "coverage": {
             "returned_marker_count": len(deduped),
@@ -248,9 +269,10 @@ def _pathway_source_candidates() -> list[dict[str, str]]:
 
 
 def _member_from_relationship_record(record: dict[str, Any], *, source: str) -> dict[str, Any]:
+    ensembl_id = _clean_text(record.get("ensembl_id"))
     return {
         "gene_symbol": _clean_text(record.get("gene")).upper(),
-        "ensembl_id": _clean_text(record.get("ensembl_id")),
+        **({"ensembl_id": ensembl_id} if ensembl_id else {}),
         "source_evidence": {
             "source": source,
             "source_record_id": _clean_text(record.get("source_record_id")),
@@ -272,7 +294,6 @@ def _marker_from_hpa_record(record: dict[str, Any], resolved: dict[str, Any]) ->
             "expression_unit": expression.get("unit"),
         },
         "lineage_context": _clean_text(resolved.get("cell_type_group") or resolved.get("cell_type_class")),
-        "source": "Human Protein Atlas",
         "source_evidence": {
             "source": "Human Protein Atlas",
             "source_record_id": _clean_text(record.get("source_record_id")),

@@ -107,7 +107,8 @@ def source_url(library_id: str, index: int = 0) -> str:
 def _install_command_for_spec(spec: LibrarySpec) -> str:
     command = install_command(_install_libraries(spec))
     if spec.id == "msigdb-hallmark":
-        return f"{command} --msigdb-gmt /path/to/h.all.v*.symbols.gmt"
+        # A placeholder for the user's own download, written so no part of it reads as a host path.
+        return f"{command} --msigdb-gmt <h.all.symbols.gmt>"
     return command
 
 
@@ -374,7 +375,8 @@ def missing_request(
         "operation": operation,
         "intent": intent,
         "genome_build": genome_build,
-        "missing_library": st,
+        # What is missing and how to get it; where it would sit on this machine is not the host's concern.
+        "missing_library": {key: value for key, value in st.items() if not key.endswith("_paths")},
         "how_it_helps": _intent_help(st["library"], intent, st["helps"]),
         "ask_user": {
             "question": (

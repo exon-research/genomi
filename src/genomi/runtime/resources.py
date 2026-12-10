@@ -19,7 +19,7 @@ def list_resources() -> dict[str, Any]:
     root = genomi_data_root()
     shared_db = shared_evidence_db_path()
     reference_dir = shared_reference_dir()
-    source_catalog = evidence_source_catalog()
+    journal_inventory = journal.journal_inventory()
     return {
         "local_runtime": {"available": root.exists()},
         "context_policy": {
@@ -41,83 +41,61 @@ def list_resources() -> dict[str, Any]:
             "candidate_gene_tools": "Use source-specific candidate-gene tools: phenotype.compare_gene_hpo_evidence for HPO/single-subject candidate genes, gwas.compare_gene_associations for GWAS Catalog gene-field evidence, phenotype.retrieve_trait_gene_records for Open Targets trait-gene records, phenotype.compare_drug_target_evidence for drug-target evidence, and functional_genomics.compare_gene_perturbation for perturbation evidence.",
         },
         "host_response_profiles": host_response_profiles(),
-        "resource_groups": [
-            {
-                "id": "journal",
-                "title": "Journal",
-                "resources": [
-                    {
-                        "id": "session_journal",
-                        "title": "Session Journal",
-                        **journal.journal_inventory()["session_journal"],
-                        "best_for": "Chat/session-scoped observations, hypotheses, decisions, and unresolved questions over Genomi evidence.",
-                    },
-                    {
-                        "id": "project_journal",
-                        "title": "Project Journal",
-                        **journal.journal_inventory()["project_journal"],
-                        "best_for": "Workspace/project notes over public-target Genomi evidence.",
-                    },
-                ],
-            },
-            {
-                "id": "evidence_storage",
-                "title": "Evidence Storage",
-                "resources": [
-                    {
-                        "id": "shared_evidence_db",
-                        "title": "Shared Evidence Database",
-                        "type": "sqlite",
-                        "exists": shared_db.exists(),
-                        "privacy_scope": "shared_public_or_reviewed_target_evidence",
-                        "best_for": "Reusable public-target findings, source reviews, and population evidence.",
-                    },
-                    {
-                        "id": "shared_reference_dir",
-                        "title": "Shared Reference Directory",
-                        "type": "directory",
-                        "exists": reference_dir.exists(),
-                        "artifact_count": _child_count(reference_dir),
-                        "best_for": "Reusable reference files used by parsing and genotype support.",
-                    },
-                ],
-            },
-            {
-                "id": "installed_libraries",
-                "title": "Installed Public Libraries",
-                "resources": library_inventory()["libraries"],
-            },
-            {
-                "id": "source_adapters",
-                "title": "Public Source Adapters",
-                "resources": source_catalog["sources"],
-            },
-            {
-                "id": "ancestry_reference_panels",
-                "title": "Ancestry Reference Panels",
-                "resources": ancestry_reference_panels.list_reference_panels()["panels"],
-            },
-            {
-                "id": "polygenic_scores",
-                "title": "Polygenic Score Cache",
-                "resources": prs_scoring_files.list_imported_scores()["scores"],
-            },
-            {
-                "id": "pharmacogenomics",
-                "title": "Pharmacogenomics",
-                "resources": [
-                    {
-                        "id": "pgx_capability_inventory",
-                        "title": "PGx Capability Inventory",
-                        "type": "capability_matrix",
-                        "privacy_scope": "metadata_only",
-                        "best_for": "Selecting public evidence, targeted sample lookup, supported marker calling, or broad PharmCAT PGx calling.",
-                        "capabilities": pgx.capability_inventory(check_pharmcat=False),
-                    }
-                ],
-            },
-        ],
-        "source_catalog": source_catalog,
+        # Each group's resources, keyed by the group they belong to.
+        "resource_groups": {
+            "journal": [
+                {
+                    "id": "session_journal",
+                    "title": "Session Journal",
+                    **journal_inventory["session_journal"],
+                    "best_for": "Chat/session-scoped observations, hypotheses, decisions, and unresolved questions over Genomi evidence.",
+                },
+                {
+                    "id": "project_journal",
+                    "title": "Project Journal",
+                    **journal_inventory["project_journal"],
+                    "best_for": "Workspace/project notes over public-target Genomi evidence.",
+                },
+            ],
+            "evidence_storage": [
+                {
+                    "id": "shared_evidence_db",
+                    "title": "Shared Evidence Database",
+                    "type": "sqlite",
+                    "exists": shared_db.exists(),
+                    "privacy_scope": "shared_public_or_reviewed_target_evidence",
+                    "best_for": "Reusable public-target findings, source reviews, and population evidence.",
+                },
+                {
+                    "id": "shared_reference_dir",
+                    "title": "Shared Reference Directory",
+                    "type": "directory",
+                    "exists": reference_dir.exists(),
+                    "artifact_count": _child_count(reference_dir),
+                    "best_for": "Reusable reference files used by parsing and genotype support.",
+                },
+            ],
+            # What each library is for and whether it is here; genomi.check_libraries
+            # reports install state in full.
+            "public_libraries": [
+                {key: library[key] for key in ("library", "title", "helps", "installed", "status", "size_class")}
+                for library in library_inventory()["libraries"]
+            ],
+            "ancestry_reference_panels": ancestry_reference_panels.list_reference_panels()["panels"],
+            "polygenic_scores": prs_scoring_files.list_imported_scores()["scores"],
+            "pharmacogenomics": [
+                {
+                    "id": "pgx_capability_inventory",
+                    "title": "PGx Capability Inventory",
+                    "type": "capability_matrix",
+                    "privacy_scope": "metadata_only",
+                    "best_for": "Selecting public evidence, targeted sample lookup, supported marker calling, or broad PharmCAT PGx calling.",
+                    "capabilities": pgx.capability_inventory(check_pharmcat=False),
+                }
+            ],
+        },
+        # Public evidence sources and how reviewed findings from them are recorded.
+        "source_catalog": evidence_source_catalog(),
     }
 
 

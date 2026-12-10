@@ -69,7 +69,6 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "cell_type.retrieve_markers",
         "region.retrieve_features",
         "gnomad.fetch_population_frequency",
-        "phenotype.normalize_terms",
         "pharmacogenomics.fetch_pgxdb",
         "pharmacogenomics.fetch_clinpgx",
         "pharmacogenomics.fetch_fda_labels",

@@ -4,6 +4,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from .. import kegg
 from .. import entity_relationships
 from .constants import (
     NOT_INTEGRATED_PATHWAY_SOURCES,
@@ -11,11 +12,8 @@ from .constants import (
 from .helpers import (
     _clean_text,
     _is_reactome_id,
-    _kegg_gene_symbol,
     _normalise_label,
     _normalize_kegg_pathway_id,
-    _parse_kegg_flat_entry,
-    _parse_kegg_links,
     _parse_kegg_pathway_find,
     _parse_gmt,
     _url,
@@ -104,20 +102,15 @@ def _retrieve_kegg_pathway_members(
             ),
         )
     pathway = resolved["pathway"]
-    link_text = fetch_text(_url(kegg_api_base, f"/link/hsa/{urllib.parse.quote(pathway['id'], safe=':')}", {}))
+    # The pathway's own entry lists its genes with their symbols.
+    entry = resolved.get("entry") or kegg.parse_flat_entry(
+        fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(pathway['id'], safe=':')}", {}))
+    )
     members: list[dict[str, Any]] = []
-    for _, gene_ref in _parse_kegg_links(link_text):
-        gene_ref = _clean_text(gene_ref)
-        if not gene_ref.startswith("hsa:"):
-            continue
-        gene_entry = _parse_kegg_flat_entry(fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(gene_ref, safe=':')}", {})))
-        gene_symbol = _kegg_gene_symbol(gene_entry, gene_ref)
-        if not gene_symbol:
-            continue
+    for gene_ref, gene_symbol in kegg.pathway_genes(entry):
         members.append(
             {
                 "gene_symbol": gene_symbol,
-                "ensembl_id": "",
                 "source_evidence": {
                     "source": "KEGG REST",
                     "source_record_id": f"{pathway['id']}|{gene_ref}",
@@ -177,7 +170,6 @@ def _retrieve_msigdb_hallmark_members(
             members = [
                 {
                     "gene_symbol": gene,
-                    "ensembl_id": "",
                     "source_evidence": {
                         "source": "MSigDB Hallmark",
                         "source_record_id": set_name,
@@ -225,11 +217,15 @@ def _retrieve_msigdb_hallmark_members(
 def _resolve_kegg_pathway(target: str, *, kegg_api_base: str, fetch_text: Any) -> dict[str, Any]:
     pathway_id = _normalize_kegg_pathway_id(target)
     if pathway_id:
-        entry = _parse_kegg_flat_entry(fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(pathway_id, safe=':')}", {})))
+        entry = kegg.parse_flat_entry(fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(pathway_id, safe=':')}", {})))
         names = entry.get("NAME") or []
         if not names:
             return {"state": "pathway_not_found", "reason": "No KEGG PATHWAY record resolved the supplied pathway_id.", "candidates": []}
-        return {"state": "resolved", "pathway": {"id": pathway_id, "name": names[0], "source": "kegg", "version": "KEGG REST current"}}
+        return {
+            "state": "resolved",
+            "pathway": {"id": pathway_id, "name": names[0], "source": "kegg", "version": "KEGG REST current"},
+            "entry": entry,
+        }
     text = fetch_text(_url(kegg_api_base, f"/find/pathway/{urllib.parse.quote(target, safe='')}", {}))
     candidates = _parse_kegg_pathway_find(text)
     exact = [candidate for candidate in candidates if _normalise_label(candidate["name"].split(" - ", 1)[0]) == _normalise_label(target)]

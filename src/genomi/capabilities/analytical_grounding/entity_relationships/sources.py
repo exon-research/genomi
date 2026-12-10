@@ -6,6 +6,7 @@ import urllib.parse
 import zipfile
 from typing import Any
 
+from .. import kegg
 from .constants import TOKEN_RE
 from .helpers import (
     _candidate_label_matches,
@@ -239,7 +240,7 @@ def _kegg_compound_by_id(entity_id: str, *, kegg_api_base: str, fetch_text: Any)
     if not compound_id:
         return None
     text = fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(compound_id, safe=':')}", {}))
-    entry = _parse_kegg_flat_entry(text)
+    entry = kegg.parse_flat_entry(text)
     names = entry.get("NAME") or []
     if not names:
         return None
@@ -268,45 +269,38 @@ def _kegg_gene_relationship_records(
     compound_id = _normalize_kegg_compound_id(resolved.get("entity_id"))
     if not compound_id:
         return []
-    enzyme_links = _parse_kegg_links(fetch_text(_url(kegg_api_base, f"/link/enzyme/{urllib.parse.quote(compound_id, safe=':')}", {})))
-    enzyme_ids = [_clean_text(target) for _, target in enzyme_links if _clean_text(target).startswith("ec:")]
-    records: list[dict[str, Any]] = []
+    enzyme_links = kegg.parse_links(fetch_text(_url(kegg_api_base, f"/link/enzyme/{urllib.parse.quote(compound_id, safe=':')}", {})))
+    enzyme_ids = [target for _, target in enzyme_links if target.startswith("ec:")]
+    enzyme_genes: list[tuple[str, str]] = []
     for enzyme_id in enzyme_ids:
-        gene_links = _parse_kegg_links(fetch_text(_url(kegg_api_base, f"/link/hsa/{urllib.parse.quote(enzyme_id, safe=':.')}", {})))
-        for _, gene_ref in gene_links:
-            gene_ref = _clean_text(gene_ref)
-            if not gene_ref.startswith("hsa:"):
-                continue
-            gene_entry = _parse_kegg_flat_entry(fetch_text(_url(kegg_api_base, f"/get/{urllib.parse.quote(gene_ref, safe=':')}", {})))
-            gene = _kegg_gene_symbol(gene_entry, gene_ref)
-            if not gene:
-                continue
-            records.append(
-                {
-                    "source": "KEGG REST",
-                    "source_record_id": f"{compound_id}|{enzyme_id}|{gene_ref}",
-                    "entity": {
-                        "entity_type": "chemical",
-                        "entity_id": compound_id,
-                        "name": resolved.get("name"),
-                    },
-                    "gene": gene,
-                    "gene_product_id": gene_ref,
-                    "relationship_type": relationship_type,
-                    "evidence_code": enzyme_id,
-                    "evidence_class": "compound_enzyme_gene_link",
-                    "assigned_by": "KEGG",
-                    "reference": f"https://www.kegg.jp/entry/{gene_ref}",
-                    "enzyme": enzyme_id,
-                    "raw_source": "kegg_compound_enzyme_gene_link",
-                    "limitations": [
-                        "KEGG compound-enzyme links do not specify reaction direction; this record does not distinguish production from consumption.",
-                    ],
-                }
-            )
-            if len(records) >= limit:
-                return records
-    return records
+        gene_links = kegg.parse_links(fetch_text(_url(kegg_api_base, f"/link/hsa/{urllib.parse.quote(enzyme_id, safe=':.')}", {})))
+        enzyme_genes.extend((enzyme_id, gene_ref) for _, gene_ref in gene_links if gene_ref.startswith("hsa:"))
+    enzyme_genes = enzyme_genes[:limit]
+    symbols = kegg.gene_symbols((gene_ref for _, gene_ref in enzyme_genes), api_base=kegg_api_base, fetch_text=fetch_text)
+    return [
+        {
+            "source": "KEGG REST",
+            "source_record_id": f"{compound_id}|{enzyme_id}|{gene_ref}",
+            "entity": {
+                "entity_type": "chemical",
+                "entity_id": compound_id,
+                "name": resolved.get("name"),
+            },
+            "gene": symbols[gene_ref],
+            "gene_product_id": gene_ref,
+            "relationship_type": relationship_type,
+            "evidence_code": enzyme_id,
+            "evidence_class": "compound_enzyme_gene_link",
+            "assigned_by": "KEGG",
+            "reference": f"https://www.kegg.jp/entry/{gene_ref}",
+            "enzyme": enzyme_id,
+            "raw_source": "kegg_compound_enzyme_gene_link",
+            "limitations": [
+                "KEGG compound-enzyme links do not specify reaction direction; this record does not distinguish production from consumption.",
+            ],
+        }
+        for enzyme_id, gene_ref in enzyme_genes
+    ]
 
 
 def _hpa_entity_search(
@@ -667,41 +661,6 @@ def _chembl_mechanism_refs(values: list[Any]) -> list[dict[str, str]]:
         if any(ref.values()):
             refs.append(ref)
     return refs
-
-
-def _parse_kegg_links(text: str) -> list[tuple[str, str]]:
-    links: list[tuple[str, str]] = []
-    for line in text.splitlines():
-        if "\t" not in line:
-            continue
-        source, target = line.split("\t", 1)
-        links.append((_clean_text(source), _clean_text(target)))
-    return links
-
-
-def _parse_kegg_flat_entry(text: str) -> dict[str, list[str]]:
-    entry: dict[str, list[str]] = {}
-    current_key = ""
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        key = line[:12].strip()
-        value = line[12:].strip()
-        if key:
-            current_key = key
-            entry.setdefault(current_key, []).append(value)
-        elif current_key:
-            entry.setdefault(current_key, []).append(value)
-    return entry
-
-
-def _kegg_gene_symbol(entry: dict[str, list[str]], gene_ref: str) -> str:
-    symbol_values = entry.get("SYMBOL") or []
-    for value in symbol_values:
-        first = _clean_text(value.split(",", 1)[0]).upper()
-        if first:
-            return first
-    return _clean_text(gene_ref.split(":", 1)[-1]).upper()
 
 
 def _reactome_genes_from_participant(item: dict[str, Any]) -> list[dict[str, str]]:

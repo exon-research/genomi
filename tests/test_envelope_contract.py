@@ -189,6 +189,7 @@ class DispatchEnvelopeContractTests(GenomiRuntimeTestCase):
         self.assertEqual(envelope["finding_state"], env.NOT_ASSESSED)
         self.assertEqual(envelope["answer_readiness"], env.CANNOT_ANSWER_YET)
         self.assertEqual(envelope["observations"]["coverage_state"], "metadata_only")
+        self.assertEqual(envelope["guidance"][0], "source_metadata_only:treat_matches_as_leads_not_evidence")
 
     def test_nested_zero_counts_do_not_assert_evidence(self) -> None:
         # When every nested summary is empty, the op must not claim evidence.

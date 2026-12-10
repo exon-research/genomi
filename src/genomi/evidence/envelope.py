@@ -193,6 +193,9 @@ LIBRARY_NOT_INSTALLED_GUIDANCE = "evidence_library_not_installed:do_not_read_its
 # asked: a retry cannot help, and nothing was learned about the query.
 SOURCE_ACCESS_NOT_CONFIGURED = "source_access_not_configured"
 SOURCE_ACCESS_NOT_CONFIGURED_GUIDANCE = "source_access_not_configured:ask_user_to_configure_source_access"
+# A source matched descriptions of datasets but returned no records to read: the
+# matches say where evidence may be, and nothing about what it shows.
+SOURCE_METADATA_ONLY_GUIDANCE = "source_metadata_only:treat_matches_as_leads_not_evidence"
 SOURCE_RECORDS_REQUIRED_GUIDANCE = "source_records_required:supply_or_retrieve_source_records_before_comparing"
 
 
@@ -796,7 +799,8 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
                 library_status_payload=library_status,
                 query_scope=query_scope,
                 intent=str(result.get("intent") or result.get("how_it_helps") or ""),
-                notes=_string_notes(result),
+                # The result states how the library helps; the install action carries the why.
+                notes=[note for note in _string_notes(result) if note != result.get("how_it_helps")],
                 guidance=["blocked_missing_library:ask_user_to_install"],
             )
         return not_assessed(
@@ -864,7 +868,7 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             observations=observations,
             next_actions=_status_next_actions(status, result),
             notes=_string_notes(result),
-            guidance=_status_guidance(status),
+            guidance=[SOURCE_METADATA_ONLY_GUIDANCE],
         )
 
     positive_count = 0

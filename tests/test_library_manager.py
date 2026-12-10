@@ -214,6 +214,27 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(result["status"], "downloaded")
         self.assertEqual(result["library"], "hpo")
 
+    def test_missing_request_names_the_library_and_its_install_command(self) -> None:
+        request = manager.missing_request("hpo", intent="phenotype gene lookup", operation="phenotype.x", root=self.root)
+
+        self.assertEqual(request["status"], "requires_library_install")
+        self.assertEqual(
+            sorted(request["missing_library"]),
+            [
+                "helps",
+                "install_command",
+                "install_libraries",
+                "installed",
+                "kind",
+                "library",
+                "manual_source_required",
+                "size_class",
+                "status",
+                "title",
+            ],
+        )
+        self.assertEqual(request["ask_user"]["install_command"], request["missing_library"]["install_command"])
+
     def test_refresh_manual_without_source_reports_required(self) -> None:
         result = manager.refresh("msigdb-hallmark", root=self.root)
         self.assertEqual(result["status"], "manual_source_required")

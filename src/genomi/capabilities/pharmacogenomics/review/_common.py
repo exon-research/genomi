@@ -88,7 +88,7 @@ def _compact_references(value: object, *, limit: int = 12) -> list[JsonObject]:
     for item in _as_dicts(value)[:limit]:
         compact = _compact_selected_fields(
             item,
-            ("id", "accession_id", "symbol", "name", "object_class", "resolution"),
+            ("id", "symbol", "name"),
         )
         if compact:
             references.append(compact)

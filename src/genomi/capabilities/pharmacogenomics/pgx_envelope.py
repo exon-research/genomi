@@ -9,7 +9,6 @@ from ...evidence import envelope as _env
 
 JsonObject = dict[str, Any]
 ExtraStatusHandler = Callable[[JsonObject, JsonObject, JsonObject, JsonObject], JsonObject | None]
-NextActionFactory = Mapping[str, Any] | Callable[[JsonObject], Mapping[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -28,7 +27,7 @@ class PublicPGxSourceEnvelopeSpec:
     no_match_action: str
     no_match_guidance: tuple[str, ...]
     evidence_guidance: tuple[str, ...]
-    evidence_next_action: NextActionFactory
+    evidence_next_action: Mapping[str, Any]
     no_match_target_fields: tuple[str, ...] = ()
 
 
@@ -171,7 +170,7 @@ def build_public_pgx_source_envelope(
         coverage=coverage,
         observations=observations,
         answer_readiness=_env.SCOPED_ANSWER_ONLY,
-        next_actions=[_evidence_next_action(spec.evidence_next_action, result)],
+        next_actions=[dict(spec.evidence_next_action)],
         guidance=list(spec.evidence_guidance),
     )
 
@@ -207,9 +206,3 @@ def _medication_review_library_use(source: JsonObject) -> JsonObject:
         "library": library_id,
         "state": "failed" if source.get("availability") in failed_states else "installed",
     }
-
-
-def _evidence_next_action(action: NextActionFactory, result: JsonObject) -> JsonObject:
-    if callable(action):
-        return dict(action(result))
-    return dict(action)

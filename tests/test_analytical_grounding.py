@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from genomi.capabilities.analytical_grounding import analytical_grounding
+from genomi.interfaces.presentation import present_result
 from genomi.operations import list_operations
 
 
@@ -39,7 +40,20 @@ class AnalyticalGroundingTests(unittest.TestCase):
         self.assertEqual(result["coverage_state"], "data_returned")
         self.assertEqual(result["pathway"]["source"], "kegg")
         self.assertEqual([member["gene_symbol"] for member in result["members"]], ["HK1", "GPI"])
-        self.assertEqual(result["members"][0]["source_evidence"]["evidence_class"], "kegg_pathway_membership")
+        self.assertEqual(
+            result["source_evidence"],
+            {"source": "KEGG REST", "relationship_type": "pathway_member", "evidence_class": "kegg_pathway_membership"},
+        )
+        self.assertEqual(
+            result["members"][0],
+            {
+                "gene_symbol": "HK1",
+                "source_evidence": {
+                    "source_record_id": "hsa00010|hsa:3098",
+                    "reference": "https://www.kegg.jp/entry/hsa00010+hsa:3098",
+                },
+            },
+        )
 
     def test_pathway_members_use_host_semantic_pathway_hint(self) -> None:
         result = analytical_grounding.retrieve_pathway_member_genes(
@@ -112,6 +126,8 @@ class AnalyticalGroundingTests(unittest.TestCase):
         self.assertEqual(result["cell_type"]["source"], "hpa")
         self.assertEqual([marker["gene_symbol"] for marker in result["markers"]], ["ABCB4", "ABCC2"])
         self.assertEqual(result["markers"][0]["marker_strength"]["expression_unit"], "nCPM")
+        self.assertEqual(result["source_evidence"]["source"], "Human Protein Atlas")
+        self.assertEqual(sorted(result["markers"][0]["source_evidence"]), ["reference", "source_record_id"])
         self.assertNotIn("answer", result)
 
     def test_cell_type_markers_use_host_semantic_cell_hint(self) -> None:
@@ -313,6 +329,11 @@ class AnalyticalGroundingTests(unittest.TestCase):
         self.assertEqual(result["status"], "requires_library_install")
         self.assertTrue(result["missing_library"]["manual_source_required"])
         self.assertIn("--msigdb-gmt", result["ask_user"]["install_command"])
+        presented = present_result("pathway.retrieve_members", result)
+        self.assertEqual(
+            presented["ask_user"]["install_command"],
+            "genomi install --libraries msigdb-hallmark --msigdb-gmt <h.all.symbols.gmt>",
+        )
 
     def test_operation_metadata_exposes_analytical_grounding_capability(self) -> None:
         capability_tools = {tool["name"]: tool for tool in list_operations(capability="analytical-grounding")}
@@ -387,21 +408,12 @@ def _fake_fetch_json(url: str):
 
 
 def _fake_fetch_text(url: str) -> str:
-    if "/get/hsa00010" in url:
+    if url.endswith("/get/hsa00010"):
         return """ENTRY       hsa00010                    Pathway
 NAME        Glycolysis / Gluconeogenesis - Homo sapiens (human)
-"""
-    if "/link/hsa/hsa00010" in url:
-        return "path:hsa00010\thsa:3098\npath:hsa00010\thsa:2821\n"
-    if "/get/hsa:3098" in url:
-        return """ENTRY       3098              CDS       T01001
-SYMBOL      HK1, HXK1
-NAME        (RefSeq) hexokinase 1
-"""
-    if "/get/hsa:2821" in url:
-        return """ENTRY       2821              CDS       T01001
-SYMBOL      GPI
-NAME        (RefSeq) glucose-6-phosphate isomerase
+GENE        3098  HK1; hexokinase 1 [KO:K00844] [EC:2.7.1.1]
+            2821  GPI; glucose-6-phosphate isomerase [KO:K01810] [EC:5.3.1.9]
+COMPOUND    C00022  Pyruvate
 """
     raise AssertionError(f"Unexpected URL: {url}")
 

@@ -72,6 +72,10 @@ class ClinPGxTests(unittest.TestCase):
                             },
                             "relatedChemicals": [{"objCls": "Chemical", "id": "PA449053", "name": "clopidogrel"}],
                             "allelePhenotypes": [{"allele": "*2", "phenotype": "CYP2C19*2 is assigned as a no function allele by CPIC."}],
+                            "history": [
+                                {"date": "2018-04-23T09:32:47.846-07:00", "type": "Update", "description": "Added PMID 29653637 to evidence"},
+                                {"date": "2021-05-10T05:41:24.138-07:00", "type": "Update", "description": "Added DPWG guideline"},
+                            ],
                         }
                     ],
                 }
@@ -114,7 +118,23 @@ class ClinPGxTests(unittest.TestCase):
         self.assertEqual(result["label_annotations"][0]["testing_level"], "Actionable PGx")
         self.assertNotIn("raw", result["label_annotations"][0])
         self.assertEqual(result["sample_follow_up_targets"]["genes"][0]["symbol"], "CYP2C19")
-        self.assertEqual(result["sample_follow_up_targets"]["haplotypes"][0]["symbol"], "CYP2C19*2")
+        self.assertEqual(
+            result["sample_follow_up_targets"]["haplotypes"],
+            [{"id": "PA165980635", "symbol": "CYP2C19*2", "name": "*2"}],
+        )
+        self.assertEqual(result["clinical_annotations"][0]["haplotypes"], result["sample_follow_up_targets"]["haplotypes"])
+        self.assertEqual(result["clinical_annotations"][0]["related_chemicals"], [{"id": "PA449053", "name": "clopidogrel"}])
+        self.assertEqual(result["clinical_annotations"][0]["last_updated"], "2021-05-10")
+        self.assertEqual(
+            result["evidence_envelope"]["next_actions"],
+            [
+                {
+                    "action": "check_sample_support_before_personal_statement",
+                    "operation": "variant.resolve",
+                    "target_fields": ["sample_follow_up_targets"],
+                }
+            ],
+        )
         self.assertEqual(result["clinical_verification"]["status"], "informational_evidence_review_requires_clinical_confirmation")
         self.assertIn("guideline_annotation", result["clinical_verification"]["public_evidence_classes"])
         self.assertEqual(result["evidence_envelope"]["coverage"]["libraries"][0]["library"], "clinpgx")
@@ -278,7 +298,7 @@ class ClinPGxTests(unittest.TestCase):
         cpic = evidence_source_catalog(source_id="cpic")["sources"][0]
         self.assertEqual(cpic["adapter_status"], "implemented_api_fetch")
         self.assertIn("pharmacogenomics.fetch_clinpgx", cpic["genomi_operations"])
-        self.assertTrue(cpic["agent_contract"]["use_implemented_adapter_first"])
+        self.assertEqual(cpic["query_mode"], "implemented_operation")
 
     def test_call_operation_uses_clinpgx_lookup(self) -> None:
         def fake_fetch(base_url, path, *, query=None, raw_calls):

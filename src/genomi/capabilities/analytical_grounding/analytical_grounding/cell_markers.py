@@ -102,7 +102,6 @@ def _retrieve_table_cell_type_markers(
                 "gene_symbol": _clean_text(gene).upper(),
                 "marker_strength": strength,
                 "lineage_context": lineage,
-                "source": _cell_marker_source_label(source_key),
                 "source_evidence": {
                     "source": _cell_marker_source_label(source_key),
                     "source_record_id": _first_present(row, ["record_id", "id", "source_id"]) or f"{source_key}:{index + 1}",

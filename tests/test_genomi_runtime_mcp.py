@@ -118,6 +118,19 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "source_catalog", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
 
+    def test_resource_listing_presents_every_library_and_each_source_once(self) -> None:
+        resources = call_operation("genomi.list_resources", {})
+
+        presented = present_result("genomi.list_resources", resources)
+
+        self.assertEqual(
+            [row["library"] for row in presented["resource_groups"]["public_libraries"]],
+            [row["library"] for row in resources["resource_groups"]["public_libraries"]],
+        )
+        source_ids = [source["source_id"] for source in presented["source_catalog"]["sources"]]
+        self.assertEqual(len(source_ids), presented["source_catalog"]["summary"]["source_count"])
+        self.assertEqual(len(source_ids), len(set(source_ids)))
+
     def test_library_inventory_presents_one_row_per_library(self) -> None:
         inventory = call_operation("genomi.check_libraries", {})
 

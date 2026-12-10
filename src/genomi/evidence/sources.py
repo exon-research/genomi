@@ -383,11 +383,22 @@ def evidence_source_catalog(
         "filters": {"target_type": target_type, "source_id": source_id},
         "summary": {"source_count": len(sources)},
         "sources": sources,
+        # How any listed source is queried and how a reviewed finding is kept; stated
+        # once for the catalog rather than on every source.
         "storage_contract": {
-            "structured_local_sources": [
-                "Use existing local adapters when adapter_status starts with implemented_.",
-                "Use research.record for current web, guideline, database, or literature findings that use external review.",
-            ],
+            "query_modes": {
+                "implemented_operation": "Call the source's genomi_operations first.",
+                "focused_source_review": [
+                    "Use the selected public target to inspect the official source or primary literature.",
+                    "Extract only the finding needed for the user's question.",
+                    "Store the reviewed finding before interpretation or future reuse.",
+                ],
+            },
+            "record_with": "research.record",
+            "record_scope": {
+                "shared": "Reusable public-target findings such as guideline rows, variant assertions, gene validity, and source summaries.",
+                "private": "User-specific combinations involving personal genotype, medication list, phenotype, family history, or interpretation.",
+            },
             "record_research_target_types": ["variant", "gene", "drug", "condition", "topic"],
             "record_research_required_fields": [
                 "target.type and target identifier",
@@ -402,36 +413,13 @@ def evidence_source_catalog(
 
 
 def _agent_source_contract(source: dict[str, Any]) -> dict[str, Any]:
-    source_id = str(source["source_id"])
-    adapter_status = str(source["adapter_status"])
-    contract: dict[str, Any] = {
+    implemented = str(source["adapter_status"]).startswith("implemented_")
+    return {
         **source,
-        "official_url": SOURCE_HOME_URLS.get(source_id),
-        "agent_contract": {
-            "query_mode": "implemented_operation" if adapter_status.startswith("implemented_") else "focused_source_review",
-            "public_target_inputs": _public_target_inputs(source),
-            "available_operations": list(source["genomi_operations"]),
-            "record_with": "research.record",
-            "record_scope": {
-                "shared": "Reusable public-target findings such as guideline rows, variant assertions, gene validity, and source summaries.",
-                "private": "User-specific combinations involving personal genotype, medication list, phenotype, family history, or interpretation.",
-            },
-            "reviewed_finding_shape": {
-                "target": "type plus gene, drug, condition, topic, or normalized allele fields",
-                "source": "title, url, accessed_at, optional published_at",
-                "finding": "short exact excerpt or precise source-backed summary",
-            },
-        },
+        "official_url": SOURCE_HOME_URLS.get(str(source["source_id"])),
+        "query_mode": "implemented_operation" if implemented else "focused_source_review",
+        "public_target_inputs": _public_target_inputs(source),
     }
-    if adapter_status.startswith("implemented_"):
-        contract["agent_contract"]["use_implemented_adapter_first"] = True
-    else:
-        contract["agent_contract"]["focused_review_steps"] = [
-            "Use the selected public target to inspect the official source or primary literature.",
-            "Extract only the finding needed for the user's question.",
-            "Store the reviewed finding before interpretation or future reuse.",
-        ]
-    return contract
 
 
 def _public_target_inputs(source: dict[str, Any]) -> list[str]:

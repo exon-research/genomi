@@ -441,16 +441,11 @@ FORMULA     C3H4O3
         return "cpd:C00022\tec:1.2.4.1\n"
     if "/link/hsa/ec%3A1.2.4.1" in url or "/link/hsa/ec:1.2.4.1" in url:
         return "ec:1.2.4.1\thsa:5160\nec:1.2.4.1\thsa:5162\n"
-    if "/get/hsa:5160" in url:
-        return """ENTRY       5160              CDS       T01001
-SYMBOL      PDHA1, PDHA
-NAME        (RefSeq) pyruvate dehydrogenase E1 subunit alpha 1
-"""
-    if "/get/hsa:5162" in url:
-        return """ENTRY       5162              CDS       T01001
-SYMBOL      PDHB
-NAME        (RefSeq) pyruvate dehydrogenase E1 subunit beta
-"""
+    if url.endswith("/list/hsa:5160+hsa:5162"):
+        return (
+            "hsa:5160\tPDHA1, PDHA; pyruvate dehydrogenase E1 subunit alpha 1\n"
+            "hsa:5162\tPDHB; pyruvate dehydrogenase E1 subunit beta\n"
+        )
     raise AssertionError(f"Unexpected URL: {url}")
 
 

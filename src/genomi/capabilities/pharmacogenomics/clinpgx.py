@@ -45,10 +45,10 @@ _CLINPGX_ENVELOPE = PublicPGxSourceEnvelopeSpec(
         "clinical_verification:check_actionability_boundary",
         "sample_context:use_follow_up_targets",
     ),
-    evidence_next_action=lambda result: {
+    evidence_next_action={
         "action": "check_sample_support_before_personal_statement",
         "operation": "variant.resolve",
-        "follow_up_targets": result.get("sample_follow_up_targets") or {},
+        "target_fields": ["sample_follow_up_targets"],
     },
 )
 
@@ -411,7 +411,7 @@ def _normalize_guideline_annotation(row: dict[str, Any], *, base_url: str, inclu
         "related_chemicals": _references(row.get("relatedChemicals")),
         "related_alleles": _references(row.get("relatedAlleles")),
         "literature": _literature(row.get("literature")),
-        "history": _history(row.get("history")),
+        "last_updated": _last_updated(row.get("history")),
         "source_url": _record_url(base_url, "guidelineAnnotation", row.get("id")),
     }
     if include_raw_records:
@@ -437,7 +437,7 @@ def _normalize_clinical_annotation(row: dict[str, Any], *, base_url: str, includ
         "diplotypes": _references(location.get("diplotypes")),
         "display_name": location.get("displayName"),
         "literature": _literature(row.get("literature")),
-        "history": _history(row.get("history")),
+        "last_updated": _last_updated(row.get("history")),
         "source_url": _record_url(base_url, "clinicalAnnotation", row.get("id") or row.get("accessionId")),
     }
     if include_raw_records:
@@ -465,7 +465,7 @@ def _normalize_label_annotation(row: dict[str, Any], *, base_url: str, include_r
         "prescribing_genes": _references(row.get("prescribingGenes")),
         "related_chemicals": _references(row.get("relatedChemicals")),
         "literature": _literature(row.get("literature")),
-        "history": _history(row.get("history")),
+        "last_updated": _last_updated(row.get("history")),
         "source_url": _record_url(base_url, "label", row.get("id")),
     }
     if include_raw_records:
@@ -684,7 +684,13 @@ def _normalize_reference(row: dict[str, Any], *, resolution: str) -> dict[str, A
 
 
 def _references(value: Any) -> list[dict[str, Any]]:
-    return [_normalize_reference(item, resolution="record") for item in _as_list(value) if isinstance(item, dict)]
+    """The entities a record names; the field holding them says what kind they are."""
+
+    return [
+        {key: item[key] for key in ("id", "symbol", "name") if item.get(key)}
+        for item in _as_list(value)
+        if isinstance(item, dict)
+    ]
 
 
 def _literature(value: Any) -> list[dict[str, Any]]:
@@ -713,12 +719,11 @@ def _cross_references(value: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _history(value: Any) -> list[dict[str, Any]]:
-    return [
-        {"date": row.get("date"), "type": row.get("type"), "description": row.get("description")}
-        for row in _as_list(value)
-        if isinstance(row, dict)
-    ]
+def _last_updated(history: Any) -> str | None:
+    """The day of the record's most recent curation entry."""
+
+    dates = sorted(str(row["date"])[:10] for row in _as_list(history) if isinstance(row, dict) and row.get("date"))
+    return dates[-1] if dates else None
 
 
 def _term(value: Any) -> str | None:

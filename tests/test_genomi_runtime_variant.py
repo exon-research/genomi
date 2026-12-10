@@ -399,12 +399,14 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
     def test_resources_list_exposes_public_resources_without_active_indexes(self) -> None:
         result = call_operation("genomi.list_resources")
 
-        self.assertIn("resource_groups", result)
-        self.assertIn("source_adapters", [group["id"] for group in result["resource_groups"]])
-        self.assertNotIn("active_genome_index", [group["id"] for group in result["resource_groups"]])
-        resource_groups = {group["id"]: group for group in result["resource_groups"]}
-        self.assertIn("pharmacogenomics", resource_groups)
-        pgx_resources = {resource["id"]: resource for resource in resource_groups["pharmacogenomics"]["resources"]}
+        resource_groups = result["resource_groups"]
+        self.assertEqual(
+            sorted(resource_groups),
+            ["ancestry_reference_panels", "evidence_storage", "journal", "pharmacogenomics", "polygenic_scores", "public_libraries"],
+        )
+        self.assertIn("clinvar-grch38", {library["library"] for library in resource_groups["public_libraries"]})
+        self.assertIn("gwas_catalog", {source["source_id"] for source in result["source_catalog"]["sources"]})
+        pgx_resources = {resource["id"]: resource for resource in resource_groups["pharmacogenomics"]}
         self.assertEqual(pgx_resources["pgx_capability_inventory"]["capabilities"]["status"], "completed")
         self.assertIn("broad_vcf_pgx_calling", pgx_resources["pgx_capability_inventory"]["capabilities"]["capability_axes"])
         self.assertIn("source_catalog", result)
@@ -430,7 +432,7 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         hidden = call_operation("genomi.list_resources")
         hidden_text = json.dumps(hidden)
         self.assertNotIn(set_result["context"]["active_agi_id"], hidden_text)
-        self.assertNotIn("active_genome_index", [group["id"] for group in hidden["resource_groups"]])
+        self.assertEqual(sorted(hidden["resource_groups"]), sorted(resource_groups))
 
     def test_sources_list_exposes_agent_review_contracts(self) -> None:
         result = call_operation("research.list_sources", {"target_type": "drug"})
@@ -439,13 +441,15 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         self.assertIn("pgxdb", by_id)
         self.assertIn("pharmgkb", by_id)
         self.assertIn("cpic", by_id)
-        self.assertEqual(by_id["pgxdb"]["agent_contract"]["query_mode"], "implemented_operation")
-        self.assertTrue(by_id["pgxdb"]["agent_contract"]["use_implemented_adapter_first"])
-        self.assertEqual(by_id["pharmgkb"]["agent_contract"]["query_mode"], "implemented_operation")
-        self.assertTrue(by_id["pharmgkb"]["agent_contract"]["use_implemented_adapter_first"])
-        self.assertIn("pharmacogenomics.fetch_clinpgx", by_id["cpic"]["agent_contract"]["available_operations"])
-        self.assertNotIn("operation_sequence", by_id["cpic"]["agent_contract"])
-        self.assertIn("DrugBank ID", by_id["pgxdb"]["agent_contract"]["public_target_inputs"])
+        self.assertEqual(by_id["pgxdb"]["query_mode"], "implemented_operation")
+        self.assertEqual(by_id["pharmgkb"]["query_mode"], "implemented_operation")
+        self.assertIn("pharmacogenomics.fetch_clinpgx", by_id["cpic"]["genomi_operations"])
+        self.assertIn("DrugBank ID", by_id["pgxdb"]["public_target_inputs"])
+        self.assertEqual(result["storage_contract"]["record_with"], "research.record")
+        self.assertEqual(
+            result["storage_contract"]["query_modes"]["implemented_operation"],
+            "Call the source's genomi_operations first.",
+        )
 
     def test_direct_public_evidence_tools_remain_available_without_vcf(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
