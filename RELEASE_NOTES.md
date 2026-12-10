@@ -337,6 +337,54 @@
   `decision_evidence.decision_grade_candidate`. It shared the name
   `top_observed_candidate` with the top-ranked candidate, so a result could show
   a top candidate and a null one side by side.
+- **Polygenic scores you can read.** `prs.calculate_score` places a score among
+  1000 Genomes reference samples scored on the same variants and reports an
+  ancestry-adjusted z-score and percentile, with the reference sample count, the
+  fraction of the score compared, and how far the genome sits from the score's
+  development population. `prs.import_reference_genotypes` fetches the reference
+  genotypes per score (up to 5,000 variants, resumable). `score_mean` and
+  `score_sd` are removed; no absolute risk or clinical category is given.
+  Ancestry projection with missing markers is solved on the usable markers, and
+  `pca_projection.missing_markers_imputed_to_panel_mean` is now
+  `missing_marker_count`.
+- **Computational effect predictions for variants no catalogue covers.**
+  `variant.fetch_effect_predictions` returns AlphaMissense missense scores,
+  LOFTEE loss-of-function confidence and gnomAD gene constraint for up to 50
+  variants on GRCh37 or GRCh38, read live from Ensembl VEP and gnomAD. Every
+  result names the model, release, published thresholds and the variant types
+  each model does not score; a variant outside a model's scope is out of scope,
+  never benign. `variant.resolve` points to it for a variant ClinVar holds no
+  record of.
+- **Rare-variant triage and the ACMG secondary-findings screen.**
+  `rare_variants.triage_candidates` ranks a genome's rare ClinVar-recorded
+  variants into evidence rows (rarity and source, consequence, ClinVar review
+  state, gene constraint, inheritance fit including carrier and possible
+  compound heterozygote with phase unknown, optional HPO match).
+  `rare_variants.screen_secondary_findings` screens the ACMG SF v3.3 genes with
+  per-gene assessability, so an unassessed gene is never reported as clear.
+  Variants without a ClinVar record are stated in `coverage` as not assessed.
+  Adds the optional `gnomad-gene-constraint` library.
+- **Medication reviews state what was not determined for CYP2D6 and the HLA risk
+  alleles.** A review names the allele-defining markers that were read and the
+  structural and copy-number allele classes an array or VCF-derived index cannot
+  show, and states no CYP2D6 metabolizer phenotype from such data. For
+  HLA-B\*57:01, \*58:01 and \*15:02 the tag SNP is reported as a cited proxy
+  with the populations it was validated in and a requirement for clinical HLA
+  typing; an allele with no validated tag is not determined, never negative.
+- **Evidence updates: "what changed for me since last time?"**
+  `evidence_updates.record_finding_snapshot` saves the ClinVar classifications
+  of the variants a genome carries with the ClinVar release they were read from.
+  After a library refresh, `evidence_updates.compare_finding_snapshot` reports
+  reclassified, newly matched and no-longer-matched variants between the two
+  named releases. An unrefreshed library and a missing baseline are their own
+  states. ClinVar only for now.
+- **Lab results beside your genotype.** `health_markers.relate_measurements`
+  takes dated ferritin, transferrin saturation, alpha-1 antitrypsin, Lp(a),
+  HbA1c, fasting glucose or LDL cholesterol values and returns each beside the
+  HFE, SERPINA1, LPA, TCF7L2 or APOE genotype that bears on it, compared only
+  against cited guideline thresholds. Undeclared analytes, units or implausible
+  values are refused; unread genotypes and unsupplied measurements are not
+  assessed.
 
 # Genomi 0.1.0 Release Notes
 
