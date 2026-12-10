@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
@@ -308,16 +305,3 @@ def _source_review_plan(phenotype_text: str, drug_context: dict[str, str]) -> di
     }
 
 
-def _fetch_opentargets_graphql(api_url: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-    body = json.dumps({"query": query, "variables": variables}).encode("utf-8")
-    request = urllib.request.Request(
-        api_url,
-        data=body,
-        headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "genomi/0.1"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    if payload.get("errors"):
-        raise ValueError(str(payload["errors"]))
-    return payload

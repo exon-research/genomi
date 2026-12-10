@@ -75,11 +75,11 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
 
     def test_review_uses_host_semantic_drug_and_gene_terms_for_retrieval(self) -> None:
         clinpgx_result = {
-            "source": {"source_id": "clinpgx", "api_url": "https://api.pharmgkb.org/v1"},
+            "source": {"source_id": "clinpgx", "api_url": "https://api.clinpgx.org/v1"},
             "summary": {"guideline_annotation_count": 1, "clinical_annotation_count": 0, "label_annotation_count": 0},
             "clinical_annotations": [],
             "sample_follow_up_targets": {"rsids": [], "genes": [{"symbol": "CYP2C19"}]},
-            "raw_calls": [{"url": "https://api.pharmgkb.org/v1/data/guidelineAnnotation", "status": 200}],
+            "raw_calls": [{"url": "https://api.clinpgx.org/v1/data/guidelineAnnotation", "status": 200}],
             "record_research_payloads": [{"target": {"type": "drug", "drug": "clopidogrel"}}],
         }
         pgxdb_result = {
@@ -148,7 +148,7 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
 
     def test_review_composes_public_pgx_and_sample_lookup(self) -> None:
         clinpgx_result = {
-            "source": {"source_id": "clinpgx", "api_url": "https://api.pharmgkb.org/v1"},
+            "source": {"source_id": "clinpgx", "api_url": "https://api.clinpgx.org/v1"},
             "summary": {"guideline_annotation_count": 1, "clinical_annotation_count": 1, "label_annotation_count": 1},
             "clinical_annotations": [
                 {
@@ -167,7 +167,7 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
             "clinical_verification": {
                 "requires_before_personal_actionability": ["clinical context such as indication and clinician review"]
             },
-            "raw_calls": [{"url": "https://api.pharmgkb.org/v1/data/guidelineAnnotation", "status": 200}],
+            "raw_calls": [{"url": "https://api.clinpgx.org/v1/data/guidelineAnnotation", "status": 200}],
             "record_research_payloads": [{"target": {"type": "drug", "drug": "clopidogrel"}}],
         }
         pgxdb_result = {
@@ -394,7 +394,7 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
                     "evidence_class": "clinical_annotation",
                     "name": "rs1061622 and infliximab",
                     "summary": "TNFRSF1B rs1061622 has public drug-response evidence for infliximab.",
-                    "source_url": "https://api.pharmgkb.org/v1/data/clinicalAnnotation/1444704321",
+                    "source_url": "https://api.clinpgx.org/v1/data/clinicalAnnotation/1444704321",
                     "related_genes": [{"symbol": "TNFRSF1B"}],
                     "related_chemicals": [{"name": "infliximab"}],
                 }
@@ -460,7 +460,7 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
     def test_evidence_ids_are_stable_across_source_access_timestamps(self) -> None:
         def clinpgx_result(accessed_at: str) -> dict[str, object]:
             return {
-                "source": {"source_id": "clinpgx", "api_url": "https://api.pharmgkb.org/v1", "accessed_at": accessed_at},
+                "source": {"source_id": "clinpgx", "api_url": "https://api.clinpgx.org/v1", "accessed_at": accessed_at},
                 "summary": {"guideline_annotation_count": 1, "clinical_annotation_count": 0, "label_annotation_count": 0},
                 "guideline_annotations": [
                     {
@@ -469,7 +469,7 @@ class PGxMedicationReviewCompositionTests(PGxMedicationReviewTestBase):
                         "name": "Clopidogrel and CYP2C19",
                         "guideline_source": "CPIC",
                         "summary": "CYP2C19 alleles affect clopidogrel response.",
-                        "source_url": "https://api.pharmgkb.org/v1/data/guidelineAnnotation/123",
+                        "source_url": "https://api.clinpgx.org/v1/data/guidelineAnnotation/123",
                         "related_genes": [{"symbol": "CYP2C19"}],
                     }
                 ],

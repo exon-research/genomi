@@ -581,7 +581,7 @@
           },
           "api_url": {
             "type": "string",
-            "default": "https://api.pharmgkb.org/v1"
+            "default": "https://api.clinpgx.org/v1"
           },
           "semantic_context": {
             "$ref": "#/schema_fragments/properties/semantic_context"

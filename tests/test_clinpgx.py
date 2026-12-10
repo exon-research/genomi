@@ -122,8 +122,8 @@ class ClinPGxTests(unittest.TestCase):
         self.assertEqual(result["record_research_payloads"][0]["captured_by"], "genomi call pharmacogenomics.fetch_clinpgx")
         self.assertIn("CPIC recommends", result["record_research_payloads"][0]["finding"]["text"])
         self.assertEqual(result["record_research_payloads"][0]["source"]["source_id"], "clinpgx")
-        self.assertEqual(result["record_research_payloads"][0]["source"]["api_url"], "https://api.pharmgkb.org/v1")
-        self.assertEqual(result["record_research_payloads"][0]["source"]["swagger_url"], "https://api.pharmgkb.org/swagger/")
+        self.assertEqual(result["record_research_payloads"][0]["source"]["api_url"], "https://api.clinpgx.org/v1")
+        self.assertEqual(result["record_research_payloads"][0]["source"]["swagger_url"], "https://api.clinpgx.org/swagger/")
         self.assertEqual(result["record_research_payloads"][0]["source"]["citations"][0]["id"], 15127862)
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"
@@ -133,7 +133,7 @@ class ClinPGxTests(unittest.TestCase):
             self.assertGreaterEqual(stored["count"], 1)
             self.assertIn("clinpgx_", stored["records"][0]["finding"]["type"])
             self.assertEqual(stored["records"][0]["source"]["source_id"], "clinpgx")
-            self.assertEqual(stored["records"][0]["source"]["api_url"], "https://api.pharmgkb.org/v1")
+            self.assertEqual(stored["records"][0]["source"]["api_url"], "https://api.clinpgx.org/v1")
             self.assertEqual(stored["records"][0]["source"]["citations"][0]["id"], 15127862)
 
     def test_lookup_can_include_compact_raw_records_when_requested(self) -> None:
@@ -256,11 +256,11 @@ class ClinPGxTests(unittest.TestCase):
 
     def test_clinpgx_404_is_empty_result_not_source_error(self) -> None:
         raw_calls = []
-        error = urllib.error.HTTPError("https://api.pharmgkb.org/v1/data/clinicalAnnotation", 404, "Not Found", {}, None)
+        error = urllib.error.HTTPError("https://api.clinpgx.org/v1/data/clinicalAnnotation", 404, "Not Found", {}, None)
 
         with patch("genomi.capabilities.pharmacogenomics.clinpgx.urllib.request.urlopen", side_effect=error):
             payload = clinpgx._fetch_json(  # pylint: disable=protected-access
-                "https://api.pharmgkb.org/v1",
+                "https://api.clinpgx.org/v1",
                 "/data/clinicalAnnotation",
                 raw_calls=raw_calls,
             )

@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from ...runtime.http_json import post_json
 from .constants import (
     STRICT_PATHOGENIC_CLINSIG,
 )
@@ -80,18 +81,8 @@ def read_vcf_header_metadata(path: str | Path) -> dict[str, str]:
 
 
 def _post_graphql(api_url: str, payload: dict[str, Any]) -> dict[str, Any]:
-    request = urllib.request.Request(
-        api_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": "genomi/0.1",
-        },
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8"))
+        return post_json(api_url, payload)
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"gnomAD API request failed: HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:

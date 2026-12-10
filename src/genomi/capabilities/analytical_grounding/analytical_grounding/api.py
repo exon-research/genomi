@@ -4,6 +4,9 @@ import urllib.error
 from pathlib import Path
 from typing import Any
 
+from ....runtime.http_json import fetch_json as _fetch_json
+from ....runtime.http_text import fetch_bytes as _fetch_bytes
+from ....runtime.http_text import fetch_text as _fetch_text
 from ....retrieval import semantic as retrieval_semantic
 from .. import entity_relationships
 from .cell_markers import _retrieve_hpa_cell_type_markers, _retrieve_table_cell_type_markers
@@ -19,9 +22,6 @@ from .constants import (
 )
 from .helpers import (
     _clean_text,
-    _fetch_bytes,
-    _fetch_json,
-    _fetch_text,
     _feature_order_key,
     _dominant_feature_class,
     _looks_like_pathway_identifier,

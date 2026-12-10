@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import html
-import json
 import re
 import urllib.parse
-import urllib.request
 from typing import Any
 
 from .constants import (
@@ -202,24 +200,6 @@ def _url(base: str, path: str, params: dict[str, str]) -> str:
     if params:
         url += "?" + urllib.parse.urlencode({key: value for key, value in params.items() if value})
     return url
-
-
-def _fetch_json(url: str) -> Any:
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _fetch_text(url: str) -> str:
-    request = urllib.request.Request(url, headers={"Accept": "text/plain", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8")
-
-
-def _fetch_bytes(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"Accept": "application/octet-stream", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read()
 
 
 def _safe_float(value: Any) -> float:

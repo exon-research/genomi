@@ -20,7 +20,6 @@ from ._base import (
     _dedupe,
     _dedupe_dicts,
     _dedupe_records,
-    _fetch_opentargets_graphql,
     _field_matches,
     _first_semantic_text,
     _meaningful_tokens,

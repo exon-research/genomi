@@ -4,7 +4,6 @@ import csv
 import gzip
 import re
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -298,18 +297,3 @@ def _url(base: str, path: str, params: dict[str, str]) -> str:
     return url
 
 
-def _fetch_json(url: str) -> Any:
-    with urllib.request.urlopen(url, timeout=30) as response:
-        import json
-
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _fetch_text(url: str) -> str:
-    with urllib.request.urlopen(url, timeout=30) as response:
-        return response.read().decode("utf-8")
-
-
-def _fetch_bytes(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=30) as response:
-        return response.read()

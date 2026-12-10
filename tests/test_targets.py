@@ -248,6 +248,21 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         self.assertEqual(result["gene_membership"][1]["evidence_record_count"], 1)
         self.assertEqual(len(result["source_records"]), 1)
 
+    def test_compare_drug_target_without_source_records_is_not_assessed(self) -> None:
+        result = compare_target_gene_evidence(
+            drug_class="beta agonist",
+            genes=["ADRB2", "IL13"],
+            search_stored_research=False,
+        )
+
+        self.assertEqual(result["status"], "source_records_required")
+        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "not_assessed")
+        self.assertEqual(envelope["guidance"], ["source_records_required:supply_or_retrieve_source_records_before_comparing"])
+        self.assertEqual(result["unmatched_candidates"], ["ADRB2", "IL13"])
+        self.assertEqual(envelope["next_actions"][0]["operation"], "research.list_sources")
+
     def test_compare_drug_target_prefers_direct_mechanism_source(self) -> None:
         result = compare_target_gene_evidence(
             drug_class="beta agonist",

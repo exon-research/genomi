@@ -16,7 +16,6 @@ from .helpers import (
     _canonical,
     _clean_text,
     _dedupe_text,
-    _fetch_json,
     _fetch_text,
     _first_score,
     _first_semantic_text,

@@ -188,6 +188,49 @@ def _personal_context(
     return payload
 
 
+LIBRARY_NOT_INSTALLED_GUIDANCE = "evidence_library_not_installed:do_not_read_its_missing_records_as_no_record"
+SOURCE_RECORDS_REQUIRED_GUIDANCE = "source_records_required:supply_or_retrieve_source_records_before_comparing"
+
+
+def note_missing_library(envelope: dict[str, Any], library_status: dict[str, Any]) -> dict[str, Any]:
+    """State a library that is not installed on an envelope that carries other evidence.
+
+    The evidence the other sources returned stands; the library's absence is
+    recorded so its empty section is not read as "no record".
+    """
+
+    library = {
+        key: library_status[key]
+        for key in ("library", "title", "install_command", "helps")
+        if library_status.get(key)
+    }
+    coverage = envelope.setdefault("coverage", {})
+    coverage.setdefault("libraries", []).append({**library, "state": "missing"})
+    envelope.setdefault("next_actions", []).append(
+        {"action": "install_library", "library": library["library"], "install_command": library.get("install_command")}
+    )
+    if LIBRARY_NOT_INSTALLED_GUIDANCE not in envelope.get("guidance", []):
+        envelope["guidance"] = [*envelope.get("guidance", []), LIBRARY_NOT_INSTALLED_GUIDANCE]
+    return envelope
+
+
+def source_records_required(
+    *,
+    operation: str,
+    query_scope: dict[str, Any] | None = None,
+    next_actions: Iterable[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A comparison that had no source records to compare its candidates against."""
+
+    return not_assessed(
+        operation=operation,
+        reason="No source records were supplied, stored, or retrieved, so the candidates were not compared.",
+        query_scope=query_scope,
+        next_actions=next_actions,
+        guidance=[SOURCE_RECORDS_REQUIRED_GUIDANCE],
+    )
+
+
 def _coverage(
     *,
     libraries: Iterable[LibraryUse | dict[str, Any]] | None = None,

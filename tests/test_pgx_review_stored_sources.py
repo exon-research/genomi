@@ -660,8 +660,8 @@ class PGxMedicationReviewStoredSourcesTests(PGxMedicationReviewTestBase):
             "summary": {"guideline_annotation_count": 0, "clinical_annotation_count": 0, "label_annotation_count": 0},
             "sample_follow_up_targets": {"rsids": [], "genes": []},
             "clinical_verification": {"requires_before_personal_actionability": []},
-            "raw_calls": [{"url": "https://api.pharmgkb.org/v1/data/chemical", "status": None, "error": "timeout"}],
-            "warnings": [{"url": "https://api.pharmgkb.org/v1/data/chemical", "status": None, "error": "timeout"}],
+            "raw_calls": [{"url": "https://api.clinpgx.org/v1/data/chemical", "status": None, "error": "timeout"}],
+            "warnings": [{"url": "https://api.clinpgx.org/v1/data/chemical", "status": None, "error": "timeout"}],
             "record_research_payloads": [],
         }
         pgxdb_result = {
@@ -708,7 +708,7 @@ class PGxMedicationReviewStoredSourcesTests(PGxMedicationReviewTestBase):
             "summary": {"guideline_annotation_count": 1, "clinical_annotation_count": 0, "label_annotation_count": 0},
             "sample_follow_up_targets": {"rsids": [], "genes": []},
             "clinical_verification": {"requires_before_personal_actionability": []},
-            "raw_calls": [{"url": "https://api.pharmgkb.org/v1/data/guidelineAnnotation", "status": 200}],
+            "raw_calls": [{"url": "https://api.clinpgx.org/v1/data/guidelineAnnotation", "status": 200}],
             "record_research_payloads": [],
         }
         pgxdb_result = {
@@ -746,7 +746,7 @@ class PGxMedicationReviewStoredSourcesTests(PGxMedicationReviewTestBase):
             "summary": {"guideline_annotation_count": 0, "clinical_annotation_count": 0, "label_annotation_count": 0},
             "sample_follow_up_targets": {"rsids": [], "genes": []},
             "clinical_verification": {"requires_before_personal_actionability": []},
-            "raw_calls": [{"url": "https://api.pharmgkb.org/v1/data/chemical", "status": 200}],
+            "raw_calls": [{"url": "https://api.clinpgx.org/v1/data/chemical", "status": 200}],
             "record_research_payloads": [],
         }
         pgxdb_result = {

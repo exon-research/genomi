@@ -5,6 +5,7 @@ import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
 from ....retrieval import semantic as retrieval_semantic
 from .. import targets
 
@@ -18,7 +19,6 @@ from ._base import (
     _contains_any,
     _dedupe_by_key,
     _dedupe_dicts,
-    _fetch_opentargets_graphql,
     _meaningful_tokens,
     _normalize_genes,
     _record_gene_values,

@@ -190,6 +190,24 @@
 - `genomi.describe_context` returns live session state only. The static
   selection, access, and digitization rules it repeated on every call are in
   the root skill, and unset fields are left out.
+- ClinPGx reads use the current API host (`api.clinpgx.org`); the former
+  `api.pharmgkb.org` host no longer resolves, so every ClinPGx guideline,
+  annotation, and label read had been returning `source_unavailable`.
+- Reactome pathway reads no longer fail with HTTP 403. Every public-source read
+  now goes through shared helpers in `genomi.runtime.http_json` /
+  `http_text` that identify the client; the per-capability copies are gone.
+- `phenotype.compare_gene_hpo_evidence` and `phenotype.compare_disease_evidence`
+  return `requires_library_install` (`blocked_missing_library`) when the HPO
+  library is their only evidence source and is not installed, instead of
+  `not_observed_in_consulted_scope`. When supplied or stored records carry the
+  comparison, the result keeps that evidence and lists the missing library
+  with `evidence_library_not_installed:do_not_read_its_missing_records_as_no_record`
+  (the same code ClinVar-backed reads now use).
+- A candidate comparison with no source records to compare against
+  (`phenotype.compare_drug_target_evidence`, the two phenotype comparators)
+  reports `source_records_required` / `not_assessed` with
+  `source_records_required:supply_or_retrieve_source_records_before_comparing`
+  instead of an empty "not observed" ranking.
 
 # Genomi 0.1.0 Release Notes
 

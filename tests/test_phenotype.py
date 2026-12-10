@@ -13,6 +13,7 @@ from genomi.capabilities.phenotype.phenotype import (
     normalize_phenotypes,
     retrieve_primary_gene_disease_associations,
 )
+from genomi.evidence import envelope as evidence_envelope
 from genomi.evidence import record_research_findings
 from genomi.operations import call_operation
 
@@ -489,11 +490,69 @@ class PhenotypePrioritizationTests(unittest.TestCase):
                 },
             )
 
-        hpo = result["details"]["source_result"]["hpo_annotation_evidence"]
-        self.assertEqual(hpo["status"], "requires_library_install")
-        self.assertFalse(hpo["tool_will_work"])
-        self.assertEqual(hpo["missing_library"]["library"], "hpo")
-        self.assertIn("--libraries hpo", hpo["ask_user"]["install_command"])
+        self.assertEqual(result["status"], "requires_library_install")
+        self.assertFalse(result["tool_will_work"])
+        self.assertEqual(result["missing_library"]["library"], "hpo")
+        self.assertIn("--libraries hpo", result["ask_user"]["install_command"])
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "blocked_missing_library")
+        self.assertEqual(envelope["answer_readiness"], "needs_user_install")
+
+    def test_phenotype_disease_operation_is_blocked_by_missing_hpo_library(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"GENOMI_HOME": tmp}):
+            result = call_operation(
+                "phenotype.compare_disease_evidence",
+                {
+                    "hpo_ids": ["HP:0001250"],
+                    "candidate_diseases": ["Dravet syndrome"],
+                    "search_stored_research": False,
+                },
+            )
+
+        self.assertEqual(result["status"], "requires_library_install")
+        self.assertEqual(result["missing_library"]["library"], "hpo")
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "blocked_missing_library")
+
+    def test_supplied_records_are_compared_and_missing_hpo_library_is_noted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"GENOMI_HOME": tmp}):
+            result = call_operation(
+                "phenotype.compare_gene_hpo_evidence",
+                {
+                    "hpo_ids": ["HP:0001250"],
+                    "genes": ["PNKP"],
+                    "search_stored_research": False,
+                    "source_records": [
+                        {
+                            "source_id": "hpo",
+                            "title": "PNKP seizure annotation",
+                            "url": "https://hpo.jax.org/browse/term/HP:0001250",
+                            "verified_fields": {"genes": ["PNKP"], "hpo_ids": ["HP:0001250"]},
+                        }
+                    ],
+                },
+            )
+
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "evidence_present")
+        self.assertEqual(result["top_observed_candidate"], "PNKP")
+        self.assertEqual(envelope["coverage"]["libraries"][-1]["library"], "hpo")
+        self.assertEqual(envelope["coverage"]["libraries"][-1]["state"], "missing")
+        self.assertIn(evidence_envelope.LIBRARY_NOT_INSTALLED_GUIDANCE, envelope["guidance"])
+
+    def test_comparison_without_any_source_records_is_not_assessed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"GENOMI_HOME": tmp}):
+            result = call_operation(
+                "phenotype.compare_gene_hpo_evidence",
+                {"phenotypes": ["ataxia"], "genes": ["PNKP", "SPG7"], "search_stored_research": False},
+            )
+
+        self.assertEqual(result["status"], "source_records_required")
+        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+        envelope = result["evidence_envelope"]
+        self.assertEqual(envelope["finding_state"], "not_assessed")
+        self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
+        self.assertEqual(envelope["guidance"], [evidence_envelope.SOURCE_RECORDS_REQUIRED_GUIDANCE])
+        self.assertEqual(result["ranking"], [])
 
 
 def _write_gencc_file(

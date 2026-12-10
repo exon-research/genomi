@@ -134,7 +134,7 @@ Return pharmacogene-specific sample evidence requirements for PharmCAT named all
 
 Fetch traceable ClinPGx pharmacogenomic guideline, clinical annotation, and FDA label evidence for a selected drug, gene, or rsID; compact normalized records are returned by default.
 
-**Params**: `drug` (string); `gene` (string); `rsid` (string); `chemical_id` (string); `gene_id` (string); `variant_id` (string); `guideline_source` (string, one of all | cpic | dpwg | pro, default all); `include_clinical_annotations` (boolean, default true); `include_labels` (boolean, default true); `include_raw_records` (boolean, default false); `limit` (integer, default 10); `api_url` (string, default https://api.pharmgkb.org/v1); `semantic_context` (object).
+**Params**: `drug` (string); `gene` (string); `rsid` (string); `chemical_id` (string); `gene_id` (string); `variant_id` (string); `guideline_source` (string, one of all | cpic | dpwg | pro, default all); `include_clinical_annotations` (boolean, default true); `include_labels` (boolean, default true); `include_raw_records` (boolean, default false); `limit` (integer, default 10); `api_url` (string, default https://api.clinpgx.org/v1); `semantic_context` (object).
 
 **Use when**: The question involves medication response, adverse effects, CPIC/DPWG guidance, FDA drug-label PGx context, PharmGKB/ClinPGx annotations, or drug plus gene/rsID interpretation.
 

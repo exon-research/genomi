@@ -11,10 +11,6 @@ from ...evidence import envelope as _env
 from ...runtime.libraries import manager as library_manager
 from .errors import JsonObject
 
-CLINVAR_LIBRARY_NOT_INSTALLED_GUIDANCE = (
-    "clinvar_library_not_installed:do_not_read_empty_clinvar_context_as_no_clinvar_record"
-)
-
 
 def clinvar_library_for_build(genome_build: str) -> str:
     """The ClinVar library that holds records on ``genome_build``'s coordinates."""
@@ -84,11 +80,5 @@ def blocked_by_missing_clinvar_library(
 def note_missing_clinvar_library(result: JsonObject, library: JsonObject) -> JsonObject:
     """Add the missing ClinVar library to an envelope that carries other evidence."""
 
-    envelope = result["evidence_envelope"]
-    coverage = envelope.setdefault("coverage", {})
-    coverage.setdefault("libraries", []).append({**library, "state": "missing"})
-    envelope.setdefault("next_actions", []).append(
-        {"action": "install_library", "library": library["library"], "install_command": library.get("install_command")}
-    )
-    envelope["guidance"] = [*envelope.get("guidance", []), CLINVAR_LIBRARY_NOT_INSTALLED_GUIDANCE]
+    _env.note_missing_library(result["evidence_envelope"], library)
     return result

@@ -196,7 +196,7 @@ class LibraryRegistryTests(unittest.TestCase):
 
     def test_pgx_online_source_urls_are_registry_owned(self) -> None:
         clinpgx = registry.get("clinpgx")
-        self.assertEqual(clinpgx.source.urls[0], "https://api.pharmgkb.org/swagger/")
+        self.assertEqual(clinpgx.source.urls[0], "https://api.clinpgx.org/swagger/")
         self.assertEqual(clinpgx.source.urls[1], "https://www.clinpgx.org/page/policies")
 
         pgxdb = registry.get("pgxdb")

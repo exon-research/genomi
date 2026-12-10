@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ....retrieval import semantic as retrieval_semantic
+from ....runtime.http_json import USER_AGENT
 from ....runtime.libraries import manager as library_manager
 from .text_utils import (
     _clean_text,
@@ -167,20 +168,8 @@ def _ncbi_params(params: dict[str, Any], *, api_key: str | None, email: str | No
     return output
 
 
-def _fetch_json(url: str) -> Any:
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def _fetch_text(url: str) -> str:
-    request = urllib.request.Request(url, headers={"Accept": "text/html,text/plain,*/*", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8", errors="replace")
-
-
 def _fetch_bytes(url: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES + 1) -> bytes:
-    request = urllib.request.Request(url, headers={"Accept": "text/plain,application/gzip,*/*", "User-Agent": "genomi/0.1"})
+    request = urllib.request.Request(url, headers={"Accept": "text/plain,application/gzip,*/*", "User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=60) as response:
         length = response.headers.get("Content-Length")
         if length and int(length) > max_bytes:

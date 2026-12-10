@@ -26,7 +26,6 @@ from ._base import (
     _dedupe,
     _dedupe_by_key,
     _dedupe_dicts,
-    _fetch_opentargets_graphql,
     _finding_text_from_record,
     _iterable_len,
     _meaningful_tokens,

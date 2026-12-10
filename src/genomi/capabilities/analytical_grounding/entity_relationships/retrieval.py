@@ -3,6 +3,9 @@ from __future__ import annotations
 import urllib.error
 from typing import Any
 
+from ....runtime.http_json import fetch_json as _fetch_json
+from ....runtime.http_text import fetch_bytes as _fetch_bytes
+from ....runtime.http_text import fetch_text as _fetch_text
 from .constants import (
     CHEMBL_API_BASE,
     DEFAULT_SPECIES,
@@ -20,9 +23,6 @@ from .helpers import (
     _candidate_label_matches,
     _clean_text,
     _entity_type_from_id,
-    _fetch_bytes,
-    _fetch_json,
-    _fetch_text,
     _normalize_entity_type,
     _normalize_sources,
     _source_label,

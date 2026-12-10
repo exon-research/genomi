@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ....evidence import envelope as _env
 from ....evidence import search_research_findings
 from ....evidence.candidate_evidence import (
     DIRECT_SOURCE_MATCH,
@@ -103,6 +104,7 @@ def compare_target_gene_evidence(
         top_observed_candidate=selected,
         evidence_policy=_decision_policy(),
         warnings=_warnings(records, selected, candidates),
+        coverage_state=None if records else "out_of_scope_for_input",
     )
     payload = {
         "status": _status(records, selected, candidates),
@@ -133,7 +135,15 @@ def compare_target_gene_evidence(
                 ],
             ),
         )
-    return apply_evidence_view(payload, view, operation="phenotype.compare_drug_target_evidence")
+    operation = "phenotype.compare_drug_target_evidence"
+    if not records:
+        envelope = _env.source_records_required(
+            operation=operation,
+            query_scope=dict(query),
+            next_actions=payload["next_actions"],
+        )
+        return apply_evidence_view(payload, view, operation=operation, envelope=envelope)
+    return apply_evidence_view(payload, view, operation=operation)
 
 
 def _rank_candidates(candidates: list[str], *, query: dict[str, Any], records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -603,11 +613,11 @@ def _status(records: list[dict[str, Any]], selected: dict[str, Any] | None, cand
         return "direct_source_supported"
     if selected:
         return "candidate_review_needed"
+    if not records:
+        return "source_records_required"
     if candidates:
         return "no_supported_candidate"
-    if records:
-        return "no_candidate_derived"
-    return "no_source_records"
+    return "no_candidate_derived"
 
 
 def _summary(matrix: list[dict[str, Any]], records: list[dict[str, Any]]) -> dict[str, Any]:

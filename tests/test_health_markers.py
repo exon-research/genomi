@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from genomi.capabilities.health_markers import catalog, genotyping
+from genomi.evidence import envelope as evidence_envelope
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 from genomi.operations.registry import clinvar_library_gap
@@ -479,7 +480,7 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
             [(library["library"], library["state"]) for library in envelope["coverage"]["libraries"]],
             [("clinvar-grch37", "missing")],
         )
-        self.assertIn(clinvar_library_gap.CLINVAR_LIBRARY_NOT_INSTALLED_GUIDANCE, envelope["guidance"])
+        self.assertIn(evidence_envelope.LIBRARY_NOT_INSTALLED_GUIDANCE, envelope["guidance"])
 
     def test_lookups_without_the_clinvar_library_say_the_library_is_missing(self) -> None:
         self._scan(
@@ -510,10 +511,7 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
         self.assertEqual(envelope["coverage"]["libraries"][0]["library"], "clinvar-grch38")
         self.assertEqual(envelope["coverage"]["libraries"][0]["state"], "missing")
         self.assertIn(install_clinvar, envelope["next_actions"])
-        self.assertIn(
-            "clinvar_library_not_installed:do_not_read_empty_clinvar_context_as_no_clinvar_record",
-            envelope["guidance"],
-        )
+        self.assertIn(evidence_envelope.LIBRARY_NOT_INSTALLED_GUIDANCE, envelope["guidance"])
 
         for operation, params in (
             ("variant.gather_gene_context", {"gene": "F5"}),

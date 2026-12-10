@@ -293,6 +293,8 @@ def compare_phenotype_annotation_gene_evidence(
 
 
 def source_prior_evidence_response(source_prior: str, result: dict[str, Any]) -> dict[str, Any]:
+    if result.get("status") == "requires_library_install":
+        return result
     panel = _evidence_prior_panel(source_prior, _result_genes(result), result)
     top_ranked = next((row for row in panel.get("ranking") or [] if row.get("rank") == 1), None)
     envelope = result.get("evidence_envelope") if isinstance(result.get("evidence_envelope"), dict) else None

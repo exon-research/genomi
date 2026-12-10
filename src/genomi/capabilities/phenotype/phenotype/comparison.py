@@ -20,6 +20,7 @@ from ....evidence.candidate_evidence import (
     evidence_view,
     lane,
 )
+from ....evidence import envelope as _env
 from ....evidence.sources import evidence_source_catalog
 from ....evidence.task_profiles import (
     PHENOTYPE_DISEASE_PRIORITIZATION,
@@ -153,6 +154,8 @@ def compare_disease_phenotype_evidence(
         annotation_records=hpo_context["source_records"],
         query=query,
     )
+    if not records and hpo_context.get("library_install_request"):
+        return _blocked_by_missing_library(query, normalized, hpo_context)
     candidates = query["candidate_diseases"] or _derive_disease_candidates(records)
     matrix = _rank_candidates(
         candidates,
@@ -175,9 +178,10 @@ def compare_disease_phenotype_evidence(
         evidence_policy=_decision_policy("disease"),
         warnings=_warnings(records, selected, candidates, "disease"),
         evidence_state="ambiguous_discrimination" if discrimination["discrimination_required"] else None,
+        coverage_state=_coverage_state(records, hpo_context),
     )
     payload = {
-        "status": _status(records, selected, candidates),
+        "status": _status(records, selected, candidates, hpo_context),
         "query": query,
         "phenotype_normalization": normalized,
         "hpo_disease_annotation_evidence": _hpo_public_summary(hpo_context),
@@ -188,7 +192,7 @@ def compare_disease_phenotype_evidence(
         "record_research_templates": _record_templates(query, mode="disease"),
         "next_actions": _next_actions(query, mode="disease", direct=direct),
     }
-    return apply_evidence_view(payload, view, operation="phenotype.compare_disease_evidence")
+    return _apply_view(payload, view, hpo_context, operation="phenotype.compare_disease_evidence")
 
 
 def compare_gene_hpo_evidence(
@@ -231,6 +235,8 @@ def compare_gene_hpo_evidence(
         annotation_records=hpo_context["source_records"],
         query=query,
     )
+    if not records and hpo_context.get("library_install_request"):
+        return _blocked_by_missing_library(query, normalized, hpo_context)
     candidates = query["genes"] or _derive_gene_candidates(records)
     matrix = _rank_candidates(
         candidates,
@@ -252,9 +258,10 @@ def compare_gene_hpo_evidence(
         infer_top_observed_candidate=False,
         evidence_policy=_decision_policy("gene"),
         warnings=_warnings(records, selected_for_answer, candidates, "gene") + _coverage_warnings(candidates, records, hpo_context, selected=selected),
+        coverage_state=_coverage_state(records, hpo_context),
     )
     payload = {
-        "status": _status(records, selected, candidates),
+        "status": _status(records, selected, candidates, hpo_context),
         "query": query,
         "phenotype_normalization": normalized,
         "hpo_annotation_evidence": _hpo_public_summary(hpo_context),
@@ -268,7 +275,48 @@ def compare_gene_hpo_evidence(
         "record_research_templates": _record_templates(query, mode="gene"),
         "next_actions": _next_actions(query, mode="gene", direct=direct),
     }
-    return apply_evidence_view(payload, view, operation="phenotype.compare_gene_hpo_evidence")
+    return _apply_view(payload, view, hpo_context, operation="phenotype.compare_gene_hpo_evidence")
+
+
+def _annotations_searched(hpo_context: dict[str, Any]) -> bool:
+    return hpo_context.get("status") == "searched"
+
+
+def _coverage_state(records: list[dict[str, Any]], hpo_context: dict[str, Any]) -> str | None:
+    """A comparison with no records and no searched annotation source assessed nothing."""
+
+    if records or _annotations_searched(hpo_context):
+        return None
+    return "out_of_scope_for_input"
+
+
+def _apply_view(payload: dict[str, Any], view: dict[str, Any], hpo_context: dict[str, Any], *, operation: str) -> dict[str, Any]:
+    if view["coverage_state"] == "out_of_scope_for_input":
+        envelope = _env.source_records_required(
+            operation=operation,
+            query_scope=dict(payload["query"]),
+            next_actions=payload["next_actions"],
+        )
+        return apply_evidence_view(payload, view, operation=operation, envelope=envelope)
+    result = apply_evidence_view(payload, view, operation=operation)
+    if hpo_context.get("library_install_request"):
+        _env.note_missing_library(result["evidence_envelope"], hpo_context["missing_library"])
+    return result
+
+
+def _blocked_by_missing_library(query: dict[str, Any], normalized: dict[str, Any], hpo_context: dict[str, Any]) -> dict[str, Any]:
+    """The annotation library is the only evidence source for this input and is not installed."""
+
+    request = hpo_context["library_install_request"]
+    return {
+        "status": request["status"],
+        "query": query,
+        "phenotype_normalization": normalized,
+        "tool_will_work": False,
+        "missing_library": request["missing_library"],
+        "how_it_helps": request["how_it_helps"],
+        "ask_user": request["ask_user"],
+    }
 
 
 def _rank_candidates(
@@ -739,11 +787,18 @@ def _warnings(records: list[dict[str, Any]], selected: dict[str, Any] | None, ca
     return warnings
 
 
-def _status(records: list[dict[str, Any]], selected: dict[str, Any] | None, candidates: list[str]) -> str:
+def _status(
+    records: list[dict[str, Any]],
+    selected: dict[str, Any] | None,
+    candidates: list[str],
+    hpo_context: dict[str, Any],
+) -> str:
     if selected and selected.get("answerability") == "direct_source_supported":
         return "direct_source_supported"
     if selected:
         return "candidate_review_needed"
+    if not records and not _annotations_searched(hpo_context):
+        return "source_records_required"
     if candidates:
         return "no_supported_candidate"
     if records:

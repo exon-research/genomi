@@ -505,9 +505,9 @@ _SPECS: tuple[LibrarySpec, ...] = (
         kind=Kind.ONLINE,
         size_class="online",
         source=Source(
-            api_base="https://api.pharmgkb.org/v1",
+            api_base="https://api.clinpgx.org/v1",
             urls=(
-                "https://api.pharmgkb.org/swagger/",
+                "https://api.clinpgx.org/swagger/",
                 "https://www.clinpgx.org/page/policies",
             ),
         ),

@@ -6,6 +6,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from ....retrieval import semantic as retrieval_semantic
+from ....runtime.http_json import fetch_json as _fetch_json
+from ....runtime.http_text import fetch_text as _fetch_text
 from ..evidence_acquisition import acquire_perturbation_source_records
 from .client import (
     DEFAULT_NCBI_TOOL,
@@ -21,8 +23,6 @@ from .client import (
     _dedupe_geo_hits,
     _eutils_url,
     _fetch_bytes,
-    _fetch_json,
-    _fetch_text,
     _first_semantic_text,
     _geo_search_term,
     _ncbi_params,

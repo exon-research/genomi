@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 JsonObject = dict[str, Any]
+USER_AGENT = "genomi/0.1"
 _NO_NOT_FOUND_PAYLOAD = object()
 
 
@@ -20,6 +21,36 @@ def build_api_url(base_url: str, path: str, *, query: dict[str, str] | None = No
     return url
 
 
+def fetch_json(url: str, *, timeout: int = 30) -> Any:
+    """GET a JSON document from a public source; network and parse failures raise."""
+
+    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def post_json(url: str, payload: JsonObject, *, timeout: int = 30) -> Any:
+    """POST a JSON body to a public source and return its JSON reply; failures raise."""
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": USER_AGENT},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def post_graphql(url: str, query: str, variables: JsonObject, *, timeout: int = 30) -> JsonObject:
+    """Run one GraphQL query; a reply carrying GraphQL errors raises ValueError."""
+
+    payload = post_json(url, {"query": query, "variables": variables}, timeout=timeout)
+    if payload.get("errors"):
+        raise ValueError(str(payload["errors"]))
+    return payload
+
+
 def fetch_json_with_trace(
     base_url: str,
     path: str,
@@ -27,7 +58,7 @@ def fetch_json_with_trace(
     query: dict[str, str] | None = None,
     raw_calls: list[JsonObject],
     timeout: int,
-    user_agent: str = "genomi/0.1",
+    user_agent: str = USER_AGENT,
     not_found_payload: Any = _NO_NOT_FOUND_PAYLOAD,
     urlopen: Callable[..., Any] | None = None,
 ) -> Any:

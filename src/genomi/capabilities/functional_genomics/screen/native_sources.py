@@ -8,6 +8,7 @@ import urllib.parse
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.http_json import fetch_json as _fetch_json
 from ....retrieval import semantic as retrieval_semantic
 from .helpers import (
     BIOGRID_ORCS_ACCESS_KEY_ENV,
@@ -19,7 +20,6 @@ from .helpers import (
     _as_float,
     _canonical,
     _clean_text,
-    _fetch_json,
     _fetch_text,
     _first_score,
     _first_text,

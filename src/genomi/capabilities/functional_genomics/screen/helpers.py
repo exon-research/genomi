@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 import urllib.parse
 import urllib.request
@@ -8,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ....retrieval import semantic as retrieval_semantic
+from ....runtime import http_text
 from ....runtime.libraries import manager as library_manager
 from ....runtime.libraries import registry as library_registry
 
@@ -278,16 +278,8 @@ def _url(base: str, path: str, params: dict[str, Any]) -> str:
     return url + ("?" + query if query else "")
 
 
-def _fetch_json(url: str) -> Any:
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
 def _fetch_text(url_or_path: str) -> str:
     if "://" not in url_or_path:
         with open(url_or_path, encoding="utf-8") as handle:
             return handle.read()
-    request = urllib.request.Request(url_or_path, headers={"Accept": "text/csv,text/plain,*/*", "User-Agent": "genomi/0.1"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return response.read().decode("utf-8")
+    return http_text.fetch_text(url_or_path, timeout=120, accept="text/csv,text/plain,*/*")
