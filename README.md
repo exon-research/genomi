@@ -471,6 +471,9 @@ Installed Genomi libraries:
   `hpo` phenotype-to-gene and disease annotation files.
 - [GenCC](https://search.thegencc.org/download) — `gencc` gene-disease
   validity submissions.
+- [gnomAD constraint](https://gnomad.broadinstitute.org/downloads#v4-constraint) —
+  `gnomad-gene-constraint` per-gene pLI, LOEUF, and missense Z metrics shown
+  beside rare-variant candidates.
 - [UCSC Genome Browser downloads](https://hgdownload.soe.ucsc.edu/downloads.html) —
   `reference-grch38` and `reference-grch37` hg38/hg19 FASTA files for
   sequence, normalization, and callability workflows.

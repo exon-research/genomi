@@ -37,6 +37,7 @@ SOURCE_FORMAT_MATRIX_CAPABILITIES = frozenset(
         "health-markers",
         "pharmacogenomics",
         "polygenic-score",
+        "rare-variants",
         "variant-evidence",
     }
 )
@@ -93,6 +94,8 @@ SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
         "pharmacogenomics.review_medication",
         "prs.calculate_score",
         "prs.check_score_overlap",
+        "rare_variants.screen_secondary_findings",
+        "rare_variants.triage_candidates",
         "variant.find_gene_variants",
         "variant.resolve",
     }
@@ -127,6 +130,7 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "prs.import_scoring_file": "score-library setup operation",
     "prs.list_imported_scores": "installed score-library inventory",
     "prs.search_scores": "PGS catalog/library metadata lookup",
+    "rare_variants.list_secondary_findings_genes": "public secondary-findings gene list metadata",
     "variant.gather_allele_context": "source-format evidence packet over ClinVar matches",
     "variant.gather_gene_context": "source-format evidence packet over ClinVar matches",
 }
@@ -153,6 +157,7 @@ SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS = frozenset(
         "pharmacogenomics.validate_outside_call_tsv",
         "prs.build_source_context",
         "prs.list_imported_scores",
+        "rare_variants.list_secondary_findings_genes",
         "variant.gather_allele_context",
         "variant.gather_gene_context",
     }

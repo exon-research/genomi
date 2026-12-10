@@ -1,0 +1,170 @@
+{
+  "capabilities": {
+    "rare-variants": {
+      "title": "Rare Variant Triage",
+      "start_when": "The user asks which of their rare variants deserve attention, wants candidate variants for an unexplained condition or a set of HPO terms, asks whether they carry anything in the ACMG secondary-findings genes, or asks about carrier status across their genome.",
+      "skill_documents": [
+        "skills/rare-variants/SKILL.md"
+      ],
+      "entry_operations": [
+        "rare_variants.triage_candidates",
+        "rare_variants.screen_secondary_findings"
+      ],
+      "operations": [
+        "rare_variants.triage_candidates",
+        "rare_variants.screen_secondary_findings",
+        "rare_variants.list_secondary_findings_genes"
+      ]
+    }
+  },
+  "operations": {
+    "rare_variants.triage_candidates": {
+      "capability": "rare-variants",
+      "namespace": "rare_variants",
+      "description": "List the rare, potentially functional variants in an approved Active Genome Index as ranked rows that each carry their own evidence: rarity, consequence, ClinVar state, gene constraint, inheritance fit, and phenotype match.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "hpo_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^HP:[0-9]{7}$"
+            },
+            "description": "HPO terms describing the person, to match against each candidate's gene."
+          },
+          "max_population_frequency": {
+            "type": "number",
+            "default": 0.01,
+            "exclusiveMinimum": 0,
+            "maximum": 0.05,
+            "description": "A variant reported at or above this allele frequency is not a candidate."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "minimum": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/rare-variants/SKILL.md",
+      "area": "rare_variants",
+      "requires": [
+        "approved_active_genome_index",
+        "clinvar-grch38_or_clinvar-grch37"
+      ],
+      "produces": [
+        "candidate_rows",
+        "pathogenic_assertions_above_frequency_threshold",
+        "row_order",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path",
+        "db"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37",
+        "gencc",
+        "hpo",
+        "gnomad-gene-constraint"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_private_match_file"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "rare_variants.screen_secondary_findings": {
+      "capability": "rare-variants",
+      "namespace": "rare_variants",
+      "description": "Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in the ACMG secondary-findings genes, and report per gene how many listed variants this genome source could and could not assess.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/rare-variants/SKILL.md",
+      "area": "rare_variants",
+      "requires": [
+        "approved_active_genome_index",
+        "clinvar-grch38_or_clinvar-grch37"
+      ],
+      "produces": [
+        "secondary_findings_list",
+        "findings",
+        "gene_assessability",
+        "not_covered_by_screen",
+        "evidence_envelope"
+      ],
+      "context_optional": [
+        "agi_path",
+        "db"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_private_match_file"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "rare_variants.list_secondary_findings_genes": {
+      "capability": "rare-variants",
+      "namespace": "rare_variants",
+      "description": "List the ACMG secondary-findings genes with each gene's condition, inheritance, and reporting rule, the list version and citation, and what a screen of the list does not cover.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/rare-variants/SKILL.md",
+      "area": "rare_variants",
+      "requires": [],
+      "produces": [
+        "secondary_findings_list",
+        "genes",
+        "not_covered_by_screen"
+      ],
+      "context_optional": [],
+      "privacy_scope": "public_metadata",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "public_catalog_metadata"
+      ],
+      "discovery_role": "detail_tool"
+    }
+  }
+}

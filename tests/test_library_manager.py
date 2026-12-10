@@ -152,7 +152,7 @@ class StatusAndInventoryTests(unittest.TestCase):
             manager.resolve_selection("common-questions"),
             ["clinvar-grch38", "hpo", "gencc", "pgs-catalog-score-metadata"],
         )
-        self.assertEqual(len(manager.resolve_selection("everything")), 18)
+        self.assertEqual(len(manager.resolve_selection("everything")), 19)
         self.assertIn("everything", manager.purposes())
 
 

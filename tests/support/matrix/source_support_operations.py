@@ -51,6 +51,13 @@ def _assert_source_context_operations(testcase: SupportsAssertions, seen_operati
     seen_operations.add("health_markers.list_domains")
     testcase.assertEqual(marker_domains["coverage_state"], "data_returned")
 
+    secondary_findings_genes = call_operation("rare_variants.list_secondary_findings_genes")
+    seen_operations.add("rare_variants.list_secondary_findings_genes")
+    testcase.assertEqual(secondary_findings_genes["coverage_state"], "data_returned")
+    testcase.assertEqual(
+        len(secondary_findings_genes["genes"]), secondary_findings_genes["secondary_findings_list"]["gene_count"]
+    )
+
     prs_context = call_operation("prs.build_source_context")
     seen_operations.add("prs.build_source_context")
     testcase.assertEqual(prs_context["status"], "completed")

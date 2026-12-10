@@ -177,6 +177,11 @@ from .handlers_health_markers import (
     _health_markers_scan_markers,
     _health_markers_list_domains,
 )
+from .handlers_rare_variants import (
+    _rare_variants_list_secondary_findings_genes,
+    _rare_variants_screen_secondary_findings,
+    _rare_variants_triage_candidates,
+)
 from .handlers_ancestry_prs import (
     _ancestry_build_source_context,
     _ancestry_check_sample_overlap,

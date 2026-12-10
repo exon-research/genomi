@@ -24,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, Iterator
 
 from ._agi_query import coverage_query, query_region, query_rsid_filtered, query_variant
@@ -37,6 +38,8 @@ from ._agi_schema import connect_existing_readonly, read_header_from_active_geno
 from .filtering import passing_filter_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
+from .site_calls import callset_scope as _callset_scope
+from .site_calls import classify_site_calls as _classify_site_calls
 from .revisions import verify_immutable_agi_revision
 
 JsonObject = dict[str, Any]
@@ -330,6 +333,27 @@ class ActiveGenomeIndexReader:
             min_depth=min_depth,
             min_genotype_quality=min_genotype_quality,
         )
+
+    def classify_site_calls(
+        self,
+        sites: Sequence[tuple[str, int]],
+        *,
+        min_depth: int = 10,
+        min_genotype_quality: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Return, per ``(chrom, pos)``, whether this index holds a call over the position."""
+        with self.connect() as connection:
+            return _classify_site_calls(
+                connection,
+                sites,
+                min_depth=min_depth,
+                min_genotype_quality=min_genotype_quality,
+            )
+
+    def callset_scope(self) -> str:
+        """Which positions this index can speak for; one of ``site_calls.CALLSET_SCOPES``."""
+        with self.connect() as connection:
+            return _callset_scope(connection)
 
     @contextlib.contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

@@ -97,6 +97,8 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "evidence_updates.record_finding_snapshot",
         "evidence_updates.compare_finding_snapshot",
         "health_markers.relate_measurements",
+        "rare_variants.triage_candidates",
+        "rare_variants.screen_secondary_findings",
         "decode.build_dashboard_evidence",
         "decode.render_dashboard",
     }

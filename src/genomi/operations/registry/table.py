@@ -96,6 +96,11 @@ from .handlers_health_markers import (
     _health_markers_scan_markers,
     _health_markers_list_domains,
 )
+from .handlers_rare_variants import (
+    _rare_variants_list_secondary_findings_genes,
+    _rare_variants_screen_secondary_findings,
+    _rare_variants_triage_candidates,
+)
 from .handlers_ancestry_prs import (
     _ancestry_build_source_context,
     _ancestry_check_sample_overlap,
@@ -280,6 +285,9 @@ OPERATIONS: list[Operation] = [
     Operation('evidence_updates.record_finding_snapshot', _evidence_updates_record_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('evidence_updates.compare_finding_snapshot', _evidence_updates_compare_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('health_markers.relate_measurements', _health_markers_relate_measurements, agi_need=_AGI_REFERENCE),
+    Operation('rare_variants.triage_candidates', _rare_variants_triage_candidates),
+    Operation('rare_variants.screen_secondary_findings', _rare_variants_screen_secondary_findings, agi_need=_AGI_REFERENCE),
+    Operation('rare_variants.list_secondary_findings_genes', _rare_variants_list_secondary_findings_genes),
     Operation('nutrigenomics.list_domains', _nutrigenomics_list_domains),
     Operation('nutrigenomics.build_source_context', _nutrigenomics_build_source_context),
     Operation('nutrigenomics.retrieve_domain_markers', _nutrigenomics_retrieve_domain_markers),

@@ -261,6 +261,7 @@ Genomi 可安装的本地库：
 - [Human Phenotype Ontology](https://obophenotype.github.io/human-phenotype-ontology/annotations/)——
   `hpo` 表型到基因、疾病的注释文件。
 - [GenCC](https://search.thegencc.org/download)——`gencc` 基因-疾病有效性 submissions。
+- [gnomAD constraint](https://gnomad.broadinstitute.org/downloads#v4-constraint)——`gnomad-gene-constraint` 基因约束指标（pLI、LOEUF、missense Z），用于罕见变异候选的证据。
 - [UCSC Genome Browser downloads](https://hgdownload.soe.ucsc.edu/downloads.html)——
   `reference-grch38` 和 `reference-grch37` hg38/hg19 FASTA，用在序列、标准化、可调用性流程里。
 - [UCSC liftOver chain files](https://hgdownload.soe.ucsc.edu/downloads.html#liftover)——

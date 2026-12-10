@@ -51,6 +51,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             "decode.render_dashboard",
             "health_markers.relate_measurements",
             "health_markers.scan_markers",
+            "rare_variants.screen_secondary_findings",
             "prs.check_score_overlap",
             "prs.calculate_score",
         }

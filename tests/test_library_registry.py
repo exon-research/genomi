@@ -45,8 +45,8 @@ class LibraryRegistryTests(unittest.TestCase):
 
     def test_everything_excludes_manual_and_online(self) -> None:
         everything = set(registry.purposes()["everything"])
-        # 18 installable offline-family libraries, no manual or online-only sources.
-        self.assertEqual(len(everything), 18)
+        # 19 installable offline-family libraries, no manual or online-only sources.
+        self.assertEqual(len(everything), 19)
         self.assertEqual({registry.get(item).kind for item in everything}, {Kind.OFFLINE, Kind.DERIVED})
 
     def test_paths_are_relative_and_resolve_under_a_temp_home(self) -> None:

@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
+from ...capabilities.clinvar import static_annotation
+from ...capabilities.rare_variants import secondary_findings, triage
+from ...runtime.paths import CLINVAR_MATCHES_NAME
+from .agi_access import open_agi
+from .coerce import _float, _int, _list_str, _path, _str, _with_context
+from .errors import JsonObject, OperationError
+
+
+def _rare_variants_triage_candidates(params: JsonObject) -> JsonObject:
+    hpo_ids = _list_str(params, "hpo_ids")
+    refused = triage.out_of_scope_hpo_ids(hpo_ids)
+    if refused is not None:
+        return refused
+    max_population_frequency = _float(params, "max_population_frequency", 0.01)
+    if not 0 < max_population_frequency <= triage.MAX_ALLOWED_POPULATION_FREQUENCY:
+        raise OperationError(
+            "invalid_params",
+            f"max_population_frequency must be above 0 and at most {triage.MAX_ALLOWED_POPULATION_FREQUENCY}",
+        )
+    limit = _int(params, "limit", 50)
+    if limit < 1:
+        raise OperationError("invalid_params", "limit must be at least 1")
+    agi_reader = open_agi(
+        need=ActiveGenomeIndexNeed.VARIANT,
+        action="triaging rare variants from local Active Genome Index artifacts",
+        params=params,
+    )
+    resolved, materialized = _materialized_clinvar_matches(
+        agi_reader,
+        params,
+        operation=triage.TRIAGE_OPERATION,
+        intent="rare-variant triage for this Active Genome Index",
+    )
+    if materialized.get("status") == "requires_library_install":
+        return materialized
+    return triage.triage_candidates(
+        matches_path=Path(str(materialized["output"])),
+        evidence_db=_path(resolved, "db"),
+        match_stats=materialized["stats"],
+        genome_build=_str(resolved, "genome_build", "GRCh38"),
+        agi_callset_scope=agi_reader.callset_scope(),
+        hpo_ids=hpo_ids,
+        max_population_frequency=max_population_frequency,
+        limit=limit,
+    )
+
+
+def _rare_variants_screen_secondary_findings(params: JsonObject) -> JsonObject:
+    # need=REFERENCE: a listed variant counts as assessed only where the index
+    # holds a call, which for sequencing sources includes reference blocks.
+    agi_reader = open_agi(
+        need=ActiveGenomeIndexNeed.REFERENCE,
+        action="screening ACMG secondary-findings genes from local Active Genome Index artifacts",
+        params=params,
+    )
+    agi_reader.ensure_ready()
+    resolved, materialized = _materialized_clinvar_matches(
+        agi_reader,
+        params,
+        operation=secondary_findings.SCREEN_OPERATION,
+        intent="the ACMG secondary-findings screen of this Active Genome Index",
+    )
+    if materialized.get("status") == "requires_library_install":
+        return materialized
+    return secondary_findings.screen_secondary_findings(
+        agi_reader,
+        matches_path=Path(str(materialized["output"])),
+        evidence_db=_path(resolved, "db"),
+        genome_build=_str(resolved, "genome_build", "GRCh38"),
+    )
+
+
+def _rare_variants_list_secondary_findings_genes(_: JsonObject) -> JsonObject:
+    return secondary_findings.list_secondary_findings_genes()
+
+
+def _materialized_clinvar_matches(
+    agi_reader: ActiveGenomeIndexReader, params: JsonObject, *, operation: str, intent: str
+) -> tuple[JsonObject, JsonObject]:
+    """Match this genome against the installed ClinVar release, reusing a current match file.
+
+    Returns the resolved call context and either the match result or the
+    install request for a missing ClinVar library.
+    """
+
+    resolved = _with_context(params, db=True, matches=True, genome_build=True, allow_shared_db_without_vcf=False)
+    matches_path = Path(str(resolved.get("matches") or agi_reader.agi_path.with_name(CLINVAR_MATCHES_NAME)))
+    materialized = static_annotation.match_static_clinvar_from_active_genome_index(
+        agi_reader,
+        evidence_db=_path(resolved, "db"),
+        output=matches_path,
+        genome_build=_str(resolved, "genome_build", "GRCh38"),
+        operation=operation,
+        intent=intent,
+    )
+    return resolved, materialized

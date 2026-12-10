@@ -307,6 +307,7 @@ class ActiveGenomeIndexDownstreamContractTests(
         self._assert_clinvar_scan_contract(matches_path, contract, clinvar_db)
         self._assert_genotype_support_contracts(contract)
         self._assert_health_marker_contract(contract)
+        self._assert_rare_variant_contract(contract, clinvar_db)
         self._assert_pgx_contract(contract, clinvar_db)
         self._assert_decode_dashboard_contract(contract, clinvar_db)
         self._assert_evidence_updates_contract(contract)
@@ -805,6 +806,44 @@ class ActiveGenomeIndexDownstreamContractTests(
             yield
         finally:
             target.unlink()
+
+    def _assert_rare_variant_contract(self, contract: SourceContractCase, clinvar_db: Path) -> None:
+        is_array = contract.expected_format not in {"vcf", "gvcf", "bam", "fastq", "genome"}
+        with self.subTest(source=contract.case_id, contract="rare_variants.triage_candidates"):
+            triage = call_operation("rare_variants.triage_candidates", {"db": str(clinvar_db)})
+            self.assertEqual(triage["status"], "completed", triage)
+            self.assertEqual(triage["coverage_state"], "data_returned")
+            # Both contract ClinVar alleles are pathogenic with review criteria
+            # and carry no reported frequency, so every format lists both.
+            self.assertEqual(len(triage["candidates"]), EXPECTED_CLINVAR_MATCHED_ALLELES)
+            for row in triage["candidates"]:
+                self.assertEqual(row["review_tier"], "pathogenic_assertion_with_review_criteria")
+                self.assertEqual(row["rarity"]["state"], "frequency_not_reported")
+                self.assertEqual(
+                    row["genotype"]["call_source"], "consumer_array" if is_array else "sequencing_variant_call"
+                )
+            coverage = triage["evidence_envelope"]["coverage"]
+            self.assertEqual(
+                coverage["candidate_restriction"],
+                "array_genotypes_carrying_an_allele_with_a_clinvar_record"
+                if is_array
+                else "variant_alleles_with_a_clinvar_record",
+            )
+        with self.subTest(source=contract.case_id, contract="rare_variants.screen_secondary_findings"):
+            screen = call_operation("rare_variants.screen_secondary_findings", {"db": str(clinvar_db)})
+            self.assertEqual(screen["status"], "completed", screen)
+            # The contract ClinVar fixture holds no secondary-findings gene, so
+            # every source format reports each gene as having nothing to assess.
+            self.assertEqual(screen["coverage_state"], "in_scope_empty")
+            self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
+            self.assertEqual(
+                {gene["screen_state"] for gene in screen["genes"]}, {"no_listed_variants_in_installed_clinvar"}
+            )
+            scope = screen["evidence_envelope"]["coverage"]["genome_source_scope"]
+            if is_array:
+                self.assertEqual(scope, "array_positions")
+            else:
+                self.assertIn(scope, {"variant_sites_only", "variant_sites_and_reference_blocks"})
 
     def _assert_pgx_contract(self, contract: SourceContractCase, clinvar_db: Path) -> dict[str, object]:
         with self.subTest(source=contract.case_id, contract="pharmacogenomics.review_medication"):

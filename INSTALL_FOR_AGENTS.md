@@ -782,6 +782,7 @@ Default downloadable libraries:
 | `clinvar-grch37` | ClinVar VCF cache for GRCh37 variant interpretation lookups. | ~180 MB |
 | `hpo` | HPO phenotype gene and disease annotation files. | ~100 MB |
 | `gencc` | GenCC gene-disease validity TSV. | ~25 MB |
+| `gnomad-gene-constraint` | gnomAD v4.1 per-gene constraint metrics (pLI, LOEUF, missense Z) used as evidence beside rare-variant candidates. | ~95 MB |
 | `reference-grch38` | UCSC hg38 reference FASTA and `.fai` for sequence/callability workflows. | ~3.2 GB |
 | `reference-grch37` | UCSC hg19 reference FASTA and `.fai` for sequence/callability workflows. | ~3.1 GB |
 | `gencode-grch38` | GENCODE v49 transcript annotation GTF for GRCh38 region annotation. | ~100 MB |

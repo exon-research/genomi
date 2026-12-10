@@ -101,6 +101,22 @@ _SPECS: tuple[LibrarySpec, ...] = (
         required_paths=(_p("resources", "gencc", "gencc-submissions.tsv"),),
     ),
     LibrarySpec(
+        id="gnomad-gene-constraint",
+        title="gnomAD v4.1 gene constraint metrics TSV",
+        helps="shows how strongly each gene is depleted of loss-of-function and missense variation in the general population, which is evidence for whether a rare variant in that gene is likely to matter",
+        kind=Kind.OFFLINE,
+        size_class="~95 MB",
+        source=Source(
+            urls=(
+                "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint/gnomad.v4.1.constraint_metrics.tsv",
+            ),
+            version="4.1",
+            user_agent="genomi/0.1",
+        ),
+        targets=(_p("resources", "gnomad", "gnomad.v4.1.constraint_metrics.tsv"),),
+        required_paths=(_p("resources", "gnomad", "gnomad.v4.1.constraint_metrics.tsv"),),
+    ),
+    LibrarySpec(
         id="pgs-catalog-score-metadata",
         title="PGS Catalog bulk score metadata CSV",
         helps="supports polygenic score search over published PGS Catalog score metadata without hidden capability-local downloads",
