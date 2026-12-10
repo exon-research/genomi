@@ -4,6 +4,7 @@ import json
 from importlib import resources as importlib_resources
 from typing import Any
 
+from . import pgx_determination
 from .pharmcat._common import PHARMCAT_FAQ_URL, PHARMCAT_GENES_DRUGS_URL
 
 JsonObject = dict[str, Any]
@@ -52,6 +53,13 @@ def pharmacogene_requirements(
     return payload
 
 
+def _with_determination_scope(record: JsonObject) -> JsonObject:
+    """Attach what an Active Genome Index cannot determine for this gene."""
+
+    scope = pgx_determination.gene_determination_scope(str(record.get("gene") or ""))
+    return {**record, "determination_scope": scope} if scope else record
+
+
 def _record_for_gene(gene: str | None) -> JsonObject:
     if not gene:
         return {
@@ -63,7 +71,7 @@ def _record_for_gene(gene: str | None) -> JsonObject:
         }
     if gene in OUTSIDE_CALL_GENES:
         record = OUTSIDE_CALL_GENES[gene]
-        return {
+        return _with_determination_scope({
             "gene": gene,
             "category": record["category"],
             "sample_evidence_requirements": record["requirements"],
@@ -71,7 +79,7 @@ def _record_for_gene(gene: str | None) -> JsonObject:
             "candidate_callers": record["candidate_callers"],
             "candidate_tools": ["pharmacogenomics.prepare_outside_call_tsv", "pharmacogenomics.validate_outside_call_tsv", "pharmacogenomics.preflight_pharmcat", "pharmacogenomics.check_pharmcat", "pharmacogenomics.run_pharmcat", "pharmacogenomics.fetch_clinpgx", "pharmacogenomics.fetch_pgxdb"],
             "source_urls": record["source_urls"],
-        }
+        })
     if gene in NAMED_ALLELE_MATCHER_GENES:
         record = {
             "gene": gene,
@@ -90,8 +98,8 @@ def _record_for_gene(gene: str | None) -> JsonObject:
             record["category"] = special["category"]
             record["sample_evidence_requirements"] = special["requirements"]
             record["source_urls"] = sorted(set(record["source_urls"]) | set(special["source_urls"]))
-        return record
-    return {
+        return _with_determination_scope(record)
+    return _with_determination_scope({
         "gene": gene,
         "category": "not_in_catalog",
         "sample_evidence_requirements": [
@@ -102,7 +110,7 @@ def _record_for_gene(gene: str | None) -> JsonObject:
         "preferred_evidence": ["ClinPGx source evidence", "PGxDB association evidence", "targeted Active Genome Index lookup"],
         "candidate_tools": ["pharmacogenomics.review_medication", "pharmacogenomics.fetch_clinpgx", "pharmacogenomics.fetch_pgxdb", "variant.resolve"],
         "source_urls": [],
-    }
+    })
 
 
 def _source_documents() -> list[JsonObject]:

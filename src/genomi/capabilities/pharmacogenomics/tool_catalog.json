@@ -54,6 +54,7 @@
       "produces": [
         "pharmacogene_requirement_catalog",
         "pgx_sample_evidence_requirements",
+        "pharmacogene_determination_scope",
         "source_document_references"
       ],
       "context_optional": [],
@@ -162,6 +163,7 @@
       "produces": [
         "pharmacogenomic_medication_review",
         "medication_review_matrix",
+        "pharmacogene_determination",
         "unanswered_answer_components",
         "answer_support",
         "evidence_components",

@@ -104,6 +104,7 @@ def _readiness(
     star_allele_calls: list[JsonObject],
     clinpgx_result: JsonObject,
     sample_context_requested: bool,
+    pharmacogene_determination: JsonObject | None = None,
 ) -> JsonObject:
     requirements = []
     supported_star_marker_coverage = _has_supported_star_marker_coverage(star_allele_calls)
@@ -128,13 +129,16 @@ def _readiness(
         requirements.append("selected variant, haplotype, diplotype, phenotype, or pharmacogene evidence target")
     if sample_context_requested:
         requirements.extend(clinpgx_result.get("clinical_verification", {}).get("requires_before_personal_actionability") or [])
+    determination = pharmacogene_determination if isinstance(pharmacogene_determination, dict) else {}
+    if sample_context_requested:
+        requirements.extend(str(item) for item in determination.get("required_evidence") or [])
     if personal_support:
         personal_statement_support = "source_and_sample_evidence_present"
     elif not sample_context_requested and source_evidence_count:
         personal_statement_support = "public_source_evidence_only"
     else:
         personal_statement_support = "needs_more_evidence"
-    return {
+    readiness: JsonObject = {
         "status": "informational_evidence_review_requires_clinical_confirmation",
         "public_pgx_evidence": bool(source_evidence_count),
         "sample_context_requested": sample_context_requested,
@@ -143,6 +147,16 @@ def _readiness(
         "personal_statement_support": personal_statement_support,
         "requires_before_personal_actionability": _dedupe(requirements),
     }
+    undetermined_genes = [str(gene) for gene in determination.get("undetermined_genes") or []]
+    not_determined_hla_alleles = [str(allele) for allele in determination.get("not_determined_hla_alleles") or []]
+    if undetermined_genes:
+        readiness["undetermined_pharmacogenes"] = undetermined_genes
+    if not_determined_hla_alleles:
+        readiness["not_determined_hla_alleles"] = not_determined_hla_alleles
+    proxy_tag_alleles = [str(allele) for allele in determination.get("proxy_tag_alleles") or []]
+    if proxy_tag_alleles:
+        readiness["hla_alleles_with_proxy_tag_evidence_only"] = proxy_tag_alleles
+    return readiness
 
 
 def _has_supported_star_marker_coverage(star_allele_calls: list[JsonObject]) -> bool:

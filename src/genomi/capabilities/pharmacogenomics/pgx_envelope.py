@@ -40,6 +40,7 @@ def build_medication_review_envelope(
     clinical_context_requested: bool,
     unanswered_answer_components: Any,
     source_availability: JsonObject,
+    pharmacogene_determination: JsonObject | None = None,
 ) -> JsonObject:
     sources = source_availability.get("sources") or []
     consulted = [
@@ -60,6 +61,10 @@ def build_medication_review_envelope(
         "evidence_matrix_item_count": evidence_matrix_traceability.get("item_count"),
         "unresolved_components": unanswered_answer_components,
     }
+    determination_observations = _pharmacogene_determination_observations(pharmacogene_determination)
+    if determination_observations:
+        observations["pharmacogene_determination"] = determination_observations
+    determination_guidance = _pharmacogene_determination_guidance(determination_observations)
     personal_context = _env._personal_context(uses_personal_dna=bool(sample_context_requested))
     scope_payload = {
         "drug": query.get("drug"),
@@ -74,31 +79,84 @@ def build_medication_review_envelope(
     has_public = bool(evidence_state.get("has_public_pgx_evidence"))
     has_sample = bool(evidence_state.get("has_sample_evidence"))
     if source_availability.get("status") == "source_unavailable_no_evidence":
-        return _env.not_assessed(
-            operation="pharmacogenomics.review_medication",
-            reason="All consulted PGx sources were unavailable.",
-            query_scope=scope_payload,
-            personal_context=personal_context,
-            coverage=coverage,
-            observations=observations,
+        return _with_guidance(
+            _env.not_assessed(
+                operation="pharmacogenomics.review_medication",
+                reason="All consulted PGx sources were unavailable.",
+                query_scope=scope_payload,
+                personal_context=personal_context,
+                coverage=coverage,
+                observations=observations,
+            ),
+            determination_guidance,
         )
     if not has_public and not has_sample:
-        return _env.empty_consulted_scope(
+        return _with_guidance(
+            _env.empty_consulted_scope(
+                operation="pharmacogenomics.review_medication",
+                query_scope=scope_payload,
+                personal_context=personal_context,
+                coverage=coverage,
+                observations=observations,
+            ),
+            determination_guidance,
+        )
+    answer_readiness = _env.NEEDS_CLINICAL_CONFIRMATION if (clinical_context_requested and has_public) else _env.SCOPED_ANSWER_ONLY
+    return _with_guidance(
+        _env.evidence_present(
             operation="pharmacogenomics.review_medication",
             query_scope=scope_payload,
             personal_context=personal_context,
             coverage=coverage,
             observations=observations,
-        )
-    answer_readiness = _env.NEEDS_CLINICAL_CONFIRMATION if (clinical_context_requested and has_public) else _env.SCOPED_ANSWER_ONLY
-    return _env.evidence_present(
-        operation="pharmacogenomics.review_medication",
-        query_scope=scope_payload,
-        personal_context=personal_context,
-        coverage=coverage,
-        observations=observations,
-        answer_readiness=answer_readiness,
+            answer_readiness=answer_readiness,
+        ),
+        determination_guidance,
     )
+
+
+PHARMACOGENE_NOT_DETERMINED_GUIDANCE = (
+    "pharmacogene_not_determined_from_this_data_type:do_not_report_the_gene_as_a_normal_result"
+)
+HLA_PROXY_TAG_GUIDANCE = "hla_tag_snp_proxy_only:confirm_with_clinical_hla_typing_before_use"
+HLA_ALLELE_NOT_DETERMINED_GUIDANCE = (
+    "hla_allele_not_determined_from_this_data_type:do_not_imply_clinical_negative"
+)
+
+
+def _pharmacogene_determination_observations(determination: JsonObject | None) -> JsonObject:
+    if not isinstance(determination, dict) or not determination.get("record_count"):
+        return {}
+    return {
+        key: determination[key]
+        for key in (
+            "policy_id",
+            "undetermined_genes",
+            "proxy_tag_alleles",
+            "not_determined_hla_alleles",
+            "determination_state_counts",
+            "coverage_state_counts",
+        )
+        if determination.get(key)
+    }
+
+
+def _pharmacogene_determination_guidance(observations: JsonObject) -> list[str]:
+    guidance: list[str] = []
+    if observations.get("undetermined_genes"):
+        guidance.append(PHARMACOGENE_NOT_DETERMINED_GUIDANCE)
+    if observations.get("proxy_tag_alleles"):
+        guidance.append(HLA_PROXY_TAG_GUIDANCE)
+    if observations.get("not_determined_hla_alleles"):
+        guidance.append(HLA_ALLELE_NOT_DETERMINED_GUIDANCE)
+    return guidance
+
+
+def _with_guidance(envelope_payload: JsonObject, guidance: list[str]) -> JsonObject:
+    for code in guidance:
+        if code not in envelope_payload.get("guidance", []):
+            envelope_payload["guidance"] = [*envelope_payload.get("guidance", []), code]
+    return envelope_payload
 
 
 def build_public_pgx_source_envelope(

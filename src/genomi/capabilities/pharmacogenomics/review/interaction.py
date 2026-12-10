@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ....evidence.candidate_evidence import apply_evidence_view
@@ -22,6 +23,7 @@ from .evidence_matrix import (
     _evidence_matrix,
     _evidence_matrix_traceability,
 )
+from .gene_determination import build_pharmacogene_determination
 from .medication_matrix import (
     build_medication_review_matrix,
     medication_review_evidence_view,
@@ -178,6 +180,7 @@ def review_medication_interaction(
     fda_biomarkers_url: str | None = None,
     fda_associations_url: str | None = None,
     semantic_context: object = None,
+    ancestry_context_provider: Callable[[], JsonObject] | None = None,
 ) -> JsonObject:
     """Compose public PGx evidence with Active Genome Index lookup."""
 
@@ -345,6 +348,21 @@ def review_medication_interaction(
     )
     sample_context_requested = bool(sample_context_requested or total_sample_evidence_count)
     clinical_context_requested = bool(sample_context_requested or clinical_context.get("provided"))
+    pharmacogene_determination = build_pharmacogene_determination(
+        drug=selected_drug,
+        genes=star_genes,
+        genome_build=genome_build,
+        db=db,
+        shared_db=shared_db,
+        include_active_genome_index=active_sample_lookup_requested,
+        include_known_active_genome_indexes=include_known_active_genome_indexes,
+        limit=bounded_limit,
+        sample_lookups=sample_lookups,
+        known_sample_pgx_evidence=known_sample_pgx_evidence,
+        sample_context_requested=sample_context_requested,
+        active_genome_index_context_available=active_genome_index_context_available,
+        ancestry_context_provider=ancestry_context_provider,
+    )
     source_availability = _source_availability(
         clinpgx_result=clinpgx_result,
         pgxdb_result=pgxdb_result,
@@ -368,6 +386,7 @@ def review_medication_interaction(
         star_allele_calls=star_allele_calls,
         clinpgx_result=clinpgx_result,
         sample_context_requested=sample_context_requested,
+        pharmacogene_determination=pharmacogene_determination,
     )
     answer_support = _answer_support(
         source_evidence_count=total_source_evidence_count,
@@ -474,6 +493,7 @@ def review_medication_interaction(
         evidence_items=evidence_items,
         sample_context_requested=sample_context_requested,
         interpretation_readiness=readiness,
+        pharmacogene_determination=pharmacogene_determination,
     )
     pgx_candidate_evidence = medication_review_evidence_view(
         query=query,
@@ -525,6 +545,11 @@ def review_medication_interaction(
             "star_allele_call_count": len(star_allele_calls),
             "star_marker_match_count": star_marker_match_count,
             "star_allele_calls": star_allele_calls,
+            **(
+                {"pharmacogene_determination": pharmacogene_determination}
+                if pharmacogene_determination
+                else {}
+            ),
         },
         "evidence_matrix": {
             "item_count": len(evidence_items),
@@ -572,6 +597,7 @@ def review_medication_interaction(
         clinical_context_requested=clinical_context_requested,
         unanswered_answer_components=unanswered_answer_components,
         source_availability=source_availability,
+        pharmacogene_determination=pharmacogene_determination,
     )
     return apply_evidence_view(
         payload,

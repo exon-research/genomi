@@ -17,6 +17,7 @@ from ....evidence.candidate_evidence import (
 )
 from ....evidence.task_profiles import PGX_MEDICATION_REVIEW
 from ._common import JsonObject, _clean, _compact_text, _normalize_gene, _normalize_rsid
+from .gene_determination import row_gene_determination
 
 MEDICATION_REVIEW_MATRIX_POLICY_ID = "pgx_medication_review_matrix_v1"
 
@@ -29,6 +30,7 @@ def build_medication_review_matrix(
     evidence_items: list[JsonObject],
     sample_context_requested: bool,
     interpretation_readiness: JsonObject,
+    pharmacogene_determination: JsonObject | None = None,
 ) -> JsonObject:
     rows = [
         _row_from_evidence_item(
@@ -37,6 +39,7 @@ def build_medication_review_matrix(
             evidence_items=evidence_items,
             sample_context_requested=sample_context_requested,
             interpretation_readiness=interpretation_readiness,
+            pharmacogene_determination=pharmacogene_determination,
         )
         for item in evidence_items
     ]
@@ -95,6 +98,7 @@ def _row_from_evidence_item(
     evidence_items: list[JsonObject],
     sample_context_requested: bool,
     interpretation_readiness: JsonObject,
+    pharmacogene_determination: JsonObject | None = None,
 ) -> JsonObject | None:
     evidence_id = str(item.get("evidence_id") or "")
     evidence_class = str(item.get("evidence_class") or "unknown")
@@ -145,6 +149,9 @@ def _row_from_evidence_item(
         gene=gene,
         rsid=rsid,
     )
+    gene_determination = row_gene_determination(gene, pharmacogene_determination)
+    if gene_determination:
+        sample_relevance = _determined_sample_relevance(sample_relevance, gene_determination)
     row = {
         "row_type": row_type,
         "drug": drug,
@@ -165,8 +172,23 @@ def _row_from_evidence_item(
         "readiness": _row_readiness(row_type=row_type, sample_relevance=sample_relevance, source_evidence_ids=source_evidence_ids),
         "clinical_boundary": _clinical_boundary(interpretation_readiness),
     }
+    if gene_determination:
+        row["gene_determination"] = gene_determination
     row["row_id"] = _row_id(row)
     return row
+
+
+def _determined_sample_relevance(sample_relevance: JsonObject, gene_determination: JsonObject) -> JsonObject:
+    """State the gene's determination instead of a bare "not observed" for its rows.
+
+    A gene whose decisive alleles this data type cannot carry was not searched
+    and found absent; the row says which state the gene is in.
+    """
+
+    state = str(sample_relevance.get("state") or "")
+    if state not in {"sample_not_observed_in_consulted_scope", "sample_context_not_requested", "public_only"}:
+        return sample_relevance
+    return {**sample_relevance, "state": str(gene_determination["state"])}
 
 
 def _row_type(*, evidence_class: str, evidence_role: str, target: JsonObject, finding: JsonObject, source_id: str) -> str | None:

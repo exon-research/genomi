@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from ...capabilities.ancestry import pca as ancestry_pca
+from ...capabilities.ancestry import policy as ancestry_policy
+from ...runtime.libraries import manager as library_manager
 from ...capabilities.pharmacogenomics import (
     clinpgx,
     fda_pgx,
@@ -102,6 +107,7 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
         or include_active_requested
         or _bool(params, "include_known_active_genome_indexes", False)
     )
+    ancestry_context_provider: Callable[[], JsonObject] | None = None
     if personal_context_requested:
         # Auth-gate the personal context centrally (raises approval_required for
         # a selected-but-unapproved AGI). The medication review reads the AGI
@@ -109,6 +115,10 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
         reader = open_agi(need=ActiveGenomeIndexNeed.NONE, action="reading parsed Active Genome Index artifacts", params=params)
         resolved = _with_context(params, db=True, shared_db=True, genome_build=True, allow_shared_db_without_vcf=False)
         resolved.setdefault("agi_path", str(reader.agi_path))
+        ancestry_context_provider = _pgx_ancestry_context_provider(
+            params=params,
+            genome_build=_str(resolved, "genome_build", "GRCh38"),
+        )
     else:
         resolved = dict(params)
         resolved.setdefault("shared_db", str(shared_evidence_db_path()))
@@ -142,7 +152,52 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
         fda_biomarkers_url=resolved.get("fda_biomarkers_url"),
         fda_associations_url=resolved.get("fda_associations_url"),
         semantic_context=resolved.get("semantic_context"),
+        ancestry_context_provider=ancestry_context_provider,
     )
+
+
+def _pgx_ancestry_context_provider(*, params: JsonObject, genome_build: str) -> Callable[[], JsonObject]:
+    """Read the ancestry capability's reference-panel context for HLA tag validity.
+
+    A tag SNP stands in for an HLA allele only in the populations where the
+    linkage was shown, so the review needs the sample's own reference-panel
+    context rather than a self-reported label. The panel is an optional
+    library: when it is not installed the context stays unavailable and the tag
+    result is reported without a population-validity claim.
+    """
+
+    def provider() -> JsonObject:
+        build = ancestry_policy.normalize_build(genome_build)
+        if build not in ancestry_policy.SUPPORTED_BUILDS:
+            return {"status": "unsupported_genome_build", "genome_build": build}
+        panel_policy = ancestry_policy.panel_for_build(build)
+        if not library_manager.status(panel_policy.library)["installed"]:
+            return {
+                "status": "requires_library_install",
+                "library": panel_policy.library,
+                "operation": "ancestry.estimate_population_context",
+            }
+        agi_reader = open_agi(
+            need=ActiveGenomeIndexNeed.REFERENCE,
+            action="reading reference-panel ancestry context for an HLA tag-SNP proxy",
+            params=params,
+        )
+        result = ancestry_pca.estimate_population_context(agi_reader, genome_build=build)
+        groups = result.get("nearest_reference_groups") or []
+        superpopulation = next(
+            (group for group in groups if isinstance(group, dict) and group.get("group_type") == "superpopulation"),
+            {},
+        )
+        sample_qc = result.get("sample_qc") if isinstance(result.get("sample_qc"), dict) else {}
+        return {
+            "status": result.get("status"),
+            "operation": "ancestry.estimate_population_context",
+            "reference_superpopulation": superpopulation.get("label"),
+            "marker_overlap_quality": sample_qc.get("marker_overlap_quality"),
+            "label_scope": superpopulation.get("label_scope"),
+        }
+
+    return provider
 
 
 def _pgx_pharmcat(params: JsonObject) -> JsonObject:

@@ -4172,6 +4172,42 @@ or pharmacogene sample evidence.
    only when selected or supplied in this chat. Confirm relevant alleles with
    `variant.resolve` or `active_genome_index.classify_genotype_support`.
 
+## Genes The Data Type Does Not Determine
+
+CYP2D6 and the HLA risk alleles decide the most serious drug reactions and are
+not determined by the record classes an Active Genome Index holds. When a
+review touches one, `sample_evidence.pharmacogene_determination` carries one
+record per gene or HLA allele, every affected `medication_review_matrix` row
+carries `gene_determination`, and the envelope carries the matching guidance
+code. Read the record before saying anything personal about that gene.
+
+- `structural_and_copy_number_alleles_not_determined` (CYP2D6): the marker
+  observations say which allele-defining positions were read;
+  `not_determinable_allele_classes` says what no array or VCF-derived index
+  can show — whole-gene deletion (`*5`), duplications, CYP2D6/CYP2D7 hybrids,
+  hemizygous zygosity, and the indel-defined alleles. Do not report a
+  metabolizer phenotype, and do not call the gene normal. A diplotype needs a
+  copy-number-aware caller; `pharmacogenomics.prepare_outside_call_tsv` and
+  `pharmacogenomics.run_pharmcat` take that call as an outside call.
+- `specialized_call_supplied` (CYP2D6): a copy-number-aware caller or PharmCAT
+  row supplied the diplotype. Its own verification status still applies.
+- `proxy_tag_variant_allele_observed` / `proxy_tag_reference_allele_observed`
+  (HLA): a tag SNP stood in for the HLA allele. It is a proxy, never a typing
+  result: report the cited source, the populations the tag was validated in,
+  and that clinical HLA typing is required to confirm it. `population_validity`
+  says whether the sample's own reference-panel context (from
+  `ancestry.estimate_population_context`, never a self-reported label) falls
+  inside those populations.
+- `proxy_tag_not_assayed`, `proxy_tag_allele_representation_unresolved`,
+  `no_implemented_proxy_tag`, or any record whose `coverage_state` is
+  `out_of_scope_for_input`: the HLA allele was not determined. This is not a
+  negative result; say the data type cannot answer it and name clinical HLA
+  typing as the step that can.
+
+Use `pharmacogenomics.describe_gene_requirements` for the same catalog outside
+a review: its `determination_scope` carries the allele classes, the tag markers
+with their validated populations, and the source citations.
+
 ## Tool Choices
 
 - `pharmacogenomics.review_medication`: bounded medication evidence review;

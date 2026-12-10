@@ -763,6 +763,7 @@ _PGX_MATRIX_ROW_FIELDS = (
     "user_supplied_evidence_ids",
     "source_counts",
     "sample_relevance",
+    "gene_determination",
     "readiness",
 )
 
@@ -903,9 +904,104 @@ def _compact_sample_evidence(sample_evidence: JsonObject) -> JsonObject:
     )
     compact["variant_matches"] = _variant_match_summaries(sample_evidence.get("variant_lookups") or [])
     compact["star_allele_calls"] = _star_call_summaries(sample_evidence.get("star_allele_calls") or [])
+    determination = _compact_pharmacogene_determination(sample_evidence.get("pharmacogene_determination"))
+    if determination:
+        compact["pharmacogene_determination"] = determination
     known_sample_evidence = sample_evidence.get("known_sample_pgx_evidence") or []
     if known_sample_evidence:
         compact["known_sample_pgx_evidence"] = [_truncate_record(item) for item in known_sample_evidence]
+    return compact
+
+
+def _compact_pharmacogene_determination(value: object) -> JsonObject | None:
+    """Keep what the hard pharmacogenes were and were not determined from.
+
+    The states, the markers that were read, the allele classes this data type
+    cannot carry, and the source each proxy tag rests on all stay: a host
+    agent reading the review has to be able to say which of them applies.
+    """
+
+    if not isinstance(value, dict) or not value.get("record_count"):
+        return None
+    compact = _select(
+        value,
+        (
+            "policy_id",
+            "sample_context_requested",
+            "record_count",
+            "determination_state_counts",
+            "coverage_state_counts",
+            "undetermined_genes",
+            "proxy_tag_alleles",
+            "not_determined_hla_alleles",
+            "required_evidence",
+        ),
+    )
+    compact["records"] = [
+        _stated_fields(
+            {
+                **_select(
+                    record,
+                    (
+                        "gene",
+                        "hla_allele",
+                        "determination_class",
+                        "determination_state",
+                        "coverage_state",
+                        "active_genome_index_data_types",
+                        "diplotype_assignment_rule",
+                        "marker_scope",
+                        "no_proxy_tag_reason",
+                        "proxy_tag_boundary",
+                        "observation",
+                        "population_validity",
+                        "specialized_call",
+                        "confirmation_required",
+                        "required_evidence",
+                        "next_operations",
+                    ),
+                ),
+                "marker_observations": [
+                    _select(
+                        marker,
+                        (
+                            "rsid",
+                            "observation_state",
+                            "observed_alleles",
+                            "variant_allele_count",
+                            "star_alleles_with_variant_allele",
+                        ),
+                    )
+                    for marker in record.get("marker_observations") or []
+                    if isinstance(marker, dict)
+                ],
+                "not_determinable_allele_classes": [
+                    _select(item, ("allele_class", "examples", "source_statement", "requires"))
+                    for item in record.get("not_determinable_allele_classes") or []
+                    if isinstance(item, dict)
+                ],
+                "proxy_tag": _select(
+                    record.get("proxy_tag") if isinstance(record.get("proxy_tag"), dict) else {},
+                    (
+                        "rsid",
+                        "reference_allele",
+                        "variant_allele",
+                        "validated_reference_populations",
+                        "evaluated_cohorts",
+                        "reported_performance",
+                        "stated_limits",
+                    ),
+                ),
+                "sources": [
+                    _select(source, ("title", "identifier", "url"))
+                    for source in record.get("sources") or []
+                    if isinstance(source, dict)
+                ],
+            }
+        )
+        for record in value.get("records") or []
+        if isinstance(record, dict)
+    ]
     return compact
 
 

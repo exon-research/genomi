@@ -1,0 +1,261 @@
+{
+  "curation_scope": "Pharmacogenes whose clinically decisive alleles are not determined by the variant classes an Active Genome Index holds. Each entry states what the data type can observe, what it cannot determine, and the evidence that would determine it.",
+  "policy_id": "pgx_hard_pharmacogene_determination_v1",
+  "structural_variation_sensitive_genes": {
+    "CYP2D6": {
+      "determination_class": "structural_variation_sensitive",
+      "marker_scope": "CPIC lists these single-nucleotide positions among the CYP2D6 allele definitions. Observing them records which star alleles carry the observed allele at that position; it does not assign a diplotype, because phase, copy number, and hybrid structure are not represented in single-nucleotide and indel records.",
+      "determination_markers": [
+        {
+          "rsid": "rs3892097",
+          "reference_allele": "C",
+          "variant_allele": "T",
+          "hgvs": "NC_000022.11:g.42128945C>T",
+          "cpic_variant_name": "1847G>A",
+          "star_alleles_with_variant_allele": ["*4"],
+          "star_alleles_with_reference_allele": ["*1"]
+        },
+        {
+          "rsid": "rs1065852",
+          "reference_allele": "G",
+          "variant_allele": "A",
+          "hgvs": "NC_000022.11:g.42130692G>A",
+          "cpic_variant_name": "100C>T",
+          "star_alleles_with_variant_allele": ["*10", "*36"],
+          "star_alleles_with_reference_allele": ["*1"]
+        },
+        {
+          "rsid": "rs28371706",
+          "reference_allele": "G",
+          "variant_allele": "A",
+          "hgvs": "NC_000022.11:g.42129770G>A",
+          "cpic_variant_name": "1023C>T",
+          "star_alleles_with_variant_allele": ["*17"],
+          "star_alleles_with_reference_allele": ["*1"]
+        },
+        {
+          "rsid": "rs28371725",
+          "reference_allele": "C",
+          "variant_allele": "T",
+          "hgvs": "NC_000022.11:g.42127803C>T",
+          "cpic_variant_name": "2988G>A",
+          "star_alleles_with_variant_allele": ["*41"],
+          "star_alleles_with_reference_allele": ["*1"]
+        },
+        {
+          "rsid": "rs16947",
+          "reference_allele": "G",
+          "variant_allele": "A",
+          "hgvs": "NC_000022.11:g.42127941G>A",
+          "cpic_variant_name": "2851C>T",
+          "star_alleles_with_variant_allele": ["*2", "*17", "*29", "*35", "*41"],
+          "star_alleles_with_reference_allele": ["*1"]
+        }
+      ],
+      "not_determinable_allele_classes": [
+        {
+          "allele_class": "whole_gene_deletion",
+          "examples": ["*5"],
+          "source_statement": "PharmCAT does not recommend calling CYP2D6 from a VCF because structural variation and copy number variation strongly affect phenotype and cannot be called using only SNPs and INDELs in a VCF file.",
+          "requires": ["CYP2D6 copy-number call from aligned sequencing reads", "specialized CYP2D6 caller output as a PharmCAT outside call"]
+        },
+        {
+          "allele_class": "gene_duplication_or_multiplication",
+          "examples": ["*1x2", "*2x2", "*4x2"],
+          "source_statement": "Duplications and multiplications of normal-function alleles are needed to identify ultrarapid metabolizers and are not represented in a VCF.",
+          "requires": ["CYP2D6 copy-number call from aligned sequencing reads", "specialized CYP2D6 caller output as a PharmCAT outside call"]
+        },
+        {
+          "allele_class": "cyp2d6_cyp2d7_hybrid",
+          "examples": ["*13", "*36", "*68"],
+          "source_statement": "CYP2D6/CYP2D7 hybrid alleles are no-function alleles that are hard to represent in a VCF.",
+          "requires": ["CYP2D6-aware caller that resolves the CYP2D7 paralog"]
+        },
+        {
+          "allele_class": "hemizygous_zygosity_ambiguity",
+          "examples": ["*5/*29 reported as *29/*29"],
+          "source_statement": "Hemizygous variants next to a *5 deletion can appear falsely homozygous.",
+          "requires": ["CYP2D6 copy-number call from aligned sequencing reads"]
+        },
+        {
+          "allele_class": "indel_defined_star_alleles",
+          "examples": ["*3", "*6"],
+          "source_statement": "These alleles are defined by small deletions rather than by the single-nucleotide positions in this marker set.",
+          "requires": ["PharmCAT named-allele matching or a specialized CYP2D6 caller"]
+        }
+      ],
+      "diplotype_assignment_rule": "no_diplotype_from_active_genome_index",
+      "required_evidence": [
+        "CYP2D6 diplotype, copy number, or activity score from a caller that handles structural and copy number variation",
+        "PharmCAT outside-call formatting when recommendations should be generated through PharmCAT"
+      ],
+      "next_operations": [
+        "pharmacogenomics.describe_gene_requirements",
+        "pharmacogenomics.prepare_outside_call_tsv",
+        "pharmacogenomics.validate_outside_call_tsv",
+        "pharmacogenomics.run_pharmcat"
+      ],
+      "specialized_call_sources": ["pharmcat_sample_pgx_matrix", "user_provided"],
+      "sources": [
+        {
+          "title": "PharmCAT: Calling CYP2D6",
+          "type": "tool_documentation",
+          "url": "https://pharmcat.clinpgx.org/using/Calling-CYP2D6/",
+          "supports": ["structural variation and copy number cannot be called from a VCF", "whole-gene deletion, duplication, hybrid, and hemizygous caveats", "specialized caller plus outside call as the determining evidence"]
+        },
+        {
+          "title": "PharmVar CYP2D6",
+          "type": "allele_definition_resource",
+          "url": "https://www.pharmvar.org/gene/CYP2D6",
+          "supports": ["CYP2D6 star-allele definitions including structural alleles"]
+        },
+        {
+          "title": "CPIC CYP2D6 allele definition and allele functionality tables",
+          "type": "allele_definition_table",
+          "url": "https://cpicpgx.org/guidelines/guideline-for-codeine-and-cyp2d6/",
+          "supports": ["which star alleles carry each marker allele", "clinical function of each star allele"]
+        }
+      ]
+    }
+  },
+  "hla_alleles": [
+    {
+      "hla_allele": "HLA-B*57:01",
+      "gene": "HLA-B",
+      "drug_contexts": ["abacavir"],
+      "determination_class": "hla_allele_requires_typing",
+      "proxy_tag": {
+        "rsid": "rs2395029",
+        "locus_gene": "HCP5",
+        "reference_allele": "T",
+        "variant_allele": "G",
+        "validated_reference_populations": ["EUR"],
+        "evaluated_cohorts": "1,103 participants of the Swiss HIV Cohort Study, a European-ancestry cohort.",
+        "reported_performance": "Sensitivity 100% (95% CI 96-100%) and specificity 99% (95% CI 99-100%) for HLA-B*5701 carriage in that cohort.",
+        "stated_limits": [
+          "The linkage between rs2395029 and HLA-B*57:01 is reported for European-ancestry populations and is not established in African or Asian populations.",
+          "Recombination between the HCP5 marker and HLA-B*57:01 can break the proxy relationship in an individual."
+        ]
+      },
+      "confirmation_required": ["clinical_hla_typing"],
+      "next_operations": ["pharmacogenomics.describe_gene_requirements", "pharmacogenomics.prepare_outside_call_tsv", "pharmacogenomics.run_pharmcat"],
+      "sources": [
+        {
+          "title": "Colombo S, et al. The HCP5 single-nucleotide polymorphism: a simple screening tool for prediction of hypersensitivity reaction to abacavir. J Infect Dis. 2008;198(6):864-867.",
+          "type": "primary_literature",
+          "identifier": "PMID:18684101",
+          "url": "https://doi.org/10.1086/591184",
+          "supports": ["rs2395029 as a screening proxy for HLA-B*57:01 carriage", "reported sensitivity and specificity", "European-ancestry cohort"]
+        },
+        {
+          "title": "CPIC Guideline for abacavir and HLA-B",
+          "type": "clinical_guideline",
+          "url": "https://cpicpgx.org/guidelines/guideline-for-abacavir-and-hla-b/",
+          "supports": ["HLA-B*57:01 status as the clinical decision input for abacavir"]
+        }
+      ]
+    },
+    {
+      "hla_allele": "HLA-B*58:01",
+      "gene": "HLA-B",
+      "drug_contexts": ["allopurinol"],
+      "determination_class": "hla_allele_requires_typing",
+      "proxy_tag": {
+        "rsid": "rs9263726",
+        "locus_gene": "HCP5",
+        "reference_allele": "G",
+        "variant_allele": "A",
+        "validated_reference_populations": ["EAS"],
+        "evaluated_cohorts": "Han Chinese participants (r2 = 0.886, D' = 1.0), compared with Tibetan (r2 = 0.606) and Hui (r2 = 0.622) participants in the same study.",
+        "reported_performance": "In Han Chinese participants no GG individual carried HLA-B*58:01 (negative predictive value 100%), AA individuals carried HLA-B*58:01, and GA results needed high-resolution HLA-B genotyping.",
+        "stated_limits": [
+          "The authors state that rs9263726 cannot replace HLA-B*58:01 typing in Tibetan and Hui participants.",
+          "A heterozygous result does not resolve carriage and needs high-resolution HLA-B genotyping."
+        ]
+      },
+      "confirmation_required": ["clinical_hla_typing"],
+      "next_operations": ["pharmacogenomics.describe_gene_requirements", "pharmacogenomics.prepare_outside_call_tsv", "pharmacogenomics.run_pharmcat"],
+      "sources": [
+        {
+          "title": "Zhang X, et al. Clinical evaluation of a substitute of HLA-B*58:01 in different Chinese ethnic groups. Genet Mol Biol. 2018;41(3):578-584.",
+          "type": "primary_literature",
+          "identifier": "PMID:30080910",
+          "url": "https://doi.org/10.1590/1678-4685-GMB-2017-0258",
+          "supports": ["rs9263726 as a surrogate marker for HLA-B*58:01 in Han Chinese", "linkage disequilibrium values by group", "genotype interpretation rule"]
+        },
+        {
+          "title": "CPIC Guideline for allopurinol and HLA-B",
+          "type": "clinical_guideline",
+          "url": "https://cpicpgx.org/guidelines/guideline-for-allopurinol-and-hla-b/",
+          "supports": ["HLA-B*58:01 status as the clinical decision input for allopurinol"]
+        }
+      ]
+    },
+    {
+      "hla_allele": "HLA-B*15:02",
+      "gene": "HLA-B",
+      "drug_contexts": ["carbamazepine", "oxcarbazepine", "phenytoin", "fosphenytoin", "lamotrigine"],
+      "determination_class": "hla_allele_requires_typing",
+      "proxy_tag": {
+        "rsid": "rs144012689",
+        "locus_gene": "HLA-B region",
+        "reference_allele": "T",
+        "variant_allele": "A",
+        "validated_reference_populations": ["EAS"],
+        "evaluated_cohorts": "28,897 United States clinical samples whose ancestry composition was not reported; in the 1000 Genomes concordance set of 955 samples all 12 positives were Han Chinese.",
+        "reported_performance": "Sensitivity 100% and specificity 99.97% for HLA-B*15:02 in that cohort, with a positive predictive value of 86.44%.",
+        "stated_limits": [
+          "All reported false positives were HLA-B*15:13 carriers, so a positive marker result does not distinguish HLA-B*15:02 from HLA-B*15:13.",
+          "The study reports no clinical outcome data and its authors state that clinical utility in non-Asian patients may warrant further study."
+        ]
+      },
+      "confirmation_required": ["clinical_hla_typing"],
+      "next_operations": ["pharmacogenomics.describe_gene_requirements", "pharmacogenomics.prepare_outside_call_tsv", "pharmacogenomics.run_pharmcat"],
+      "sources": [
+        {
+          "title": "Fang H, et al. A screening test for HLA-B*15:02 in a large United States patient cohort identifies broader risk of carbamazepine-induced adverse events. Front Pharmacol. 2019;10:149.",
+          "type": "primary_literature",
+          "identifier": "DOI:10.3389/fphar.2019.00149",
+          "url": "https://doi.org/10.3389/fphar.2019.00149",
+          "supports": ["rs144012689 as a marker for HLA-B*15:02", "reported sensitivity, specificity, and HLA-B*15:13 cross-detection"]
+        },
+        {
+          "title": "CPIC Guideline for carbamazepine and HLA-B",
+          "type": "clinical_guideline",
+          "url": "https://cpicpgx.org/guidelines/guideline-for-carbamazepine-and-hla-b/",
+          "supports": ["HLA-B*15:02 status as the clinical decision input for carbamazepine and related drugs"]
+        }
+      ]
+    },
+    {
+      "hla_allele": "HLA-A*31:01",
+      "gene": "HLA-A",
+      "drug_contexts": ["carbamazepine", "oxcarbazepine"],
+      "determination_class": "hla_allele_requires_typing",
+      "proxy_tag": null,
+      "no_proxy_tag_reason": "no_validated_tag_marker_implemented",
+      "confirmation_required": ["clinical_hla_typing"],
+      "next_operations": ["pharmacogenomics.describe_gene_requirements", "pharmacogenomics.prepare_outside_call_tsv", "pharmacogenomics.run_pharmcat"],
+      "sources": [
+        {
+          "title": "McCormack M, et al. HLA-A*3101 and carbamazepine-induced hypersensitivity reactions in Europeans. N Engl J Med. 2011;364(12):1134-1143.",
+          "type": "primary_literature",
+          "identifier": "PMID:21428769",
+          "url": "https://doi.org/10.1056/NEJMoa1013297",
+          "supports": ["HLA-A*31:01 association with carbamazepine hypersensitivity in subjects of European ancestry", "association confirmed by high-resolution sequence-based HLA typing"]
+        },
+        {
+          "title": "CPIC Guideline for carbamazepine and HLA-B",
+          "type": "clinical_guideline",
+          "url": "https://cpicpgx.org/guidelines/guideline-for-carbamazepine-and-hla-b/",
+          "supports": ["HLA-A*31:01 status as a clinical decision input for carbamazepine"]
+        }
+      ]
+    }
+  ],
+  "reference_population_labels": {
+    "label_source": "1000 Genomes superpopulation codes as used by the Genomi ancestry reference panel",
+    "operation": "ancestry.estimate_population_context",
+    "codes": ["AFR", "AMR", "EAS", "EUR", "SAS"]
+  }
+}
