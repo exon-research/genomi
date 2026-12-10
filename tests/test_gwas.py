@@ -555,9 +555,10 @@ class GwasCatalogTests(unittest.TestCase):
             for row in result["decision_evidence"]["ranked_candidate_evidence"]
         }
         self.assertEqual(record_ids_by_candidate, {"PCSK9": ["111", "112"], "APOB": ["113"]})
-        # Mapped-gene GWAS support ranks the candidates without being decision grade.
+        # These records name the candidate for the trait itself, so the top-ranked
+        # candidate is also the decision-grade one.
         self.assertEqual(result["top_observed_candidate"], candidates[0])
-        self.assertIsNone(result["decision_evidence"]["decision_grade_candidate"])
+        self.assertEqual(result["decision_evidence"]["decision_grade_candidate"], candidates[0])
         self.assertEqual(
             sorted(record["record"]["association_id"] for record in result["evidence_records"]),
             ["111", "112", "113"],
