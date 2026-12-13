@@ -576,16 +576,18 @@ def _resources_list(params: JsonObject) -> JsonObject:
     if "tools" not in params:
         return resources.list_resources()
 
-    from .discovery import capability_index
-    from .table import operation_discovery_payload
+    from .discovery import capability_index, match_operations
+    from .table import OPERATIONS, operation_discovery_payload
     from .validation import require_params_in_input_schema
 
     require_params_in_input_schema("genomi.list_resources", params)
     selectors = params["tools"]
-    disclosure = (
-        operation_discovery_payload(**selectors)
-        if selectors else {"capability_index": capability_index()}
-    )
+    if not selectors:
+        disclosure = {"capability_index": capability_index()}
+    elif "match" in selectors:
+        disclosure = match_operations(OPERATIONS, selectors["match"])
+    else:
+        disclosure = operation_discovery_payload(**selectors)
     return {"toolset_disclosure": disclosure}
 
 

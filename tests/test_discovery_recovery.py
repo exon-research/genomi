@@ -146,11 +146,33 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             worker.assert_not_called()
             inventory.assert_not_called()
 
+    def test_literal_catalog_search_preserves_every_match_and_dispatch_scope(self):
+        def search(text):
+            result = _call("genomi.list_resources", {"tools": {"match": text}}, failed=False)
+            return result["toolset_disclosure"]["operation_matches"]
+
+        with (
+            mock.patch("genomi.runtime.resources.list_resources") as inventory,
+            mock.patch.object(background_jobs, "start_operation_job") as worker,
+        ):
+            hit = search(" REGion min_DEPTH region ")
+            record = hit["active_genome_index.classify_region_callability"]
+            self.assertIn("min_depth", record["matching_parameters"])
+            self.assertTrue(record["description"])
+            self.assertTrue(search("submit_plan")["genomilab.submit_plan"]["direct_only"])
+            self.assertEqual(search("overlap no_such_parameter_42"), {})
+            broad = search(".")
+            self.assertEqual(list(broad), sorted(op.name for op in OPERATIONS))
+            self.assertLess(len(json.dumps(broad).encode()), 12_000)
+            worker.assert_not_called()
+            inventory.assert_not_called()
+
     def test_invalid_tool_selectors_return_structured_failures(self):
         for options in (
             {"capability": " ", "namespace": False},
             {"operation": "prs.calculate_score", "namespace": "prs"},
             {"namespace": []}, {"skill": "unknown"}, {"operation": None},
+            {"match": " "}, {"match": "a" * 161}, {"match": "region", "namespace": "prs"},
         ):
             with self.subTest(options=options):
                 payload = _call("genomi.list_resources", {"tools": options})

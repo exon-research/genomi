@@ -1,6 +1,6 @@
 """Catalog-backed discovery and correction of public identifiers.
 
-Identifier matches only inform errors. Only exact registered names and filters
+Literal matches support discovery and recovery. Only exact names and filters
 may dispatch an operation or expand its skill documents.
 """
 
@@ -49,6 +49,37 @@ def capability_index() -> JsonObject:
         }
         for capability, metadata in CAPABILITY_METADATA.items()
     }
+
+
+def match_operations(operations: list[Operation], query: str) -> JsonObject:
+    """Filter public definitions literally. No execution, ranking or skill reads."""
+    terms = set(query.casefold().split())
+    matches = {}
+    for op in sorted(operations, key=lambda item: item.name):
+        capability = _operation_capability(op)
+        description = op.description or ""
+        text = f"{op.name} {capability} {description}".casefold()
+        remaining = {term for term in terms if term not in text}
+        parameters = (op.input_schema or {}).get("properties", {})
+        fields = [
+            field for field in parameters
+            if any(term in field.casefold() for term in remaining)
+        ]
+        if remaining and not all(
+            any(term in field.casefold() for field in fields) for term in remaining
+        ):
+            continue
+        matches[op.name] = {
+            "capability": capability,
+            "description": description,
+            **({"direct_only": True} if capability in DIRECT_CAPABILITIES else {}),
+            **({"matching_parameters": fields} if fields else {}),
+        }
+    # Never truncate or rank the set. Broad searches act as a directory.
+    if len(matches) > 12:
+        for item in matches.values():
+            del item["description"]
+    return {"operation_matches": matches}
 
 
 def _operation_guidance(content: str, name: str) -> str:

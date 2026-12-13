@@ -291,15 +291,21 @@
     "genomi.list_resources": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "List public resources or inspect tool definitions and their focused skills without reading genome data.",
+      "description": "List public resources, search the tool catalog or inspect definitions and focused skills without reading genome data.",
       "input_schema": {
         "type": "object",
         "properties": {
           "tools": {
             "type": "object",
-            "description": "Use {} for the capability index or one selector for full definitions and guidance. Omit for the resource inventory.",
+            "description": "Omit for resource inventory. Use {} for the index, match for a shortlist, or another selector for full definitions and guidance.",
             "maxProperties": 1,
             "properties": {
+              "match": {
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 160,
+                "description": "All space-separated terms must occur as case-insensitive substrings in the name, capability, description or parameter names."
+              },
               "capability": {"type": "string", "pattern": "\\S"},
               "namespace": {"type": "string", "pattern": "\\S"},
               "operation": {"type": "string", "pattern": "\\S"}
