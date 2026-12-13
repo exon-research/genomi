@@ -1,10 +1,12 @@
 """Rebuild and replay the two public, single-sample VCF storage fixtures."""
 
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
-import sys
+import statistics
+import time
 import tempfile
 
 from scripts.audit.genome import measure, verify_public_input
@@ -40,7 +42,35 @@ def compare_lines(reader, path):
             raise AssertionError("Empty audit input")
 
 
-def run(path, build):
+def reader_costs(reader):
+    """Warm process CPU for physical reads on the isolated public fixtures."""
+    with reader.connect() as db:
+        count = db.execute("select count(*) from records").fetchone()[0]
+        targets = [
+            tuple(db.execute("select chrom, pos from records where rowid=?", (1 + i * (count // 256),)).fetchone())
+            for i in range(256)
+        ]
+    windows = [(c, p, p + 100) for c, p in targets[::16]]
+
+    def timed(name, fn):
+        times = []
+        for _ in range(10):
+            start = time.process_time_ns()
+            result = fn()
+            times.append((time.process_time_ns() - start) / 1e6)
+        data = json.dumps(result, sort_keys=True).encode()
+        print(json.dumps(dict(
+            stage=name,
+            median_cpu_ms=round(statistics.median(times[1:]), 4),
+            result_sha256=hashlib.sha256(data).hexdigest(),
+        )), flush=True)
+
+    timed("anchors", lambda: reader.query_anchors(targets))
+    timed("windows", lambda: reader.query_regions(windows))
+    timed("site_calls", lambda: reader.classify_site_calls(targets))
+
+
+def run(path, build, *, costs_only=False):
     verify_public_input(path, build)
 
     from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
@@ -64,6 +94,9 @@ def run(path, build):
     with reader.connect() as db:
         objects = dict(db.execute("select name, sum(pgsize) from dbstat group by name"))
     print(json.dumps(dict(sqlite_bytes=snapshot.stat().st_size, objects=objects)), flush=True)
+    reader_costs(reader)
+    if costs_only:
+        return
     measure("exact_data_lines", lambda: compare_lines(reader, path), 1)
     repeated = measure("same_source", parse, 1)
     assert repeated["steps"][0]["result"]["status"] == "cached"
@@ -75,9 +108,14 @@ def run(path, build):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    parser.add_argument("build", choices=("GRCh37", "GRCh38"))
+    parser.add_argument("--costs-only", action="store_true", help="Measure layout and CPU across runtimes")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as home:
         os.environ.update(
             GENOMI_HOME=home, GENOMI_CONTEXT="", GENOMI_SESSION_ID="public-storage-audit",
             GENOMI_MCP_BACKGROUND="0",
         )
-        run(Path(sys.argv[1]).resolve(), sys.argv[2])
+        run(args.path.resolve(), args.build, costs_only=args.costs_only)
