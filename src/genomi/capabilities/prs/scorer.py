@@ -108,7 +108,16 @@ def calculate_score(
     score_result = _score_result(collected["matched_variants"], reference)
     score_result["dosage_sensitivity"] = dosage_sensitivity(collected)
     if call_loss is not None:
-        score_result["call_loss"] = call_loss_distribution(collected["matched_variants"], call_loss)
+        unresolved = None
+        if (
+            call_loss.get("gap_condition")
+            and not collected["score_manifest"].get("skipped")
+            and sample_qc["accounting_complete"]
+        ):
+            unresolved = collected["missing_variants"] + collected["excluded_variants"]
+        score_result["call_loss"] = call_loss_distribution(
+            collected["matched_variants"], call_loss, unresolved=unresolved
+        )
     result = {
         "status": "completed",
         "personal_context": {"uses_personal_dna": True},
@@ -376,7 +385,7 @@ def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> Jso
         "reported_trait": catalog_meta.get("reported_trait") or manifest.get("scoring_file_metadata", {}).get("reported_trait"),
         "genome_build": manifest.get("genome_build"),
         "variant_count": manifest.get("variant_count"),
-        "harmonized": manifest.get("harmonized"),
+        "harmonized": manifest["coordinate_basis"] == "harmonized_pair",
         "score_dir": str(score_dir),
         "source": manifest.get("source"),
         "publication": catalog_meta.get("publication") or {},

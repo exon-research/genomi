@@ -329,6 +329,30 @@
           "call_loss": {
             "type": "object",
             "properties": {
+              "by_locus": {
+                "type": "boolean",
+                "default": false
+              },
+              "gap_condition": {
+                "type": "object",
+                "properties": {
+                  "max_distance_bp": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "count_change": {
+                    "type": "integer",
+                    "minimum": -32,
+                    "maximum": 32
+                  }
+                },
+                "required": [
+                  "max_distance_bp",
+                  "count_change"
+                ],
+                "additionalProperties": false
+              },
               "lost_counts": {
                 "type": "array",
                 "items": {

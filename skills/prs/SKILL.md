@@ -78,6 +78,16 @@ The remaining fraction stays inside the inclusive band. Report this as a
 sensitivity scenario. Real assays can lose correlated or nonrandom loci.
 A scoped refusal leaves the raw score and overlap evidence available.
 
+To condition on the pattern of missing calls, include
+`"gap_condition":{"max_distance_bp":1000000,"count_change":0}` in
+`call_loss`. This example keeps the initial number of gaps. Each gap is a
+run of consecutive unresolved score loci on the same chromosome within
+the chosen distance of the previous locus. A matched call breaks a run.
+Use the eligible subset count as the denominator. With `"by_locus":true`,
+each `by_locus["chrom:pos"]` gives its own denominator and tails among
+losses containing that locus. Zero eligible subsets means the conditional
+fraction is undefined.
+
 ## Reading the reference distribution
 
 `score_result.reference_distribution` carries everything the percentile

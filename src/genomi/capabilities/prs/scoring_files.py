@@ -318,6 +318,8 @@ def validate_score_cache(
         }
     if manifest.get("weight_model") != "additive_per_copy":
         return {"valid": False, "reason": "unverified_weight_model", "manifest": manifest}
+    if manifest.get("coordinate_basis") not in ("harmonized_pair", "reported_pair"):
+        return {"valid": False, "reason": "unverified_coordinate_basis", "manifest": manifest}
     return {
         "valid": True,
         "reason": "valid",
@@ -592,7 +594,7 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
         "variants": variants,
         "variant_count": len(variants),
         "skipped": skipped,
-        "harmonized": any(str(column).startswith("hm_") for column in header),
+        "harmonized": {"hm_chr", "hm_pos"} <= {column.strip().lower() for column in header},
     }
 
 
@@ -754,8 +756,14 @@ def import_scoring_file_command(pgs_id: str, genome_build: str) -> str:
 
 
 def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
-    chrom = _first_value(row, "hm_chr", "chr_name", "chromosome", "chrom", "chr")
-    pos = _first_value(row, "hm_pos", "chr_position", "position", "pos")
+    harmonized = any(key.strip().lower() in {"hm_chr", "hm_pos"} for key in row)
+    if harmonized:
+        chrom, pos = _first_value(row, "hm_chr"), _first_value(row, "hm_pos")
+        if not chrom or not pos:
+            return {"status": "skipped", "reason": "incomplete_harmonized_coordinates"}
+    else:
+        chrom = _first_value(row, "chr_name", "chromosome", "chrom", "chr")
+        pos = _first_value(row, "chr_position", "position", "pos")
     effect_allele = _first_value(row, "effect_allele", "effect allele")
     other_allele = _first_value(row, "other_allele", "reference_allele", "non_effect_allele", "hm_inferOtherAllele")
     weight = _first_value(row, "effect_weight", "weight", "beta")
@@ -766,6 +774,8 @@ def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
         parsed_weight = float(str(weight))
     except ValueError:
         return {"status": "skipped", "reason": "invalid_position_or_weight"}
+    if parsed_pos < 1 or not _normalize_chrom(chrom):
+        return {"status": "skipped", "reason": "invalid_coordinates"}
     if not math.isfinite(parsed_weight):
         raise ValueError(f"Non-finite effect weight on line {line_number}")
     effect = _clean_allele(effect_allele)
@@ -774,7 +784,6 @@ def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
         return {"status": "skipped", "reason": "unsupported_allele"}
     rsid = _first_value(row, "hm_rsID", "rsID", "rsid", "rs_id")
     variant_id = _first_value(row, "hm_variant_id", "variant_id", "variantID") or rsid or f"{chrom}:{parsed_pos}:{effect}:{other}"
-    harmonized = any(key.startswith("hm_") and row.get(key) not in (None, "") for key in row)
     return {
         "status": "usable",
         "variant": {
@@ -816,7 +825,7 @@ def _manifest(
         "variant_count": parsed["variant_count"],
         "weight_model": "additive_per_copy",
         "skipped": parsed["skipped"],
-        "harmonized": bool(parsed["harmonized"]),
+        "coordinate_basis": "harmonized_pair" if parsed["harmonized"] else "reported_pair",
         "scoring_file_metadata": parsed["metadata"],
         "pgs_catalog_metadata": pgs_catalog._score_summary(rest_metadata) if rest_metadata else {},
         "limitations": source_context.limitations(),
@@ -832,7 +841,7 @@ def _cache_summary(score_dir: Path, manifest: JsonObject) -> JsonObject:
         "manifest_path": str(manifest_path(score_dir)),
         "variants_db": str(variants_db_path(score_dir)),
         "variant_count": manifest.get("variant_count"),
-        "harmonized": manifest.get("harmonized"),
+        "harmonized": manifest["coordinate_basis"] == "harmonized_pair",
         "source": manifest.get("source"),
         "source_choice": manifest.get("source_choice"),
         "imported_at": manifest.get("imported_at"),

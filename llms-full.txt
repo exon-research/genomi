@@ -1476,6 +1476,8 @@ See the [personal research evaluations](evals/personal_research.md),
 [tooling evaluations](evals/tooling.md) for synthetic examples, evidence
 checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
 compares Genomi with independent readings of five public callsets on two assemblies.
+The [partial-score study](evals/score_sensitivity.md) checks how much the observed
+sum can change when a fixed number of matched calls becomes unavailable.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.
@@ -4669,6 +4671,16 @@ the negative threshold and above the positive threshold by `subsets`.
 The remaining fraction stays inside the inclusive band. Report this as a
 sensitivity scenario. Real assays can lose correlated or nonrandom loci.
 A scoped refusal leaves the raw score and overlap evidence available.
+
+To condition on the pattern of missing calls, include
+`"gap_condition":{"max_distance_bp":1000000,"count_change":0}` in
+`call_loss`. This example keeps the initial number of gaps. Each gap is a
+run of consecutive unresolved score loci on the same chromosome within
+the chosen distance of the previous locus. A matched call breaks a run.
+Use the eligible subset count as the denominator. With `"by_locus":true`,
+each `by_locus["chrom:pos"]` gives its own denominator and tails among
+losses containing that locus. Zero eligible subsets means the conditional
+fraction is undefined.
 
 ## Reading the reference distribution
 

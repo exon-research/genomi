@@ -54,3 +54,44 @@ Estimated API cost was $0.121836 and $0.0418185 respectively, excluding
 local compute. These are dependent quantities from two samples and one
 score. This comparison measures fixed evidence preparation. A separate
 solver can also recover the exact probabilities without Genomi.
+
+## Equal access to code execution
+
+With the same Python sandbox, bcftools, VCF projections, weights and
+decoded contributions available to both arms, the previous accuracy gap
+disappeared. On the same HG001 and HG002 inputs both programs recovered
+36/36 uniform-loss percentages and 36/36 gap-conditioned percentages
+within 0.01 percentage point. Only the assisted program had Genomi.
+
+A gap is a maximal run of consecutive unresolved score positions. A
+chromosome boundary, a distance above the specified maximum or a matched
+call breaks the run. For example, this request keeps the number of gaps
+unchanged after losing five calls and attributes the resulting shifts
+to the loss of each matched locus.
+
+```json
+{"tool":"prs.calculate_score","params":{"pgs_id":"PGS000004","call_loss":{"lost_counts":[5],"thresholds":[0.1],"gap_condition":{"max_distance_bp":1000000,"count_change":0},"by_locus":true}}}
+```
+
+A loss can connect two existing gaps. It can also create a new gap. The
+condition applies to the net change across the whole score. Every
+`by_locus` entry uses the subset count containing that locus, so these
+denominators can differ. A zero denominator has no conditional estimate.
+Summed across all loci, the denominators equal five times the eligible
+subset count in this example.
+
+An independent enumerator found 2,284,228 eligible subsets in HG001
+and 1,723,455 in HG002. All 292 per-locus denominators and strict
+outside-band counts agreed with Genomi through MCP. The Genomi program
+returned all 292 percentages within tolerance. Neither baseline execution
+completed within the original resource budget. With four times the CPU
+allowance, the unchanged programs both recovered all 292 cells. Genomi
+took 15.50 seconds across the two samples and the baseline took 269.35
+seconds. See GenomiBench's `CODE_STUDY.md` for costs and the stopping rule.
+
+Run `PYTHONPATH=src:. python -m pytest -q tests/test_prs_coverage_gaps.py`
+for exhaustive checks on small layouts. Gap analysis requires complete
+coordinates and one term per locus. When the scoring file has harmonized
+coordinate columns, both must be populated on each usable row. Reimport
+older score caches with `prs.import_scoring_file` so the coordinate basis
+can be verified. This change does not require parsing the genome again.
