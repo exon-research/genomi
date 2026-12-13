@@ -11,6 +11,8 @@ from ..clinvar_match_model import (
     MATCH_BASIS_MULTIALLELIC_ALT,
 )
 from .agi_info import unpack_agi_info
+from .filtering import passing_filter_sql
+from .vcf import parse_sample
 from .record_kinds import RECORD_KIND_ARRAY_CALL, RECORD_KIND_VARIANT_CALL
 from .reader import ActiveGenomeIndexReader
 
@@ -51,6 +53,15 @@ def selected_clinvar_record_columns(alias: str | None = None) -> str:
     return ", ".join(f"{alias}.{column}" for column in _CLINVAR_SELECTED_RECORD_COLUMN_NAMES)
 
 
+# Filter sample rows before expanding carried alleles. Both the selection
+# and the skipped count use the same predicate after applying max_records.
+_PASSING_CALL = passing_filter_sql() + " and " + passing_filter_sql("coalesce(genotype_filter, '.')")
+
+
+def _genotype_filter(fmt: str, sample: str) -> str | None:
+    return parse_sample(fmt, sample).get("FT") or None
+
+
 def stage_clinvar_match_records(
     reader: ActiveGenomeIndexReader,
     connection: sqlite3.Connection,
@@ -60,6 +71,7 @@ def stage_clinvar_match_records(
     reader.ensure_ready()
     # Keep staging and liftover compact. Only materialize text for matches.
     connection.create_function("agi_info_text", 1, unpack_agi_info, deterministic=True)
+    connection.create_function("agi_genotype_filter", 2, _genotype_filter, deterministic=True)
     alias = "_agi_clinvar_records"
     reader.attach_to(connection, alias)
     try:
@@ -86,7 +98,8 @@ def stage_clinvar_match_records(
                 depth integer,
                 genotype_quality integer,
                 record_kind text,
-                observed_alleles text
+                observed_alleles text,
+                genotype_filter text
             );
             create temp table selected_active_genome_index_records (
                 record_rowid integer not null,
@@ -121,11 +134,12 @@ def stage_clinvar_match_records(
             insert into temp.selected_active_genome_index_agi_records (
                 record_rowid, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
                 info, sample_index, sample_name, format, genotype, depth,
-                genotype_quality, record_kind, observed_alleles
+                genotype_quality, record_kind, observed_alleles, genotype_filter
             )
             select rowid, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
                    info, sample_index, sample_name, format, genotype, depth,
-                   genotype_quality, record_kind, observed_alleles
+                   genotype_quality, record_kind, observed_alleles,
+                   case when instr(format, 'FT') then agi_genotype_filter(format, sample) end
             from {alias}.records
             where record_kind in ('{RECORD_KIND_VARIANT_CALL}', '{RECORD_KIND_ARRAY_CALL}')
         """
@@ -209,7 +223,7 @@ def selected_clinvar_match_records_cte_sql(
         return """
             with selected_records as (
                 select """ + _CLINVAR_SELECTED_RECORD_COLUMNS + """,
-                       sample_chrom_original, sample_pos_original
+                       sample_chrom_original, sample_pos_original, genotype_filter
                 from temp.lifted_selected_records
             )
         """
@@ -222,11 +236,11 @@ def selected_clinvar_match_records_cte_sql(
                 where 1 = 1
         """
     if pass_only:
-        sql += " and filter in ('PASS', '.')"
+        sql += f" and {_PASSING_CALL}"
     sql += """
             ),
             selected_records as (
-                select """ + selected_clinvar_record_columns("a") + """
+                select """ + selected_clinvar_record_columns("a") + """, s.genotype_filter
                 from temp.selected_active_genome_index_records as a
                 join selected_agi_records as s
                   on s.record_rowid = a.record_rowid
@@ -249,7 +263,7 @@ def count_selected_clinvar_non_pass_records(
         with {_clinvar_agi_records_cte_sql(max_records=max_records)}
         select count(*) as skipped_non_pass
         from agi_records
-        where filter not in ('PASS', '.')
+        where not ({_PASSING_CALL})
         """,
         selection_params,
     ).fetchone()
@@ -306,6 +320,7 @@ def populate_lifted_clinvar_match_records_table(
             info text,
             qual text,
             filter text,
+            genotype_filter text,
             sample_index integer,
             sample_name text,
             format text,
@@ -356,6 +371,7 @@ def populate_lifted_clinvar_match_records_table(
                 row["info"],
                 row["qual"],
                 row["filter"],
+                row["genotype_filter"],
                 row["sample_index"],
                 row["sample_name"],
                 row["format"],
@@ -375,11 +391,11 @@ def populate_lifted_clinvar_match_records_table(
             """
             insert into temp.lifted_selected_records (
                 record_rowid, sample_chrom_original, sample_pos_original,
-                chrom, chrom_sort, pos, rsid, ref, alt, info, qual, filter,
+                chrom, chrom_sort, pos, rsid, ref, alt, info, qual, filter, genotype_filter,
                 sample_index, sample_name, format, genotype, depth, genotype_quality, record_kind, observed_alleles,
                 clinvar_batch_id, clinvar_match_mode, clinvar_match_alt
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             insert_buffer,
         )
@@ -389,7 +405,7 @@ def populate_lifted_clinvar_match_records_table(
 def _clinvar_agi_records_cte_sql(*, max_records: int | None) -> str:
     sql = """
             agi_records as (
-                select """ + _CLINVAR_AGI_RECORD_COLUMNS + """
+                select """ + _CLINVAR_AGI_RECORD_COLUMNS + """, genotype_filter
                 from temp.selected_active_genome_index_agi_records
                 where record_kind in ('variant_call', 'array_call')
         """

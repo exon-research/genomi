@@ -190,6 +190,36 @@ class ClinvarObservedAlleleTests(unittest.TestCase):
         self.assertEqual(payload["match_provenance"]["agi_record"]["info"], info)
         self.assertEqual(payload["sample_variant"]["agi_record_info"], info)
 
+    def test_genotype_filter_preserves_sample_identity_and_site_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "evidence.sqlite"
+            import_clinvar_vcf(self._write_clinvar_vcf(root / "clinvar.vcf"), db, source_version="fixture")
+            vcf = root / "calls.vcf"
+            vcf.write_text(
+                "##fileformat=VCFv4.2\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+                "1\t100\trs1\tA\tC\t.\tPASS\t.\tGT:FT\t0/1:LowQual\t0/1:PASS\n"
+            )
+            index = root / "calls.sqlite"
+            create_active_genome_index(vcf, index)
+            reader = open_reader(index, need=ActiveGenomeIndexNeed.VARIANT, genome_build="GRCh38")
+            output = root / "matches.jsonl"
+            for match, source in (
+                (match_clinvar_variants, vcf),
+                (match_clinvar_variants_from_active_genome_index, reader),
+            ):
+                for passing in (True, False):
+                    result = match(source, db, output, pass_only=passing)
+                    rows = [json.loads(line)["sample_variant"] for line in output.read_text().splitlines()]
+                    observed = {r["sample_name"]: (r["filter"], r["genotype_filter"]) for r in rows}
+                    expected = {"S2": ("PASS", "PASS")}
+                    if not passing:
+                        expected["S1"] = ("PASS", "LowQual")
+                    self.assertEqual(observed, expected)
+                    if source is reader:
+                        self.assertEqual(result["stats"]["skipped_non_pass_records"], int(passing))
+
     def test_active_genome_index_max_records_windows_before_pass_filter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"

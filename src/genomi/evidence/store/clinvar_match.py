@@ -8,6 +8,7 @@ from ...clinvar_match_model import match_basis_sql_expression
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
 )
+from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.observations import observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
 from ...runtime.external import file_metadata, matching_manifest, utc_now
@@ -88,6 +89,7 @@ def match_clinvar_variants(
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
         "pass_only": pass_only,
+        "filter_fields": ["FILTER", "FORMAT/FT"],
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
     }
@@ -128,6 +130,8 @@ def match_clinvar_variants(
             sample_contexts = []
             for sample_record in sample_records:
                 sample_fields = parse_sample(sample_record.get("format", ""), sample_record.get("sample", ""))
+                if pass_only and not is_passing_call(record["filter"], sample_fields):
+                    continue
                 source_record = {
                     "chrom": record["chrom"],
                     "pos": int(record["pos"]),
@@ -146,6 +150,9 @@ def match_clinvar_variants(
                 sample_contexts.append(
                     (sample_record, sample_fields, source_record, {allele.upper() for allele in observed_alleles})
                 )
+            if pass_only and sample_records and not sample_contexts:
+                skipped_non_pass += 1
+                continue
             for alt in record["alt"].split(","):
                 if alt in ("", "."):
                     continue
@@ -203,6 +210,8 @@ def match_clinvar_variants(
                             "genotype_quality": sample_fields.get("GQ"),
                             "genome_build": genome_build,
                         }
+                        if sample_fields.get("FT"):
+                            sample_variant["genotype_filter"] = sample_fields["FT"]
                         liftover = None
                         if lifter is not None:
                             liftover = {
@@ -237,6 +246,7 @@ def match_clinvar_variants(
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
         "pass_only": pass_only,
+        "filter_fields": ["FILTER", "FORMAT/FT"],
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
         "stats": {
@@ -303,6 +313,7 @@ def match_clinvar_variants_from_active_genome_index(
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
         "pass_only": pass_only,
+        "filter_fields": ["FILTER", "FORMAT/FT"],
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
         "batch_size": batch_size,
@@ -593,6 +604,7 @@ def _clinvar_index_direct_select_sql(
                 case when r.record_kind = 'array_call' then cv.alt else null end as inferred_clinvar_alt,
                 r.qual as sample_qual,
                 r.filter as sample_filter,
+                r.genotype_filter as genotype_filter,
                 r.sample_index as sample_index,
                 r.sample_name as sample_name,
                 r.genotype as genotype,
