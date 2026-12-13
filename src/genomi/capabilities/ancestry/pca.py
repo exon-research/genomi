@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
@@ -167,6 +168,8 @@ def _summarize_projection(panel: JsonObject, genotype_context: JsonObject, *, ne
 
 
 def _nearest_reference_samples(scores: np.ndarray, reference_scores: list[JsonObject], *, nearest_reference_count: int) -> list[JsonObject]:
+    import numpy as np
+
     rows = []
     for record in reference_scores:
         ref_scores = np.asarray(record.get("scores") or [], dtype=float)
@@ -186,6 +189,8 @@ def _nearest_reference_samples(scores: np.ndarray, reference_scores: list[JsonOb
 
 
 def _nearest_reference_groups(scores: np.ndarray, reference_scores: list[JsonObject]) -> list[JsonObject]:
+    import numpy as np
+
     grouped: dict[tuple[str, str], list[np.ndarray]] = {}
     for record in reference_scores:
         ref_scores = np.asarray(record.get("scores") or [], dtype=float)

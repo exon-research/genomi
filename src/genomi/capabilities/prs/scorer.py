@@ -8,7 +8,7 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
-from . import accounting, harmonize, reference_distribution, score_builds, scoring_files, source_context
+from . import accounting, harmonize, score_builds, scoring_files, source_context
 
 JsonObject = dict[str, Any]
 
@@ -99,7 +99,9 @@ def calculate_score(
         result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result)
         return result
 
-    reference = reference_distribution.build_reference_distribution(
+    from .reference_distribution import build_reference_distribution
+
+    reference = build_reference_distribution(
         agi_reader,
         score_manifest=collected["score_manifest"],
         score_variants=collected["score_variants"],

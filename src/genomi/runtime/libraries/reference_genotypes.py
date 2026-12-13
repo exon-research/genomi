@@ -17,9 +17,10 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
@@ -223,6 +224,8 @@ def load_dosages(
 ) -> JsonObject:
     """Sample ids and the effect-allele dosage row of each requested variant found in the panel."""
 
+    import numpy as np
+
     directory = cache_dir(score_id, genome_build, root=root)
     wanted = sorted({int(index) for index in variant_indexes})
     with connect_sqlite(directory / GENOTYPES_DB_NAME) as connection:
@@ -331,6 +334,8 @@ def _match_window(
     lines: list[bytes],
     sample_count: int,
 ) -> list[tuple[int, str, str | None, str | None, bytes | None]]:
+    import numpy as np
+
     wanted_positions = {int(request.pos) for request in requests if request.pos is not None}
     records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray]]] = {}
     for line in lines:
@@ -369,6 +374,8 @@ def _effect_dosage(
 ) -> tuple[str, str, np.ndarray] | None:
     """Per-sample dosage of the score's effect allele, matched on the forward strand like the personal genome."""
 
+    import numpy as np
+
     effect = request.effect_allele.upper()
     other = (request.other_allele or "").upper()
     for ref, alts, dosages in records:
@@ -390,6 +397,8 @@ def _effect_dosage(
 
 def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.ndarray | None:
     """Rows of per-sample dosage, one row per ALT allele; None when the row is not diploid GT for every sample."""
+
+    import numpy as np
 
     if alt_count == 1 and len(genotype_text) == 4 * sample_count - 1:
         raw = np.frombuffer(genotype_text, dtype=np.uint8)
