@@ -1,6 +1,6 @@
 # What Genomi should own
 
-Engineering decision record · 13 December 2026 · baseline `ad80204` · runtime candidate `277bf64`
+Engineering decision record · 13 December 2026 · baseline `ad80204` · initial runtime `277bf64` · [approved interface changes](#approved-interface-changes)
 
 **Keep a narrow, local research engine.** Give agents reliable access to approved samples, allele-aware evidence with explicit gaps, reproducible quantitative checks and changes across releases. Let the agent choose hypotheses, sources, comparisons, quality policy and conclusions. Use ordinary scientific software directly wherever those protections add little. Treat MCP as one transport. A general scientific agent already has a programming environment.
 
@@ -31,7 +31,7 @@ The existing broad review already separates curated markers and ClinVar groups. 
 | Bind a score to the consumed coordinates and all terms | A harmonized public example maps a term to a different base. Truncated, conflicting or mislabeled imports and caches now fail. Skipped terms remain in the denominator. [Build cases](../../tests/test_prs_score_builds.py) and [accounting](../../tests/test_prs_accounting.py) demonstrate changes in eligibility. |
 | Withhold unjustified population placement | Even 23/24 observed markers can span just one of two required directions. The reference percentile disappears while the raw calculation survives. Disjoint sample identifiers also block comparative inference. [Reference tests](../../tests/test_prs_reference_distribution.py). |
 | Amortize only within an approved computation | Six whole-autosome evidence calls spent most time repeatedly checking the same large artifact. Local composition shares an unchanged attestation and checks each authorization. A snapshot change, revocation or altered bytes blocks affected calls. [Integrity tests](../../tests/test_agi_revision_integrity.py). |
-| Reduce cost at its source | Sparse point seeks, regional QC without a callset histogram, deferred numeric imports, background completion polling and narrower named discovery all have [measured effects](measurements.md). None changes the default catalog count. |
+| Reduce cost at its source | Sparse point seeks, regional QC without a callset histogram, deferred numeric imports, background completion polling and narrower named discovery all have [measured effects](measurements.md). The follow-up below also reduces default discovery. |
 
 ## How to use the local boundary
 
@@ -74,12 +74,14 @@ The [scope](../../src/genomi/active_genome_index/read_scope.py) reuses verificat
 4. **Make follow-up proportional to change.** Persist a release-specific reverse index of affected identities. On a new library, genome or phenotype, compute inserted, changed and removed keys and invalidate descendants. Recompute only authorized stale nodes, keep previous outputs addressable and explain the dependency path. Retain a full rebuild for changed normalization or incomplete manifests. Compare the delta result with a full recomputation including deletions, aliases, conflicting releases and retractions. Require equality and measure the change fraction where the full rebuild wins. Current ClinVar comparison is a useful correctness oracle and still scans broadly.
 5. **Shrink the distribution and interface.** Move Lab and cloud dependencies into explicitly installed extras, collapse trivial verbs and generate schema, help and Python bindings from one contract. Require reproducible minimal installation, operation parity for retained tools, and paired same-agent outcome tests on unseen public investigations before changing defaults. Preserve migration through `genomi update` with no legacy dispatch branches. Treat separate graph infrastructure, a new column store for one person and a new agent planner as unproven costs.
 
-### Owner decisions
+## Approved interface changes
 
-[Design principles](../../AGENTS.md) remain intact. Keep the reader boundary (23), central manager (31), source-specific priors (4), session approval (9) and explicit defaults (20). Two changes warrant owner review before changing the product contract.
+Owner approval covered discovery and evidence presentation. The [design principles](../../AGENTS.md) now specify the optional direct Lab surface and lossless compact representation. The reader boundary, central library manager, source-specific priors, session approval and scientific defaults are unchanged.
 
-* Under 6, 17 and 18, test an opt-in Lab category with a small default directory and direct entry to approved tools. Lab consumes over half of measured default tokens. Retain full category expansion and validate time to the first correct tool, missed capabilities and authorization behavior before rollout.
-* Under 5, 14 and 15, test a host-negotiated projection retaining the envelope, assumptions, blockers and an authorized immutable trace handle. Current responses retain full evidence. A projection could lose dissenting records or expire mid-investigation. Reject it if agents miss more contradictions or cannot replay the same evidence. The Python client can already reduce local output without changing the server shape.
+* **Discovery.** Core startup has 19 tools. Expand `{"capability":"genomilab"}` via `tools/list` for the skill and 19 direct contracts. Tool-only hosts can inspect them via `genomi.list_resources` with `{"tools":{"capability":"genomilab"}}`. Static hosts need `GENOMI_MCP_GENOMILAB=1` on the local server and a restart to make those tools callable through their client. Lab remains direct-only. Discovery cannot grant consent or run the operations through an independent worker. The dependencies remain installed.
+* **Evidence.** Full presentation remains the default. Hosts may pass `{"tool":"clinvar.scan_candidates","params":{},"view":"compact"}` to `genomi.invoke` in an approved session. A completed background job can encode repeated objects using one ordered column list and a value array for each row. No scientific record is dropped to get the reduction. Different key sets stay in object form, preserving missing versus null. The envelope, defaults, conflicting groups and limitations stay available. Use the returned `check` when a job is pending. For full replay use `full_trace.operation` with `full_trace.params`. Read `operation_result`. Replay uses the original job, the normal context checks and a digest of the full presented result. It cannot reconstruct an expired job. Python, inline execution and results without a size benefit keep full presentation.
+
+See the [follow-up measurements](measurements.md#approved-interface-follow-up) for the savings, replay cost and limits.
 
 ## Independent challenge
 

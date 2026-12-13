@@ -86,6 +86,19 @@ These cases test particular mechanisms. They supply no population risk calibrati
 
 Named discovery removes sibling verb sections and preserves shared guidance. Median bytes 16,955 → 9,752. All 125 requested definitions match their catalog forms. Category expansion still carries full guidance. The sum is a stress measure. No ordinary session needs every named request. The default 69,173 bytes and 15,421 tokens remain large. These are serialized payload proxies, excluding host injection, prompt caching, model reasoning, tools hidden by hosts and generation costs.
 
+## Approved interface follow-up
+
+[Run outputs](results/views.txt) and [reproduction script](../../scripts/audit/views.py) at the follow-up use the same o200k_base method. Startup dropped from 38 tools (69,173 bytes, 15,421 tokens) to 19 (31,868 bytes, 6,989 tokens), a **54.7% token reduction**. With Lab enabled at startup, 38 definitions and the directory cost 15,523 tokens. A separate filtered Lab request, including the full focused skill, cost 13,126 tokens. Hosts using Lab constantly can avoid redundant discovery by enabling those contracts at startup.
+
+| Synthetic MCP call | Full bytes / tokens | Compact bytes / tokens including handle | Full replay response tokens |
+|---|---:|---:|---:|
+| ClinVar candidate scan | 34,338 / 9,306 | 18,050 / 5,540 | 9,532 |
+| Broad marker and ClinVar review | 19,818 / 5,391 | 16,177 / 4,572 | 5,568 |
+
+The fixture has 151 matches including 51 conflicts. All presented records reconstructed exactly in both cases. The scan emitted 24 records from each of three groups. The 72 displayed records include 24 of the 51 conflicts. Full replay restores these 72 displayed records. Inspect the selection and page through the underlying groups to review the rest. Every emitted column value was paired with its key and compared with the full result from **the same job**. This preserves existing review bounds and pagination. The comparison makes no assertion about other records outside the original presentation. A dense table may be harder for a model to read. Keep full presentation if the host cannot process the table reliably. Replaying every compact output costs more than requesting full results initially. Counts can vary slightly with job identifiers and timestamps. No model accuracy increase was measured.
+
+[Regression tests](../../tests/test_compact_evidence.py) check revocation, cross-session replay, changed content, delayed completion, irregular fields and unchanged envelope policy. A separate reviewer exercised stdio in core and Lab modes, including an isolated synthetic key provider for local workspace creation and inspection, reinitialization and rejection of all 19 indirect dispatch attempts. The reviewer ran 123 scoped tests and 392 subtests. A second reviewer ran 28 tests and independently verified changed-genome refusal, two pending responses followed by successful completion, full replay, and lossless reconstruction of a 100-row case containing nulls, false flags, empty strings, lists and warnings. No real patient data or external provider was used.
+
 ## Where ordinary code wins
 
 [Local alternatives](results/alternatives.txt), first / median of 20 repeats in ms, include validated Genomi calls after schema setup. The comparison checks shared answers, then measures each native output. For one listing, the same 143-byte MCP request returned identical results inline and with detached execution. The worker median uses five repeats.
@@ -133,6 +146,7 @@ python scripts/audit/genome.py "$public/hg002.vcf.gz" GRCh38
 python -m scripts.audit.compare_releases
 python scripts/audit/alternatives.py
 python scripts/audit/inventory.py
+python scripts/audit/views.py
 before="$(mktemp -d)"
 git archive ad80204 src skills SKILL.md pyproject.toml | tar -x -C "$before"
 for tree in "$before" "$PWD"; do
@@ -148,4 +162,4 @@ python scripts/build_skill_params.py --check
 python -m pytest -q -W error
 ```
 
-For fresh imports alternate `context.py --startup` five times per tree before the full invocation. Optional integration tests need local loopback, both public liftover chains, Java and the managed PharmCAT jar. The clean runtime candidate passed **1,736 tests and 3,812 subtests** with warnings as errors, no skips, plus the locked dependency and Ruff checks. A restricted run lacked sockets and assets. The complete rerun used an isolated home with the requisite public assets and local sockets. These checks validate implementation behavior only.
+For fresh imports alternate `context.py --startup` five times per tree before the full invocation. Optional integration tests need local loopback, both public liftover chains, Java and the managed PharmCAT jar. The initial clean runtime candidate at `277bf64` passed **1,736 tests and 3,812 subtests** with warnings as errors, no skips, plus the locked dependency and Ruff checks. A restricted run lacked sockets and assets. The complete rerun used an isolated home with the requisite public assets and local sockets. These checks validate implementation behavior only.
