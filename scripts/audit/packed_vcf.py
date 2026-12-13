@@ -105,7 +105,15 @@ def _unpack(payload):
     return pos, pos + spans, offsets.cumsum()
 
 
-def build_directory(source, directory, sample, *, eager=False):
+def _registered_rows(reader):
+    """Copy the exact grouping of the approved revision, including shard boundaries."""
+    with reader.connect() as agi:
+        yield from agi.execute(
+            "select chrom, pos, end, rsid, offset from records order by offset, sample_index"
+        )
+
+
+def build_directory(source, directory, sample, locations):
     """Index groups of sample-specific spans, independent of tabix semantics."""
     if not _is_bgzip(source) or read_header_bgzf(source).samples != [sample]:
         raise ValueError("Unexpected sample header")
@@ -126,7 +134,7 @@ def build_directory(source, directory, sample, *, eager=False):
                            (chrom, page[0][0], max(e for _, e, _ in page), _pack(page)))
                 page.clear()
 
-        for c, pos, end, ids, offset in _rows(source, sample, eager=eager):
+        for c, pos, end, ids, offset in locations:
             if c != chrom:
                 flush()
                 if c in seen:
@@ -204,7 +212,7 @@ class Pin:
     rows: int
 
     @classmethod
-    def create(cls, source, root, *, eager=False):
+    def create(cls, source, root, *, layout="scan"):
         grant = _grant()
         reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="public storage audit")
         reader.for_personal_evidence()
@@ -217,18 +225,25 @@ class Pin:
         root = root.resolve()
         root.mkdir(mode=0o700)
         try:
-            return cls._build(source, root, reader, grant, samples[0], eager)
+            return cls._build(source, root, reader, grant, samples[0], layout)
         except BaseException:
             shutil.rmtree(root)
             raise
 
     @classmethod
-    def _build(cls, source, root, reader, grant, sample, eager):
+    def _build(cls, source, root, reader, grant, sample, layout):
         files = root / "calls.vcf.gz", root / "directory.sqlite"
         shutil.copyfile(source, files[0])
         if manifest([files[0]])[0] != grant.source:
             raise ValueError("Copy differs from the approved BGZF input")
-        count = build_directory(*files, sample, eager=eager)
+        if layout == "registered":
+            locations = _registered_rows(reader)
+        elif layout in ("scan", "eager"):
+            locations = _rows(files[0], sample, eager=layout == "eager")
+        else:
+            raise ValueError("Unknown coordinate layout")
+        with closing(locations):
+            count = build_directory(*files, sample, locations)
         verify_layout(reader, files[1])
         for path in files:
             path.chmod(0o400)

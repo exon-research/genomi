@@ -18,7 +18,7 @@ def register(tmp_path, monkeypatch):
     monkeypatch.setenv("GENOMI_SESSION_ID", "audit-session")
     monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
 
-    def build(rows):
+    def build(rows, workers=1):
         path = tmp_path / "sample.g.vcf"
         path.write_text(
             "##fileformat=VCFv4.5\n"
@@ -29,7 +29,7 @@ def register(tmp_path, monkeypatch):
         )
         source = tmp_path / "sample.g.vcf.gz"
         pysam.tabix_compress(str(path), str(source))
-        call_operation("genomi.parse_source", dict(source=str(source), genome_build="GRCh38", parallel_workers=1))
+        call_operation("genomi.parse_source", dict(source=str(source), genome_build="GRCh38", parallel_workers=workers))
         reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="storage audit")
         assert reader.complete
         return source, reader
@@ -51,7 +51,8 @@ def test_compact_spans_filters_and_paging_after_source_removal(register, tmp_pat
         *(f"chr1 {p} rs{p} A G . PASS . GT:DP:GQ 0/1:35:80" for p in range(1000, 2400)),
     ])
     pin = Pin.create(source, tmp_path / "compact")
-    assert pin.hashes == Pin.create(source, tmp_path / "full", eager=True).hashes
+    assert pin.hashes == Pin.create(source, tmp_path / "full", layout="eager").hashes
+    assert pin.hashes == Pin.create(source, tmp_path / "projected", layout="registered").hashes
     source.unlink()
     sites = [("1", p) for p in (13, 14, 21, 35, 50, 65, 80, 2310, 100000, 100001)]
     windows = [(c, p, p) for c, p in sites]
@@ -82,6 +83,8 @@ def test_refuse_reference_grouping_drift(register, tmp_path):
     ])
     root = tmp_path / "compact"
     observed = agi.query_region("1", 1, 20)
+    with Pin.create(source, tmp_path / "projected", layout="registered").open() as reader:
+        assert reader.query_regions([("1", 1, 20)]) == [observed]
     if observed[0]["end"] == 10:
         # A future single-pass equivalent build can be represented exactly.
         with Pin.create(source, root).open() as reader:
@@ -90,6 +93,28 @@ def test_refuse_reference_grouping_drift(register, tmp_path):
         with pytest.raises(ValueError, match="mismatch"):
             Pin.create(source, root)
         assert not root.exists()
+
+
+def test_projection_preserves_reference_pages_across_worker_boundaries(register, tmp_path):
+    from genomi.active_genome_index.reference_coverage import reference_segments
+
+    source, agi = register([
+        f"chr1 {p} . A <NON_REF> . PASS END={p} GT:DP:GQ 0/0:20:60" for p in range(1, 6001)
+    ], workers=3)
+    pin = Pin.create(source, tmp_path / "projected", layout="registered")
+    source.unlink()
+    with pin.open() as reader:
+        expected = agi.query_region("1", 1, 6000, limit=6000)
+        assert reader.query_regions([("1", 1, 6000)], limit=6000) == [expected]
+        for limit in (1, 2, len(expected)):
+            baseline = agi.coverage("1", 1, 6000, limit=limit)
+            page = reader.query_regions([("1", 1, 6000)], limit=limit + 1)[0]
+            assert page[:limit] == baseline["records"]
+            if len(page) > limit:
+                assert baseline["truncated"] and baseline["covered_bases"] is None
+            else:
+                segments, _ = reference_segments(page, 1, 6000)
+                assert sum(b - a + 1 for a, b in segments) == baseline["covered_bases"] == 6000
 
 
 @pytest.mark.parametrize("component", [0, 1])

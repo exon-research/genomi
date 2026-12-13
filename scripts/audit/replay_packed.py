@@ -100,9 +100,13 @@ def run(source, build, root, *, eager):
     sizes = {path.name: path.stat().st_size for path in pin.files}
     print(json.dumps(dict(rows=pin.rows, agi_bytes=agi.agi_path.stat().st_size, sizes=sizes,
                           compact_bytes=sum(sizes.values()), directory_sha256=pin.hashes[1])), flush=True)
+    projected = measure("registered_copy_index_validate_pin",
+                        lambda: Pin.create(source, root / "projected", layout="registered"), 1)
+    if projected.hashes != pin.hashes:
+        raise AssertionError("Source scan differs from registered projection")
     if eager:
         alternative = measure("eager_copy_index_validate_pin",
-                              lambda: Pin.create(source, root / "eager", eager=True), 1)
+                              lambda: Pin.create(source, root / "eager", layout="eager"), 1)
         if pin.hashes != alternative.hashes:
             raise AssertionError("Lazy scan differs from fully decoded scan")
     compare(agi, pin)
@@ -112,7 +116,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("build", choices=("GRCh37", "GRCh38"))
-    parser.add_argument("--eager", action="store_true", help="Compare both indexing algorithms")
+    parser.add_argument("--eager", action="store_true", help="Also decode every source line at build time")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         os.environ.update(GENOMI_HOME=str(Path(temp) / "registry"), GENOMI_CONTEXT="",
