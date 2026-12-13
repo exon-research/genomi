@@ -78,7 +78,7 @@ def _agi_genotype_support(params: JsonObject) -> JsonObject:
     reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reading Active Genome Index artifacts", params=params)
     reader.ensure_ready()
     resolved = _with_context(params, db=True, reference_fasta=True, genome_build=True, allow_shared_db_without_vcf=False)
-    return static_annotation.run_static_genotype_support_from_agi(
+    result = static_annotation.run_static_genotype_support_from_agi(
         reader.agi_path,
         _str(params, "chrom"),
         _int(params, "pos"),
@@ -91,13 +91,16 @@ def _agi_genotype_support(params: JsonObject) -> JsonObject:
         min_depth=_int(params, "min_depth", 10),
         min_genotype_quality=_int(params, "min_gq", 20),
     )
+    if reader.verified_snapshot_id:
+        result["agi_snapshot_id"] = reader.verified_snapshot_id
+    return result
 
 
 def _agi_callability(params: JsonObject) -> JsonObject:
     reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reading Active Genome Index artifacts", params=params)
     reader.ensure_ready()
     resolved = _with_context(params, db=True, genome_build=True, allow_shared_db_without_vcf=False)
-    return static_annotation.run_static_callability_from_agi(
+    result = static_annotation.run_static_callability_from_agi(
         reader.agi_path,
         _str(params, "region"),
         evidence_db=_optional_path(resolved, "db"),
@@ -108,6 +111,9 @@ def _agi_callability(params: JsonObject) -> JsonObject:
         min_covered_fraction=_float(params, "min_covered_fraction", 0.95),
         limit=_int(params, "limit", 5000),
     )
+    if reader.verified_snapshot_id:
+        result["agi_snapshot_id"] = reader.verified_snapshot_id
+    return result
 
 
 def _variant_fetch_rsid_coordinates(params: JsonObject) -> JsonObject:

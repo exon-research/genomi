@@ -20,6 +20,32 @@ _scope: ContextVar[dict[Path, _Attestation] | None] = ContextVar(
 )
 
 
+class SnapshotChanged(ValueError):
+    """A second registered revision would mix evidence from different indexes."""
+
+
+_batch_snapshot: ContextVar[str | None] = ContextVar("agi_batch_snapshot", default=None)
+
+
+@contextmanager
+def single_snapshot_batch():
+    token = _batch_snapshot.set("")
+    try:
+        with agi_read_scope():
+            yield
+    finally:
+        _batch_snapshot.reset(token)
+
+
+def bind_snapshot(snapshot: str | None) -> None:
+    pinned = _batch_snapshot.get()
+    if pinned is None:
+        return
+    if not snapshot or (pinned and pinned != snapshot):
+        raise SnapshotChanged("An evidence batch requires one verified genome snapshot.")
+    _batch_snapshot.set(snapshot)
+
+
 @contextmanager
 def agi_read_scope():
     if _scope.get() is not None:

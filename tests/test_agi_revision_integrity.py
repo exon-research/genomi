@@ -103,6 +103,7 @@ class ActiveGenomeIndexRevisionIntegrityTests(GenomiRuntimeTestCase):
                                wraps=agi_reader_module.verify_immutable_agi_revision) as verify:
             support, lookup = analyze(calls)
             assert support["support_status"] == "supported"
+            assert support["agi_snapshot_id"] == self.snapshot_id
             assert support["defaults_applied"] and lookup["evidence_envelope"]
             assert verify.call_count == 1
             analyze(calls)
@@ -127,9 +128,33 @@ class ActiveGenomeIndexRevisionIntegrityTests(GenomiRuntimeTestCase):
             assert second["error"] == code
             assert second["evidence_envelope"]
 
+    def test_batch_keeps_one_snapshot_across_approved_selection_change(self):
+        runtime_context.approve_agi_access(agi_id=self.agi_id)
+        path = self.genomi_home / "second.vcf"
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPatient\n"
+            "1\t100\trs900000001\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:31:99\n"
+        )
+        call_operation("genomi.parse_source", {"source": str(path), "genome_build": "GRCh38",
+                                               "user_nickname": "Second"})
+        snapshot = runtime_context.active_agi_record()["agi_snapshot_id"]
+
+        def switch_after_first(*args):
+            result = call_operation(*args)
+            runtime_context.select_user("Integrity patient")
+            return result
+
+        request = ("active_genome_index.classify_region_callability", {"region": "1:100-100"})
+        with mock.patch("genomi.analysis.call_operation", side_effect=switch_after_first):
+            first, blocked = analyze([request, request])
+        assert first["agi_snapshot_id"] == snapshot
+        assert blocked["error"] == "active_genome_index_snapshot_changed"
+        assert analyze([request])[0]["agi_snapshot_id"] == self.snapshot_id
+
     def test_evidence_batch_validates_all_contracts_before_dispatch(self):
         with mock.patch("genomi.analysis.call_operation") as run:
-            for bad in (("genomi.install", {}), ("variant.resolve", {"unsupported_argument": 1})):
+            for bad in (("variant.resolve",), ("genomi.install", {}), ("variant.resolve", {"unsupported_argument": 1})):
                 with pytest.raises(OperationError) as error:
                     analyze([("variant.resolve", {"rsid": "rs900000001"}), bad])
                 assert error.value.code == "invalid_params"

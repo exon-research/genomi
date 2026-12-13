@@ -457,6 +457,7 @@ def open_reader(
         )
     readiness = active_genome_index_readiness(path)
     if verified_identity is not None:
+        read_scope.bind_snapshot(verified_identity.get("agi_snapshot_id"))
         read_scope.remember(path, before, verified_identity, readiness)
     return ActiveGenomeIndexReader(
         agi_path=path,

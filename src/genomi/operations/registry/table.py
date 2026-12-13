@@ -14,7 +14,7 @@ from ...active_genome_index.active_genome_index import (
 )
 from ...active_genome_index.coordinate_build import AgiBuildMismatch
 from ...active_genome_index.reader import CappedCallset, MultipleSamples
-from ...active_genome_index.read_scope import agi_read_scope
+from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
 from ...lab.agent_artifacts import brief_submission_input_schema
@@ -499,6 +499,8 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
         # materialized yet. Surface it as a structured error so agents know
         # which file to produce.
         raise OperationError("needs_file", f"required file not found: {exc}") from exc
+    except SnapshotChanged as exc:
+        raise OperationError("active_genome_index_snapshot_changed", str(exc)) from exc
     except CappedCallset as exc:
         raise OperationError(
             "active_genome_index_incomplete", str(exc),
