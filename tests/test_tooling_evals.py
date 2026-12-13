@@ -31,7 +31,14 @@ class ToolingEvals(RareVariantTestCase):
     def setUp(self):
         super().setUp()
         self.costs = []
-        self.direct = {tool["name"] for tool in operation_discovery_payload()["tools"]}
+        discovery = operation_discovery_payload()
+        self.defaults = {tool["name"] for tool in discovery["tools"]}
+        self.direct = self.defaults | {
+            tool["name"]
+            for capability, entry in discovery["capability_index"].items()
+            if entry.get("direct_only")
+            for tool in operation_discovery_payload(capability=capability)["tools"]
+        }
         self.context = MatrixCaseContext(Path.cwd())
 
     prepare = personal.PersonalResearchTests.prepare
@@ -78,7 +85,7 @@ class ToolingEvals(RareVariantTestCase):
                 }
                 self.assertEqual({t["name"]: t for t in payload["tools"]}, expected)
                 self.assertEqual(
-                    context["default_complete"], set(expected) <= self.direct
+                    context["default_complete"], set(expected) <= self.defaults
                 )
                 self.assertTrue(context["documents"])
                 for doc in context["documents"]:

@@ -29,7 +29,9 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertEqual(names, DEFAULT_TASK_ENTRY_TOOLS)
         self.assertIn("genomi.parse_source", names)
         self.assertIn("genomi.invoke", names)
-        self.assertIn("genomilab.open_workspace", response["result"]["capability_index"]["genomilab"]["entry_operations"])
+        lab = response["result"]["capability_index"]["genomilab"]
+        self.assertTrue(lab["direct_only"])
+        self.assertIn("genomilab.open_workspace", lab["entry_operations"])
         self.assertTrue(all(tool["annotations"]["discoveryRole"] in {"entry_tool", "capability_index", "focused_tool"} for tool in tools))
 
         # Explicit capability filter still works for CLI debug / direct browsing.

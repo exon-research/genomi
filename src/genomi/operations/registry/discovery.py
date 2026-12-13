@@ -14,6 +14,7 @@ from .catalog_meta import (
     CAPABILITY_ENTRY_OPERATIONS,
     CAPABILITY_METADATA,
     CAPABILITY_ORDER,
+    DIRECT_CAPABILITIES,
     NAMESPACE_ORDER,
     TOOL_CATALOG_OPERATIONS,
     _operation_namespace,
@@ -40,7 +41,10 @@ def capability_index() -> JsonObject:
             **(
                 {"default_complete": True}
                 if _listed(capability)
-                else {"entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability])}
+                else {
+                    "entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability]),
+                    **({"direct_only": True} if capability in DIRECT_CAPABILITIES else {}),
+                }
             ),
         }
         for capability, metadata in CAPABILITY_METADATA.items()
