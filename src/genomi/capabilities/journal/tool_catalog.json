@@ -23,7 +23,8 @@
         "research.query",
         "research.record",
         "research.search"
-      ]
+      ],
+      "default_complete": true
     }
   },
   "operations": {

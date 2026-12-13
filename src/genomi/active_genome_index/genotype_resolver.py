@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .array_genotypes import called_genotype_tokens, count_array_allele, is_array_genotype_record
+from .array_genotypes import array_genotype_bases, called_genotype_tokens, count_array_allele, is_array_genotype_record
 from ._agi_query import query_region
 from ._agi_schema import connect_existing_readonly
 from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
@@ -61,6 +61,10 @@ def resolve_locus_genotype_from_records(
     """Resolve one target allele from already-fetched Active Genome Index records."""
 
     records = [_normalize_record(record) for record in records]
+    if len(records) > 1:
+        conflict = _discordant_calls(records, pos, ref, alt)
+        if conflict:
+            return conflict
     array_records = [
         record
         for record in records
@@ -201,6 +205,35 @@ def _classify_no_call_record(record: dict[str, Any], *, records: list[dict[str, 
     )
 
 
+def _discordant_calls(records: list[dict[str, Any]], pos: int, ref: str, alt: str) -> dict[str, Any] | None:
+    """Compare unphased calls for the same target, including explicit 0/0 rows."""
+    by_sample: dict[int, set[tuple[str, ...]]] = {}
+    for row in records:
+        if row.get("pos") != pos or row.get("filter") not in {"PASS", "."}:
+            continue
+        if is_array_genotype_record(row):
+            bases = array_genotype_bases(row)
+        elif row.get("ref") == ref and alt in (row.get("alts") or []):
+            bases = _genotype_allele_bases(str(row.get("genotype") or ""), ref, row["alts"])
+        else:
+            continue
+        if bases:
+            by_sample.setdefault(int(row.get("sample_index") or 0), set()).add(tuple(sorted(bases)))
+    calls = next((calls for calls in by_sample.values() if len(calls) > 1), None)
+    if not calls:
+        return None
+    return _support_payload(
+        "unknown", "genotype_support_unknown", "Conflicting genotypes at the same allele.",
+        record=None, alt_allele_count=None, matched_records=records,
+        site_observation={
+            "site_status": "conflicting_genotypes",
+            "record_type": "consumer_array" if is_array_genotype_record(records[0]) else "variant",
+            "reference_call_supported": False, "allele_bases": [],
+            "observed_genotypes": ["/".join(call) for call in sorted(calls)],
+        },
+    )
+
+
 def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
     payload = dict(record)
     if "alts" not in payload:
@@ -209,29 +242,9 @@ def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _records_covering_locus(agi_path: Path, chrom: str, pos: int) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    seen_offsets: set[tuple[int, int]] = set()
-    agi_source_format = _agi_source_format(agi_path)
-    for query_chrom in _chrom_candidates(chrom):
-        for record in query_region(
-            agi_path,
-            query_chrom,
-            pos,
-            pos,
-            variants_only=False,
-            pass_only=False,
-            limit=500,
-        ):
-            offset = record.get("offset")
-            if isinstance(offset, int):
-                sample_index = int(record.get("sample_index") or 0)
-                key = (offset, sample_index)
-                if key in seen_offsets:
-                    continue
-                seen_offsets.add(key)
-            if agi_source_format:
-                record = {**record, "agi_source_format": agi_source_format}
-            records.append(record)
+    records = query_region(agi_path, chrom, pos, pos, variants_only=False, pass_only=False, limit=500)
+    if records and (agi_source_format := _agi_source_format(agi_path)):
+        return [{**record, "agi_source_format": agi_source_format} for record in records]
     return records
 
 

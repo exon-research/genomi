@@ -15,7 +15,7 @@ from unittest import mock
 
 from genomi.interfaces import mcp
 from genomi.operations import OperationError, call_operation
-from genomi.runtime import job_worker
+from genomi.runtime import background_jobs, job_worker
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -195,12 +195,15 @@ class CorrectableToolErrorTests(GenomiRuntimeTestCase):
     def test_background_job_failure_keeps_error_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             job_path = Path(tmp) / "job.json"
+            operation = "genomi.check_libraries"
+            params = {"libraries": ["pharmacogenomics"]}
             job_path.write_text(
                 json.dumps(
                     {
                         "job_id": "job-1",
-                        "operation": "genomi.check_libraries",
-                        "params": {"libraries": ["pharmacogenomics"]},
+                        "operation": operation,
+                        "params": params,
+                        "params_digest": background_jobs.operation_params_digest(operation, params),
                     }
                 ),
                 encoding="utf-8",

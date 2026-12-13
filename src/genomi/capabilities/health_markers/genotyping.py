@@ -66,6 +66,8 @@ def observe_marker(
         # base. The curated reference base for this build is that base.
         allele_bases = _reference_block_bases(str(source_record.get("genotype") or ""), reference_base)
     call_source = site.get("record_type")
+    if site.get("site_status") == "conflicting_genotypes":
+        return {"call_source": call_source, "call_state": NO_CALL, "conflicting_genotypes": site["observed_genotypes"]}
     if not allele_bases:
         if support["support_status"] == "no_call" or site.get("site_status") == "reference_block_unresolved":
             # The source has a record at the site (an array probe, a call) without a genotype.
@@ -73,6 +75,14 @@ def observe_marker(
         return {"call_state": NOT_COVERED}
 
     observation: JsonObject = {"call_source": call_source, "observed_genotype": "/".join(allele_bases)}
+    # Only a block's first base is encoded in REF. For an interior site
+    # compare the reader's resolved base, never the start of the block.
+    observed_reference = site.get("reference_base")
+    if call_source != "consumer_array" and source_record.get("pos") == locus["pos"]:
+        observed_reference = source_record.get("ref")
+    if observed_reference and observed_reference != reference_base:
+        return {**observation, "call_state": UNEXPECTED_ALLELES,
+                "expected_reference": reference_base, "observed_reference": observed_reference}
     curated_alleles = {effect_allele, record["other_allele"]}
     if len(allele_bases) != 2 or set(allele_bases) - curated_alleles or _has_multi_base_allele(source_record):
         observation["call_state"] = UNEXPECTED_ALLELES
@@ -80,13 +90,16 @@ def observe_marker(
     confident = call_source == "consumer_array" or _passes_quality_floor(source_record)
     observation["call_state"] = GENOTYPE_OBSERVED if confident else LOW_QUALITY_GENOTYPE
     observation["effect_allele_copies"] = allele_bases.count(effect_allele)
-    if not confident:
-        # The facts that put the call under the floor (filter, depth 10, genotype quality 20).
+    if call_source != "consumer_array":
+        # Include the supporting measurements for both passing and weak calls.
         observation["call_quality"] = {
             key: source_record[key]
             for key in ("filter", "depth", "genotype_quality")
             if source_record.get(key) is not None
         }
+        missing = [key for key in ("depth", "genotype_quality") if source_record.get(key) is None]
+        if missing:
+            observation["call_quality"]["missing"] = missing
     return observation
 
 
@@ -128,8 +141,8 @@ def _passes_quality_floor(source_record: JsonObject) -> bool:
     genotype_quality = source_record.get("genotype_quality")
     return (
         source_record.get("filter") in _PASSING_FILTERS
-        and (depth is None or depth >= MIN_DEPTH)
-        and (genotype_quality is None or genotype_quality >= MIN_GENOTYPE_QUALITY)
+        and depth is not None and depth >= MIN_DEPTH
+        and genotype_quality is not None and genotype_quality >= MIN_GENOTYPE_QUALITY
     )
 
 

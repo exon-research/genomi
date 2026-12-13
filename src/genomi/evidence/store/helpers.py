@@ -14,6 +14,8 @@ from typing import Any
 
 from ...runtime.http_json import post_json
 from .constants import (
+    ASSOCIATION_CLINSIG,
+    DRUG_RESPONSE_CLINSIG,
     STRICT_PATHOGENIC_CLINSIG,
 )
 
@@ -126,7 +128,10 @@ def _clinical_significance_components(clinical_significance: Counter[str]) -> se
                 for subcomponent in component.split("/"):
                     subcomponent = subcomponent.strip()
                     if subcomponent:
-                        components.add(subcomponent)
+                        # Preserve the source label in the record. Normalize only
+                        # known non-Mendelian terms for group membership.
+                        folded = subcomponent.casefold().replace(" ", "_")
+                        components.add(folded if folded in ASSOCIATION_CLINSIG or folded in DRUG_RESPONSE_CLINSIG else subcomponent)
     return components
 
 

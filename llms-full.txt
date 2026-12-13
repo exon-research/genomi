@@ -40,7 +40,7 @@ Follow the inlined INSTALL_FOR_AGENTS.md exactly. Prefer its install paths in or
 - [skills/functional-genomics/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/functional-genomics/SKILL.md): Perturbation, dependency, viability, resistance, and screen evidence.
 - [skills/ancestry/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/ancestry/SKILL.md): 1000 Genomes GRCh37/GRCh38 PCA projection and qualitative reference-panel similarity.
 - [skills/prs/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/prs/SKILL.md): PGS Catalog score discovery, local score import, overlap QC, and raw PRS calculation.
-- [skills/health-markers/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/health-markers/SKILL.md): First-pass screen of a personal genome for curated, well-established health markers with cited evidence.
+- [skills/health-markers/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/health-markers/SKILL.md): Personal genome review with curated markers, grouped ClinVar evidence and dated measurement follow-ups.
 - [skills/evidence-updates/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/evidence-updates/SKILL.md): Finding snapshots of a personal genome and what changed in its ClinVar classifications after a library refresh.
 - [skills/rare-variants/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/rare-variants/SKILL.md): Rare-variant triage with per-row evidence and the ACMG secondary-findings gene screen with per-gene assessability.
 - [skills/nutrigenomics/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/nutrigenomics/SKILL.md): Declared nutrient-metabolism, food-tolerance, and taste-perception domains with curated single-marker records.
@@ -893,222 +893,91 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 # Genomi
 
-Genomi gives agents local tools for genetics and DNA-aware evidence work. Use it
-when the user's request is about variants, genes, phenotypes, disease genes,
-biological screens, medication response, ancestry reference-panel context,
-polygenic-score context, or a
-genome source.
+Genomi supplies local genome observations and public genetics evidence through MCP.
+Use the user's question to choose the smallest useful investigation. Live state
+comes from tool results.
 
-## How To Call Genomi
+## Start with the right context
 
-Call Genomi through the MCP server: `mcp__genomi__<operation>` (or your
-host's equivalent namespace).
+- Public genetics needs only public evidence. Send external services selected
+  public targets only. Keep genome files, observations and private notes local.
+- For a personal question, a supplied genome, a selected user or a previous run,
+  call `genomi.describe_context`. Inspect the active user, genome, approval,
+  readiness and `active_response_profile.guidance`. Recheck when the selection,
+  approval or snapshot changes. Keep one approved genome per personal answer.
+- A file path supplied in this conversation authorizes that source for this
+  session. Reuse its complete, approved Active Genome Index or call
+  `genomi.parse_source` with the supplied path and any stated `genome_build`.
+  Omit unknown optional inputs.
+  Without a path, a request about "my genome" allows a context check. Get
+  explicit approval in this chat before searching imported genomes or reading
+  an existing index. Record it with `active_genome_index.approve_access`.
+  Profile and default selection supply metadata only. Ask for missing inputs.
+- For natural-language DNA questions start with `skills/genomic-inquiry/SKILL.md`.
+  For a broad personal review load `skills/health-markers/SKILL.md` and call
+  `health_markers.review_genome` on the approved index. It covers curated
+  markers and ClinVar in one pass. Use focused tools for narrower questions.
 
-If those tools are missing from the current session's tool list but the
-host's MCP list shows Genomi connected, the session pre-dates the server's
-registration. Ask the user to start a new session.
+## Call tools
 
-## Core Rules
+Call default tools directly via MCP. Load `skills/genomilab/SKILL.md` before
+any GenomiLab operation. For every other capability, read the matching focused
+skill, use its **Params** line and dispatch the qualified operation.
+A `session` parameter can use approved context when omitted.
 
-- Public by default: if the chat has not mentioned a genome source, answer
-  from public/tool sources only.
-- Active Genome Index context is chat-scoped: use it only when this conversation
-  provides a genome source, names a previous run, asks about the selected Active Genome Index
-  context, or says something like "my Active Genome Index" or "my genome".
-- If the user provides a genome source path in this chat, that is approval to read
-  that source for this session.
-- If the user says "my Active Genome Index" or "my genome" without a path, it is acceptable to
-  check for an already imported Active Genome Index context.
-- Reading imported/parsed Active Genome Index artifacts, resuming a previous run for
-  evidence, or searching for an existing "my Active Genome Index"/"my genome" context requires
-  explicit user approval for this session. Record approval with
-  `active_genome_index.approve_access` before calling those tools.
-- A configured default user may select an Active Genome Index as metadata, but
-  default selection never replaces current-session read approval.
-- Do not use unrelated genome sources from other chats, workspaces, or external
-  evaluation tasks.
-- Call narrow tools first and inspect evidence before making a claim.
-- Treat this root skill as static startup guidance. Do not infer live session
-  state from it; use `genomi.describe_context`,
-  `genomi.check_libraries`, and tool result envelopes for changing context.
-- If an MCP tool returns `status="in_progress"`, call
-  `genomi.check_background_job` with the returned `job_id`. The check waits for
-  the job, so call it again only when it returns `in_progress`; the finished
-  result is under `operation_result`. Do not retry the
-  same work with a capped parse or raw text scan unless the user asks for that
-  fallback.
-- Only send parameters supplied by the current user request, current Genomi
-  context, a previous Genomi result, explicit user approval, or an explicit
-  override. Omit unknown optional parameters.
-- Defaults are part of the reasoning chain. Tool definitions expose
-  `parameterDefaults`; returned results include `defaults_applied` for omitted
-  defaults so the host agent can inspect and override them in a follow-up call
-  when the user intent requires it.
-- Tool definitions expose `dependencyContract` when a tool needs local
-  installed libraries or external network/API sources. Missing local libraries
-  return `requires_library_install`; unavailable external sources return
-  `source_unavailable`; local source-file requirements appear as
-  `localResources`.
-- In the final answer, mention Active Genome Index use only when it materially
-  affects the result: for example, it supports or refutes a user-specific claim,
-  changes a limitation, blocks an operation until approval, or explains a
-  required next action. Do not add a routine source-status line.
-- Derive confidence dynamically for each Genomi-guided answer from tool
-  evidence, source trust, coverage, conflicts, and missing evidence. Do not use
-  a static default confidence or a user-selected confidence profile.
-  Genomi result fields describe evidence support, coverage, overlap, and source
-  state; they are not final answer-confidence labels.
-- Use `genomi.describe_context` when the user asks about personal context,
-  their own genome/context, a genome source, a previous run, a selected user,
-  or before making sample-specific claims. When you call it, inspect
-  `active_response_profile.guidance`; the active profile id is persisted in
-  the Genomi registry (set via `genomi.set_response_profile`) and falls back
-  to the catalog default when none is set. Do not call it only to bootstrap a
-  public-only question.
-- Handle Active Genome Index lifecycle states yourself. When a read op's
-  envelope or `genomi.describe_context` returns
-  `active_genome_index_readiness.status == "needs_reparse"`, look up the recorded source
-  path under `active_genome_index.agi_intake_source_path` and call `genomi.parse_source`
-  with it — routine maintenance, no user prompt needed. Only ask the user
-  when `availability.agi_intake_source_path` is false (path moved or deleted) or the
-  status is `schema_too_new` (Genomi runtime out of date). Never proceed
-  with a stale Active Genome Index while silently substituting placeholder data;
-  use the Active Genome Index skill for the full procedure.
-- For search-like operations, pass host-inferred alternate wording in
-  `semantic_context` when the current chat reasonably supports alternate
-  biomedical wording. Send the user's original wording as `raw_query`, add
-  `host_expansions` only as retrieval terms, and add `host_entities` for helpful
-  proposed spans such as drug, gene, phenotype, trait_or_condition, variant, or
-  rsid. These terms are retrieval inputs, not evidence; Genomi reports
-  source/retrieval hits in `term_matches` and no-hit terms in `term_misses`.
-
-## Routing
-
-MCP `tools/list` returns only the default set:
-
-- Core `genomi.*`, `research.*`, and `journal.*` operations.
-- The complete direct `genomilab.*` host-application boundary.
-- `genomi.invoke` — the dispatcher for every other capability tool.
-
-Before using a `genomilab.*` operation, load `skills/genomilab/SKILL.md`.
-Those tools keep the current Claude/Codex task in control; they require a
-query-ready selected Active Genome Index, bind patient authorization to the
-current MCP session, and use the portal only for onboarding, exact approvals,
-provider setup, and committed-event monitoring.
-
-To use a non-base capability tool, load the matching focused capability skill,
-then call:
-
-```
-genomi.invoke({"tool": "<operation_name>", "params": {...}})
+```json
+{"tool":"health_markers.review_genome","params":{}}
 ```
 
-Example:
+Pass that object to `genomi.invoke`. If a connected server is missing from the
+current host tool list, start a new host session. Namespace filters are for
+audits. Tool definitions expose `dependencyContract` and `parameterDefaults`.
 
-```
-genomi.invoke({"tool": "variant.resolve", "params": {"rsid": "rs429358"}})
-```
+Use arguments grounded in this chat, selected context, prior results or an
+explicit override. For searches supply the original wording as
+`semantic_context.raw_query`. Optional `host_expansions` and `host_entities`
+are retrieval terms. Check `term_matches`, `term_misses` and source coverage.
 
-Each tool's section in its capability skill carries a `**Params**` line with
-the parameter names, types, required flags, enum choices, and defaults. The
-dispatcher checks `params` against that tool's input schema before running it:
-a call with an unknown or missing required parameter returns `invalid_params`
-with `unknown_params`, `missing_required_params`, and `accepted_params`, so one
-corrected call is enough. A successful call returns the underlying tool's
-response with an added `dispatched_tool` field.
+## Continue from evidence
 
-Operation namespaces are tool-name prefixes, not disclosure branches. Use
-namespace filters only for debugging or audits.
+Read `defaults_applied`, the `evidence_envelope`, source records and warnings.
+Carry forward the snapshot ID, observations, citations, limitations and pending
+jobs needed for follow-ups. Reuse evidence within its scope. When several
+tools contribute or a finding matters, journal it with evidence links.
+Journal entries are reasoning notes. Use the original records for claims.
 
-Resolve context, select the intent capability, read its skill markdown, call
-the smallest useful operation through `genomi.invoke` (or direct call for
-base tools), inspect evidence, journal material findings, and continue until
-the answer is supported. For a natural-language question about the user's own
-DNA or health, start from `skills/genomic-inquiry/SKILL.md`. Use `genomi.describe_context` only when this chat
-asks about personal context, the user's own genome/context, Active Genome Index
-context, a selected user, a genome source, or a previous run.
+| Result | Next step |
+| --- | --- |
+| `in_progress` | Call `genomi.check_background_job` with the job ID until the completed `operation_result` or failure. |
+| `requires_library_install` or `ask_user` | Explain the blocked scope. Respect any refusal. Otherwise surface the question and use the supplied command only after approval. |
+| `source_unavailable` | Try an independent source or report the gap. |
+| Failed call | Preserve the actual cause. Resolve the prerequisite or correct the arguments using returned choices before retrying. Otherwise stop that branch and report what remains unknown. |
 
-## Setup
+Combine relevant independent sources when one is inconclusive. If useful
+plans differ materially in cost, explain the tradeoff once and follow the
+user's choice. Keep direct observations, associations and predictions distinct.
+Use source-specific comparisons for phenotype, GWAS, drug-target and screen
+evidence. Judge candidates by the supporting records and alternatives.
+Report a clean empty search only within the consulted scope.
 
-`genomi.install` installs **or updates** Genomi, and `genomi install` /
-`genomi update` are the same operation. It always updates everything that can
-be updated: the runtime code (`git pull --ff-only` on a git checkout, unless
-`GENOMI_SKIP_RUNTIME_GIT_PULL` is set for a non-git distribution), all public
-reference libraries into `GENOMI_HOME` (idempotent — each installed library is
-checked against its source and re-downloaded only if it changed upstream, so
-re-running transfers nothing when nothing changed; pass `force` to re-download
-regardless), host-agent skill symlinks in detected host skill directories
-(including stale/dangling repair and obsolete Genomi capability-link removal),
-the public retrieval indexes, and a
-background reparse of any genome whose index schema is older than the updated
-runtime's. There are no per-step skip flags — `genomi update` does the full
-update by default. The `libraries` parameter only narrows *which* reference
-libraries to materialize (default `everything`): pass a specific library (or
-comma-separated set) to install just those — both for an install-time subset
-the user chose and to add a single new library on demand at runtime (the
-"install this missing library" path). To see which libraries are already
-installed vs missing before deciding, call `genomi.check_libraries` (its
-summary reports `installed_count` / `missing_count`). This applies once Genomi
-is installed; first-time setup on a machine without the `genomi` runtime
-follows the source bootstrap in `INSTALL_FOR_AGENTS.md`.
+## Genome intake and setup
 
-## Parsing A Genome Source
+`genomi.parse_source` detects VCF/gVCF, BAM, paired FASTQ, supported consumer
+arrays, compressed archives and .genome bundles. Use a complete parse for
+personal research. Confirm an assumed build before coordinate-based claims.
+At `variants_ready`, variants can be queried. While `reference_pending`,
+reference and callability conclusions remain provisional. Follow the reference
+job in `next_actions`. For selection, profiles and lifecycle recovery see
+`skills/active-genome-index/SKILL.md`. Reparse an approved stale index from its
+known source for `needs_reparse`. Ask for a moved source or an update for
+`schema_too_new`. A profile assignment question needs the user's nickname
+and default preference.
 
-`genomi.parse_source` is a core `genomi.*` tool: it detects, parses, and
-digitizes a genome source (VCF/gVCF, BAM, paired-end FASTQ, or a
-consumer-array raw genotype export from 23andMe, AncestryDNA, MyHeritage,
-FamilyTreeDNA, or Living DNA; bare text/CSV, gzip/bzip2/xz-compressed, or
-inside a zip/tar archive; or a `.genome/1.0` bundle such as
-`sample.genome.tar.gz`) into a queryable Active Genome Index.
-
-- **Use when**: the user supplied a genome source in this chat and downstream
-  questions need a queryable Active Genome Index this session.
-- **Why**: raw VCF/BAM/genotype files are too large and irregular for reliable
-  direct reasoning; parsing builds the scoped index later tools query.
-- **Not for**: public-only genetics questions, selecting an already-parsed
-  index, or capped sample scans that should not replace a complete index.
-- **Result**: digitizes local intake into an Active Genome Index; Genomi
-  auto-detects the source type. Supplying `user_nickname` links the parsed
-  artifact to a user profile. It does not run whole-callset annotation —
-  focused tools materialize public libraries lazily when their evidence is
-  needed.
-- If it returns `status="in_progress"` with a `job_id`, poll
-  `genomi.check_background_job`; don't substitute a capped parse or raw scan
-  unless the user explicitly asks for a fallback.
-- **VCF and gVCF parses finish in two phases.** A gVCF is ~96% reference
-  blocks, so the parse returns as soon as **every variant** is stored and
-  indexed — the result reports `variants_ready` (not yet `completed`) and the
-  whole interpretation surface (rsID, gene, region, exact-allele lookup,
-  health markers, ClinVar, PRS, …) is already correct. The reference-block
-  tail is appended by a detached background job
-  (`active_genome_index.build_reference_pass`) whose `job_id` is surfaced in the
-  result's `next_actions`. Until that job reports `completed`, only "is this
-  locus confirmed reference vs not-callable" coverage answers are provisional —
-  every readiness/coverage result carries `reference_pending` to say so. Capped
-  (`max_records`) parses and other sources (consumer arrays, BAM/FASTQ) have no
-  reference tail to defer.
-- **A VCF that names no genome build is parsed on an assumed one.** The result
-  then carries the `genome_build_assumed:confirm_build_or_reparse_with_genome_build`
-  warning; confirm the build with the user or the file's origin before
-  position-based answers.
-- **Profile assignment.** A new or already-selected profile is assigned during
-  the parse. When several profiles exist and none is selected, the result
-  includes an `ask_user` next action: ask for a profile nickname and whether to
-  set it as the machine default, then record it with `user_nickname`
-  (+ `set_default_user=true`) or the invoke-only
-  `active_genome_index.assign_user_genome` / `set_default_user` tools.
-
-The parse/digitize/user-management **workflow** (selecting users, approving
-access, assigning a genome to a profile, lifecycle reparse) lives in the Active
-Genome Index skill, which also owns the
-`active_genome_index.*` interpretation tools.
-
-## Journal
-
-Use journal when an investigation spans multiple Genomi tools and the host
-agent needs to record reasoning over evidence. Journal entries are agent notes
-with traceability links; they are not source evidence and should not be used as
-candidate-ranking `source_records`.
+For first installation see `INSTALL_FOR_AGENTS.md`. On an installed machine,
+`genomi.install`, `genomi install` and `genomi update` update the runtime,
+host skills, libraries, indexes and stale genomes. The library selection
+defaults to everything. Use approved library IDs to narrow library downloads.
+Check availability with `genomi.check_libraries`.
 
 ## Default Tools
 
@@ -1176,37 +1045,6 @@ Journal:
 - `journal.search_entries`
 - `journal.summarize`
 
-## Candidate Evidence
-
-Candidate and ranking operations return evidence views, `decision_evidence`,
-warnings, and coverage.
-Use source-specific candidate-gene tools instead of a universal comparator:
-`phenotype.compare_gene_hpo_evidence` for HPO/single-subject phenotype
-matching, `gwas.compare_gene_associations` for GWAS Catalog gene-field
-evidence, `phenotype.compare_drug_target_evidence` for drug-target evidence,
-and `functional_genomics.compare_gene_perturbation` for perturbation evidence.
-`phenotype.retrieve_trait_gene_records` retrieves trait-to-gene records from integrated
-sources. Records labelled `association_only_not_causal` are visible evidence,
-not an answer.
-Any operation that exposes an answer-shaped candidate result must expose the
-evidence behind that result. Use that evidence for the host-agent decision.
-
-## Multi-Stream Synthesis
-
-When multiple Genomi capabilities can contribute orthogonal evidence to the
-same question, combine them — both in the initial plan and in follow-ups.
-
-A scope-limited single-capability result (missing calibration, no record at
-locus, association-only, library-not-installed, low overlap, source
-unavailable, etc.) is not a final user-facing answer when other Genomi
-capabilities can contribute orthogonal evidence to the same question.
-Returning "I cannot answer" while applicable capabilities remain unexamined
-is a host-agent failure mode, not a Genomi limitation.
-
-When multiple plausible plans differ materially in cost, surface the choice
-once with the tradeoff and commit to the user's pick. Over-checkpointing is
-itself a failure mode.
-
 ## Answering
 
 Lead with the answer. When a finding is grounded in a public dataset
@@ -1217,6 +1055,9 @@ confirmation for medical decisions. Confidence is an answer-time
 synthesis judgment, not static metadata. Adapt explanation depth to the
 selected response profile without weakening evidence limits, privacy
 boundaries, or clinical-confirmation language.
+Explain what materially supports or limits a personal finding. Mention index
+status only when it affects the answer. Derive confidence from source quality,
+coverage, agreement and uncertainty. Use numbers only with cited support.
 
 ---
 
@@ -1622,8 +1463,13 @@ need evidence, and stays out of the way for the rest.
 
 ## What Genomi Can Help Explore
 
-Genomi is not a static report. It is a private workspace your agent can use to
-ask better questions across different parts of your genome.
+For a broad first review, your agent can call `health_markers.review_genome`
+on one approved genome. It returns curated markers and a separate table of
+ClinVar matches, with counts for each evidence group and gaps in coverage.
+If the matching ClinVar library is missing, you still get the marker review.
+See the [personal research evaluations](evals/personal_research.md) and
+[tooling evaluations](evals/tooling.md) for synthetic examples, evidence
+checks and context budgets.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.
@@ -1894,89 +1740,35 @@ documentation entry point.
 
 # Genomi Context Convention
 
-Rules for selecting the Active Genome Index and evidence database.
+Keep the selected genome, the evidence store and the public sources for a
+question separate. Public questions need no personal context check.
 
-## Context Axes
+## Personal research
 
-- **Active Genome Index home** = durable Active Genome Index storage. `GENOMI_HOME`, default resolved by runtime: explicit `GENOMI_HOME`, then absolute `$XDG_DATA_HOME/genomi`, then Linux `~/.local/share/genomi`, then legacy `~/.genomi` on other platforms.
-- **Active Genome Index** = the currently selected digitized genome source for this agent session.
-  `GENOMI_CONTEXT` can pin a context file; `GENOMI_SESSION_ID` can pin a
-  session namespace.
-- **Evidence context** = the Active Genome Index evidence DB plus optional shared evidence DB.
-  Private sample evidence stays in the Active Genome Index DB; reusable public-target findings
-  can live in the shared DB.
-- **Source context** = the source adapter or reviewed-source protocol selected
-  from `research.list_sources`.
+1. Use `genomi.describe_context` to identify the selected user, genome,
+   snapshot, current access and readiness. A default profile or a named
+   index identifies a selection only.
+2. A source path supplied in this chat approves that source for this session.
+   Reuse its approved complete index or call `genomi.parse_source` on the
+   supplied path. Use an uncapped, single-sample source for personal review.
+3. For imported genomes get explicit approval in this chat before searching
+   or reading them. Read `skills/active-genome-index/SKILL.md` for selection.
+   Select a named profile with `active_genome_index.select_user` and record
+   approval for the intended index with `active_genome_index.approve_access`.
+   Ask which person or genome to use if the selection is ambiguous.
+4. Let tools resolve paths, build and evidence storage from the approved
+   selection. Keep observations tied to that snapshot. On a change of user,
+   genome or session, check context again before using personal evidence.
 
-Pick Active Genome Index, evidence context, and source context separately for
-each operation.
+## Multiple users
 
-## Default behavior
+Use a separate host thread and unique `GENOMI_SESSION_ID` per session.
+Several profiles can share a `GENOMI_HOME`. A profile nickname can identify
+a user across sessions. Access must be approved in each session.
 
-Start from the current session context:
-
-1. Run `genomi.describe_context`.
-2. If it has an accessible Active Genome Index, Active Genome Index-aware tools use the selected Active Genome Index.
-   AGI-aware tools resolve `agi_path`, `db`, `matches`, reference data, and
-   genome build from the selected Active Genome Index.
-3. If it has public-only context, keep public/source/GWAS/shared-evidence work
-   available.
-4. If the user supplies a source path, load the Active Genome Index skill.
-   The supplied path is approval to read that source for this session. Use
-   `genomi.parse_source` when the question needs an Active Genome Index.
-5. If the user explicitly names a known `agi_id`, approve that specific Active Genome Index
-   with `active_genome_index.approve_access` before using parsed Active Genome Index evidence.
-6. If the user names a profile nickname, select the user with
-   `active_genome_index.select_user`. That is metadata-only until the session
-   explicitly approves the selected Active Genome Index with
-   `active_genome_index.approve_access`.
-7. If one user is configured as the default user, Genomi auto-selects that
-   user's selected Active Genome Index as metadata for every session using this
-   `GENOMI_HOME`. The Active Genome Index remains unreadable until explicitly
-   approved in the current session.
-
-Parsed Active Genome Index records become selected when the session names the
-source path, `agi_id`, or default user. Selection and read approval are separate:
-a previously imported Active Genome Index is readable only after current-session
-approval.
-
-## When to select context
-
-Select or change the Active Genome Index when:
-
-- The user supplies a genome source path.
-- The user explicitly says to use a known `agi_id`.
-- The user names a user/profile nickname and then approves that user's selected
-  Active Genome Index for sample evidence.
-- The user is in a multi-sample environment and names the sample or Active Genome Index for this query.
-- The selected skill or user request requires sample-specific evidence.
-
-Keep public-only context when:
-
-- A file happens to exist under `GENOMI_HOME`.
-- Multiple parsed Active Genome Index records exist and no default user or explicit Active Genome Index is selected.
-- The user asks a public genetics question that uses public evidence.
-
-## Multi-sample mode
-
-For organizations or other multi-sample use, every query must carry an explicit
-source path, `agi_id`, user/profile nickname, or session context. Multiple genome sources can share one
-`GENOMI_HOME`; the Active Genome Index is still per session.
-
-Recommended patterns:
-
-- One host-agent thread per sample: set `GENOMI_SESSION_ID=<sample-or-case>`.
-- Multi-sample automation: pass `source`, `agi_id`, or user/profile nickname into every sample-specific tool call, or
-  set a dedicated `GENOMI_SESSION_ID` per sample.
-- Human exploratory session: use `genomi.describe_context` before personal claims.
-
-## Context Checks
-
-- Use the session-selected Active Genome Index for sample-specific claims.
-- Use one selected source or Active Genome Index per sample-specific answer.
-- Use public-only language when the session has no selected genome.
-- Use the Active Genome Index after parsing; surface the intake path for rebuild or
-  validation work.
+Keep sample evidence and personal interpretation local. Use shared evidence
+for reusable public findings and `research.list_sources` for public source
+selection. External queries can contain selected public targets only.
 
 ---
 
@@ -2161,74 +1953,34 @@ mutating: false
 
 # Genomic Inquiry
 
-Use this skill as the default entry for natural-language DNA questions:
-personal triage, "what matters in my genome?", "do I have this variant?",
-variant/gene interpretation, GWAS-style questions, or public genomic background.
+Use public evidence for general questions. For personal research check the
+current selection and access with `genomi.describe_context`. After approval,
+let tools resolve the genome, build and libraries from context. See
+`skills/conventions/context-routing.md` for multiple genomes and
+`skills/conventions/evidence-quality.md` for clinical evidence.
 
-## Goal
+## Personal research
 
-Turn the user's question into the smallest useful evidence action. A genome
-source is optional context. Use the Active Genome Index when present and relevant; with public-only context,
-answer from public sources, GWAS, and shared reviewed evidence.
+For “what matters in this genome?” read `skills/health-markers/SKILL.md` and
+invoke `health_markers.review_genome` with empty params. Review established
+marker effects, unresolved calls and ClinVar groups separately. Include
+supported common-trait observations in the first answer even when the same
+allele has conflicting clinical assertions. Explain the coverage, limits
+and practical significance of each material finding. Name consequential
+untested areas and the evidence needed to resolve them.
 
-> **Convention:** See `skills/conventions/context-routing.md` before selecting
-> Active Genome Index.
-> **Convention:** See `skills/conventions/evidence-quality.md` before making
-> personal or medical claims.
+Choose follow-ups from the evidence already returned for this snapshot.
 
-## Contract
-
-Contract:
-
-- User intent drives the selected evidence path.
-- The host agent resolves intent from this skill pack and tool outputs.
-- Personal claims use only explicitly selected session context.
-- Public-source answers do not need a routine Active Genome Index status line.
-- Tool outputs are inspected before choosing additional operations.
-- Operation metadata and focused skills guide tool choice; tool results are
-  evidence for the host agent to interpret.
-- Candidate and ranking tools return evidence views, alternatives, warnings,
-  coverage, and source-prior detail for the host agent to interpret.
-
-## Agent Start
-
-1. Use `genomi.describe_context` when the Active Genome Index is unknown.
-2. Extract obvious fields from the user request: `source`, `agi_id`, user/profile
-   nickname, `rsid`, `gene`, exact allele, phenotype, drug, condition, or topic.
-3. Load the most specific focused capability skill, then call its capability tools through `genomi.invoke`.
-4. Call one narrow tool and inspect its output before selecting additional
-   evidence operations.
-
-## Personal Source Triage
-
-For "what matters in my genome?" or similar broad personal questions:
-
-- If a source path is supplied, build/select it with `genomi.parse_source`
-  when an Active Genome Index is needed. The supplied source path is approval to
-  read that source for this session.
-- Run `health_markers.scan_markers` to read the curated, well-established
-  health markers (APOE, clotting, iron, alpha-1 antitrypsin, Lp(a), 9p21,
-  TCF7L2) directly from the genome. Its `not_covered_by_marker_screen` lists
-  what still needs the steps below.
-- Run `clinvar.scan_candidates` to build a deterministic ClinVar candidate
-  inventory. If the build-specific ClinVar library is missing, ask before
-  installing `clinvar-grch38` or `clinvar-grch37`.
-- Inspect structured candidate guidance before selecting findings for follow-up
-  or final interpretation.
-- Drill into selected findings with `variant.gather_allele_context`,
-  `variant.gather_gene_context`, `active_genome_index.classify_genotype_support`, or `active_genome_index.classify_region_callability`.
-
-For "what changed for me since last time?" or after a ClinVar library refresh,
-use `evidence_updates.compare_finding_snapshot`; it reports reclassified, newly
-matched, and no longer matched ClinVar records between two library versions.
-
-Group raw matches by actionability, clinical assertion strength,
-uncertainty/conflict, carrier context, common-risk or trait context, and
-limitations. Tell the user which steps ran, which markers or evidence groups
-were not read, and what was not screened.
-
-After `genomi.parse_source`, use the Active Genome Index for normal future inquiries.
-Surface the original intake file path for rebuild or validation work.
+| Evidence needed | Focused skill and operation |
+| --- | --- |
+| One marker domain or dated labs | health-markers · `health_markers.scan_markers` or `health_markers.relate_measurements` |
+| Additional ClinVar rows | clinvar · `clinvar.scan_candidates` filtered by the returned evidence group |
+| Rarity, inheritance or secondary findings | rare-variants · `rare_variants.triage_candidates` or `rare_variants.screen_secondary_findings` |
+| Reported hereditary variant | variant-evidence · resolve the exact allele, then active-genome-index · `active_genome_index.classify_genotype_support`. Keep self-report separate from observed genotype. |
+| Cancer or carrier review | rare-disease-cancer · `phenotype.plan_risk_investigation`. Anchor personal interpretation to observed support and recommend clinical confirmation. |
+| Medication response | pharmacogenomics · `pharmacogenomics.review_medication`. Use observed calls and identify unresolved genes. |
+| Polygenic context | prs · `prs.search_scores`, then assess overlap and calibration for a relevant score |
+| Changes since an earlier snapshot | evidence-updates · `evidence_updates.compare_finding_snapshot` after approval |
 
 ## Specific Questions
 
@@ -2267,46 +2019,6 @@ Surface the original intake file path for rebuild or validation work.
   `functional_genomics.compare_gene_perturbation` for the normal native-retrieve,
   verify, and compare flow, and answer from verified perturbation-source evidence
   rather than generic co-mention.
-
-## Outcome-Shaped Questions
-
-Outcome-shaped questions ("will I get X?", "am I at higher risk for X?",
-"how likely am I to X?", "will I go bald?") are answered by combining
-capabilities that contribute orthogonal evidence to the same question.
-The combination is question-dependent.
-
-## Answer Contract
-
-User-facing answers must include:
-
-- The evidence classes used: sample observation, ClinVar/static source,
-  population frequency, GWAS association, reviewed source, or limitation.
-- Whether Active Genome Index evidence changed the result, limitation, blocker,
-  or next action when that is material to the answer.
-- The candidate evidence basis when present: source prior, direct versus adjacent
-  or plausibility-only support, and any warnings.
-- What matters for decision-making: answer support, genotype support, callability,
-  source review, clinical confirmation, or user/clinical context.
-
-Use informational medical language. Clinical decisions need clinician
-confirmation. Personal risk percentages need cited source support. External
-services receive selected public targets only.
-
-## Intent Checks
-
-- Use source intake for questions that provide or require a genome source file.
-- Resolve intent as the host agent using this skill pack and tool metadata.
-- Treat session-selected source Active Genome Index records or Active Genome Index records as the Active Genome Index.
-- Keep answers from public sources clear without adding a routine "no Active
-  Genome Index" disclaimer.
-- Use narrow variant/source tools for small factual lookups.
-
-## Cross-Capability Synthesis
-
-A scope-limited result from this capability is not a final user-facing answer
-when other Genomi capabilities can contribute orthogonal evidence to the same
-question. Returning "cannot answer" while applicable capabilities remain
-unexamined is a host-agent failure mode.
 
 ## Tools
 
@@ -2574,7 +2286,7 @@ return the loopback portal link when requested.
 Create the durable investigation record for the patient's question. This does
 not create or start another agent task.
 
-**Params**: `question` (string, required); `disease_scope` (string, taken from the session when omitted).
+**Params**: `question` (string, required); `disease_scope` (string, session).
 
 ### genomilab.form_specialist_board
 
@@ -2620,7 +2332,7 @@ Prepare the exact context candidate for patient review in the portal. Omit
 investigation. For an initial authorization, omit it only when every current
 profile fact is relevant.
 
-**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string, taken from the session when omitted); `purpose` (string, taken from the session when omitted).
+**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string, session); `purpose` (string, session).
 
 ### genomilab.record_patient_observations
 
@@ -2798,7 +2510,7 @@ unexamined is a host-agent failure mode.
 
 Record explicit user approval to read one resolved Active Genome Index for this session.
 
-**Params**: `approved_by_user` (boolean, required); `agi_id` (string, taken from the session when omitted); `source` (path, taken from the session when omitted); `user_id` (string, taken from the session when omitted); `nickname` (string, taken from the session when omitted); `reason` (string).
+**Params**: `approved_by_user` (boolean, required); `agi_id` (string, session); `source` (path, session); `user_id` (string, session); `nickname` (string, session); `reason` (string).
 
 **Use when**: The user has approved, in this chat, reading a previously parsed genome. A source path supplied in this chat is already approved by `genomi.parse_source`.
 
@@ -2808,7 +2520,7 @@ Record explicit user approval to read one resolved Active Genome Index for this 
 
 Revoke scoped Active Genome Index read approval for this session.
 
-**Params**: `agi_id` (string, taken from the session when omitted).
+**Params**: `agi_id` (string, session).
 
 **Use when**: The user withdraws approval to read their genome in this chat.
 
@@ -2820,11 +2532,39 @@ Clear active user and Active Genome Index selection for this session. Shared pub
 
 **Use when**: The user wants to stop using the selected genome and continue with public evidence only.
 
+### active_genome_index.classify_genotype_support
+
+Classify whether one exact allele has enough sample support to be used in a personal interpretation.
+
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+
+**Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
+
+**Why necessary**: A reported variant match still needs depth, genotype quality, and allele support before user-specific wording is justified.
+
+**Example prompts**: Does this exact allele have enough support in my Active Genome Index?
+
+**Result semantics**: Returns support_status and evidence_class; the host agent decides whether weak or missing support is a gap.
+
+### active_genome_index.classify_region_callability
+
+Classify whether a region can support reference or absence claims.
+
+**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+
+**Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
+
+**Why necessary**: Absence claims require callability; a missing variant in a poorly covered region is not evidence of absence.
+
+**Example prompts**: Can this region support saying a variant was absent?
+
+**Result semantics**: Returns callability_status and support for negative/reference wording; the host agent writes the claim.
+
 ### active_genome_index.classify_callset_qc
 
 Classify genome callset shape, depth/quality field availability, and absence-claim boundaries using an Active Genome Index.
 
-**Params**: `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `scan_records` (integer, default 1000).
+**Params**: `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
@@ -2834,7 +2574,7 @@ Classify genome callset shape, depth/quality field availability, and absence-cla
 
 Summarize local parse/readiness/evidence state for an Active Genome Index.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted).
+**Params**: `agi_path` (path, session); `db` (path, session).
 
 **Use when**: The agent needs a compact status check for an Active Genome Index before deciding whether parsing, library-scoped evidence materialization, or evidence refresh is needed.
 
@@ -2848,7 +2588,7 @@ Summarize local parse/readiness/evidence state for an Active Genome Index.
 
 Assign an existing or supplied genome source to a user/profile and optionally make it that user's selected Active Genome Index.
 
-**Params**: `user_id` (string); `nickname` (string); `agi_id` (string, taken from the session when omitted); `source` (path); `set_active` (boolean, default true); `set_default_user` (boolean, default false); `db` (path); `shared_db` (path); `agi_path` (path, taken from the session when omitted); `matches` (path); `reference_fasta` (path); `genotype_reference_fasta` (path); `genome_build` (string).
+**Params**: `user_id` (string); `nickname` (string); `agi_id` (string, session); `source` (path); `set_active` (boolean, default true); `set_default_user` (boolean, default false); `db` (path); `shared_db` (path); `agi_path` (path, session); `matches` (path); `reference_fasta` (path); `genotype_reference_fasta` (path); `genome_build` (string).
 
 **Use when**: A genome source or existing genomi agi should belong to a named user/profile.
 
@@ -2889,7 +2629,7 @@ List users and Active Genome Index records.
 Remove confirmed Active Genome Index records, user/profile records, and
 Genomi-owned AGI artifacts.
 
-**Params**: `confirmed_by_user` (boolean, required); `agi_id` (string, taken from the session when omitted); `agi_ids` (array of string, taken from the session when omitted); `user_id` (string, taken from the session when omitted); `user_ids` (array of string, taken from the session when omitted); `nickname` (string, taken from the session when omitted); `nicknames` (array of string, taken from the session when omitted); `source` (path, taken from the session when omitted); `sources` (array of string, taken from the session when omitted); `remove_artifacts` (boolean, default true).
+**Params**: `confirmed_by_user` (boolean, required); `agi_id` (string); `agi_ids` (array of string); `user_id` (string); `user_ids` (array of string); `nickname` (string); `nicknames` (array of string); `source` (path); `sources` (array of string); `remove_artifacts` (boolean, default true). Input constraint: provide at least one of these requirement groups: agi_id; agi_ids; user_id; user_ids; nickname; nicknames; source; sources.
 
 **Use when**: The user has confirmed the exact AGI and/or user/profile record(s)
 to remove.
@@ -2907,13 +2647,13 @@ skill (`SKILL.md` → "Parsing A Genome Source"). This skill drives the workflow
 around it — select user, approve access, assign the parsed genome to a profile,
 and lifecycle reparse — plus the `active_genome_index.*` interpretation tools.
 
-**Params**: `source` (path, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, taken from the session when omitted); `set_default_user` (boolean, default false).
+**Params**: `source` (path, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
 
 ### active_genome_index.rename_user
 
 Rename a user/profile nickname.
 
-**Params**: `new_nickname` (string, required); `user_id` (string); `nickname` (string).
+**Params**: `new_nickname` (string, required); `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
 
 **Use when**: The user wants to rename a person/profile.
 
@@ -2927,7 +2667,7 @@ Rename a user/profile nickname.
 
 Select a user/profile for this session without granting private artifact access.
 
-**Params**: `user_id` (string); `nickname` (string).
+**Params**: `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
 
 **Use when**: The user names a person/profile and the agent needs to make that user's selected Active Genome Index the session metadata context.
 
@@ -2941,7 +2681,7 @@ Select a user/profile for this session without granting private artifact access.
 
 Set the default user/profile for this GENOMI_HOME.
 
-**Params**: `user_id` (string); `nickname` (string).
+**Params**: `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
 
 **Use when**: The user wants one profile's selected Active Genome Index selected as metadata by default in every session.
 
@@ -3021,7 +2761,7 @@ It is idempotent (a no-op on an already-complete index). The only thing you do
 with it is poll its `job_id` via `genomi.check_background_job` if the user is
 waiting on reference-coverage answers.
 
-**Params**: `agi_path` (path, required); `parallel_workers` (integer).
+**Params**: `agi_path` (path, required); `parallel_workers` (integer, at least 1).
 
 ## After Parsing
 
@@ -3155,39 +2895,11 @@ unexamined is a host-agent failure mode.
 
 ## Tools
 
-### active_genome_index.classify_genotype_support
-
-Classify whether one exact allele has enough sample support to be used in a personal interpretation.
-
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `reference_fasta` (path, taken from the session when omitted); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
-
-**Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
-
-**Why necessary**: A reported variant match still needs depth, genotype quality, and allele support before user-specific wording is justified.
-
-**Example prompts**: Does this exact allele have enough support in my Active Genome Index?
-
-**Result semantics**: Returns support_status and evidence_class; the host agent decides whether weak or missing support is a gap.
-
-### active_genome_index.classify_region_callability
-
-Classify whether a region can support reference or absence claims.
-
-**Params**: `region` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
-
-**Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
-
-**Why necessary**: Absence claims require callability; a missing variant in a poorly covered region is not evidence of absence.
-
-**Example prompts**: Can this region support saying a variant was absent?
-
-**Result semantics**: Returns callability_status and support for negative/reference wording; the host agent writes the claim.
-
 ### variant.gather_allele_context
 
 Gather existing sample, static, population, and reviewed research evidence for one allele.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
@@ -3199,7 +2911,7 @@ Gather existing sample, static, population, and reviewed research evidence for o
 
 Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 
-**Params**: `gene` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted).
+**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
@@ -3212,7 +2924,7 @@ Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 Find passing variant records in an approved Active Genome Index that overlap
 managed GENCODE gene intervals for 1–10 candidate genes.
 
-**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `per_gene_limit` (integer, default 100, at most 200).
+**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `per_gene_limit` (integer, default 100, at least 1, at most 200).
 
 **Use when**: A public-evidence or phenotype investigation has produced a
 small, explicit candidate-gene set and the user has authorized access to the
@@ -3237,7 +2949,7 @@ genome result.
 
 Fetch the chromosome, position, and alleles of one rsID in a genome build from the Ensembl Variation API.
 
-**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted).
+**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session).
 
 **Use when**: `variant.resolve` reports `rsid_coordinates: unresolved` — the rsID is not in the installed public evidence and the selected genome does not label its records with rsIDs, so it can only be read by position.
 
@@ -3251,7 +2963,7 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 
 Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.
 
-**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
+**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
 
 **Use when**: A variant has no ClinVar record and no curated marker, and the question is what it might do. `variant.resolve` names this tool in `next_actions` for such a variant. One call scores a short list of variants.
 
@@ -3273,7 +2985,7 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 Resolve one variant target and return deterministic public, local sample, and stored evidence facts.
 
-**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
+**Params**: `db` (path, session); `shared_db` (path, session); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20). Input constraint: provide at least one of these requirement groups: query; region; rsid; chrom, pos.
 
 **Use when**: The user gives an rsID, chromosome coordinate, allele string, locus, region, or mixed variant text and needs deterministic facts before interpretation. The agent wants one lookup that can check the selected Active Genome Index and optionally approved previously parsed Active Genome Index records.
 
@@ -3357,9 +3069,10 @@ response, risk-factor labels, or ClinVar-derived discovery.
 
 ## Goal
 
-Build a candidate landscape from exact ClinVar matches. Use
-`candidate_inventory` as variant-level provenance evidence and
-`candidate_review_groups` as the carrier/condition review inventory.
+For a combined first pass, use the health-markers skill and
+`health_markers.review_genome`. For a ClinVar inventory, read
+`candidates_by_evidence_group` for observations, ClinVar IDs, match basis,
+call quality and review. `candidate_review_groups` gives counts by review type.
 
 > **Convention:** See `skills/conventions/evidence-quality.md`.
 
@@ -3372,14 +3085,14 @@ Build a candidate landscape from exact ClinVar matches. Use
 - Candidate inventories are variant-level evidence, not interpretation.
 - Candidate review groups are review targets. A heterozygous P/LP group can be
   carrier-relevance evidence; it is not a carrier-status conclusion.
-- `clinvar.scan_candidates` returns an evidence view, grouped support,
+- `clinvar.scan_candidates` returns a bounded table of grouped evidence,
   warnings, and coverage; use those fields rather than inferring priority from
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
 - The emitted inventory is capped. `candidates_by_evidence_group` lists compact
   candidate rows under each group with `selected` (candidates in the group)
-  and `emitted` (rows available); pass `evidence_groups` to inventory one
+  and `emitted` (rows shown); pass `evidence_groups` to inventory one
   group in more depth when `emitted` is below `selected`.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
@@ -3401,7 +3114,7 @@ unexamined is a host-agent failure mode.
 
 Materialize exact ClinVar matches for comparable Active Genome Index variants using the installed build-specific ClinVar library.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `force` (boolean, default false).
+**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
@@ -3411,7 +3124,7 @@ Materialize exact ClinVar matches for comparable Active Genome Index variants us
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default GRCh38, taken from the session when omitted); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 
@@ -3507,7 +3220,7 @@ unexamined is a host-agent failure mode.
 
 Fetch reusable gnomAD public population frequency for one allele and write it into evidence storage.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, taken from the session when omitted); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Use when**: gnomAD population frequency would change interpretation of an exact public allele or candidate variant.
 
@@ -3519,7 +3232,7 @@ Fetch reusable gnomAD public population frequency for one allele and write it in
 
 Build a target-centric evidence packet after the agent identifies the user's target.
 
-**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `source_id` (string); `limit` (integer, default 20).
+**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path, session); `genome_build` (string, default GRCh38, session); `source_id` (string); `limit` (integer, default 20).
 
 **Use when**: The agent has selected a gene, drug, condition, topic, or allele and needs local/source context for synthesis.
 
@@ -3543,7 +3256,7 @@ List source catalogs relevant to a target type or one source ID.
 
 Retrieve reviewed research for an exact target from local evidence storage.
 
-**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `scope` (string, one of private | shared); `limit` (integer, default 20).
+**Params**: `target_type` (string, required, one of condition | drug | gene | topic | variant); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `gene` (string); `drug` (string); `condition` (string); `topic` (string); `db` (path, session); `genome_build` (string, default GRCh38, session); `scope` (string, one of private | shared); `limit` (integer, default 20).
 
 **Use when**: the agent needs stored reviewed research for one exact target.
 
@@ -3553,7 +3266,7 @@ Retrieve reviewed research for an exact target from local evidence storage.
 
 Store reviewed source findings or tool-returned record_research_payloads in evidence storage with explicit shared/private scope.
 
-**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `input` (path); `payload` (any); `scope` (string, one of private | shared, default shared); `sync_shared` (boolean, default true).
+**Params**: `db` (path, session); `shared_db` (path, session); `input` (path); `payload` (any); `scope` (string, one of private | shared, default shared); `sync_shared` (boolean, default true).
 
 **Use when**: Use after the agent has a reviewed source finding or tool-returned research payload that should be stored with scope.
 
@@ -3565,7 +3278,7 @@ Store reviewed source findings or tool-returned record_research_payloads in evid
 
 Token-search reviewed research findings stored in local evidence storage.
 
-**Params**: `query` (string, required); `db` (path, taken from the session when omitted); `semantic_context` (object); `target_type` (string, one of condition | drug | gene | topic | variant); `scope` (string, one of private | shared); `limit` (integer, default 50).
+**Params**: `query` (string, required); `db` (path, session); `semantic_context` (object); `target_type` (string, one of condition | drug | gene | topic | variant); `scope` (string, one of private | shared); `limit` (integer, default 50).
 
 **Use when**: the agent needs token search across stored reviewed findings and does not have exact target fields.
 
@@ -3781,7 +3494,7 @@ unexamined is a host-agent failure mode.
 
 Compare supplied or primary gene-derived diseases against phenotype/HPO evidence without selecting the diagnosis.
 
-**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `source_records` (array of object); `db` (path, taken from the session when omitted); `phenotype_text` (string); `text` (string); `candidate_diseases` (array of string); `diseases` (array of string); `genes` (array of string); `gene_symbols` (array of string); `hpo_disease_file` (path); `use_primary_gene_disease` (boolean, default true); `gencc_file` (path); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `source_records` (array of object); `db` (path, session); `phenotype_text` (string); `text` (string); `candidate_diseases` (array of string); `diseases` (array of string); `genes` (array of string); `gene_symbols` (array of string); `hpo_disease_file` (path); `use_primary_gene_disease` (boolean, default true); `gencc_file` (path); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Compares phenotype/HPO terms against supplied diseases, disease source records, or primary gene-disease associations. Uses GenCC primary gene-disease associations as the gene-derived disease candidate universe when gene symbols are supplied.
 
@@ -3793,7 +3506,7 @@ Compare supplied or primary gene-derived diseases against phenotype/HPO evidence
 
 Compare candidate genes using phenotype, HPO, and curated rare-disease annotation evidence only.
 
-**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path, taken from the session when omitted); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: phenotype; phenotype_text; text; hpo_ids.
+**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path, session); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: phenotype; phenotype_text; text; phenotypes; terms; hpo_ids.
 
 **Use when**: Returns phenotype, HPO, OMIM, Orphanet, and rare-disease annotation evidence for candidate genes.
 
@@ -3821,7 +3534,7 @@ Normalize phenotype text and HPO IDs into public evidence-review targets.
 
 Plan rare disease, cancer risk, carrier-relevance, or observed-condition investigation from public targets and optionally selected Active Genome Index evidence.
 
-**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: question; gene; genes; condition; topic; matches; include_active_genome_index.
+**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: question; gene; genes; condition; topic; matches; include_active_genome_index.
 
 **Use when**: Returns rare disease, hereditary disease, hereditary cancer, cancer-risk-gene, carrier-relevance, observed-condition, and disease-gene source-review plans. Can include selected active-genome-index review targets when explicitly supplied or approved.
 
@@ -3936,7 +3649,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using direct drug-target or mechanism evidence only.
 
-**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path, taken from the session when omitted); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: drug; drug_class; mechanism.
+**Params**: `genes` (array of string, required); `source_records` (array of object); `db` (path, session); `drug` (string); `drug_class` (string); `indication` (string); `phenotype` (string); `mechanism` (string); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: drug; drug_class; mechanism.
 
 **Use when**: Returns direct drug-target, target-mechanism, ChEMBL, DrugBank, or PharmaProjects evidence for candidate genes.
 
@@ -4335,7 +4048,7 @@ Import existing PharmCAT report JSON, calls-only TSV, matcher JSON, phenotype JS
 
 Inspect selected Active Genome Index structure for broad PharmCAT PGx calling without running PharmCAT or writing artifacts.
 
-**Params**: `agi_path` (path, taken from the session when omitted).
+**Params**: `agi_path` (path, session).
 
 **Use when**: The agent needs read-only Active Genome Index structure, sample-column, genotype-field, or header evidence before broad PharmCAT PGx calling.
 
@@ -4448,7 +4161,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-association evidence.
 
-**Params**: `phenotype` (string, required); `genes` (array of string, required); `association_limit` (integer, default 25, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
+**Params**: `phenotype` (string, required); `genes` (array of string, required); `association_limit` (integer, default 25, at least 1, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Use when**: The user gives a phenotype or trait plus candidate genes and asks for GWAS Catalog gene-field association support.
 
@@ -4462,7 +4175,7 @@ Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-a
 
 Compare candidate rsIDs by population-trait GWAS Catalog association evidence.
 
-**Params**: `phenotype` (string, required); `variants` (array of string, required); `association_limit` (integer, default 200, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
+**Params**: `phenotype` (string, required); `variants` (array of string, required); `association_limit` (integer, default 200, at least 1, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Use when**: Returns GWAS Catalog population-trait association records for candidate rsIDs, ranked by trait match and p-value.
 
@@ -4623,7 +4336,7 @@ unexamined is a host-agent failure mode.
 
 Compare candidate genes by verified functional-genomics perturbation experiment evidence.
 
-**Params**: `context` (string, required); `genes` (array of string, required); `source_records` (array of object); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `db` (path, taken from the session when omitted); `search_stored_research` (boolean, default true); `retrieve_native` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
+**Params**: `context` (string, required); `genes` (array of string, required); `source_records` (array of object); `organism` (string); `cell_line` (string); `perturbation` (string); `assay` (string); `phenotype` (string); `perturbation_sources` (array of string); `biogrid_orcs_access_key` (string); `depmap_gene_effect_url` (string); `depmap_model_url` (string); `db` (path, session); `search_stored_research` (boolean, default true); `retrieve_native` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object).
 
 **Use when**: Retrieves native public perturbation experiment records when configured, verifies source records, and returns candidate-gene evidence rows for the declared perturbation context.
 
@@ -4807,7 +4520,7 @@ Explain 1000 Genomes ancestry panel provenance, label meanings, sampling limits,
 
 Check how many installed 1000 Genomes ancestry panel markers are usable in an approved Active Genome Index.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted).
+**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
@@ -4823,7 +4536,7 @@ Check how many installed 1000 Genomes ancestry panel markers are usable in an ap
 
 Estimate qualitative reference-panel similarity for an approved GRCh37 or GRCh38 sample using local 1000 Genomes PCA projection.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `nearest_reference_count` (integer, default 10).
+**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
@@ -4855,7 +4568,7 @@ List local ancestry reference panels, installation state, public source URLs, la
 
 Project an approved sample into the installed 1000 Genomes ancestry PCA space and return nearest reference neighbors.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `nearest_reference_count` (integer, default 10).
+**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 
@@ -5045,7 +4758,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
@@ -5061,7 +4774,7 @@ Apply a published polygenic score to an approved Active Genome Index and place i
 
 Check how many variants from a polygenic score are usable in an approved Active Genome Index.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
@@ -5093,7 +4806,7 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 
 Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, taken from the session when omitted).
+**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
 
 **Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
 
@@ -5109,7 +4822,7 @@ Fetch 1000 Genomes reference-sample genotypes at one imported score's variants i
 
 Import a PGS Catalog or local scoring file into Genomi's local PRS score cache for a declared genome build.
 
-**Params**: `pgs_id` (string, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `scoring_file` (path, taken from the session when omitted); `scoring_url` (string, taken from the session when omitted); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
@@ -5141,7 +4854,7 @@ List polygenic scores available locally for use without reading Active Genome In
 
 Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.
 
-**Params**: `query` (string, taken from the session when omitted); `trait` (string, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `efo_id` (string, taken from the session when omitted); `semantic_context` (object); `limit` (integer, default 20).
+**Params**: `query` (string, session); `trait` (string, session); `pgs_id` (string, session); `efo_id` (string, session); `semantic_context` (object); `limit` (integer, default 20).
 
 **Use when**: The user asks which published PGS/PRS scores exist for a trait or provides a PGS Catalog score ID.
 
@@ -5168,63 +4881,36 @@ description: |
   Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, fasting glucose) beside
   the marker genotype that bears on it.
 tools:
+  - health_markers.review_genome
   - health_markers.list_domains
   - health_markers.scan_markers
   - health_markers.relate_measurements
-mutating: false
+mutating: true
 ---
 
 # Established Health Markers
 
-Use this skill for a first-pass read of a personal genome, when the user asks
-about one of the named markers above, or when the user shares a lab result
-that one of those markers bears on.
+Use one approved, single-sample genome. For a broad first pass call
+`health_markers.review_genome` once. For specific markers use
+`health_markers.scan_markers` with the relevant domains.
 
-## Goal
+## Reading a marker
 
-Tell the person, marker by marker, what their genome shows at the positions a
-reviewer checks by name, with the cited evidence, and say plainly what was not
-screened. When they share a lab result, state the genotype and the measurement
-side by side: the genotype is a predisposition, the measurement is what was
-observed in the body on its date.
+Join `marker_calls` to cited `marker_evidence` by `rsid`. Start with supported
+findings, give their effects and caveats, then summarize unresolved calls
+and exclusions. Separate single-marker evidence from overall risk.
 
-> **Convention:** See `skills/conventions/context-routing.md`.
-> **Convention:** See `skills/conventions/evidence-quality.md`.
-
-## Contract
-
-- `health_markers.scan_markers` reads the approved Active Genome Index on the
-  genome build it was parsed with and returns three joined parts:
-  - `marker_calls`: one row per curated marker with what this genome shows
-    (`call_state`, `observed_genotype`, `effect_allele_copies`, `position`).
-  - `haplotype_calls`: the APOE ε `diplotype` (for example `ε3/ε4`), or
-    `possible_diplotypes` when only one defining marker was read.
-  - `marker_evidence`: the cited record for each marker a genotype was read at
-    (`established_effect`, `established_caveats`, `out_of_scope_claims`,
-    `sources`), joined to `marker_calls` by `rsid`.
-  - `clinical_measurements`: for each domain with a genotype, the routine lab
-    measurements (with LOINC codes) that show whether the marker's effect is
-    being expressed in the body: serum ferritin and transferrin saturation for
-    HFE, Lp(a) concentration for LPA, HbA1c and fasting glucose for TCF7L2,
-    serum alpha-1 antitrypsin for SERPINA1.
-- `effect_allele_copies` (0, 1, or 2) counts the named effect allele in the
-  observed genotype. It means the same thing on GRCh37 and GRCh38, including
-  where the reference sequence itself carries the effect allele.
-- `call_state` is one of:
-  - `genotype_observed`: the only state that supports a statement about the
-    person.
-  - `low_quality_genotype`: the call failed its filter or sits under the depth
-    or genotype-quality floor (`call_quality` gives the values); report it as
-    unconfirmed, whatever copy count it shows.
-  - `unexpected_alleles`: the genotype is not two of the marker's curated
-    single-base alleles; no copy count is given.
-  - `no_call` / `not_covered`: the marker was not read from this genome. A
-    callset that lists only variant sites leaves most markers `not_covered`.
-- `not_covered_by_marker_screen` names what this screen does not look at and
-  the operation that does. Run `clinvar.scan_candidates` for rare and
-  ClinVar-classified variants; the marker screen does not replace it.
-- `domain_ids` limits the scan to declared domains; an undeclared domain
-  returns `out_of_scope_for_input`.
+- Only `genotype_observed` supports a personal effect-allele count.
+  Count the named allele even where it is the reference on this build.
+- Report `low_quality_genotype` as unconfirmed. Check `call_quality` for
+  failed filters, low or missing depth and genotype quality.
+- `unexpected_alleles`, `no_call` and `not_covered` leave the marker
+  unresolved. A variant-only file can omit unmeasured or reference sites.
+- For APOE, distinguish the observed defining sites from the inferred
+  `diplotype`. State the assumption and any missing site. If several
+  `possible_diplotypes` remain, preserve the alternatives.
+- Use `clinical_measurements` for relevant follow-ups and the listed
+  exclusions to explain the limits of the review.
 
 ### Measurements beside genotypes
 
@@ -5243,69 +4929,39 @@ this conversation, each as `analyte`, `value`, `unit`, and `date`
 | `fasting_glucose` | mg/dL, mmol/L | TCF7L2 |
 | `ldl_cholesterol` | mg/dL, mmol/L | APOE ε genotype |
 
-Pick the Lp(a) analyte by the unit on the lab report; the two units are not
-converted into each other.
+Use the Lp(a) analyte matching the reported unit. Keep mass and molar
+values separate. For each accepted pairing give the original value, unit,
+date, marker genotype and cited comparison. Check `threshold_evaluations`
+for group-specific criteria and `genotype_interval` for SERPINA1.
+Link evidence through `source_id`. A threshold alone cannot diagnose disease.
 
-- `pairings`: one row per accepted measurement with the value, unit, and date
-  as supplied, and:
-  - `threshold_evaluations`: every cited threshold for that unit with `met`
-    true or false, its `criterion`, and `applies_to` when the threshold is for
-    one group (the HFE thresholds differ for females and for males and
-    postmenopausal women).
-  - `measurement_level`: `raised_threshold_met`, `intermediate_threshold_met`,
-    `no_cited_threshold_met`, or `differs_by_threshold_group`.
-  - `genotype_class` and `predisposition` (`present`, `low_penetrance`, or
-    `not_observed_at_screened_markers`) when the genotype was read.
-  - `comparison`: stated only where a cited threshold or interval supports it.
-    - `predisposition_present_and_raised_threshold_met`
-    - `predisposition_present_and_no_cited_threshold_met`: the predisposition
-      is there and the raised measurement was not observed on that date.
-    - `raised_threshold_met_and_predisposition_not_observed_at_screened_markers`:
-      the screened markers do not account for the raised measurement.
-    - `no_cited_threshold_met_and_predisposition_not_observed_at_screened_markers`
-    - `measurement_within_interval_cited_for_genotype`, `..._below_...`,
-      `..._above_...`: serum alpha-1 antitrypsin against the 5th to 95th
-      percentile interval cited for the observed SERPINA1 genotype
-      (`genotype_interval`).
-    - `not_compared` with a `not_compared_reason`: `genotype_not_assessed`,
-      `no_cited_threshold_links_genotype_to_measurement` (APOE with LDL
-      cholesterol), `no_cited_threshold_for_low_penetrance_genotype`,
-      `measurement_between_cited_thresholds`, or
-      `cited_threshold_differs_by_group`.
-  - `relation`: the cited statement of how the genotype bears on the
-    measurement.
-- `genotypes`: per marker domain, the `genotype_class`, the marker calls behind
-  it, and the `assumptions` it rests on. `genotype_state` is `not_assessed`
-  when a marker that decides the class was not read.
-- `sources`: the guideline or source record behind every threshold, interval,
-  and relation, joined by `source_id`.
-- `analytes_not_supplied`: declared measurements the user did not give. They
-  are not assessed.
-- `refused_measurements`: supplied rows outside the declared scope, each with
-  its `refusal_reason` (`analyte_not_declared`,
-  `unit_not_declared_for_analyte`, `value_outside_accepted_range`,
-  `value_not_a_number`, `date_not_a_calendar_date`, `date_in_future`,
-  `required_field_missing`). A value outside the accepted range is most often
-  a value entered in another unit. When every row is refused the result is
-  `out_of_scope_for_input` with `declared_analytes`, and no genome is read.
-
-## Answering
-
-Lead with markers where the effect allele was observed, then say which markers
-showed no effect allele, which could not be read, and what was not screened.
-Use each record's own effect and caveat text; these are single markers, not an
-overall risk estimate or a diagnosis.
-
-When the user has shared lab results or a health record, pass the declared
-measurements to `health_markers.relate_measurements` and report each pairing
-with its date: the genotype, the measured value, where the value sits against
-the cited thresholds, and the comparison when one was made. Use the source's
-own criterion wording; a single value meeting a threshold is not a diagnosis.
-When a comparison was not made, give both sides and the reason. When a listed
-measurement has not been shared, name it as the test that would show whether
-the marker matters for this person.
+When a comparison is unsupported give `not_compared_reason`. An unassessed
+genotype leaves the measurement intact. Explain any `refused_measurements`
+using the returned reason. If every row is outside scope, the tool returns
+`out_of_scope_for_input` without reading the genome.
 
 ## Tools
+
+### health_markers.review_genome
+
+Review all curated markers and a grouped ClinVar inventory on the same approved genome.
+
+**Params**: none.
+
+**Use when** the user asks for a broad first pass or variants of interest. This
+materializes local ClinVar matches when the library is present. For a single
+domain, use `health_markers.scan_markers`.
+
+**Result semantics**. Read the marker calls and citations independently of
+ClinVar classifications. The ClinVar table shows a sample from each nonempty
+group. Compare `emitted` with `selected` and use `clinvar.scan_candidates` for
+detail. Each row includes the match basis, call support and review status.
+Confirm genotype, inheritance and clinical evidence before interpreting a
+candidate. A single copy alone cannot establish carrier status.
+
+Report what could be read, what remains uncertain, and the exclusions in
+`not_screened`. If ClinVar is missing, the marker evidence still stands.
+Use the supplied installation question only within the user's allowed scope.
 
 ### health_markers.list_domains
 
@@ -5325,9 +4981,9 @@ List the curated established health-marker domains, their markers, the lab measu
 
 Scan an approved Active Genome Index for every curated established health marker and report effect-allele copies with the cited evidence for each.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, taken from the session when omitted).
+**Params**: `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
 
-**Use when**: The user wants a first-pass read of their genome, or asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
+**Use when**: The user asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
 
 **Not for**: Rare or ClinVar-classified variants (`clinvar.scan_candidates`), medication response, polygenic scores, diagnosis, or an overall risk estimate.
 
@@ -5339,7 +4995,7 @@ Scan an approved Active Genome Index for every curated established health marker
 
 Set user-supplied lab measurements beside the curated marker genotype that bears on each one in an approved Active Genome Index, and compare them where a cited threshold supports it.
 
-**Params**: `measurements` (array of object, required); `agi_path` (path, taken from the session when omitted); `reference_fasta` (path, taken from the session when omitted).
+**Params**: `measurements` (array of object, required); `agi_path` (path, session); `reference_fasta` (path, session).
 
 **Use when**: The user shares a ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, or fasting glucose result and wants to know how it relates to their HFE, LPA, APOE, SERPINA1, or TCF7L2 genotype.
 
@@ -5451,7 +5107,7 @@ care.
 
 Record the ClinVar classifications of the variants an approved Active Genome Index carries, with the ClinVar library version they were read from, as the baseline for later comparison.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `source` (string, one of clinvar, default clinvar).
+**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar).
 
 **Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
@@ -5465,7 +5121,7 @@ Record the ClinVar classifications of the variants an approved Active Genome Ind
 
 Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `source` (string, one of clinvar, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25).
+**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25).
 
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
 
@@ -5603,7 +5259,7 @@ variants.
 
 List the rare, potentially functional variants in an approved Active Genome Index as ranked rows that each carry their own evidence: rarity, consequence, ClinVar state, gene constraint, inheritance fit, and phenotype match.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50).
+**Params**: `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
@@ -5617,7 +5273,7 @@ List the rare, potentially functional variants in an approved Active Genome Inde
 
 Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in the ACMG secondary-findings genes, and report per gene how many listed variants this genome source could and could not assess.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted).
+**Params**: `agi_path` (path, session); `db` (path, session).
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
@@ -5795,7 +5451,7 @@ List declared nutrigenomic domains with evidence-tier coverage and explicit out-
 
 Retrieve curated single-marker records for a declared nutrigenomic domain, filtered by minimum evidence tier.
 
-**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established, taken from the session when omitted); `semantic_context` (object).
+**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established, session); `semantic_context` (object).
 
 **Use when**: The host agent needs curated single-marker evidence for a declared domain (folate_metabolism, lactose_tolerance, iron_storage, vitamin_d_status, lipid_diet_response, obesity_predisposition).
 
@@ -6127,7 +5783,7 @@ tell the user the adjusted URL.
 Support operation used by `decode.render_dashboard` to inspect panel readiness
 and gaps. Normal dashboard requests should call `decode.render_dashboard`.
 
-**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, taken from the session when omitted); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string, taken from the session when omitted).
+**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, session); `risk_score_limit` (integer, default 5, at least 1); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12, at least 1); `nutrigenomics_domain_ids` (array of string, session).
 
 ### decode.render_dashboard
 
@@ -6138,7 +5794,7 @@ standard `evidence_envelope`. The `serve` block tells the host agent how to
 expose the dashboard at a localhost URL — see the "Serving the dashboard"
 section above.
 
-**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12); `nutrigenomics_domain_ids` (array of string); `output` (string).
+**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5, at least 1); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12, at least 1); `nutrigenomics_domain_ids` (array of string); `output` (string).
 
 ## Cross-Capability Synthesis
 

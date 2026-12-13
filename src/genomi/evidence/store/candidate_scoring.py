@@ -466,7 +466,7 @@ def _candidate_buckets(candidate: dict[str, Any]) -> list[str]:
         buckets.append("clinvar_vus")
     if "drug_response" in components:
         buckets.append("drug_response")
-    if components & {"association", "risk_factor", "protective"}:
+    if components & ASSOCIATION_CLINSIG:
         buckets.append("risk_factor_or_association")
     if "needs_public_population_evidence" in tags:
         buckets.append("needs_population_evidence")
@@ -802,6 +802,10 @@ def _candidate_group_row(candidate: dict[str, Any]) -> dict[str, Any]:
             chrom=variant.get("chrom"), pos=variant.get("pos"), ref=variant.get("ref"), alt=variant.get("alt")
         ),
         "rsid": candidate["variant"].get("id"),
+        "clinvar_ids": clinvar["clinvar_ids"],
+        "match_basis": candidate["match_provenance"]["primary_match_basis"],
+        **{key: candidate["variant"][key] for key in ("observed_alleles", "filter", "depth", "genotype_quality")
+           if candidate["variant"].get(key) is not None},
         "genes": candidate["genes"],
         "genotype": genotype,
         "homozygous_alternate": _is_homozygous_alternate_genotype(genotype),

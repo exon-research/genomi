@@ -429,7 +429,8 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         self.assertNotIn("context_axes", result)
         self.assertNotIn("known_active_genome_indexes", result)
 
-        vcf = Path("sample.vcf")
+        self.genomi_home.mkdir(parents=True, exist_ok=True)
+        vcf = self.genomi_home / "sample.vcf"
         vcf.write_text(
             "##fileformat=VCFv4.2\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNA12878\n",
@@ -471,7 +472,7 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
                 self.assertEqual(packet["target"]["topic"], "rs429358")
                 self.assertIn("stored_research", packet)
                 self.assertIn("source_catalog", packet)
-                self.assertEqual(packet["evidence_envelope"]["finding_state"], "evidence_present")
+                self.assertEqual(packet["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
                 self.assertEqual(packet["evidence_envelope"]["answer_readiness"], "scoped_answer_only")
                 self.assertGreater(packet["evidence_envelope"]["observations"]["source_catalog_count"], 0)
             finally:
@@ -507,6 +508,7 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
                     },
                 )
 
+                runtime_context.approve_agi_access(source=vcf)
                 current = call_operation("genomi.describe_context")
                 active = current["active_genome_index"]
                 self.assertTrue(active["digitized"])

@@ -48,7 +48,7 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         with mock.patch.object(prs_pgs_catalog, "_fetch_json", return_value=source):
             result = call_operation("prs.fetch_score_metadata", {"pgs_id": "PGS000013"})
 
-        self.assertEqual(sorted(result), ["limitations", "metadata", "pgs_id", "source_urls", "status"])
+        self.assertEqual(result["evidence_envelope"]["answer_readiness"], "cannot_answer_yet")
         self.assertEqual(result["metadata"]["development_method"], "LDpred")
         self.assertEqual(result["metadata"]["development_details"], "rho=0.001")
         self.assertEqual(result["metadata"]["license_terms"], "PGS Catalog terms")

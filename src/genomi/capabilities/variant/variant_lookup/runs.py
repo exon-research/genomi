@@ -19,7 +19,8 @@ def _selected_runs(
     selected: list[tuple[JsonObject, str]] = []
     seen: set[str] = set()
 
-    registry = runtime_context.load_registry()
+    if not (agi_id or include_active_genome_index or include_known_active_genome_indexes):
+        return selected
     active = runtime_context.active_accessible_agi_record()
     if agi_id:
         run = runtime_context.find_agi(str(agi_id))
@@ -36,7 +37,7 @@ def _selected_runs(
         _append_run(selected, seen, active, "active_genome_index")
 
     if include_known_active_genome_indexes:
-        for run in registry.get("agis", {}).values():
+        for run in runtime_context.load_registry().get("agis", {}).values():
             if isinstance(run, dict) and runtime_context.agi_access_approved(run):
                 _append_run(selected, seen, run, "known_active_genome_index")
 

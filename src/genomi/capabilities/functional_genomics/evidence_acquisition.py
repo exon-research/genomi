@@ -156,20 +156,16 @@ def extract_screen_table_evidence_records(
     normalized_genes = _normalize_genes(genes)
     if not normalized_genes:
         raise ValueError("at least one candidate gene is required")
-    rows, inferred_delimiter = _read_screen_table(table_path, delimiter=delimiter, limit=limit)
+    rows, inferred_delimiter, total, eligible = _read_screen_table(
+        table_path, delimiter=delimiter, limit=limit, candidate_genes=normalized_genes, column_map=column_map or {},
+    )
     records = _screen_table_records(
         rows,
         table_path=table_path,
-        candidate_genes=normalized_genes,
         column_map=column_map or {},
         source_title=_clean_text(source_title) or table_path.name,
         source_url=source_url,
         source_type=_clean_text(source_type) or "screen result table",
-        organism=organism,
-        cell_line=cell_line,
-        perturbation=perturbation,
-        assay=assay,
-        phenotype=phenotype,
     )
     acquisition = acquire_perturbation_source_records(
         context=context,
@@ -187,9 +183,11 @@ def extract_screen_table_evidence_records(
         "table": {
             "path": str(table_path),
             "delimiter": inferred_delimiter,
-            "row_count": len(rows),
+            "row_count": total,
+            "matching_row_count": eligible,
+            "truncated_row_count": eligible - len(rows),
             "emitted_source_record_count": len(records),
-            "skipped_row_count": max(0, len(rows) - len(records)),
+            "skipped_row_count": total - eligible,
         },
         "query": acquisition["query"],
         "summary": {
@@ -249,55 +247,57 @@ def direct_perturbation_support(record: dict[str, Any]) -> bool:
     return bool(record.get("verification", {}).get("direct_perturbation_support"))
 
 
-def _read_screen_table(table_path: Path, *, delimiter: str | None, limit: int) -> tuple[list[dict[str, str]], str]:
-    text = table_path.read_text(encoding="utf-8-sig")
-    sample = text[:4096]
-    if delimiter:
-        actual_delimiter = delimiter
-    elif table_path.suffix.lower() in {".tsv", ".tab"}:
-        actual_delimiter = "\t"
-    else:
-        try:
-            actual_delimiter = csv.Sniffer().sniff(sample, delimiters=",\t;").delimiter
-        except csv.Error:
-            actual_delimiter = ","
-    reader = csv.DictReader(text.splitlines(), delimiter=actual_delimiter)
-    rows = []
-    for index, row in enumerate(reader):
-        if index >= max(limit, 0):
-            break
-        rows.append({str(key or "").strip(): str(value or "").strip() for key, value in row.items()})
-    return rows, actual_delimiter
+_ScreenRow = tuple[int, dict[str, str], list[str]]
+
+
+def _read_screen_table(
+    table_path: Path, *, delimiter: str | None, limit: int, candidate_genes: list[str], column_map: dict[str, str],
+) -> tuple[list[_ScreenRow], str, int, int]:
+    """Count the entire scope, retaining only the requested matching rows."""
+    rows: list[_ScreenRow] = []
+    total = eligible = 0
+    with table_path.open(encoding="utf-8-sig", newline="") as stream:
+        if not delimiter:
+            if table_path.suffix.lower() in {".tsv", ".tab"}:
+                delimiter = "\t"
+            else:
+                try:
+                    delimiter = csv.Sniffer().sniff(stream.read(4096), delimiters=",\t;").delimiter
+                except csv.Error:
+                    delimiter = ","
+                stream.seek(0)
+        if len(delimiter) != 1:
+            raise ValueError("delimiter must be one character")
+        for total, raw in enumerate(csv.DictReader(stream, delimiter=delimiter), start=1):
+            row = {str(key or "").strip(): str(value or "").strip() for key, value in raw.items()}
+            genes = _table_row_genes(
+                row, column_map=column_map, candidate_genes=candidate_genes, row_text=" ".join(row.values()),
+            )
+            matching = [gene for gene in genes if gene in candidate_genes]
+            if matching:
+                eligible += 1
+                if len(rows) < limit:
+                    rows.append((total, row, matching))
+    return rows, delimiter, total, eligible
 
 
 def _screen_table_records(
-    rows: list[dict[str, str]],
+    rows: list[_ScreenRow],
     *,
     table_path: Path,
-    candidate_genes: list[str],
     column_map: dict[str, str],
     source_title: str,
     source_url: str | None,
     source_type: str,
-    organism: str | None,
-    cell_line: str | None,
-    perturbation: str | None,
-    assay: str | None,
-    phenotype: str | None,
 ) -> list[dict[str, Any]]:
     records = []
-    for row_number, row in enumerate(rows, start=1):
-        row_text = " ".join(str(value) for value in row.values() if value)
-        row_genes = _table_row_genes(row, column_map=column_map, candidate_genes=candidate_genes, row_text=row_text)
-        matching_genes = [gene for gene in row_genes if gene in candidate_genes]
-        if not matching_genes:
-            continue
+    for row_number, row, matching_genes in rows:
         row_context = {
-            "organism": _table_value(row, column_map, "organism", ("organism", "species")) or _clean_text(organism),
-            "cell_line": _table_value(row, column_map, "cell_line", ("cell_line", "cell line", "cell", "model")) or _clean_text(cell_line),
-            "perturbation": _table_value(row, column_map, "perturbation", ("perturbation", "treatment", "drug", "condition")) or _clean_text(perturbation),
-            "assay": _table_value(row, column_map, "assay", ("assay", "screen", "readout")) or _clean_text(assay),
-            "phenotype": _table_value(row, column_map, "phenotype", ("phenotype", "trait", "effect", "readout")) or _clean_text(phenotype),
+            "organism": _table_value(row, column_map, "organism", ("organism", "species")),
+            "cell_line": _table_value(row, column_map, "cell_line", ("cell_line", "cell line", "cell", "model")),
+            "perturbation": _table_value(row, column_map, "perturbation", ("perturbation", "treatment", "drug", "condition")),
+            "assay": _table_value(row, column_map, "assay", ("assay", "screen", "readout")),
+            "phenotype": _table_value(row, column_map, "phenotype", ("phenotype", "trait", "effect", "readout")),
         }
         finding = _table_finding(row, column_map=column_map, genes=matching_genes, source_title=source_title, row_context=row_context)
         support_spans = [{"field": "genes", "value": gene, "source_text": finding} for gene in matching_genes]

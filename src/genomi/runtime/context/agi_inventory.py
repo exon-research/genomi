@@ -2,15 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .agi_records import describe_agi_record, describe_user
+from .agi_access import agi_access_approved
+from .agi_records import agi_metadata, describe_agi_record, describe_user
 from .agi_summary import describe_context
 from .normalize import JsonObject
-from .storage import load_registry
+from .storage import load_context, load_registry
 
 
 def list_active_genome_index_inventory(root: str | Path | None = None) -> JsonObject:
     registry = load_registry(root)
     context = describe_context(root)
+    session = load_context(root)
     users = _inventory_users(registry)
     user_links = _agi_user_links(users)
     registered_revisions = [
@@ -21,6 +23,7 @@ def list_active_genome_index_inventory(root: str | Path | None = None) -> JsonOb
     agis = [
         _inventory_agi_record(
             run,
+            approved=agi_access_approved(run, context=session, root=root),
             linked_users=user_links.get(str(run.get("agi_id") or ""), []),
             registered_revisions=registered_revisions,
         )
@@ -83,10 +86,11 @@ def _agi_user_links(users: list[JsonObject]) -> dict[str, list[JsonObject]]:
 def _inventory_agi_record(
     run: JsonObject,
     *,
+    approved: bool,
     linked_users: list[JsonObject],
     registered_revisions: list[JsonObject],
 ) -> JsonObject:
-    described = describe_agi_record(run) or {}
+    described = (describe_agi_record(run) or {}) if approved else agi_metadata(run)
     agi_id = str(run.get("agi_id") or described.get("agi_id") or "")
     sample_slug = str(run.get("sample_slug") or described.get("sample_slug") or "")
     user_names = [str(user.get("nickname")) for user in linked_users if user.get("nickname")]
@@ -101,9 +105,8 @@ def _inventory_agi_record(
             "current": str(revision.get("agi_snapshot_id") or "")
             == current_snapshot_id,
             "available": bool(
-                revision.get("agi_path")
-                and Path(str(revision["agi_path"])).is_file()
-            ),
+                revision.get("agi_path") and Path(str(revision["agi_path"])).is_file()
+            ) if approved else None,
         }
         for revision in sorted(
             (
@@ -131,7 +134,7 @@ def _inventory_agi_record(
             "provider": run.get("agi_source_provider") or described.get("agi_source_provider"),
             "member": run.get("agi_source_member") or described.get("agi_source_member"),
         },
-        "source_references": _source_references(run),
+        "source_references": _source_references(run) if approved else [],
         "users": linked_users,
         "status": run.get("status") or described.get("status"),
         "genome_build": run.get("genome_build") or described.get("genome_build"),

@@ -5,18 +5,8 @@ from .errors import JsonObject
 _ACTIVE_GENOME_INDEX_SKILL = "skills/active-genome-index/SKILL.md"
 
 
-def read_agi_skill_next_action(why: str) -> JsonObject:
-    """Tell the host to read the focused Active Genome Index skill."""
-    return {
-        "action": "read_skill",
-        "skill": _ACTIVE_GENOME_INDEX_SKILL,
-        "why": why,
-        "then": (
-            "Active Genome Index selection, approval, and interpretation tools "
-            "(active_genome_index.*) are invoke-only — read this skill, then call "
-            "them through genomi.invoke."
-        ),
-    }
+def read_agi_skill_next_action() -> JsonObject:
+    return {"action": "read_skill", "skill": _ACTIVE_GENOME_INDEX_SKILL, "namespace": "active_genome_index"}
 
 
 def with_next_action(result: JsonObject, action: JsonObject) -> JsonObject:
@@ -26,7 +16,7 @@ def with_next_action(result: JsonObject, action: JsonObject) -> JsonObject:
     return {**result, "next_actions": actions}
 
 
-def assign_profile_next_action() -> JsonObject:
+def assign_profile_next_action(agi_id: str) -> JsonObject:
     return {
         "action": "ask_user",
         "question": (
@@ -34,11 +24,8 @@ def assign_profile_next_action() -> JsonObject:
             "should it be the default profile for this machine?"
         ),
         "operation": "active_genome_index.assign_user_genome",
-        "params": {
-            "nickname": "<profile nickname>",
-            "agi_id": "<active_genome_index.agi_id from this parse result>",
-            "set_default_user": False,
-        },
+        "params": {"agi_id": agi_id},
+        "missing_inputs": ["nickname", "set_default_user"],
         "then": (
             "For an already-parsed genome, call active_genome_index.assign_user_genome "
             "with nickname and the parsed agi_id. During a new parse, pass "

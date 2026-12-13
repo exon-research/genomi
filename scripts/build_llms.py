@@ -32,7 +32,7 @@ DOCS: list[tuple[str, str, str]] = [
     ("Skills", "skills/functional-genomics/SKILL.md", "Perturbation, dependency, viability, resistance, and screen evidence."),
     ("Skills", "skills/ancestry/SKILL.md", "1000 Genomes GRCh37/GRCh38 PCA projection and qualitative reference-panel similarity."),
     ("Skills", "skills/prs/SKILL.md", "PGS Catalog score discovery, local score import, overlap QC, and raw PRS calculation."),
-    ("Skills", "skills/health-markers/SKILL.md", "First-pass screen of a personal genome for curated, well-established health markers with cited evidence."),
+    ("Skills", "skills/health-markers/SKILL.md", "Personal genome review with curated markers, grouped ClinVar evidence and dated measurement follow-ups."),
     ("Skills", "skills/evidence-updates/SKILL.md", "Finding snapshots of a personal genome and what changed in its ClinVar classifications after a library refresh."),
     ("Skills", "skills/rare-variants/SKILL.md", "Rare-variant triage with per-row evidence and the ACMG secondary-findings gene screen with per-gene assessability."),
     ("Skills", "skills/nutrigenomics/SKILL.md", "Declared nutrient-metabolism, food-tolerance, and taste-perception domains with curated single-marker records."),

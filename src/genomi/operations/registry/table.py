@@ -14,6 +14,8 @@ from ...active_genome_index.active_genome_index import (
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexSchemaTooNew as _ActiveGenomeIndexSchemaTooNew,
 )
+from ...active_genome_index.coordinate_build import AgiBuildMismatch
+from ...active_genome_index.read_scope import agi_read_scope
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
 from ...lab.agent_artifacts import brief_submission_input_schema
@@ -93,6 +95,7 @@ from .handlers_evidence_updates import (
 )
 from .handlers_health_markers import (
     _health_markers_relate_measurements,
+    _health_markers_review_genome,
     _health_markers_scan_markers,
     _health_markers_list_domains,
 )
@@ -281,6 +284,7 @@ OPERATIONS: list[Operation] = [
     Operation('prs.calculate_score', _prs_calculate_score, agi_need=_AGI_REFERENCE),
     Operation('prs.build_source_context', _prs_build_source_context),
     Operation('health_markers.list_domains', _health_markers_list_domains),
+    Operation('health_markers.review_genome', _health_markers_review_genome, agi_need=_AGI_REFERENCE),
     Operation('health_markers.scan_markers', _health_markers_scan_markers, agi_need=_AGI_REFERENCE),
     Operation('evidence_updates.record_finding_snapshot', _evidence_updates_record_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('evidence_updates.compare_finding_snapshot', _evidence_updates_compare_finding_snapshot, agi_need=_AGI_VARIANT),
@@ -378,11 +382,7 @@ def operation_discovery_payload(
     selected_operations = _select_operations(capability=capability, namespace=namespace)
     tools = [operation.tool_definition() for operation in selected_operations]
     payload: JsonObject = {"tools": tools}
-    if capability is not None or namespace is not None:
-        payload["default_tools"] = [
-            operation.tool_definition()
-            for operation in _select_operations()
-        ]
+    if capability or namespace:
         payload["skill_context"] = _focused_skill_context(selected_operations)
     return payload
 
@@ -442,6 +442,8 @@ def _select_operations(
         selected = [operation for operation in selected if _operation_capability(operation) == capability_key]
     if namespace_key is not None:
         selected = [operation for operation in selected if _operation_namespace(operation.name) == namespace_key]
+    if not selected:
+        raise OperationError("invalid_params", "No operations match the selected capability and namespace.")
     return selected
 
 
@@ -470,36 +472,6 @@ def get_operation(name: str) -> Operation:
         raise _unknown_operation_error(name) from exc
 
 
-def require_params_in_input_schema(name: str, params: JsonObject, *, details: JsonObject | None = None) -> None:
-    """Refuse a host call whose parameter names do not fit the tool's input schema.
-
-    Every problem is reported at once with the accepted parameters, so one
-    failed call is enough for the host to correct the shape.
-    """
-
-    input_schema = get_operation(name).tool_definition()["inputSchema"]
-    properties: JsonObject = input_schema.get("properties") or {}
-    unknown_params = sorted(set(params) - set(properties))
-    missing_required_params = [
-        required for required in input_schema.get("required") or [] if params.get(required) in (None, "", [])
-    ]
-    if not unknown_params and not missing_required_params:
-        return
-    raise OperationError(
-        "invalid_params",
-        f"{name} params do not fit its input schema.",
-        details={
-            **(details or {}),
-            "unknown_params": unknown_params,
-            "missing_required_params": missing_required_params,
-            "accepted_params": {
-                accepted: {key: prop[key] for key in ("type", "enum", "items", "default") if key in prop}
-                for accepted, prop in properties.items()
-            },
-        },
-    )
-
-
 def _unknown_operation_error(name: str) -> OperationError:
     """Name the registered operations the host can choose from instead."""
 
@@ -512,7 +484,7 @@ def _unknown_operation_error(name: str) -> OperationError:
         details["available_operations"] = in_namespace
         skill_documents = sorted(
             {
-                str(skill_assets.skill_document_path(skill) or skill)
+                skill
                 for operation in in_namespace
                 if (skill := str(TOOL_CATALOG_OPERATIONS.get(operation, {}).get("skill") or ""))
             }
@@ -533,6 +505,7 @@ def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: objec
         operation is None
         or operation.agi_need != _AGI_REFERENCE
         or not isinstance(result, dict)
+        or result.get("coverage_state") == "out_of_scope_for_input"
         or "reference_pending" in result
     ):
         return result
@@ -572,7 +545,7 @@ def call_operation(
     unannotated nested operation.
     """
 
-    safe_params = params or {}
+    safe_params = {} if params is None else params
     if not isinstance(safe_params, dict):
         raise OperationError("invalid_params", "operation params must be an object")
     if execution_context is not None and not isinstance(
@@ -590,7 +563,8 @@ def call_operation(
         raise OperationError(exc.code, str(exc)) from exc
 
     try:
-        result = _call_operation_bound(name, safe_params)
+        with agi_read_scope():
+            result = _call_operation_bound(name, safe_params)
         if execution_context is not None and isinstance(result, dict):
             try:
                 annotations = execution_context.validate_call(name, safe_params)
@@ -623,6 +597,16 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
         # materialized yet. Surface it as a structured error so agents know
         # which file to produce.
         raise OperationError("needs_file", f"required file not found: {exc}") from exc
+    except AgiBuildMismatch as exc:
+        raise OperationError(
+            "out_of_scope_for_input", str(exc),
+            details={
+                "coverage_state": "out_of_scope_for_input",
+                "requested_genome_build": exc.requested,
+                "agi_genome_build": exc.actual,
+                "next_actions": [{"action": "verify_coordinates_on_active_genome_build", "genome_build": exc.actual}],
+            },
+        ) from exc
     except ActiveGenomeIndexArtifactIntegrityError as exc:
         raise OperationError(
             "active_genome_index_artifact_integrity_failed",
@@ -661,13 +645,15 @@ def _ensure_envelope(name: str, result: object) -> object:
         return result
     if name not in EVIDENCE_PRODUCING_OPERATIONS and not _result_needs_guidance(result):
         return result
-    try:
-        from ...evidence import envelope as _env
+    from ...evidence import envelope as _env
 
+    try:
         result["evidence_envelope"] = _env.derive_default_envelope(name, result)
-    except Exception:
-        # Never let envelope derivation break the underlying operation result.
-        pass
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        result["evidence_envelope"] = _env.not_assessed(
+            operation=name, reason="incomplete_evidence_contract",
+            guidance=["incomplete_evidence_contract:withhold_interpretation"],
+        )
     return result
 
 

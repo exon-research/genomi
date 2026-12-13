@@ -50,7 +50,7 @@
       ],
       "produces": [
         "source_records",
-        "direct_perturbation_source_records",
+        "direct_perturbation_source_record_ids",
         "coverage_state",
         "source_coverage"
       ],
@@ -110,7 +110,7 @@
         "geo_hits",
         "download_candidates",
         "source_records",
-        "direct_perturbation_source_records",
+        "direct_perturbation_source_record_ids",
         "coverage_state",
         "source_coverage"
       ],
@@ -179,8 +179,8 @@
       ],
       "produces": [
         "source_records",
-        "verified_source_records",
-        "direct_perturbation_source_records",
+        "verified_source_record_ids",
+        "direct_perturbation_source_record_ids",
         "source_gaps",
         "table_evidence_records"
       ],

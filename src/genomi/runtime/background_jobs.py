@@ -167,8 +167,10 @@ def wait_for_job(
     while True:
         job = read_job(job_id=job_id, job_path=job_path)
         if job.get("status") in TERMINAL_STATUSES:
+            require_job_context(job)
             return job
         if time.monotonic() >= deadline:
+            require_job_context(job)
             return job
         time.sleep(POLL_INTERVAL_SECONDS)
 
@@ -289,10 +291,23 @@ def public_job_status(job: JsonObject, *, timeout_seconds: float | None = None) 
     return payload
 
 
+def require_job_context(job: JsonObject) -> None:
+    """Recheck the queuing session and target before executing or delivering a job."""
+    from ..operations import OperationError
+
+    operation = str(job.get("operation") or "")
+    if job.get("params_digest") != operation_params_digest(operation, job.get("params") or {}):
+        raise OperationError("background_job_context_changed", "The job belongs to a different session or genome context.")
+
+
 def operation_params_digest(operation: str, params: JsonObject) -> str:
+    from . import context as runtime_context
+
+    scope = runtime_context.context_scope()
     encoded = json.dumps(
         {
             "operation": operation,
+            "session": [scope["type"], scope["id"]],
             "params": params,
             "context_fingerprint": operation_context_fingerprint(operation, params),
         },
@@ -318,6 +333,7 @@ def operation_context_fingerprint(operation: str, params: JsonObject) -> JsonObj
     return {
         "context_scope": runtime_context.context_scope(),
         "active_agi_id": run.get("agi_id"),
+        "approved": runtime_context.agi_access_approved(run),
         "agi_snapshot_id": run.get("agi_snapshot_id"),
         "sample_slug": run.get("sample_slug"),
         "agi_path": run.get("agi_path"),
@@ -344,6 +360,11 @@ def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> 
         "decode.render_dashboard",
     }:
         return True
+    if operation == "variant.resolve":
+        return bool(params.get("agi_id") or params.get("include_known_active_genome_indexes")
+                    or params.get("include_active_genome_index", True))
+    if operation == "phenotype.plan_risk_investigation":
+        return bool(params.get("matches") or params.get("include_active_genome_index"))
     if operation == "pharmacogenomics.review_medication":
         if any(params.get(key) not in (None, "") for key in ("agi_id", "agi_path", "db", "matches")):
             return True

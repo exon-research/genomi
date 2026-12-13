@@ -172,7 +172,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
@@ -188,7 +188,7 @@ Apply a published polygenic score to an approved Active Genome Index and place i
 
 Check how many variants from a polygenic score are usable in an approved Active Genome Index.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `score_dir` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
@@ -220,7 +220,7 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 
 Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, taken from the session when omitted).
+**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
 
 **Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
 
@@ -236,7 +236,7 @@ Fetch 1000 Genomes reference-sample genotypes at one imported score's variants i
 
 Import a PGS Catalog or local scoring file into Genomi's local PRS score cache for a declared genome build.
 
-**Params**: `pgs_id` (string, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `scoring_file` (path, taken from the session when omitted); `scoring_url` (string, taken from the session when omitted); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
@@ -268,7 +268,7 @@ List polygenic scores available locally for use without reading Active Genome In
 
 Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.
 
-**Params**: `query` (string, taken from the session when omitted); `trait` (string, taken from the session when omitted); `pgs_id` (string, taken from the session when omitted); `efo_id` (string, taken from the session when omitted); `semantic_context` (object); `limit` (integer, default 20).
+**Params**: `query` (string, session); `trait` (string, session); `pgs_id` (string, session); `efo_id` (string, session); `semantic_context` (object); `limit` (integer, default 20).
 
 **Use when**: The user asks which published PGS/PRS scores exist for a trait or provides a PGS Catalog score ID.
 

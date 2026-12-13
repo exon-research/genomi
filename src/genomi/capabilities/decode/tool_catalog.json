@@ -22,7 +22,9 @@
       "description": "Build Genomi Dashboard panel states from the approved Active Genome Index and existing capability operations. Used by decode.render_dashboard; presented output reports panel readiness, running jobs, and gaps.",
       "input_schema": {
         "type": "object",
-        "x_genomi_property_groups": ["decode_dashboard_options"],
+        "x_genomi_property_groups": [
+          "decode_dashboard_options"
+        ],
         "properties": {},
         "required": [],
         "additionalProperties": false
@@ -62,7 +64,9 @@
       "description": "Build, shape, render, and expose the Genomi Dashboard self-contained HTML artifact from the approved Active Genome Index.",
       "input_schema": {
         "type": "object",
-        "x_genomi_property_groups": ["decode_dashboard_options"],
+        "x_genomi_property_groups": [
+          "decode_dashboard_options"
+        ],
         "properties": {
           "output": {
             "$ref": "#/schema_fragments/properties/local_path",
@@ -80,9 +84,7 @@
       "produces": [
         "dashboard_artifact"
       ],
-      "context_optional": [
-        "work_dir"
-      ],
+      "context_optional": [],
       "privacy_scope": "active_genome_index",
       "operation_scope": "write",
       "mutating": true,

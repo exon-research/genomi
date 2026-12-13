@@ -122,7 +122,7 @@ variants.
 
 List the rare, potentially functional variants in an approved Active Genome Index as ranked rows that each carry their own evidence: rarity, consequence, ClinVar state, gene constraint, inheritance fit, and phenotype match.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50).
+**Params**: `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
@@ -136,7 +136,7 @@ List the rare, potentially functional variants in an approved Active Genome Inde
 
 Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in the ACMG secondary-findings genes, and report per gene how many listed variants this genome source could and could not assess.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted).
+**Params**: `agi_path` (path, session); `db` (path, session).
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 

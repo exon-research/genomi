@@ -17,12 +17,14 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 )
 from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
+from genomi.capabilities.health_markers import catalog as health_marker_catalog
 from genomi.capabilities.prs import scorer as prs_scorer
 from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
 
 from tests.support.matrix.capability_contract import SOURCE_FORMAT_MATRIX_OPERATIONS
+from tests.support.matrix.clinvar_release import installed_clinvar_release
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 SYNTHETIC_ALT_READ_COUNT = 12
@@ -334,6 +336,20 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         )
         self.assertEqual(support["support_status"], "supported", support)
 
+        release = (root / "native.clinvar.vcf").read_text(encoding="utf-8")
+        with installed_clinvar_release(self.genomi_home, release, file_date="2026-01-05"):
+            review = run("health_markers.review_genome")
+            self.assertEqual(review["clinvar"]["summary"]["total_match_variants"], 1)
+            recorded = run("evidence_updates.record_finding_snapshot")
+            self.assertEqual(recorded["finding_snapshot"]["finding_count"], 1)
+        later_release = release.replace("CLNSIG=Pathogenic", "CLNSIG=Likely_benign")
+        with installed_clinvar_release(self.genomi_home, later_release, file_date="2026-02-02"):
+            compared = run("evidence_updates.compare_finding_snapshot")
+            self.assertEqual(compared["change_counts"]["reclassified"], 1)
+            self.assertEqual(compared["reclassified"][0]["pos"], pos)
+
+        self.assertEqual(len(review["marker_calls"]), len(health_marker_catalog.marker_records()))
+        self.assertFalse(review["evidence_envelope"]["negative_inference"]["allowed"])
         marker_screen = run("health_markers.scan_markers")
         self.assertEqual(marker_screen["status"], "completed", marker_screen)
         self.assertEqual(len(marker_screen["marker_calls"]), 12)
@@ -394,6 +410,14 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         )
         self.assertEqual(clinvar_scan["status"], "completed", clinvar_scan)
         self.assertEqual(clinvar_scan["summary"]["total_match_variants"], 1, clinvar_scan)
+
+        triage = run("rare_variants.triage_candidates", {"db": str(clinvar_db)})
+        candidate, = triage["candidates"]
+        self.assertEqual(candidate["genotype"]["call_source"], "sequencing_variant_call")
+        self.assertEqual(candidate["review_tier"], "pathogenic_assertion_with_review_criteria")
+        secondary = run("rare_variants.screen_secondary_findings", {"db": str(clinvar_db)})
+        self.assertEqual(secondary["coverage_state"], "in_scope_empty")
+        self.assertEqual(secondary["evidence_envelope"]["finding_state"], "not_assessed")
 
         with self._mock_native_pgx_sources():
             pgx = run(

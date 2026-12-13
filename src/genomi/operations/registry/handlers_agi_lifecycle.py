@@ -17,14 +17,7 @@ def _genomi_describe_context(_: JsonObject) -> JsonObject:
     # selection/approval tools). A default user's AGI can be auto-selected as
     # metadata, but it remains on this path until the session approves access.
     if has_genome_data and not (has_active and approved):
-        context = with_next_action(
-            context,
-            read_agi_skill_next_action(
-                "Genome data exists for this machine but is not active and approved this "
-                "session; selecting a profile or approving access for a personal-data "
-                "question uses invoke-only active_genome_index.* tools."
-            ),
-        )
+        context = with_next_action(context, read_agi_skill_next_action())
     return context
 
 
@@ -102,7 +95,7 @@ def _genomi_select_user(params: JsonObject) -> JsonObject:
         raise OperationError("missing_context", f"Known user not found: {target}") from exc
     return {
         "status": "completed",
-        "user": runtime_context.describe_user(user),
+        "user": runtime_context.describe_user(user, include_genomes=False),
         "context": runtime_context.describe_context(),
     }
 
@@ -117,7 +110,7 @@ def _genomi_rename_user(params: JsonObject) -> JsonObject:
         raise OperationError("missing_context", f"Known user not found: {target}") from exc
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
-    return {"status": "completed", "user": runtime_context.describe_user(user), "context": runtime_context.describe_context()}
+    return {"status": "completed", "user": runtime_context.describe_user(user, include_genomes=False), "context": runtime_context.describe_context()}
 
 
 def _genomi_assign_user_genome(params: JsonObject) -> JsonObject:
@@ -141,7 +134,7 @@ def _genomi_assign_user_genome(params: JsonObject) -> JsonObject:
         raise OperationError("missing_context", f"Known genomi agi not found: {exc}") from exc
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
-    return {"status": "completed", "user": runtime_context.describe_user(user), "context": runtime_context.describe_context()}
+    return {"status": "completed", "user": runtime_context.describe_user(user, include_genomes=False), "context": runtime_context.describe_context()}
 
 
 def _genomi_set_default_user(params: JsonObject) -> JsonObject:
@@ -152,7 +145,7 @@ def _genomi_set_default_user(params: JsonObject) -> JsonObject:
         user = runtime_context.set_default_user(target)
     except KeyError as exc:
         raise OperationError("missing_context", f"Known user not found: {target}") from exc
-    return {"status": "completed", "default_user": runtime_context.describe_user(user), "context": runtime_context.describe_context()}
+    return {"status": "completed", "default_user": runtime_context.describe_user(user, include_genomes=False), "context": runtime_context.describe_context()}
 
 
 def _genomi_clear_default_user(_: JsonObject) -> JsonObject:

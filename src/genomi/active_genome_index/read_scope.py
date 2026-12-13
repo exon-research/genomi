@@ -1,0 +1,77 @@
+"""Reuse completed immutable index attestations inside one operation only."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class _Attestation:
+    fingerprint: tuple
+    identity: dict[str, Any]
+    readiness: dict[str, Any]
+
+
+_scope: ContextVar[dict[Path, _Attestation] | None] = ContextVar(
+    "agi_read_scope", default=None
+)
+
+
+@contextmanager
+def agi_read_scope():
+    if _scope.get() is not None:
+        yield
+        return
+    cache = {}
+    token = _scope.set(cache)
+    try:
+        yield
+    finally:
+        cache.clear()
+        _scope.reset(token)
+
+
+def fingerprint(path: Path) -> tuple | None:
+    if _scope.get() is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _current(path: Path) -> _Attestation | None:
+    cache = _scope.get()
+    entry = cache.get(path.absolute()) if cache else None
+    return entry if entry and entry.fingerprint == fingerprint(path) else None
+
+
+def verified_identity(path: Path, digest: str, snapshot: str | None):
+    entry = _current(path)
+    if (
+        entry
+        and entry.identity["agi_artifact_sha256"] == digest
+        and entry.identity.get("agi_snapshot_id") == snapshot
+    ):
+        return entry.identity
+    return None
+
+
+def completed_readiness(path: Path):
+    entry = _current(path)
+    return deepcopy(entry.readiness) if entry else None
+
+
+def remember(path: Path, before: tuple | None, identity: dict, readiness: dict) -> None:
+    cache = _scope.get()
+    if (
+        cache is not None
+        and readiness.get("complete")
+        and before
+        and before == fingerprint(path)
+    ):
+        cache[path.absolute()] = _Attestation(before, identity, deepcopy(readiness))

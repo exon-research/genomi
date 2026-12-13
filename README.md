@@ -398,8 +398,13 @@ need evidence, and stays out of the way for the rest.
 
 ## What Genomi Can Help Explore
 
-Genomi is not a static report. It is a private workspace your agent can use to
-ask better questions across different parts of your genome.
+For a broad first review, your agent can call `health_markers.review_genome`
+on one approved genome. It returns curated markers and a separate table of
+ClinVar matches, with counts for each evidence group and gaps in coverage.
+If the matching ClinVar library is missing, you still get the marker review.
+See the [personal research evaluations](evals/personal_research.md) and
+[tooling evaluations](evals/tooling.md) for synthetic examples, evidence
+checks and context budgets.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.

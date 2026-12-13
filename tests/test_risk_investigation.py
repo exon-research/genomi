@@ -60,6 +60,7 @@ class RiskInvestigationTests(unittest.TestCase):
         self.assertEqual(result["top_observed_candidate"], "gene:BRCA1")
         self.assertEqual(result["candidate_matrix"][0]["candidate_id"], "gene:BRCA1")
         self.assertEqual(result["candidate_matrix"][0]["best_evidence_lane"], "direct_source_match")
+        self.assertEqual(result["evidence_envelope"]["answer_readiness"], "needs_clinical_confirmation")
 
     def test_public_only_plan_names_the_reads_that_verify_a_reported_variant(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,7 +74,7 @@ class RiskInvestigationTests(unittest.TestCase):
         envelope = result["evidence_envelope"]
         self.assertEqual(result["context_scope"], "public_only")
         self.assertFalse(envelope["personal_context"]["uses_personal_dna"])
-        self.assertEqual(envelope["answer_readiness"], "needs_clinical_confirmation")
+        self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
         self.assertEqual(
             envelope["guidance"][0],
             "personal_genome_not_consulted:verify_reported_variant_in_genome_before_personal_interpretation",

@@ -23,20 +23,21 @@
         "genomi.parse_source",
         "genomi.search_indexes",
         "genomi.set_response_profile"
-      ]
+      ],
+      "default_complete": true
     }
   },
   "operations": {
     "genomi.invoke": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Dispatch a Genomi capability operation. Use this for any tool outside the genomi.* / journal.* / research.* namespaces. The agent must read the relevant capability skill (e.g. skills/pharmacogenomics/SKILL.md) for parameter shapes and result contracts before invoking. Returns the underlying tool's response unchanged.",
+      "description": "Dispatch a capability operation after reading its focused skill. Call default tools directly.",
       "input_schema": {
         "type": "object",
         "properties": {
           "tool": {
             "type": "string",
-            "description": "Qualified tool name in the form '<namespace>.<op>', e.g. 'pharmacogenomics.run_pharmcat' or 'clinvar.scan_candidates'. Must be a registered capability operation; tools already in default tools/list (genomi.*, journal.*, research.*) are not dispatchable through invoke."
+            "description": "Qualified operation from the skill, such as health_markers.review_genome."
           },
           "params": {
             "type": "object",
@@ -72,13 +73,14 @@
     "genomi.install": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Install or update Genomi. `genomi install` and `genomi update` are the same operation: they update the runtime code, reconcile host-agent skill symlinks, refresh retrieval indexes, reparse any stale genome, and install reference libraries — all of them by default, or the subset named in `libraries` (e.g. one library to add at runtime). For a first-time install on a machine without the genomi runtime, follow INSTALL_FOR_AGENTS.md instead.",
+      "description": "Install or update Genomi, host skills and selected libraries, rebuild indexes and schedule stale genome reparses.",
       "input_schema": {
         "type": "object",
         "properties": {
           "libraries": {
             "type": "string",
-            "description": "Which reference libraries to materialize. Defaults to 'everything' (install all). Name a purpose or exact library IDs (e.g. common-questions, medication-response, clinvar-grch38) to install just that subset for on-demand single-library installs."
+            "description": "Library selection, purpose or comma-separated library IDs.",
+            "default": "everything"
           },
           "response_profile": {
             "type": "string",
@@ -111,7 +113,7 @@
         },
         "additionalProperties": false
       },
-      "skill": "INSTALL_FOR_AGENTS.md",
+      "skill": "SKILL.md",
       "area": "resources",
       "produces": [
         "installed_libraries",
@@ -173,7 +175,7 @@
     "genomi.parse_source": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Detect, parse, and digitize a genome source such as VCF/gVCF, BAM, paired FASTQ, supported consumer exports, or a genome.computer .genome/1.0 bundle. After parsing, read skills/active-genome-index/SKILL.md before using the invoke-only active_genome_index.* interpretation/selection tools; the result's next_actions repeats this.",
+      "description": "Index a supplied genome source on its declared build. Supports VCF/gVCF, BAM, paired FASTQ, consumer exports and .genome bundles.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -191,6 +193,7 @@
           },
           "genome_build": {
             "type": "string",
+            "description": "Source assembly when known. For VCF, auto reads the header and assumes GRCh38 if unresolved.",
             "default": "auto"
           },
           "max_records": {
@@ -244,7 +247,7 @@
     "genomi.describe_context": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Return the current personal/session context: Active Genome Index access state, current user, and active_response_profile (the user's selected tone). Use when the user asks about their genome/context, a previous run, or before sample-specific claims. Public-only context (no active genome) is a valid state — don't require this for public-only questions.",
+      "description": "Inspect the session’s selected genome, access, readiness, user and response profile.",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -329,9 +332,7 @@
       "produces": [
         "retrieval_search_results"
       ],
-      "context_optional": [
-        "active_genome_index_when_private_metadata_requested"
-      ],
+      "context_optional": [],
       "privacy_scope": "metadata_only",
       "operation_scope": "read",
       "mutating": false,
@@ -357,7 +358,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "skill": "INSTALL_FOR_AGENTS.md",
+      "skill": "SKILL.md",
       "area": "resources",
       "requires": [],
       "produces": [
@@ -384,7 +385,12 @@
         "properties": {
           "profile": {
             "type": "string",
-            "description": "One of the ids in host_response_profiles.json (eli5, patient, literate, expert)."
+            "enum": [
+              "eli5",
+              "patient",
+              "literate",
+              "expert"
+            ]
           }
         },
         "required": [

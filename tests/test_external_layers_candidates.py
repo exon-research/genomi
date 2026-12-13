@@ -313,6 +313,11 @@ class CandidateInventoryTests(EvidenceImportTestBase):
             by_group["clinvar_risk_association_protective"]["candidates"][0],
             {
                 "variant": "1-2999-A-C",
+                "clinvar_ids": ["2999"],
+                "match_basis": "exact_allele",
+                "filter": "PASS",
+                "depth": "20",
+                "genotype_quality": "60",
                 "rsid": None,
                 "genes": ["GENE1"],
                 "genotype": "1/1",

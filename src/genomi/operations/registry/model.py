@@ -161,8 +161,6 @@ def _operation_parameter_defaults(operation: Operation) -> list[JsonObject]:
             for key in ("value", "rule", "source", "condition", "possible_values"):
                 if key in default_meta and key not in record:
                     record[key] = default_meta[key]
-        record.setdefault("source", "tool_default")
-        record["applies_when_omitted"] = True
         defaults.append(record)
     return defaults
 
@@ -211,6 +209,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "prs.calculate_score": "Using Genomi to calculate a polygenic score",
     "prs.build_source_context": "Using Genomi to describe PRS source context",
     "health_markers.list_domains": "Using Genomi to list established health markers",
+    "health_markers.review_genome": "Using Genomi to review health markers and ClinVar findings",
     "health_markers.scan_markers": "Using Genomi to scan established health markers",
     "evidence_updates.record_finding_snapshot": "Using Genomi to record a finding snapshot",
     "evidence_updates.compare_finding_snapshot": "Using Genomi to compare findings against a snapshot",

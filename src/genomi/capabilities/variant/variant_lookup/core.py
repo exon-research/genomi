@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ....active_genome_index.coordinate_build import require_agi_build
 
 from .context import (
     _build_variant_envelope,
@@ -58,19 +59,7 @@ def lookup_variant(
     """
 
     bounded_limit = max(1, min(int(limit or 20), 200))
-    effective_build = _effective_genome_build(genome_build)
     warnings: list[str] = []
-    targets = _resolve_targets(
-        query=query,
-        rsid=rsid,
-        chrom=chrom,
-        pos=pos,
-        ref=ref,
-        alt=alt,
-        region=region,
-        genome_build=effective_build,
-        warnings=warnings,
-    )
     if (bound_agi_reader is None) != (bound_agi_record is None):
         raise ValueError(
             "bound_agi_reader and bound_agi_record must be supplied together"
@@ -84,6 +73,22 @@ def lookup_variant(
             include_known_active_genome_indexes=include_known_active_genome_indexes,
             warnings=warnings,
         )
+    if runs and str(genome_build or "").lower() in {"", "auto"}:
+        genome_build = runs[0][0].get("genome_build") or "GRCh38"
+    effective_build = _effective_genome_build(genome_build)
+    for run, _selection in runs:
+        require_agi_build(effective_build, run.get("genome_build"))
+    targets = _resolve_targets(
+        query=query,
+        rsid=rsid,
+        chrom=chrom,
+        pos=pos,
+        ref=ref,
+        alt=alt,
+        region=region,
+        genome_build=effective_build,
+        warnings=warnings,
+    )
     evidence_dbs = _selected_evidence_dbs(
         db=db,
         shared_db=shared_db,

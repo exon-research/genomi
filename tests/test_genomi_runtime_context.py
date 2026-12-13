@@ -722,7 +722,7 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
         self.assertEqual(active["agi_source_kind"], "variant_callset")
         self.assertEqual(active["agi_source_member"], "canonical-source.vcf")
         self.assertEqual(active["intake_source"]["role"], "ingestion_source_for_digitization")
-        self.assertFalse(active["intake_source"]["available_for_rebuild"])
+        self.assertEqual(active["intake_source"]["availability"], "not_checked")
 
     def test_record_research_accepts_inline_payload_for_shared_evidence(self) -> None:
         payload = {

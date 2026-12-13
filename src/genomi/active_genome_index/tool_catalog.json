@@ -192,7 +192,7 @@
           "variant_locus"
         ]
       },
-      "skill": "skills/variant-evidence/SKILL.md",
+      "skill": "skills/active-genome-index/SKILL.md",
       "area": "active_genome_index",
       "requires": [
         "approved_active_genome_index",
@@ -256,7 +256,7 @@
         ],
         "additionalProperties": false
       },
-      "skill": "skills/variant-evidence/SKILL.md",
+      "skill": "skills/active-genome-index/SKILL.md",
       "area": "active_genome_index",
       "requires": [
         "approved_active_genome_index",
@@ -310,7 +310,7 @@
         ],
         "additionalProperties": false
       },
-      "skill": "SKILL.md",
+      "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
       "requires": [],
       "produces": [
@@ -346,7 +346,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "skill": "SKILL.md",
+      "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
       "requires": [],
       "produces": [
@@ -418,7 +418,49 @@
         "required": [
           "confirmed_by_user"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "agi_id"
+            ]
+          },
+          {
+            "required": [
+              "agi_ids"
+            ]
+          },
+          {
+            "required": [
+              "user_id"
+            ]
+          },
+          {
+            "required": [
+              "user_ids"
+            ]
+          },
+          {
+            "required": [
+              "nickname"
+            ]
+          },
+          {
+            "required": [
+              "nicknames"
+            ]
+          },
+          {
+            "required": [
+              "source"
+            ]
+          },
+          {
+            "required": [
+              "sources"
+            ]
+          }
+        ]
       },
       "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
@@ -429,16 +471,7 @@
         "active_genome_index_removal",
         "user_profile_removal"
       ],
-      "context_optional": [
-        "agi_id",
-        "agi_ids",
-        "user_id",
-        "user_ids",
-        "nickname",
-        "nicknames",
-        "source",
-        "sources"
-      ],
+      "context_optional": [],
       "privacy_scope": "metadata_only",
       "operation_scope": "write",
       "mutating": true,
@@ -563,7 +596,19 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "user_id"
+            ]
+          },
+          {
+            "required": [
+              "nickname"
+            ]
+          }
+        ]
       },
       "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
@@ -599,7 +644,19 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "user_id"
+            ]
+          },
+          {
+            "required": [
+              "nickname"
+            ]
+          }
+        ]
       },
       "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
@@ -665,7 +722,19 @@
         "required": [
           "new_nickname"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "user_id"
+            ]
+          },
+          {
+            "required": [
+              "nickname"
+            ]
+          }
+        ]
       },
       "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
@@ -699,7 +768,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "skill": "SKILL.md",
+      "skill": "skills/active-genome-index/SKILL.md",
       "area": "context",
       "requires": [],
       "produces": [

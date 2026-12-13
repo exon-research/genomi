@@ -72,39 +72,11 @@ unexamined is a host-agent failure mode.
 
 ## Tools
 
-### active_genome_index.classify_genotype_support
-
-Classify whether one exact allele has enough sample support to be used in a personal interpretation.
-
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `reference_fasta` (path, taken from the session when omitted); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
-
-**Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
-
-**Why necessary**: A reported variant match still needs depth, genotype quality, and allele support before user-specific wording is justified.
-
-**Example prompts**: Does this exact allele have enough support in my Active Genome Index?
-
-**Result semantics**: Returns support_status and evidence_class; the host agent decides whether weak or missing support is a gap.
-
-### active_genome_index.classify_region_callability
-
-Classify whether a region can support reference or absence claims.
-
-**Params**: `region` (string, required); `db` (path, taken from the session when omitted); `agi_path` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
-
-**Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
-
-**Why necessary**: Absence claims require callability; a missing variant in a poorly covered region is not evidence of absence.
-
-**Example prompts**: Can this region support saying a variant was absent?
-
-**Result semantics**: Returns callability_status and support for negative/reference wording; the host agent writes the claim.
-
 ### variant.gather_allele_context
 
 Gather existing sample, static, population, and reviewed research evidence for one allele.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
@@ -116,7 +88,7 @@ Gather existing sample, static, population, and reviewed research evidence for o
 
 Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 
-**Params**: `gene` (string, required); `db` (path, taken from the session when omitted); `matches` (path, taken from the session when omitted); `genome_build` (string, default GRCh38, taken from the session when omitted).
+**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
@@ -129,7 +101,7 @@ Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 Find passing variant records in an approved Active Genome Index that overlap
 managed GENCODE gene intervals for 1–10 candidate genes.
 
-**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `per_gene_limit` (integer, default 100, at most 200).
+**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `per_gene_limit` (integer, default 100, at least 1, at most 200).
 
 **Use when**: A public-evidence or phenotype investigation has produced a
 small, explicit candidate-gene set and the user has authorized access to the
@@ -154,7 +126,7 @@ genome result.
 
 Fetch the chromosome, position, and alleles of one rsID in a genome build from the Ensembl Variation API.
 
-**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted).
+**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session).
 
 **Use when**: `variant.resolve` reports `rsid_coordinates: unresolved` — the rsID is not in the installed public evidence and the selected genome does not label its records with rsIDs, so it can only be read by position.
 
@@ -168,7 +140,7 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 
 Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.
 
-**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, taken from the session when omitted). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
+**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
 
 **Use when**: A variant has no ClinVar record and no curated marker, and the question is what it might do. `variant.resolve` names this tool in `next_actions` for such a variant. One call scores a short list of variants.
 
@@ -190,7 +162,7 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 Resolve one variant target and return deterministic public, local sample, and stored evidence facts.
 
-**Params**: `db` (path, taken from the session when omitted); `shared_db` (path, taken from the session when omitted); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, taken from the session when omitted); `agi_id` (string, taken from the session when omitted); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20).
+**Params**: `db` (path, session); `shared_db` (path, session); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20). Input constraint: provide at least one of these requirement groups: query; region; rsid; chrom, pos.
 
 **Use when**: The user gives an rsID, chromosome coordinate, allele string, locus, region, or mixed variant text and needs deterministic facts before interpretation. The agent wants one lookup that can check the selected Active Genome Index and optionally approved previously parsed Active Genome Index records.
 

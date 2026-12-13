@@ -153,6 +153,29 @@
         "x_genomi_property_groups": [
           "storage_db_pair",
           "variant_locus"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "region"
+            ]
+          },
+          {
+            "required": [
+              "rsid"
+            ]
+          },
+          {
+            "required": [
+              "chrom",
+              "pos"
+            ]
+          }
         ]
       },
       "skill": "skills/variant-evidence/SKILL.md",
@@ -170,7 +193,6 @@
         "db",
         "shared_db",
         "agi_id",
-        "active_genome_index",
         "genome_build"
       ],
       "privacy_scope": "target_scoped",

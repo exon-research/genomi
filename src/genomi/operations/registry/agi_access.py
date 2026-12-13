@@ -47,6 +47,11 @@ def _approval_error(action: str) -> OperationError:
             f"Explicit user approval is required before {action}. After the user approves "
             "Active Genome Index access for this chat, call active_genome_index.approve_access."
         ),
+        details={"next_actions": [{
+            "action": "ask_user_for_session_approval",
+            "skill": "skills/active-genome-index/SKILL.md",
+            "operation": "active_genome_index.approve_access",
+        }]},
     )
 
 
@@ -240,6 +245,10 @@ def open_agi(
                     f"No approved Active Genome Index is selected for this session. "
                     f"Select or approve one with genomi.parse_source or active_genome_index.approve_access before {action}."
                 ),
+                details={"next_actions": [
+                    {"action": "check_session_selection", "operation": "genomi.describe_context"},
+                    {"action": "ask_user_for_genome_source_path", "operation": "genomi.parse_source"},
+                ]},
             )
 
     path = _index_path_for_run(run, params)
@@ -272,36 +281,16 @@ def require_session_access(action: str) -> None:
 
 
 def _resolved_index_path(params: JsonObject | None, *, agi_id: str | None = None) -> Path | None:
-    """Resolve the AGI index path for post-handler reference-tail stamping.
-
-    The dispatch chokepoint calls this after the handler's AGI access gate has
-    already run. It must not grant access, but it also must not require a fresh
-    approval check that hides an already-selected run from the reference-pass
-    observability stamp.
-    """
-    params = params or {}
-    explicit = params.get("agi_path")
-    if explicit not in (None, ""):
-        run = _registered_run_for_agi_path(explicit)
-        if isinstance(run, dict):
-            live_build_path = run.get("agi_build_path")
-            if live_build_path:
-                return expand_user_path(str(live_build_path))
-            return _index_path_for_run(run, {})
-        return expand_user_path(str(explicit))
-    named = agi_id or params.get("agi_id")
-    if named:
-        run = runtime_context.find_agi(str(named))
-    else:
-        run = runtime_context.active_agi_record()
-    if isinstance(run, dict):
-        live_build_path = run.get("agi_build_path")
-        if live_build_path:
-            return expand_user_path(str(live_build_path))
-        path = _index_path_for_run(run, params)
-        if path is not None:
-            return path
-    return None
+    """Post-handler readiness checks require the same access as the read."""
+    execution = current_execution_context()
+    if execution is not None and execution.agi_read_lease is not None:
+        return execution.agi_read_lease.reader.agi_path
+    run = resolve_agi_record(params, agi_id=agi_id, require_approved=True)
+    if not run:
+        return None
+    if run.get("agi_build_path"):
+        return expand_user_path(str(run["agi_build_path"]))
+    return _index_path_for_run(run, {})
 
 
 def reference_pending_for_call(params: JsonObject | None, *, agi_id: str | None = None) -> bool:

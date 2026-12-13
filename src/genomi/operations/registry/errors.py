@@ -50,7 +50,7 @@ class OperationError(ValueError):
             from ...evidence import envelope as _env
 
             payload["evidence_envelope"] = _env.derive_default_envelope(
-                operation or "operation_error",
+                self.details.get("dispatched_tool") or operation or "operation_error",
                 {
                     "status": status,
                     "message": self.message,

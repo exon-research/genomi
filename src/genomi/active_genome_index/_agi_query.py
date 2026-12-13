@@ -309,8 +309,8 @@ def _chrom_query_values(chrom: str) -> list[str]:
         aliases.append("MT" if bare == "M" else bare)
     else:
         aliases.append("chrM" if value == "MT" else f"chr{value}")
-    if value == "M":
-        aliases.extend(["MT", "chrM"])
+    if value in {"M", "MT", "chrM", "chrMT"}:
+        aliases.extend(["M", "MT", "chrM", "chrMT"])
     return list(dict.fromkeys(aliases))
 
 

@@ -37,8 +37,7 @@ def list_resources() -> dict[str, Any]:
                 "complete direct genomilab.* application boundary, and the "
                 "genomi.invoke dispatcher."
             ),
-            "expanded": "Capability tools are reached by dispatch: read the capability's skill (skills/<capability>/SKILL.md), then call genomi.invoke({tool: '<cap>.<op>', params: {...}}).",
-            "candidate_gene_tools": "Use source-specific candidate-gene tools: phenotype.compare_gene_hpo_evidence for HPO/single-subject candidate genes, gwas.compare_gene_associations for GWAS Catalog gene-field evidence, phenotype.retrieve_trait_gene_records for Open Targets trait-gene records, phenotype.compare_drug_target_evidence for drug-target evidence, and functional_genomics.compare_gene_perturbation for perturbation evidence.",
+            "invoke_by_skill": _operations_by_skill(),
         },
         "host_response_profiles": host_response_profiles(),
         # Each group's resources, keyed by the group they belong to.
@@ -107,3 +106,13 @@ def _child_count(path: Path) -> int:
     if not path.exists() or not path.is_dir():
         return 0
     return sum(1 for _ in path.iterdir())
+
+
+def _operations_by_skill() -> dict[str, list[str]]:
+    from ..operations.registry.catalog_meta import BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST, TOOL_CATALOG_OPERATIONS
+
+    skills: dict[str, list[str]] = {}
+    for name, operation in TOOL_CATALOG_OPERATIONS.items():
+        if operation["capability"] not in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST:
+            skills.setdefault(operation["skill"], []).append(name)
+    return skills

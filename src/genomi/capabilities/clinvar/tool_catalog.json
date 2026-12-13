@@ -123,13 +123,9 @@
         "clinvar-grch38_or_clinvar-grch37"
       ],
       "produces": [
-        "candidate_inventory",
+        "summary",
         "candidate_review_groups",
-        "evidence_view",
-        "decision_evidence",
-        "candidate_matrix",
-        "rankings",
-        "top_observed_candidate"
+        "candidates_by_evidence_group"
       ],
       "context_optional": [
         "agi_path",

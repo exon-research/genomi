@@ -742,6 +742,8 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
         "returned_feature_count",
         "returned_variant_count",
         "observation_count",
+        "inserted_findings",
+        "updated_findings",
         "source_evidence_count",
         "count",
     )
@@ -787,7 +789,8 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
                 if isinstance(value, list) and value:
                     observations[f"{child_key}.{key}_count"] = len(value)
 
-    query_scope = dict(result.get("query") or result.get("target") or {})
+    query = result.get("query") or result.get("target")
+    query_scope = dict(query) if isinstance(query, dict) else {}
     coverage = _coverage(consulted_sources=[], unavailable_sources=[])
 
     if status in {"requires_library_install", "needs_library_install"}:
@@ -848,7 +851,10 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             notes=_string_notes(result),
             guidance=_status_guidance(status),
         )
-    if status.startswith(("invalid", "unknown", "missing", "wrong", "blocked", "needs", "requires", "not_")):
+    if coverage_state == "out_of_scope_for_input":
+        status = coverage_state
+    if status in {"out_of_scope_for_input", "active_genome_index_incomplete", "active_genome_index_needs_reparse",
+                  "active_genome_index_schema_too_new", "unverified_source_records_only"} or status.endswith(("_failed", "approval_required")) or status.startswith(("invalid", "unknown", "missing", "wrong", "blocked", "needs", "requires", "not_")):
         return not_assessed(
             operation=operation,
             reason=f"Operation reported status={status!r}.",
@@ -871,6 +877,17 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
             guidance=[SOURCE_METADATA_ONLY_GUIDANCE],
         )
 
+    if coverage_state == "in_scope_empty":
+        return empty_consulted_scope(
+            operation=operation, query_scope=query_scope, observations=observations,
+            coverage=coverage, next_actions=_status_next_actions(status, result),
+        )
+    from .observations import measured_envelope
+
+    measured = measured_envelope(operation, result)
+    if measured is not None:
+        return measured
+
     positive_count = 0
     for key, value in observations.items():
         if key == "status":
@@ -891,7 +908,9 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
         )
 
     # zero-count fall-through
-    if status.startswith("no_") or "_empty" in status or (status == "completed" and positive_count == 0):
+    if status.startswith("no_") or "_empty" in status or (
+        status in {"completed", ""} and any(key in observations for key in count_keys)
+    ):
         return empty_consulted_scope(
             operation=operation,
             query_scope=query_scope,
@@ -941,6 +960,14 @@ def _string_notes(result: dict[str, Any]) -> list[str]:
 
 
 def _status_guidance(status: str) -> list[str]:
+    if status == "out_of_scope_for_input":
+        return ["out_of_scope_for_input:verify_input_against_source_scope"]
+    if status in {"active_genome_index_incomplete", "active_genome_index_needs_reparse"}:
+        return ["active_genome_index_incomplete:resume_index_before_interpretation"]
+    if status == "unverified_source_records_only":
+        return ["unverified_source_records:verify_against_original_source"]
+    if status.endswith("approval_required"):
+        return ["approval_required:ask_user_before_proceeding"]
     if status == "in_progress":
         return ["in_progress:poll_runtime_check_background_job"]
     if status in {"requires_library_install", "needs_library_install"}:

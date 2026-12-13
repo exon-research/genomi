@@ -11,74 +11,34 @@ mutating: false
 
 # Genomic Inquiry
 
-Use this skill as the default entry for natural-language DNA questions:
-personal triage, "what matters in my genome?", "do I have this variant?",
-variant/gene interpretation, GWAS-style questions, or public genomic background.
+Use public evidence for general questions. For personal research check the
+current selection and access with `genomi.describe_context`. After approval,
+let tools resolve the genome, build and libraries from context. See
+`skills/conventions/context-routing.md` for multiple genomes and
+`skills/conventions/evidence-quality.md` for clinical evidence.
 
-## Goal
+## Personal research
 
-Turn the user's question into the smallest useful evidence action. A genome
-source is optional context. Use the Active Genome Index when present and relevant; with public-only context,
-answer from public sources, GWAS, and shared reviewed evidence.
+For “what matters in this genome?” read `skills/health-markers/SKILL.md` and
+invoke `health_markers.review_genome` with empty params. Review established
+marker effects, unresolved calls and ClinVar groups separately. Include
+supported common-trait observations in the first answer even when the same
+allele has conflicting clinical assertions. Explain the coverage, limits
+and practical significance of each material finding. Name consequential
+untested areas and the evidence needed to resolve them.
 
-> **Convention:** See `skills/conventions/context-routing.md` before selecting
-> Active Genome Index.
-> **Convention:** See `skills/conventions/evidence-quality.md` before making
-> personal or medical claims.
+Choose follow-ups from the evidence already returned for this snapshot.
 
-## Contract
-
-Contract:
-
-- User intent drives the selected evidence path.
-- The host agent resolves intent from this skill pack and tool outputs.
-- Personal claims use only explicitly selected session context.
-- Public-source answers do not need a routine Active Genome Index status line.
-- Tool outputs are inspected before choosing additional operations.
-- Operation metadata and focused skills guide tool choice; tool results are
-  evidence for the host agent to interpret.
-- Candidate and ranking tools return evidence views, alternatives, warnings,
-  coverage, and source-prior detail for the host agent to interpret.
-
-## Agent Start
-
-1. Use `genomi.describe_context` when the Active Genome Index is unknown.
-2. Extract obvious fields from the user request: `source`, `agi_id`, user/profile
-   nickname, `rsid`, `gene`, exact allele, phenotype, drug, condition, or topic.
-3. Load the most specific focused capability skill, then call its capability tools through `genomi.invoke`.
-4. Call one narrow tool and inspect its output before selecting additional
-   evidence operations.
-
-## Personal Source Triage
-
-For "what matters in my genome?" or similar broad personal questions:
-
-- If a source path is supplied, build/select it with `genomi.parse_source`
-  when an Active Genome Index is needed. The supplied source path is approval to
-  read that source for this session.
-- Run `health_markers.scan_markers` to read the curated, well-established
-  health markers (APOE, clotting, iron, alpha-1 antitrypsin, Lp(a), 9p21,
-  TCF7L2) directly from the genome. Its `not_covered_by_marker_screen` lists
-  what still needs the steps below.
-- Run `clinvar.scan_candidates` to build a deterministic ClinVar candidate
-  inventory. If the build-specific ClinVar library is missing, ask before
-  installing `clinvar-grch38` or `clinvar-grch37`.
-- Inspect structured candidate guidance before selecting findings for follow-up
-  or final interpretation.
-- Drill into selected findings with `variant.gather_allele_context`,
-  `variant.gather_gene_context`, `active_genome_index.classify_genotype_support`, or `active_genome_index.classify_region_callability`.
-
-For "what changed for me since last time?" or after a ClinVar library refresh,
-use `evidence_updates.compare_finding_snapshot`; it reports reclassified, newly
-matched, and no longer matched ClinVar records between two library versions.
-
-Group raw matches by actionability, clinical assertion strength,
-uncertainty/conflict, carrier context, common-risk or trait context, and
-limitations. Tell the user which steps ran, which markers or evidence groups
-were not read, and what was not screened.
-
-After `genomi.parse_source`, use the Active Genome Index for normal future inquiries.
-Surface the original intake file path for rebuild or validation work.
+| Evidence needed | Focused skill and operation |
+| --- | --- |
+| One marker domain or dated labs | health-markers · `health_markers.scan_markers` or `health_markers.relate_measurements` |
+| Additional ClinVar rows | clinvar · `clinvar.scan_candidates` filtered by the returned evidence group |
+| Rarity, inheritance or secondary findings | rare-variants · `rare_variants.triage_candidates` or `rare_variants.screen_secondary_findings` |
+| Reported hereditary variant | variant-evidence · resolve the exact allele, then active-genome-index · `active_genome_index.classify_genotype_support`. Keep self-report separate from observed genotype. |
+| Cancer or carrier review | rare-disease-cancer · `phenotype.plan_risk_investigation`. Anchor personal interpretation to observed support and recommend clinical confirmation. |
+| Medication response | pharmacogenomics · `pharmacogenomics.review_medication`. Use observed calls and identify unresolved genes. |
+| Polygenic context | prs · `prs.search_scores`, then assess overlap and calibration for a relevant score |
+| Changes since an earlier snapshot | evidence-updates · `evidence_updates.compare_finding_snapshot` after approval |
 
 ## Specific Questions
 
@@ -117,46 +77,6 @@ Surface the original intake file path for rebuild or validation work.
   `functional_genomics.compare_gene_perturbation` for the normal native-retrieve,
   verify, and compare flow, and answer from verified perturbation-source evidence
   rather than generic co-mention.
-
-## Outcome-Shaped Questions
-
-Outcome-shaped questions ("will I get X?", "am I at higher risk for X?",
-"how likely am I to X?", "will I go bald?") are answered by combining
-capabilities that contribute orthogonal evidence to the same question.
-The combination is question-dependent.
-
-## Answer Contract
-
-User-facing answers must include:
-
-- The evidence classes used: sample observation, ClinVar/static source,
-  population frequency, GWAS association, reviewed source, or limitation.
-- Whether Active Genome Index evidence changed the result, limitation, blocker,
-  or next action when that is material to the answer.
-- The candidate evidence basis when present: source prior, direct versus adjacent
-  or plausibility-only support, and any warnings.
-- What matters for decision-making: answer support, genotype support, callability,
-  source review, clinical confirmation, or user/clinical context.
-
-Use informational medical language. Clinical decisions need clinician
-confirmation. Personal risk percentages need cited source support. External
-services receive selected public targets only.
-
-## Intent Checks
-
-- Use source intake for questions that provide or require a genome source file.
-- Resolve intent as the host agent using this skill pack and tool metadata.
-- Treat session-selected source Active Genome Index records or Active Genome Index records as the Active Genome Index.
-- Keep answers from public sources clear without adding a routine "no Active
-  Genome Index" disclaimer.
-- Use narrow variant/source tools for small factual lookups.
-
-## Cross-Capability Synthesis
-
-A scope-limited result from this capability is not a final user-facing answer
-when other Genomi capabilities can contribute orthogonal evidence to the same
-question. Returning "cannot answer" while applicable capabilities remain
-unexamined is a host-agent failure mode.
 
 ## Tools
 

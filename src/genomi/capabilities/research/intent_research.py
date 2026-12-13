@@ -137,18 +137,8 @@ def _target_packet_envelope(payload: dict[str, Any]) -> dict[str, Any]:
         "source_catalog_count": source_count,
         "available_operation_count": operation_count,
     }
-    source_ids = [
-        str(item.get("source_id"))
-        for item in (source_catalog.get("sources") or [])
-        if isinstance(item, dict) and item.get("source_id")
-    ]
-    coverage = {
-        "libraries": [],
-        "consulted_sources": source_ids,
-        "unavailable_sources": [],
-        "materialization": [],
-    }
-    if source_count or stored_count or operation_count:
+    coverage = evidence_envelope._coverage(consulted_sources=["stored_research"])
+    if stored_count:
         return evidence_envelope.evidence_present(
             operation="research.build_target_packet",
             query_scope=target,

@@ -155,8 +155,7 @@
       "context_optional": [
         "db",
         "matches",
-        "genome_build",
-        "active_genome_index"
+        "genome_build"
       ],
       "privacy_scope": "target_scoped",
       "operation_scope": "read",
@@ -426,6 +425,16 @@
           {
             "required": [
               "text"
+            ]
+          },
+          {
+            "required": [
+              "phenotypes"
+            ]
+          },
+          {
+            "required": [
+              "terms"
             ]
           },
           {

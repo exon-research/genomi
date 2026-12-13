@@ -543,7 +543,7 @@ def _gene_rows(target: dict[str, Any], *, stored_research: dict[str, Any], gene_
             best_lane,
             status="present" if score > 0 else "target_selected",
             score=score,
-            source="reviewed research" if exact_count else ("Active Genome Index" if sample_count else "user target"),
+            source="reviewed research" if exact_count else ("Active Genome Index" if sample_count else "ClinVar" if clinvar_count else "user target"),
             matched_text=gene,
             note="gene-level investigation target",
         )
@@ -708,22 +708,22 @@ def _next_actions(mode: str, *, target: dict[str, Any], context_scope: str) -> l
         actions.append(
             {
                 "operation": "active_genome_index.classify_genotype_support",
-                "params": {"chrom": "<chrom>", "pos": "<pos>", "ref": "<ref>", "alt": "<alt>"},
+                "missing_inputs": ["chrom", "pos", "ref", "alt"],
                 "reason": "confirm exact sample support before personal wording for a selected allele",
             }
         )
     actions.append(
         {
             "operation": "research.record",
-            "params": {"payload": "<reviewed finding>", "scope": "shared"},
+            "missing_inputs": ["payload"],
             "reason": "store source-backed findings from GeneCards, MalaCards, ClinGen, GenCC, GeneReviews, NCI, or COSMIC review",
         }
     )
-    if mode == "cancer_risk":
+    for gene in (target.get("genes") or []) if mode == "cancer_risk" else []:
         actions.append(
             {
                 "operation": "research.query",
-                "params": {"target_type": "gene", "gene": "<gene>"},
+                "params": {"target_type": "gene", "gene": gene},
                 "reason": "separate hereditary cancer source support from somatic cancer-gene context before final synthesis",
             }
         )

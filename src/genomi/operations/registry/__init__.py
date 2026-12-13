@@ -174,6 +174,7 @@ from .handlers_evidence_updates import (
 )
 from .handlers_health_markers import (
     _health_markers_relate_measurements,
+    _health_markers_review_genome,
     _health_markers_scan_markers,
     _health_markers_list_domains,
 )
@@ -262,6 +263,7 @@ from .handlers_screen_journal import (
     _screen_query_geo,
     _screen_retrieve_experiment_records,
 )
+from .validation import require_params_in_input_schema
 from .table import (
     EVIDENCE_PRODUCING_OPERATIONS,
     OPERATIONS,
@@ -274,7 +276,6 @@ from .table import (
     all_operations,
     call_operation,
     get_operation,
-    require_params_in_input_schema,
     list_operations,
     load_params,
     operation_discovery_payload,

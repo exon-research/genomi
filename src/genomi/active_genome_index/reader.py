@@ -40,6 +40,7 @@ from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
 from .site_calls import callset_scope as _callset_scope
 from .site_calls import classify_site_calls as _classify_site_calls
+from . import read_scope
 from .revisions import verify_immutable_agi_revision
 
 JsonObject = dict[str, Any]
@@ -404,17 +405,23 @@ def open_reader(
     the lazy gate raises and what gets stamped ``reference_pending`` downstream.
     """
     path = Path(agi_path)
+    before = read_scope.fingerprint(path)
     verified_identity: JsonObject | None = None
     if expected_artifact_sha256 is not None:
-        verified_identity = verify_immutable_agi_revision(
+        verified_identity = read_scope.verified_identity(
+            path, expected_artifact_sha256, expected_snapshot_id
+        ) or verify_immutable_agi_revision(
             path,
             expected_artifact_sha256=expected_artifact_sha256,
             expected_snapshot_id=expected_snapshot_id,
         )
+    readiness = active_genome_index_readiness(path)
+    if verified_identity is not None:
+        read_scope.remember(path, before, verified_identity, readiness)
     return ActiveGenomeIndexReader(
         agi_path=path,
         need=need,
-        readiness=active_genome_index_readiness(path),
+        readiness=readiness,
         genome_build=genome_build,
         verified_artifact_sha256=(
             str(verified_identity["agi_artifact_sha256"])

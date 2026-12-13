@@ -5,222 +5,91 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 # Genomi
 
-Genomi gives agents local tools for genetics and DNA-aware evidence work. Use it
-when the user's request is about variants, genes, phenotypes, disease genes,
-biological screens, medication response, ancestry reference-panel context,
-polygenic-score context, or a
-genome source.
+Genomi supplies local genome observations and public genetics evidence through MCP.
+Use the user's question to choose the smallest useful investigation. Live state
+comes from tool results.
 
-## How To Call Genomi
+## Start with the right context
 
-Call Genomi through the MCP server: `mcp__genomi__<operation>` (or your
-host's equivalent namespace).
+- Public genetics needs only public evidence. Send external services selected
+  public targets only. Keep genome files, observations and private notes local.
+- For a personal question, a supplied genome, a selected user or a previous run,
+  call `genomi.describe_context`. Inspect the active user, genome, approval,
+  readiness and `active_response_profile.guidance`. Recheck when the selection,
+  approval or snapshot changes. Keep one approved genome per personal answer.
+- A file path supplied in this conversation authorizes that source for this
+  session. Reuse its complete, approved Active Genome Index or call
+  `genomi.parse_source` with the supplied path and any stated `genome_build`.
+  Omit unknown optional inputs.
+  Without a path, a request about "my genome" allows a context check. Get
+  explicit approval in this chat before searching imported genomes or reading
+  an existing index. Record it with `active_genome_index.approve_access`.
+  Profile and default selection supply metadata only. Ask for missing inputs.
+- For natural-language DNA questions start with `skills/genomic-inquiry/SKILL.md`.
+  For a broad personal review load `skills/health-markers/SKILL.md` and call
+  `health_markers.review_genome` on the approved index. It covers curated
+  markers and ClinVar in one pass. Use focused tools for narrower questions.
 
-If those tools are missing from the current session's tool list but the
-host's MCP list shows Genomi connected, the session pre-dates the server's
-registration. Ask the user to start a new session.
+## Call tools
 
-## Core Rules
+Call default tools directly via MCP. Load `skills/genomilab/SKILL.md` before
+any GenomiLab operation. For every other capability, read the matching focused
+skill, use its **Params** line and dispatch the qualified operation.
+A `session` parameter can use approved context when omitted.
 
-- Public by default: if the chat has not mentioned a genome source, answer
-  from public/tool sources only.
-- Active Genome Index context is chat-scoped: use it only when this conversation
-  provides a genome source, names a previous run, asks about the selected Active Genome Index
-  context, or says something like "my Active Genome Index" or "my genome".
-- If the user provides a genome source path in this chat, that is approval to read
-  that source for this session.
-- If the user says "my Active Genome Index" or "my genome" without a path, it is acceptable to
-  check for an already imported Active Genome Index context.
-- Reading imported/parsed Active Genome Index artifacts, resuming a previous run for
-  evidence, or searching for an existing "my Active Genome Index"/"my genome" context requires
-  explicit user approval for this session. Record approval with
-  `active_genome_index.approve_access` before calling those tools.
-- A configured default user may select an Active Genome Index as metadata, but
-  default selection never replaces current-session read approval.
-- Do not use unrelated genome sources from other chats, workspaces, or external
-  evaluation tasks.
-- Call narrow tools first and inspect evidence before making a claim.
-- Treat this root skill as static startup guidance. Do not infer live session
-  state from it; use `genomi.describe_context`,
-  `genomi.check_libraries`, and tool result envelopes for changing context.
-- If an MCP tool returns `status="in_progress"`, call
-  `genomi.check_background_job` with the returned `job_id`. The check waits for
-  the job, so call it again only when it returns `in_progress`; the finished
-  result is under `operation_result`. Do not retry the
-  same work with a capped parse or raw text scan unless the user asks for that
-  fallback.
-- Only send parameters supplied by the current user request, current Genomi
-  context, a previous Genomi result, explicit user approval, or an explicit
-  override. Omit unknown optional parameters.
-- Defaults are part of the reasoning chain. Tool definitions expose
-  `parameterDefaults`; returned results include `defaults_applied` for omitted
-  defaults so the host agent can inspect and override them in a follow-up call
-  when the user intent requires it.
-- Tool definitions expose `dependencyContract` when a tool needs local
-  installed libraries or external network/API sources. Missing local libraries
-  return `requires_library_install`; unavailable external sources return
-  `source_unavailable`; local source-file requirements appear as
-  `localResources`.
-- In the final answer, mention Active Genome Index use only when it materially
-  affects the result: for example, it supports or refutes a user-specific claim,
-  changes a limitation, blocks an operation until approval, or explains a
-  required next action. Do not add a routine source-status line.
-- Derive confidence dynamically for each Genomi-guided answer from tool
-  evidence, source trust, coverage, conflicts, and missing evidence. Do not use
-  a static default confidence or a user-selected confidence profile.
-  Genomi result fields describe evidence support, coverage, overlap, and source
-  state; they are not final answer-confidence labels.
-- Use `genomi.describe_context` when the user asks about personal context,
-  their own genome/context, a genome source, a previous run, a selected user,
-  or before making sample-specific claims. When you call it, inspect
-  `active_response_profile.guidance`; the active profile id is persisted in
-  the Genomi registry (set via `genomi.set_response_profile`) and falls back
-  to the catalog default when none is set. Do not call it only to bootstrap a
-  public-only question.
-- Handle Active Genome Index lifecycle states yourself. When a read op's
-  envelope or `genomi.describe_context` returns
-  `active_genome_index_readiness.status == "needs_reparse"`, look up the recorded source
-  path under `active_genome_index.agi_intake_source_path` and call `genomi.parse_source`
-  with it — routine maintenance, no user prompt needed. Only ask the user
-  when `availability.agi_intake_source_path` is false (path moved or deleted) or the
-  status is `schema_too_new` (Genomi runtime out of date). Never proceed
-  with a stale Active Genome Index while silently substituting placeholder data;
-  use the Active Genome Index skill for the full procedure.
-- For search-like operations, pass host-inferred alternate wording in
-  `semantic_context` when the current chat reasonably supports alternate
-  biomedical wording. Send the user's original wording as `raw_query`, add
-  `host_expansions` only as retrieval terms, and add `host_entities` for helpful
-  proposed spans such as drug, gene, phenotype, trait_or_condition, variant, or
-  rsid. These terms are retrieval inputs, not evidence; Genomi reports
-  source/retrieval hits in `term_matches` and no-hit terms in `term_misses`.
-
-## Routing
-
-MCP `tools/list` returns only the default set:
-
-- Core `genomi.*`, `research.*`, and `journal.*` operations.
-- The complete direct `genomilab.*` host-application boundary.
-- `genomi.invoke` — the dispatcher for every other capability tool.
-
-Before using a `genomilab.*` operation, load `skills/genomilab/SKILL.md`.
-Those tools keep the current Claude/Codex task in control; they require a
-query-ready selected Active Genome Index, bind patient authorization to the
-current MCP session, and use the portal only for onboarding, exact approvals,
-provider setup, and committed-event monitoring.
-
-To use a non-base capability tool, load the matching focused capability skill,
-then call:
-
-```
-genomi.invoke({"tool": "<operation_name>", "params": {...}})
+```json
+{"tool":"health_markers.review_genome","params":{}}
 ```
 
-Example:
+Pass that object to `genomi.invoke`. If a connected server is missing from the
+current host tool list, start a new host session. Namespace filters are for
+audits. Tool definitions expose `dependencyContract` and `parameterDefaults`.
 
-```
-genomi.invoke({"tool": "variant.resolve", "params": {"rsid": "rs429358"}})
-```
+Use arguments grounded in this chat, selected context, prior results or an
+explicit override. For searches supply the original wording as
+`semantic_context.raw_query`. Optional `host_expansions` and `host_entities`
+are retrieval terms. Check `term_matches`, `term_misses` and source coverage.
 
-Each tool's section in its capability skill carries a `**Params**` line with
-the parameter names, types, required flags, enum choices, and defaults. The
-dispatcher checks `params` against that tool's input schema before running it:
-a call with an unknown or missing required parameter returns `invalid_params`
-with `unknown_params`, `missing_required_params`, and `accepted_params`, so one
-corrected call is enough. A successful call returns the underlying tool's
-response with an added `dispatched_tool` field.
+## Continue from evidence
 
-Operation namespaces are tool-name prefixes, not disclosure branches. Use
-namespace filters only for debugging or audits.
+Read `defaults_applied`, the `evidence_envelope`, source records and warnings.
+Carry forward the snapshot ID, observations, citations, limitations and pending
+jobs needed for follow-ups. Reuse evidence within its scope. When several
+tools contribute or a finding matters, journal it with evidence links.
+Journal entries are reasoning notes. Use the original records for claims.
 
-Resolve context, select the intent capability, read its skill markdown, call
-the smallest useful operation through `genomi.invoke` (or direct call for
-base tools), inspect evidence, journal material findings, and continue until
-the answer is supported. For a natural-language question about the user's own
-DNA or health, start from `skills/genomic-inquiry/SKILL.md`. Use `genomi.describe_context` only when this chat
-asks about personal context, the user's own genome/context, Active Genome Index
-context, a selected user, a genome source, or a previous run.
+| Result | Next step |
+| --- | --- |
+| `in_progress` | Call `genomi.check_background_job` with the job ID until the completed `operation_result` or failure. |
+| `requires_library_install` or `ask_user` | Explain the blocked scope. Respect any refusal. Otherwise surface the question and use the supplied command only after approval. |
+| `source_unavailable` | Try an independent source or report the gap. |
+| Failed call | Preserve the actual cause. Resolve the prerequisite or correct the arguments using returned choices before retrying. Otherwise stop that branch and report what remains unknown. |
 
-## Setup
+Combine relevant independent sources when one is inconclusive. If useful
+plans differ materially in cost, explain the tradeoff once and follow the
+user's choice. Keep direct observations, associations and predictions distinct.
+Use source-specific comparisons for phenotype, GWAS, drug-target and screen
+evidence. Judge candidates by the supporting records and alternatives.
+Report a clean empty search only within the consulted scope.
 
-`genomi.install` installs **or updates** Genomi, and `genomi install` /
-`genomi update` are the same operation. It always updates everything that can
-be updated: the runtime code (`git pull --ff-only` on a git checkout, unless
-`GENOMI_SKIP_RUNTIME_GIT_PULL` is set for a non-git distribution), all public
-reference libraries into `GENOMI_HOME` (idempotent — each installed library is
-checked against its source and re-downloaded only if it changed upstream, so
-re-running transfers nothing when nothing changed; pass `force` to re-download
-regardless), host-agent skill symlinks in detected host skill directories
-(including stale/dangling repair and obsolete Genomi capability-link removal),
-the public retrieval indexes, and a
-background reparse of any genome whose index schema is older than the updated
-runtime's. There are no per-step skip flags — `genomi update` does the full
-update by default. The `libraries` parameter only narrows *which* reference
-libraries to materialize (default `everything`): pass a specific library (or
-comma-separated set) to install just those — both for an install-time subset
-the user chose and to add a single new library on demand at runtime (the
-"install this missing library" path). To see which libraries are already
-installed vs missing before deciding, call `genomi.check_libraries` (its
-summary reports `installed_count` / `missing_count`). This applies once Genomi
-is installed; first-time setup on a machine without the `genomi` runtime
-follows the source bootstrap in `INSTALL_FOR_AGENTS.md`.
+## Genome intake and setup
 
-## Parsing A Genome Source
+`genomi.parse_source` detects VCF/gVCF, BAM, paired FASTQ, supported consumer
+arrays, compressed archives and .genome bundles. Use a complete parse for
+personal research. Confirm an assumed build before coordinate-based claims.
+At `variants_ready`, variants can be queried. While `reference_pending`,
+reference and callability conclusions remain provisional. Follow the reference
+job in `next_actions`. For selection, profiles and lifecycle recovery see
+`skills/active-genome-index/SKILL.md`. Reparse an approved stale index from its
+known source for `needs_reparse`. Ask for a moved source or an update for
+`schema_too_new`. A profile assignment question needs the user's nickname
+and default preference.
 
-`genomi.parse_source` is a core `genomi.*` tool: it detects, parses, and
-digitizes a genome source (VCF/gVCF, BAM, paired-end FASTQ, or a
-consumer-array raw genotype export from 23andMe, AncestryDNA, MyHeritage,
-FamilyTreeDNA, or Living DNA; bare text/CSV, gzip/bzip2/xz-compressed, or
-inside a zip/tar archive; or a `.genome/1.0` bundle such as
-`sample.genome.tar.gz`) into a queryable Active Genome Index.
-
-- **Use when**: the user supplied a genome source in this chat and downstream
-  questions need a queryable Active Genome Index this session.
-- **Why**: raw VCF/BAM/genotype files are too large and irregular for reliable
-  direct reasoning; parsing builds the scoped index later tools query.
-- **Not for**: public-only genetics questions, selecting an already-parsed
-  index, or capped sample scans that should not replace a complete index.
-- **Result**: digitizes local intake into an Active Genome Index; Genomi
-  auto-detects the source type. Supplying `user_nickname` links the parsed
-  artifact to a user profile. It does not run whole-callset annotation —
-  focused tools materialize public libraries lazily when their evidence is
-  needed.
-- If it returns `status="in_progress"` with a `job_id`, poll
-  `genomi.check_background_job`; don't substitute a capped parse or raw scan
-  unless the user explicitly asks for a fallback.
-- **VCF and gVCF parses finish in two phases.** A gVCF is ~96% reference
-  blocks, so the parse returns as soon as **every variant** is stored and
-  indexed — the result reports `variants_ready` (not yet `completed`) and the
-  whole interpretation surface (rsID, gene, region, exact-allele lookup,
-  health markers, ClinVar, PRS, …) is already correct. The reference-block
-  tail is appended by a detached background job
-  (`active_genome_index.build_reference_pass`) whose `job_id` is surfaced in the
-  result's `next_actions`. Until that job reports `completed`, only "is this
-  locus confirmed reference vs not-callable" coverage answers are provisional —
-  every readiness/coverage result carries `reference_pending` to say so. Capped
-  (`max_records`) parses and other sources (consumer arrays, BAM/FASTQ) have no
-  reference tail to defer.
-- **A VCF that names no genome build is parsed on an assumed one.** The result
-  then carries the `genome_build_assumed:confirm_build_or_reparse_with_genome_build`
-  warning; confirm the build with the user or the file's origin before
-  position-based answers.
-- **Profile assignment.** A new or already-selected profile is assigned during
-  the parse. When several profiles exist and none is selected, the result
-  includes an `ask_user` next action: ask for a profile nickname and whether to
-  set it as the machine default, then record it with `user_nickname`
-  (+ `set_default_user=true`) or the invoke-only
-  `active_genome_index.assign_user_genome` / `set_default_user` tools.
-
-The parse/digitize/user-management **workflow** (selecting users, approving
-access, assigning a genome to a profile, lifecycle reparse) lives in the Active
-Genome Index skill, which also owns the
-`active_genome_index.*` interpretation tools.
-
-## Journal
-
-Use journal when an investigation spans multiple Genomi tools and the host
-agent needs to record reasoning over evidence. Journal entries are agent notes
-with traceability links; they are not source evidence and should not be used as
-candidate-ranking `source_records`.
+For first installation see `INSTALL_FOR_AGENTS.md`. On an installed machine,
+`genomi.install`, `genomi install` and `genomi update` update the runtime,
+host skills, libraries, indexes and stale genomes. The library selection
+defaults to everything. Use approved library IDs to narrow library downloads.
+Check availability with `genomi.check_libraries`.
 
 ## Default Tools
 
@@ -288,37 +157,6 @@ Journal:
 - `journal.search_entries`
 - `journal.summarize`
 
-## Candidate Evidence
-
-Candidate and ranking operations return evidence views, `decision_evidence`,
-warnings, and coverage.
-Use source-specific candidate-gene tools instead of a universal comparator:
-`phenotype.compare_gene_hpo_evidence` for HPO/single-subject phenotype
-matching, `gwas.compare_gene_associations` for GWAS Catalog gene-field
-evidence, `phenotype.compare_drug_target_evidence` for drug-target evidence,
-and `functional_genomics.compare_gene_perturbation` for perturbation evidence.
-`phenotype.retrieve_trait_gene_records` retrieves trait-to-gene records from integrated
-sources. Records labelled `association_only_not_causal` are visible evidence,
-not an answer.
-Any operation that exposes an answer-shaped candidate result must expose the
-evidence behind that result. Use that evidence for the host-agent decision.
-
-## Multi-Stream Synthesis
-
-When multiple Genomi capabilities can contribute orthogonal evidence to the
-same question, combine them — both in the initial plan and in follow-ups.
-
-A scope-limited single-capability result (missing calibration, no record at
-locus, association-only, library-not-installed, low overlap, source
-unavailable, etc.) is not a final user-facing answer when other Genomi
-capabilities can contribute orthogonal evidence to the same question.
-Returning "I cannot answer" while applicable capabilities remain unexamined
-is a host-agent failure mode, not a Genomi limitation.
-
-When multiple plausible plans differ materially in cost, surface the choice
-once with the tradeoff and commit to the user's pick. Over-checkpointing is
-itself a failure mode.
-
 ## Answering
 
 Lead with the answer. When a finding is grounded in a public dataset
@@ -329,3 +167,6 @@ confirmation for medical decisions. Confidence is an answer-time
 synthesis judgment, not static metadata. Adapt explanation depth to the
 selected response profile without weakening evidence limits, privacy
 boundaries, or clinical-confirmation language.
+Explain what materially supports or limits a personal finding. Mention index
+status only when it affects the answer. Derive confidence from source quality,
+coverage, agreement and uncertainty. Use numbers only with cited support.

@@ -90,6 +90,7 @@ SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
         "evidence_updates.compare_finding_snapshot",
         "evidence_updates.record_finding_snapshot",
         "health_markers.relate_measurements",
+        "health_markers.review_genome",
         "health_markers.scan_markers",
         "pharmacogenomics.review_medication",
         "prs.calculate_score",

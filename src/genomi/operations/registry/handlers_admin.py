@@ -20,10 +20,6 @@ from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
 from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
-from .catalog_meta import (
-    BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST,
-    TOOL_CATALOG_OPERATIONS,
-)
 from .handlers_admin_next_actions import (
     assign_profile_next_action,
     read_agi_skill_next_action,
@@ -83,14 +79,28 @@ def _genomi_install(params: JsonObject) -> JsonObject:
     if not libraries:
         raise OperationError("invalid_params", "libraries is required. Use everything (the default) or a specific library selection such as common-questions or clinvar-grch38.")
 
+    # Resolve the entire selection before any update, profile write or link repair.
+    try:
+        selected = library_manager.resolve_selection(libraries)
+        if not selected:
+            raise ValueError("Provide a library selection.")
+    except ValueError as exc:
+        raise OperationError("invalid_params", str(exc), details={
+            "known_libraries": library_registry.all_ids(),
+        }) from exc
+    response_profile = _optional_str(params, "response_profile") or _optional_str(params, "profile")
+    if response_profile and host_response.resolve_active_response_profile(response_profile.strip())["source"] != "explicit":
+        raise OperationError("invalid_response_profile", "Unknown response profile.", details={
+            "known_profiles": [item["id"] for item in host_response.host_response_profiles()["profiles"]],
+        })
+    force = _bool(params, "force")
     runtime_update = _runtime_update_step()
 
     # Reconcile host-agent skill symlinks against the (possibly just-pulled)
     # checkout, so links a prior bootstrap left stale or dangling are repaired
     # and links for newly-added capabilities are created on every update.
-    host_skill_links = _reconcile_host_skill_links_step(force=_bool(params, "force"))
+    host_skill_links = _reconcile_host_skill_links_step(force=force)
 
-    response_profile = _optional_str(params, "response_profile") or _optional_str(params, "profile")
     active_profile: JsonObject | None = None
     if response_profile:
         try:
@@ -99,7 +109,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
             raise OperationError("invalid_response_profile", str(exc)) from exc
         active_profile = host_response.resolve_active_response_profile(runtime_context.get_response_profile_id(registry))
 
-    install_result = _install_libraries_step(libraries, params)
+    install_result = _install_libraries_step(selected, params)
 
     # Newly-installed libraries can change what is searchable in the public
     # retrieval indexes; rebuild them so list_resources / search_indexes return
@@ -136,7 +146,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
     }
 
 
-def _install_libraries_step(libraries: str, params: JsonObject) -> JsonObject:
+def _install_libraries_step(selected: list[str], params: JsonObject) -> JsonObject:
     """Materialize the selected reference libraries through the central manager,
     in-process. Each selected library is checked against its source and only the
     changed bytes are downloaded (missing libraries download in full; present
@@ -145,11 +155,6 @@ def _install_libraries_step(libraries: str, params: JsonObject) -> JsonObject:
     per-library materialization failures are collected so one unavailable
     source does not prevent later selected libraries from being attempted.
     """
-    try:
-        selected = library_manager.resolve_selection(libraries)
-    except ValueError as exc:
-        raise OperationError("invalid_params", str(exc)) from exc
-
     force = _bool(params, "force")
     overrides: dict[str, str] = {}
     for param_name in ("msigdb_gmt", "msigdb_gmt_url", "pharmcat_version", "ancestry_panel_url", "ancestry_panel_dir"):
@@ -551,37 +556,17 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
     shapes and result contracts, then calls this dispatcher with the qualified
     tool name and params.
     """
-    from .model import _operation_capability
-    from .table import call_operation, get_operation, require_params_in_input_schema
+    from .table import call_operation
+    from .validation import validate_invocation
 
-    tool_name = params.get("tool")
-    inner_params = params.get("params")
-    if not isinstance(tool_name, str) or not tool_name:
-        raise OperationError(
-            "invalid_params",
-            "genomi.invoke requires a `tool` string in '<namespace>.<op>' form",
-        )
-    if inner_params is None:
-        inner_params = {}
-    if not isinstance(inner_params, dict):
-        raise OperationError(
-            "invalid_params",
-            "genomi.invoke `params` must be an object",
-        )
-
-    target = get_operation(tool_name)
-    target_capability = (
-        TOOL_CATALOG_OPERATIONS.get(tool_name, {}).get("capability")
-        or _operation_capability(target)
-    )
-    if target_capability in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST:
-        raise OperationError(
-            "tool_not_dispatchable",
-            f"{tool_name!r} is a base tool (capability={target_capability!r}); call it directly via MCP rather than through genomi.invoke",
-        )
-
-    require_params_in_input_schema(tool_name, inner_params, details={"dispatched_tool": tool_name})
-    result = call_operation(tool_name, inner_params)
+    target, inner_params = validate_invocation(params)
+    tool_name = target.name
+    try:
+        result = call_operation(tool_name, inner_params)
+    except OperationError as exc:
+        raise OperationError(exc.code, exc.message, details={
+            **exc.details, "dispatched_tool": tool_name, "skill": target.skill,
+        }) from exc
     if isinstance(result, dict):
         result = {"dispatched_tool": tool_name, **result}
     return result
@@ -797,6 +782,8 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
         # one check usually returns the result and a host never needs to pace
         # its own polling.
         job = background_jobs.wait_for_job(job_id, job_path=job_path)
+    except OperationError:
+        raise
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise OperationError("background_job_not_found", str(exc)) from exc
 
@@ -878,6 +865,7 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     source = _optional_path(params, "source")
     if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
         raise _unusable_genome_source(source)
+    set_default_user = _bool(params, "set_default_user")
     result = source_intake.parse_source(
         source,
         evidence_db=_optional_path(params, "db"),
@@ -897,7 +885,7 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
         result,
         status="parsed" if parse_completed else (result_status or "blocked"),
         user_nickname=params.get("user_nickname"),
-        set_default_user=_bool(params, "set_default_user"),
+        set_default_user=set_default_user,
     )
     build_status = ""
     steps = result.get("steps")
@@ -911,19 +899,18 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     reference_pending = build_status == "variants_ready" or bool(reference_job_id)
 
     if parse_completed:
-        parsed = with_next_action(
-            parsed,
-            read_agi_skill_next_action(
-                "Every variant is now queryable in the Active Genome Index. Interpreting "
-                "it and assigning it to a user profile use invoke-only active_genome_index.* tools."
-            ),
+        readiness = (parsed.get("active_genome_index") or {}).get("active_genome_index_readiness") or {}
+        action = (
+            {"action": "parse_complete_source", "operation": "genomi.parse_source"}
+            if readiness.get("agi_record_limit") is not None else read_agi_skill_next_action()
         )
+        parsed = with_next_action(parsed, action)
     # Fresh homes and an already-selected user are unambiguous and are assigned
     # during intake. Ask only when an existing multi-user registry cannot tell
     # which profile owns this newly parsed genome.
     parsed_context = runtime_context.describe_context() if parse_completed else {}
     if parse_completed and not parsed_context.get("active_user_id"):
-        parsed = with_next_action(parsed, assign_profile_next_action())
+        parsed = with_next_action(parsed, assign_profile_next_action(parsed_context["active_agi_id"]))
     if parse_completed:
         # Supplying the source path is the session's approval to read it; the
         # result states that so the host does not approve access a second time.

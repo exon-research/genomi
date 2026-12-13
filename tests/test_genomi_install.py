@@ -187,17 +187,13 @@ class InstallLibraryStepTests(unittest.TestCase):
 
         with mock.patch.object(
             handlers_admin.library_manager,
-            "resolve_selection",
-            return_value=["cellmarker-human", "pgs-catalog-score-metadata"],
-        ), mock.patch.object(
-            handlers_admin.library_manager,
             "refresh",
             side_effect=[
                 TimeoutError("cellmarker endpoint timed out"),
                 {"status": "completed", "library": "pgs-catalog-score-metadata"},
             ],
         ) as refresh:
-            result = handlers_admin._install_libraries_step("everything", {})
+            result = handlers_admin._install_libraries_step(["cellmarker-human", "pgs-catalog-score-metadata"], {})
 
         self.assertEqual(result["status"], "partial")
         self.assertEqual(
@@ -216,10 +212,6 @@ class InstallLibraryStepTests(unittest.TestCase):
 
         with mock.patch.object(
             handlers_admin.library_manager,
-            "resolve_selection",
-            return_value=["cellmarker-human"],
-        ), mock.patch.object(
-            handlers_admin.library_manager,
             "refresh",
             return_value={
                 "status": "cached",
@@ -228,7 +220,7 @@ class InstallLibraryStepTests(unittest.TestCase):
                 "source_status": {"reachable": False},
             },
         ):
-            result = handlers_admin._install_libraries_step("everything", {})
+            result = handlers_admin._install_libraries_step(["cellmarker-human"], {})
 
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["results"][0]["library"], "cellmarker-human")

@@ -156,6 +156,8 @@ def prepare_risk_investigation(
         target=target,
         context_scope=context_scope,
         active_candidates=active_candidates,
+        searched_research=stored_research["status"] == "searched",
+        gene_context=gene_context,
         personal_context=personal_context,
         approved_agi_source_kind=approved_agi_source_kind,
     )
@@ -304,6 +306,8 @@ def _build_risk_envelope(
     target: dict[str, Any],
     context_scope: str,
     active_candidates: dict[str, Any],
+    searched_research: bool,
+    gene_context: dict[str, Any],
     personal_context: dict[str, Any],
     approved_agi_source_kind: str | None = None,
 ) -> dict[str, Any]:
@@ -316,10 +320,16 @@ def _build_risk_envelope(
         "context_scope": context_scope,
         "investigation_type": target.get("investigation_type"),
     }
-    coverage = _env._coverage(
-        consulted_sources=["clinvar_candidate_inventory"] if context_scope == "active_genome_index_selected" else [],
-        unavailable_sources=[] if active_status == "available" else ["clinvar_candidate_inventory"],
-    )
+    consulted = ["stored_research"] if searched_research else []
+    unavailable = []
+    for row in gene_context.get("contexts", []):
+        sources = consulted if row["status"] == "available" else unavailable
+        if "stored_gene_context" not in sources:
+            sources.append("stored_gene_context")
+    if context_scope == "active_genome_index_selected":
+        sources = consulted if active_status == "available" else unavailable
+        sources.append("clinvar_candidate_inventory")
+    coverage = _env._coverage(consulted_sources=consulted, unavailable_sources=unavailable)
     observations = {
         "active_candidate_count": active_count,
         "active_candidate_review_group_count": active_group_count,
@@ -351,7 +361,11 @@ def _build_risk_envelope(
             ],
         )
 
-    if rankings:
+    supported = any(
+        row.get("answerability") in {"direct_source_supported", "adjacent_source_supported"}
+        for row in rankings
+    )
+    if supported or active_count or active_group_count:
         envelope = _env.evidence_present(
             operation="phenotype.plan_risk_investigation",
             query_scope=query_scope,
@@ -373,7 +387,9 @@ def _build_risk_envelope(
 
     return _env.not_assessed(
         operation="phenotype.plan_risk_investigation",
-        reason="No review targets ranked; provide gene, condition, or topic.",
+        reason="review_targets_without_support",
+        guidance=[PERSONAL_GENOME_NOT_CONSULTED_GUIDANCE] if context_scope == "public_only" else [],
+        next_actions=_genome_verification_actions(target, approved_agi_source_kind) if context_scope == "public_only" else None,
         query_scope=query_scope,
         personal_context=personal_context,
         coverage=coverage,

@@ -7,18 +7,18 @@ SKILL_PATH = "SKILL.md"
 STAGE_CONTRACTS: dict[str, dict[str, str]] = {
     "static": {
         "name": "Active Genome Indexing and library-scoped evidence materialization",
-        "section": "Parsing A Genome Source",
-        "anchor": "#parsing-a-genome-source",
+        "section": "Genome intake and setup",
+        "anchor": "#genome-intake-and-setup",
     },
     "research": {
         "name": "LLM-guided research based on user intent",
-        "section": "Routing",
-        "anchor": "#routing",
+        "section": "Continue from evidence",
+        "anchor": "#continue-from-evidence",
     },
     "complete": {
         "name": "Workflow complete",
-        "section": "Core Rules",
-        "anchor": "#core-rules",
+        "section": "Answering",
+        "anchor": "#answering",
     },
 }
 

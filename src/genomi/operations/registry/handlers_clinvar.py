@@ -53,6 +53,10 @@ def _clinvar_match(params: JsonObject) -> JsonObject:
 
 def _clinvar_scan(params: JsonObject) -> JsonObject:
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action="reading parsed Active Genome Index artifacts", params=params)
+    return scan_agi_candidates(reader, params)
+
+
+def scan_agi_candidates(agi_reader: ActiveGenomeIndexReader, params: JsonObject) -> JsonObject:
     resolved = _with_context(
         params,
         db=True,
@@ -60,7 +64,7 @@ def _clinvar_scan(params: JsonObject) -> JsonObject:
         genome_build=True,
         allow_shared_db_without_vcf=False,
     )
-    materialized = _materialize_clinvar_matches_for_scan(reader, resolved)
+    materialized = _materialize_clinvar_matches_for_scan(agi_reader, resolved)
     if isinstance(materialized, dict):
         return materialized
     return static_annotation.scan_static_candidates(

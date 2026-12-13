@@ -16,11 +16,11 @@ from ...capabilities.pharmacogenomics import (
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.pharmacogenomics import review as pgx
 from ...retrieval import semantic as retrieval_semantic
-from ...runtime import context as runtime_context
 from ...runtime.paths import shared_evidence_db_path
 from .agi_access import open_agi
 from .coerce import (
     _bool,
+    _pgx_include_active,
     _int,
     _str,
     _with_context,
@@ -100,7 +100,7 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
     include_active_requested = (
         _bool(params, "include_active_genome_index", False)
         if include_active_supplied
-        else runtime_context.active_agi_record() is not None
+        else _pgx_include_active(params)
     )
     personal_context_requested = (
         any(params.get(key) for key in ("agi_path", "db", "matches"))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...active_genome_index.coordinate_build import require_agi_build
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
@@ -71,7 +72,9 @@ def _optional_float(params: JsonObject, key: str) -> float | None:
 
 def _bool(params: JsonObject, key: str, default: bool = False) -> bool:
     value = params.get(key, default)
-    return bool(value)
+    if not isinstance(value, bool):
+        raise OperationError("invalid_params", f"{key} must be a boolean", details={"invalid_params": [key]})
+    return value
 
 
 def _list_str(params: JsonObject, key: str) -> list[str]:
@@ -146,9 +149,8 @@ def _with_context(
             resolved["shared_db"] = active.get("shared_evidence_db")
         if reference_fasta and not resolved.get("reference_fasta"):
             resolved["reference_fasta"] = active.get("reference_fasta")
-        active_build = str(active.get("genome_build") or "")
-        if genome_build and not resolved.get("genome_build") and active_build and active_build != "auto":
-            resolved["genome_build"] = active.get("genome_build")
+        if genome_build and (actual := _run_genome_build(active)):
+            resolved["genome_build"] = require_agi_build(resolved.get("genome_build"), actual)
     if db and allow_shared_db_without_vcf and not resolved.get("db"):
         shared_db_path = shared_evidence_db_path()
         init_evidence_db(shared_db_path)
@@ -270,6 +272,12 @@ def defaults_applied_for_call(operation_name: str, params: JsonObject | None = N
     return applied
 
 
+def _pgx_include_active(params: JsonObject) -> bool:
+    return bool(params.get("db") or params.get("agi_path") or (
+        runtime_context.agi_access_approved() and runtime_context.active_agi_record() is not None
+    ))
+
+
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
     if operation_name == "variant.resolve" and parameter == "include_active_genome_index":
         named_agi = params.get("agi_id")
@@ -277,11 +285,11 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
     if operation_name == "phenotype.plan_risk_investigation" and parameter == "include_active_genome_index":
         return params.get("matches") not in (None, "")
     if operation_name == "pharmacogenomics.review_medication" and parameter == "include_active_genome_index":
-        return bool(
-            params.get("db")
-            or params.get("agi_path")
-            or (runtime_context.agi_access_approved() and runtime_context.active_agi_record() is not None)
-        )
+        return _pgx_include_active(params)
+    if operation_name == "pharmacogenomics.review_medication" and parameter == "genome_build":
+        if not any(params.get(key) for key in ("db", "matches", "agi_path", "include_known_active_genome_indexes")):
+            if not params.get("include_active_genome_index", _pgx_include_active(params)):
+                return "GRCh38"
     if operation_name == "journal.append_entry":
         if parameter == "scope":
             return "session_and_project" if params.get("entry_id") not in (None, "") else "session"
@@ -315,6 +323,10 @@ def _default_genome_build_from_approved_agi(params: JsonObject) -> str | None:
         if build:
             return build
 
+    if params.get("include_active_genome_index") is False and not any(
+        params.get(key) for key in ("agi_id", "agi_path", "include_known_active_genome_indexes")
+    ):
+        return None
     explicit_path = params.get("agi_path")
     if explicit_path not in (None, ""):
         from .agi_access import _registered_run_for_agi_path

@@ -44,13 +44,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         expanded_names = {tool["name"] for tool in expanded["result"]["tools"]}
         self.assertIn("pharmacogenomics.run_pharmcat", expanded_names)
         self.assertTrue(all(tool["annotations"]["toolCapability"] == "pharmacogenomics" for tool in expanded_tools))
-        self.assertEqual(
-            {
-                tool["name"]
-                for tool in expanded["result"]["default_tools"]
-            },
-            DEFAULT_TASK_ENTRY_TOOLS,
-        )
+        self.assertTrue(all(tool["inputSchema"]["type"] == "object" for tool in expanded_tools))
         self.assertEqual(
             expanded["result"]["skill_context"]["capabilities"],
             ["pharmacogenomics"],
@@ -150,9 +144,10 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             [row["library"] for row in presented["libraries"]],
             [row["library"] for row in inventory["libraries"]],
         )
-        self.assertEqual(
-            set(presented["libraries"][0]), {"library", "title", "installed", "status", "size_class"}
-        )
+        for row, original in zip(presented["libraries"], inventory["libraries"]):
+            self.assertEqual(row["installed"], original["installed"])
+            if not row["installed"]:
+                self.assertEqual(row["install_command"], original["install_command"])
 
     def test_context_without_a_genome_presents_live_session_state(self) -> None:
         presented = present_result("genomi.describe_context", call_operation("genomi.describe_context", {}))

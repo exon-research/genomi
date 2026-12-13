@@ -96,7 +96,7 @@ care.
 
 Record the ClinVar classifications of the variants an approved Active Genome Index carries, with the ClinVar library version they were read from, as the baseline for later comparison.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `source` (string, one of clinvar, default clinvar).
+**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar).
 
 **Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
@@ -110,7 +110,7 @@ Record the ClinVar classifications of the variants an approved Active Genome Ind
 
 Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `source` (string, one of clinvar, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25).
+**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25).
 
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
 

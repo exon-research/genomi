@@ -14,6 +14,7 @@ from .background_jobs import (
     HEARTBEAT_INTERVAL_SECONDS,
     read_job,
     record_heartbeat,
+    require_job_context,
     write_job,
 )
 from .external import utc_now
@@ -44,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(params, dict):
             raise OperationError("invalid_background_job", "background job params must be an object")
 
+        require_job_context(job)
         now = utc_now()
         job.update({"status": "running", "pid": os.getpid(), "started_at": job.get("started_at") or now, "heartbeat_at": now, "updated_at": now})
         write_job(job_path, job)

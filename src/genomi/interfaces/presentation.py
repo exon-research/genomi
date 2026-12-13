@@ -19,6 +19,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..capabilities.clinvar.inventory import inventory_table
+from .evidence_projection import project_evidence
+
 JsonObject = dict[str, Any]
 
 MAX_LIST_ITEMS = 25
@@ -35,6 +38,15 @@ _EMBEDDED_LOCAL_PATH_RE = re.compile(
 
 
 def present_result(operation: str, result: JsonObject) -> JsonObject:
+    presented = _present_operation(operation, result)
+    for key in ("coverage_state", "reference_pending", "reference_pass", "reference_pending_failed", "reference_pending_note",
+                "retry_operation", "ask_user", "defaults_applied"):
+        if key in result and key not in presented:
+            presented[key] = _compact_generic_value(result[key])
+    return presented
+
+
+def _present_operation(operation: str, result: JsonObject) -> JsonObject:
     dispatched_tool = result.get("dispatched_tool") if operation == "genomi.invoke" else None
     if isinstance(dispatched_tool, str):
         # A dispatched capability result is presented as that capability's own
@@ -333,7 +345,7 @@ def _present_active_genome_index_parse(result: JsonObject) -> JsonObject:
         or None,
         "steps": steps,
         "warnings": result.get("warnings") or [],
-        "digitization_contract": result.get("digitization_contract"),
+        "next_actions": _compact_generic_value(result.get("next_actions")),
     }
     return _drop_none(payload)
 
@@ -485,12 +497,11 @@ def _present_risk_investigation(result: JsonObject) -> JsonObject:
 
 
 def _present_generic(operation: str, result: JsonObject) -> JsonObject:
-    body = _compact_generic_value(result)
+    body = _compact_generic_value(project_evidence(operation, result))
     if not isinstance(body, dict):
         return {"result": body}
     envelope = _compact_envelope(result.get("evidence_envelope")) if isinstance(result, dict) else None
     headline = envelope.get("headline") if isinstance(envelope, dict) else None
-    body.pop("evidence_envelope", None)
     ordered: JsonObject = {}
     if headline:
         ordered["headline"] = headline
@@ -499,9 +510,10 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
     # The library inventory (genomi.check_libraries) keeps one compact row per
     # library: a capped inventory cannot say what is installed.
     libs = result.get("libraries") if isinstance(result, dict) else None
-    if isinstance(libs, list):
+    if operation == "genomi.check_libraries" and isinstance(libs, list):
         body["libraries"] = [
-            _select(item, ("library", "title", "installed", "status", "size_class"))
+            _select(item, ("library", "title", "installed", "status", "size_class")
+                    + (() if item.get("installed") else ("install_command",)))
             for item in libs if isinstance(item, dict)
         ]
     _present_candidate_ranking_once(body)
@@ -531,7 +543,13 @@ def _present_candidate_ranking_once(body: JsonObject) -> None:
             if key in view and key not in body:
                 body[key] = view[key]
         del body["evidence_view"]
-    if body.get("rankings") == matrix:
+    rankings = body.get("rankings")
+    if isinstance(rankings, list) and len(rankings) == len(matrix) and all(
+        isinstance(entry, dict) and isinstance(row, dict)
+        and entry.get("candidate_id") == row.get("candidate_id")
+        and all(k in row and row[k] == value for k, value in entry.items())
+        for entry, row in zip(rankings, matrix)
+    ):
         del body["rankings"]
     top = body.get("top_observed")
     if isinstance(top, dict) and str(top.get("candidate_id")) in rows:
@@ -563,21 +581,14 @@ def _fields_beyond_matrix_row(entry: JsonObject, rows: dict[str, JsonObject]) ->
 
 
 def _present_clinvar_scan(result: JsonObject) -> JsonObject:
-    """Generic presentation plus the per-group candidate table.
-
-    The generic list cap would show only the strongest few rows of a whole
-    genome, all from one evidence group. The table rows are already compact,
-    so each group keeps an equal share of ``CLINVAR_SCAN_TABLE_ROWS``.
-    """
-
-    presented = _present_generic("clinvar.scan_candidates", result)
-    groups = [group for group in result.get("candidates_by_evidence_group") or [] if isinstance(group, dict)]
-    if not groups:
-        return presented
-    rows_per_group = CLINVAR_SCAN_TABLE_ROWS // len(groups)
-    presented["candidates_by_evidence_group"] = [
-        {**group, "candidates": group["candidates"][:rows_per_group]} for group in groups
-    ]
+    if "candidates_by_evidence_group" not in result:
+        return _present_generic("clinvar.scan_candidates", result)
+    payload = _select(result, ("evidence_envelope", "defaults_applied", "selection", "rule_set_version", "next_actions"))
+    payload.update(inventory_table(result, row_budget=CLINVAR_SCAN_TABLE_ROWS))
+    # The groups have already been bounded, including single-group deep dives.
+    groups = payload.pop("candidates_by_evidence_group")
+    presented = _present_generic("clinvar.scan_candidates", payload)
+    presented["candidates_by_evidence_group"] = groups
     return presented
 
 
@@ -600,6 +611,10 @@ def _present_describe_context(result: JsonObject) -> JsonObject:
         live["active_genome_index_registry"] = {
             key: value for key, value in live["active_genome_index_registry"].items() if key != "resume_requires"
         }
+    live["active_genome_index"] = _compact_active_index(live.get("active_genome_index"))
+    # The selected rows are already present in full above the alternative choices.
+    for collection, key, selected in (("users", "user_id", "active_user_id"), ("session_agis", "agi_id", "active_agi_id")):
+        live[collection] = [row for row in live.get(collection, []) if row.get(key) != live.get(selected)]
     presented = _present_generic("genomi.describe_context", live)
     return {key: value for key, value in presented.items() if value not in (None, [], {})}
 
@@ -658,20 +673,8 @@ def _compact_envelope(envelope: object) -> JsonObject | None:
                 value.pop("requires", None)
             if not value.get("satisfied"):
                 value.pop("satisfied", None)
-        if isinstance(value, dict) and key == "coverage":
-            value = {k: v for k, v in value.items() if v}
-            if not value:
-                continue
-        if isinstance(value, dict) and key == "observations":
-            value = {k: v for k, v in value.items() if v not in (None, 0, "", [], {})}
-            if not value:
-                continue
-        if isinstance(value, dict) and key == "query_scope":
-            value = {
-                k: _compact_generic_value(v)
-                for k, v in value.items()
-                if v not in (None, "", [], False) and not _omit_key(str(k))
-            }
+        if isinstance(value, dict) and key in {"coverage", "observations", "query_scope"}:
+            value = _compact_generic_value({k: v for k, v in value.items() if v not in (None, "", [], {})})
             if not value:
                 continue
         if isinstance(value, list) and key == "notes":
@@ -723,12 +726,14 @@ def _compact_evidence_view(evidence: JsonObject) -> JsonObject:
                 "evidence_support_level",
                 "answerability",
                 "best_evidence_lane",
+                "supporting_evidence",
+                "counter_evidence",
             ),
         )
         for candidate in evidence.get("rankings") or []
         if isinstance(candidate, dict)
     ]
-    return compact
+    return _compact_generic_value(compact)
 
 
 def _compact_active_risk_evidence(active_evidence: JsonObject) -> JsonObject:

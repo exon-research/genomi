@@ -20,9 +20,10 @@ response, risk-factor labels, or ClinVar-derived discovery.
 
 ## Goal
 
-Build a candidate landscape from exact ClinVar matches. Use
-`candidate_inventory` as variant-level provenance evidence and
-`candidate_review_groups` as the carrier/condition review inventory.
+For a combined first pass, use the health-markers skill and
+`health_markers.review_genome`. For a ClinVar inventory, read
+`candidates_by_evidence_group` for observations, ClinVar IDs, match basis,
+call quality and review. `candidate_review_groups` gives counts by review type.
 
 > **Convention:** See `skills/conventions/evidence-quality.md`.
 
@@ -35,14 +36,14 @@ Build a candidate landscape from exact ClinVar matches. Use
 - Candidate inventories are variant-level evidence, not interpretation.
 - Candidate review groups are review targets. A heterozygous P/LP group can be
   carrier-relevance evidence; it is not a carrier-status conclusion.
-- `clinvar.scan_candidates` returns an evidence view, grouped support,
+- `clinvar.scan_candidates` returns a bounded table of grouped evidence,
   warnings, and coverage; use those fields rather than inferring priority from
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
 - The emitted inventory is capped. `candidates_by_evidence_group` lists compact
   candidate rows under each group with `selected` (candidates in the group)
-  and `emitted` (rows available); pass `evidence_groups` to inventory one
+  and `emitted` (rows shown); pass `evidence_groups` to inventory one
   group in more depth when `emitted` is below `selected`.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
@@ -64,7 +65,7 @@ unexamined is a host-agent failure mode.
 
 Materialize exact ClinVar matches for comparable Active Genome Index variants using the installed build-specific ClinVar library.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default auto, taken from the session when omitted); `force` (boolean, default false).
+**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
@@ -74,7 +75,7 @@ Materialize exact ClinVar matches for comparable Active Genome Index variants us
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `agi_path` (path, taken from the session when omitted); `db` (path, taken from the session when omitted); `output` (path); `genome_build` (string, default GRCh38, taken from the session when omitted); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 

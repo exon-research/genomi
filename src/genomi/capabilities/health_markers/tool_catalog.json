@@ -7,11 +7,13 @@
         "skills/health-markers/SKILL.md"
       ],
       "entry_operations": [
+        "health_markers.review_genome",
         "health_markers.list_domains",
         "health_markers.scan_markers",
         "health_markers.relate_measurements"
       ],
       "operations": [
+        "health_markers.review_genome",
         "health_markers.list_domains",
         "health_markers.scan_markers",
         "health_markers.relate_measurements"
@@ -123,34 +125,13 @@
               "type": "object",
               "properties": {
                 "analyte": {
-                  "type": "string",
-                  "enum": [
-                    "serum_ferritin",
-                    "transferrin_saturation",
-                    "serum_alpha_1_antitrypsin",
-                    "lipoprotein_a_mass",
-                    "lipoprotein_a_molar",
-                    "hemoglobin_a1c",
-                    "fasting_glucose",
-                    "ldl_cholesterol"
-                  ]
+                  "type": "string"
                 },
                 "value": {
                   "type": "number"
                 },
                 "unit": {
-                  "type": "string",
-                  "enum": [
-                    "µg/L",
-                    "ng/mL",
-                    "%",
-                    "mg/dL",
-                    "g/L",
-                    "µmol/L",
-                    "nmol/L",
-                    "mmol/L",
-                    "mmol/mol"
-                  ]
+                  "type": "string"
                 },
                 "date": {
                   "type": "string",
@@ -202,6 +183,47 @@
       "data_access": [
         "active_genome_index",
         "public_catalog_metadata"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "health_markers.review_genome": {
+      "capability": "health-markers",
+      "namespace": "health_markers",
+      "description": "Review all curated health markers alongside a grouped ClinVar inventory for the approved genome.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/health-markers/SKILL.md",
+      "area": "health_markers",
+      "requires": [
+        "approved_active_genome_index"
+      ],
+      "produces": [
+        "marker_calls",
+        "haplotype_calls",
+        "marker_evidence",
+        "clinical_measurements",
+        "clinvar",
+        "not_screened",
+        "evidence_envelope"
+      ],
+      "context_optional": [],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "public_catalog_metadata",
+        "local_private_match_file"
       ],
       "discovery_role": "entry_tool"
     }

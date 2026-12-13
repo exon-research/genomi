@@ -5,7 +5,7 @@ from pathlib import Path
 from ..host_response import resolve_active_response_profile
 from ..paths import shared_evidence_db_path
 from .agi_access import agi_access_status
-from .agi_records import describe_agi_record, describe_user
+from .agi_records import agi_metadata, describe_agi_record, describe_user
 from .agi_selection import _active_user, _selection_source, active_agi_record
 from .normalize import (
     DIGITIZATION_CONTRACT,
@@ -42,8 +42,10 @@ def describe_context(root: str | Path | None = None) -> JsonObject:
     selection_source = _selection_source(context, registry, active)
     active_agi_id = context.get("active_agi_id") or (active.get("agi_id") if active else None)
     active_user = _active_user(context, registry)
-    active_genome_index = describe_agi_record(active) if active else None
     active_access = agi_access_status(active_agi_id, context=context, root=root) if active_agi_id else _empty_agi_access_status(None)
+    active_genome_index = None
+    if active:
+        active_genome_index = describe_agi_record(active) if active_access.get("approved") else agi_metadata(active)
     return {
         "context_file": _path_str(context_path(root)),
         "context_scope": context_scope(root),
@@ -67,7 +69,7 @@ def describe_context(root: str | Path | None = None) -> JsonObject:
             "resume_requires": "Explicitly approve a resolved genomi agi or supply its source path in this session before sample-specific evidence is read. Selecting a user, including the default user, does not approve access.",
         },
         "users": [describe_user(user, include_genomes=False) for user in sorted(known_users, key=lambda item: str(item.get("updated_at", "")), reverse=True)],
-        "session_agis": [describe_agi_record(agi) for agi in sorted(session_agis, key=lambda item: str(item.get("updated_at", "")), reverse=True)],
+        "session_agis": [agi_metadata(agi) for agi in sorted(session_agis, key=lambda item: str(item.get("updated_at", "")), reverse=True)],
         "selection_contract": {
             "active_genome_index_optional": True,
             "supported_private_sources": [

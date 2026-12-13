@@ -59,7 +59,12 @@ def stored_schema_version(agi_path: str | Path) -> int | None:
             return None
 
 def active_genome_index_readiness(agi_path: str | Path) -> dict[str, Any]:
+    from .read_scope import completed_readiness
+
     path = Path(agi_path)
+    cached = completed_readiness(path)
+    if cached is not None:
+        return cached
     if not path.exists():
         return {
             "status": "missing",
@@ -411,6 +416,11 @@ def _public_active_genome_index_readiness(readiness: dict[str, Any], *, agi_path
         "retry_operation": "genomi.parse_source",
     }
     metadata = readiness.get("metadata") or {}
+    header = metadata.get("header") if isinstance(metadata, dict) else None
+    if isinstance(header, dict) and len(header.get("samples") or []) > 1:
+        result["agi_sample_count"] = len(header["samples"])
+    if isinstance(metadata, dict) and metadata.get("max_records") is not None:
+        result["agi_record_limit"] = metadata["max_records"]
     if isinstance(metadata, dict) and metadata.get("agi_snapshot_id"):
         result["agi_snapshot_id"] = metadata["agi_snapshot_id"]
     if result["variants_ready"] and not result["complete"]:

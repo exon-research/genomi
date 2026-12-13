@@ -132,6 +132,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             "nutrigenomics": {"nutrigenomics.list_domains", "nutrigenomics.retrieve_domain_markers"},
             "health_markers": {
                 "health_markers.list_domains",
+                "health_markers.review_genome",
                 "health_markers.scan_markers",
                 "health_markers.relate_measurements",
             },
@@ -168,8 +169,11 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             self.assertTrue(tool["description"].strip(), tool["name"])
         self.assertEqual(by_name["pharmacogenomics.review_medication"]["annotations"]["toolCapability"], "pharmacogenomics")
         self.assertEqual(by_name["pharmacogenomics.review_medication"]["annotations"]["discoveryRole"], "entry_tool")
+        self.assertEqual(
+            by_name["clinvar.scan_candidates"]["annotations"]["produces"],
+            ["summary", "candidate_review_groups", "candidates_by_evidence_group", "evidence_envelope"],
+        )
         for operation in (
-            "clinvar.scan_candidates",
             "pharmacogenomics.review_medication",
             "gwas.compare_variant_associations",
             "functional_genomics.compare_gene_perturbation",

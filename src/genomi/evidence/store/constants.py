@@ -8,14 +8,18 @@ from ...runtime.sqlite_support import (
     LONG_WRITE_BUSY_TIMEOUT_SECONDS,
 )
 
-CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v13"
+CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v14"
 CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v1"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
 CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v1"
 STRICT_PATHOGENIC_CLINSIG = {"Pathogenic", "Likely_pathogenic", "Pathogenic/Likely_pathogenic"}
 CONFLICTING_CLINSIG = "Conflicting_classifications_of_pathogenicity"
 VUS_CLINSIG = "Uncertain_significance"
-ASSOCIATION_CLINSIG = {"association", "risk_factor", "protective"}
+# ClinVar germline vocabulary: https://www.ncbi.nlm.nih.gov/clinvar/docs/clinsig/
+ASSOCIATION_CLINSIG = {
+    "association", "risk_factor", "protective",
+    "established_risk_allele", "likely_risk_allele", "uncertain_risk_allele",
+}
 DRUG_RESPONSE_CLINSIG = {"drug_response"}
 BENIGN_CLINSIG = {"Benign", "Likely_benign", "Benign/Likely_benign"}
 HIGH_REVIEW_STATUS = {
@@ -112,7 +116,7 @@ CANDIDATE_EVIDENCE_GROUPS = [
     ),
     (
         "clinvar_risk_association_protective",
-        "ClinVar clinical significance contains association, risk_factor, or protective.",
+        "ClinVar clinical significance contains association, risk factor, a risk allele classification, or protective.",
     ),
     (
         "clinvar_drug_response",

@@ -190,7 +190,9 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
                 "After the user approves Active Genome Index access for this chat, call active_genome_index.approve_access."
             ),
         )
-    genome_build = _str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    genome_build = _str(params, "genome_build", "auto")
+    if genome_build.lower() == "auto":
+        genome_build = _default_genome_build_from_approved_agi(params) or "GRCh38"
     result = variant_lookup.lookup_variant(
         query=params.get("query"),
         rsid=params.get("rsid"),

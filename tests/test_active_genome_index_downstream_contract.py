@@ -15,7 +15,6 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
-from genomi.runtime.libraries import registry as library_registry
 
 from tests.support.active_genome_index.contract_cases import (
     LOCUS_CONTRACTS,
@@ -37,6 +36,7 @@ from tests.support.matrix.capability_contract import (
     SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS,
     STATEFUL_RUNTIME_EXECUTABLE_OPERATIONS,
 )
+from tests.support.matrix.clinvar_release import installed_clinvar_release
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.matrix.source_external_operations import assert_external_source_operations
 from tests.support.matrix.source_runtime_operations import assert_stateful_runtime_operations
@@ -721,6 +721,9 @@ class ActiveGenomeIndexDownstreamContractTests(
 
     def _assert_health_marker_contract(self, contract: SourceContractCase) -> None:
         with self.subTest(source=contract.case_id, contract="health_markers"):
+            review = call_operation("health_markers.review_genome")
+            self.assertEqual(len(review["marker_calls"]), len(health_marker_catalog.marker_records()))
+            self.assertFalse(review["evidence_envelope"]["negative_inference"]["allowed"])
             screen = call_operation("health_markers.scan_markers")
             self.assertEqual(screen["status"], "completed", screen)
             # The synthetic contract loci sit away from every curated marker,
@@ -759,14 +762,14 @@ class ActiveGenomeIndexDownstreamContractTests(
         )
         later_release = earlier_release.replace("CLNSIG=Pathogenic", "CLNSIG=Likely_benign", 1)
         with self.subTest(source=contract.case_id, contract="evidence_updates"):
-            with self._installed_clinvar_release(earlier_release, file_date="2026-01-05"):
+            with installed_clinvar_release(self.genomi_home, earlier_release, file_date="2026-01-05"):
                 recorded = call_operation("evidence_updates.record_finding_snapshot")
             self.assertEqual(recorded["snapshot_state"], "snapshot_recorded", recorded)
             self.assertEqual(recorded["finding_snapshot"]["library"], "clinvar-grch37")
             self.assertEqual(recorded["finding_snapshot"]["library_version"], "2026-01-05")
             self.assertEqual(recorded["finding_snapshot"]["finding_count"], EXPECTED_CLINVAR_MATCHED_ALLELES)
 
-            with self._installed_clinvar_release(later_release, file_date="2026-02-02"):
+            with installed_clinvar_release(self.genomi_home, later_release, file_date="2026-02-02"):
                 compared = call_operation("evidence_updates.compare_finding_snapshot")
             self.assertEqual(compared["comparison_state"], "changes_found", compared)
             self.assertEqual(compared["current_reading"]["library_version"], "2026-02-02")
@@ -792,20 +795,6 @@ class ActiveGenomeIndexDownstreamContractTests(
             )
             self.assertEqual(reclassified["from"]["clinical_significance"], "Pathogenic")
             self.assertEqual(reclassified["to"]["clinical_significance"], "Likely_benign")
-
-    @contextmanager
-    def _installed_clinvar_release(self, release_text: str, *, file_date: str):
-        """Install a ClinVar release as the clinvar-grch37 library for the enclosed calls only."""
-
-        target = self.genomi_home / library_registry.get("clinvar-grch37").targets[0]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        header, body = release_text.split("\n", 1)
-        with gzip.open(target, "wt", encoding="utf-8") as handle:
-            handle.write(f"{header}\n##fileDate={file_date}\n{body}")
-        try:
-            yield
-        finally:
-            target.unlink()
 
     def _assert_rare_variant_contract(self, contract: SourceContractCase, clinvar_db: Path) -> None:
         is_array = contract.expected_format not in {"vcf", "gvcf", "bam", "fastq", "genome"}
