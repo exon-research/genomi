@@ -162,6 +162,8 @@ def _schema_constraint_note(keyword: str, value: Any) -> str:
         return "Input constraint: see operation documentation for accepted parameter combinations."
     if keyword == "allOf":
         return f"Input constraint: all of these requirement groups apply: {'; '.join(alternatives)}."
+    if keyword == "oneOf":
+        return f"Supply exactly one group ({' or '.join(alternatives)})."
     return f"Input constraint: provide at least one of these requirement groups: {'; '.join(alternatives)}."
 
 

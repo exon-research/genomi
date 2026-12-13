@@ -119,12 +119,17 @@ def _ccre_class(parts: list[str]) -> str:
 
 
 def _region_query(*, chrom: str | None, start: int | str | None, end: int | str | None, region: str | None) -> dict[str, Any]:
-    if region:
-        match = re.fullmatch(r"\s*([^:]+):([0-9,]+)(?:-([0-9,]+))?\s*", region)
+    if region is not None:
+        if any(item is not None for item in (chrom, start, end)):
+            return {"error": "Supply one interval representation."}
+        coordinate = r"([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)"
+        match = re.fullmatch(rf"\s*([^:\s]+):{coordinate}(?:-{coordinate})?\s*", region)
         if not match:
             return {"error": "region must look like chrom:start-end."}
-        parsed_start = int(match.group(2).replace(",", ""))
-        parsed_end = int((match.group(3) or match.group(2)).replace(",", ""))
+        parsed_start = _safe_int(match.group(2))
+        parsed_end = _safe_int(match.group(3) or match.group(2))
+        if parsed_start is None or parsed_end is None:
+            return {"error": "Invalid region coordinates."}
         return _validated_region(match.group(1), parsed_start, parsed_end)
     parsed_start = _safe_int(start)
     parsed_end = _safe_int(end)
@@ -134,6 +139,8 @@ def _region_query(*, chrom: str | None, start: int | str | None, end: int | str 
 
 
 def _validated_region(chrom: str, start: int, end: int) -> dict[str, Any]:
+    if not _clean_chrom(chrom) or re.search(r"[:\s]", chrom.strip()):
+        return {"error": "A chromosome name is required."}
     if start < 1 or end < 1 or end < start:
         return {"error": "start and end must be 1-based coordinates with end >= start."}
     return {"chrom": _clean_chrom(chrom), "start": start, "end": end}

@@ -222,16 +222,20 @@
         "type": "object",
         "properties": {
           "chrom": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S"
           },
           "start": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           },
           "end": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           },
           "region": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S"
           },
           "assembly": {
             "type": "string",
@@ -250,7 +254,17 @@
             "$ref": "#/schema_fragments/properties/limit_100"
           }
         },
-        "required": [],
+        "required": ["assembly"],
+        "oneOf": [
+          {
+            "required": ["region"],
+            "not": {"anyOf": [{"required": ["chrom"]}, {"required": ["start"]}, {"required": ["end"]}]}
+          },
+          {
+            "required": ["chrom", "start", "end"],
+            "not": {"required": ["region"]}
+          }
+        ],
         "additionalProperties": false
       },
       "skill": "skills/analytical-grounding/SKILL.md",

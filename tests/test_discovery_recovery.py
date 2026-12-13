@@ -262,6 +262,27 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             )
             queue.assert_not_called()
 
+    def test_intervals_require_assembly_and_one_coordinate_representation(self) -> None:
+        def invoke(params):
+            return _call("genomi.invoke", {"tool": "region.retrieve_features", "params": params})
+
+        with mock.patch.object(background_jobs, "start_operation_job") as worker:
+            empty = invoke({})
+            self.assertEqual(empty["missing_required_params"], ["assembly"])
+            actions = empty["evidence_envelope"]["next_actions"]
+            self.assertEqual(actions[-1]["alternatives"], [["region"], ["chrom", "start", "end"]])
+            for params in (
+                {"start": 20, "chrom": "1"},
+                {"region": "1:20", "end": 22},
+                {"region": "1:20", "chrom": "2", "start": 10, "end": 20},
+                {"chrom": "1", "start": 0, "end": 10},
+            ):
+                with self.subTest(params=params):
+                    result = invoke({"assembly": "GRCh38", **params})
+                    self.assertEqual(result["error"], "invalid_params")
+                    self.assertFalse(result["evidence_envelope"]["negative_inference"]["allowed"])
+            worker.assert_not_called()
+
     def test_missing_alternative_groups_only_request_outstanding_fields(self) -> None:
         for name, params, key, shape in (
             ("variant.resolve", {"chrom": "1"}, "pos", {"type": "integer"}),

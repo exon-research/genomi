@@ -298,6 +298,22 @@ class AnalyticalGroundingTests(unittest.TestCase):
         self.assertIn("GENCODE GTF", result["source_coverage"]["sources_consulted"])
         self.assertIn("ENCODE cCRE BED", result["source_coverage"]["sources_consulted"])
 
+    def test_region_points_and_invalid_coordinate_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bed = Path(tmp) / "track.bed"
+            bed.write_text("chr3\t1249\t1250\tfeature\n")
+            params = {"assembly": "GRCh38", "encode_ccre_bed": bed}
+            lookup = analytical_grounding.retrieve_region_feature_annotation
+            point = lookup(**params, region="chr3:1,250")
+            explicit = lookup(**params, chrom="3", start=1250, end=1250)
+            self.assertEqual(point["features"], explicit["features"])
+            self.assertEqual(point["features"][0]["overlap_bp"], 1)
+            for region in ("chr:1", "3:,", "3:1,,250", "3:1,25", "3:10-9"):
+                with self.subTest(region=region):
+                    result = lookup(**params, region=region)
+                    self.assertEqual(result["status"], "invalid_interval")
+                    self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+
     def test_region_feature_annotation_rejects_unsupported_assembly(self) -> None:
         result = analytical_grounding.retrieve_region_feature_annotation(
             region="1:100-200",

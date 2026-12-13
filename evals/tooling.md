@@ -87,7 +87,7 @@ comparing operations. An exact lookup assumes a known name.
 | phenotype.compare_drug_target_evidence | 46,717 | 8,684 |
 | variant.resolve | 27,034 | 18,269 |
 
-Sizes are UTF-8 bytes of `operation_discovery_payload` serialized with
+Measurements at `52cb36c` count UTF-8 bytes of `operation_discovery_payload` serialized with
 compact JSON and literal Unicode. For each row, compare the parent
 `capability` selector with the `operation` selector. The discovery tests
 check definition identity and document contents across 124 operations.
@@ -96,3 +96,12 @@ features from synthetic GTF and BED files and distinguish empty coverage
 from unavailable libraries. Longer documents may still require log
 access. These are transport measurements. Actual context costs depend
 on host caching, tokenization and whether the agent uses the directory.
+
+
+## Region contract
+
+Supply an assembly and either a region string or separate chromosome,
+start and end fields. Tests exercise the same one-base feature at
+`chr3:1,250` and `chrom=3, start=1250, end=1250` against a synthetic
+BED file. A mixed representation fails validation before a worker starts.
+A malformed interval cannot establish a clean empty search.

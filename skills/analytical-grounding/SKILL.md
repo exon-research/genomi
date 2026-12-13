@@ -97,7 +97,7 @@ Retrieve canonical member genes for a controlled pathway or gene-set source enti
 
 Retrieve genomic-region feature annotations from supplied or installed GENCODE and ENCODE annotation files.
 
-**Params**: `chrom` (string); `start` (integer); `end` (integer); `region` (string); `assembly` (string, one of GRCh37 | GRCh38); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100).
+**Params**: `assembly` (string, required, one of GRCh37 | GRCh38); `chrom` (string); `start` (integer, at least 1); `end` (integer, at least 1); `region` (string); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100). Supply exactly one group (region or chrom, start, end).
 
 **Use when**: The user or an upstream tool supplies a genomic interval and the agent needs transcript or regulatory-feature overlaps for an explicit GRCh37 or GRCh38 assembly.
 
