@@ -27,7 +27,7 @@ def build_bcftools_norm_command(
     output_path: str | Path,
     *,
     split_multiallelic: bool = True,
-    check_ref: str = "s",
+    check_ref: str = "e",
     output_type: str | None = None,
     allow_malformed_tags: bool = False,
 ) -> list[str]:
@@ -60,7 +60,7 @@ def normalize_vcf(
     output_path: str | Path | None = None,
     *,
     split_multiallelic: bool = True,
-    check_ref: str = "s",
+    check_ref: str = "e",
     index_output: bool = True,
     allow_malformed_tags: bool = False,
     dry_run: bool = False,

@@ -71,7 +71,7 @@ class ExternalWrapperTests(unittest.TestCase):
                 "--fasta-ref",
                 str(TINY_FASTA),
                 "--check-ref",
-                "s",
+                "e",
                 "--output-type",
                 "z",
                 "--output",
@@ -81,6 +81,15 @@ class ExternalWrapperTests(unittest.TestCase):
                 str(TINY_VCF),
             ],
         )
+
+    def test_normalization_requires_the_matching_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vcf = Path(tmp) / "swapped.vcf"
+            vcf.write_text(TINY_NORMALIZE_VCF.read_text().replace("\tC\tT\t", "\tT\tC\t"))
+            with self.assertRaises(RuntimeError):
+                normalize_vcf(vcf, TINY_NORMALIZE_FASTA, Path(tmp) / "mismatched.vcf")
+            valid = normalize_vcf(TINY_NORMALIZE_VCF, TINY_NORMALIZE_FASTA, Path(tmp) / "matched.vcf")
+            self.assertEqual(valid["status"], "completed")
 
     def test_normalize_dry_run_does_not_require_bcftools(self) -> None:
         result = normalize_vcf(TINY_VCF, TINY_FASTA, "out.vcf.gz", dry_run=True)
