@@ -1,6 +1,6 @@
 # What Genomi should own
 
-Engineering decision record · 13 December 2026 · baseline `ad80204` · initial runtime `277bf64` · [approved interface changes](#approved-interface-changes)
+Engineering decision record · 13 December 2026 · baseline `ad80204` · initial runtime `277bf64` · [approved interface changes](#approved-interface-changes) · [AGI 10 measurements](measurements.md#agi-annotation-storage-on-master)
 
 **Keep a narrow, local research engine.** Give agents reliable access to approved samples, allele-aware evidence with explicit gaps, reproducible quantitative checks and changes across releases. Let the agent choose hypotheses, sources, comparisons, quality policy and conclusions. Use ordinary scientific software directly wherever those protections add little. Treat MCP as one transport. A general scientific agent already has a programming environment.
 
@@ -64,7 +64,9 @@ The [scope](../../src/genomi/active_genome_index/read_scope.py) reuses verificat
 
 **Now, implemented.** Keep one validated dispatch path with two clients, MCP for interactive and resumable work and Python for local composition. Route registered reads through one scoped reader. Keep the source registry, consent checks and evidence contract common to both. Preserve typed errors across the boundary. No agent-written program executes on a remote Genomi server.
 
-**Upgrade boundary.** Before adopting this branch, review the scope of the supported update. The current updater can refresh libraries, rebuild retrieval indexes and schedule a background reparse for **every registered stale index with an available intake source**, even for a targeted library selection. A missing source is reported as skipped. The scheduling loop does not establish fresh chat approval for each source. Run an update only where that maintenance scope is authorized. After update, restart the server and host. AGI 8 requires a reparse from the approved source to build 9. Never patch the version number in place. Verify completion including the reference pass before negative inference. If the original input is unavailable or no longer approved, leave the result blocked. Check available space first. Reimport rejected score files with verified builds and counts and re-evaluate dependent reference panels and saved interpretations. Reopen only the desired session context. No existing user's installation, library set, index or journal was migrated for this audit.
+**Master follow-up.** AGI 10 stores long INFO fields losslessly in SQLite. On [two public inputs](measurements.md#agi-annotation-storage-on-master) registered storage fell from 7.33 to 4.43 GB on HG002 and stayed at 40 MB on HG00096. The reader retains sample-specific filtering, annotation boundaries and the actual end of merged reference runs. ClinVar applies both site and genotype filters. The immutable copy and whole-file verification still dominate small investigations.
+
+**Upgrade boundary.** Review the scope of the supported update. The current updater can refresh libraries, rebuild retrieval indexes and schedule a background reparse for **every registered stale index with an available intake source**, even for a targeted library selection. A missing source is reported as skipped. The scheduling loop does not establish fresh chat approval for each source. Run an update only where that maintenance scope is authorized. After update, restart the server and host. Indexes older than AGI 10 require a reparse from the approved source. Never patch the version number in place. Verify completion including the reference pass before negative inference. If the original input is unavailable or no longer approved, leave the result blocked. Check available space first. Reimport rejected score files with verified builds and counts and re-evaluate dependent reference panels and saved interpretations. Reopen only the desired session context. No existing user's installation, library set, index or journal was migrated for this audit.
 
 **Next, in priority order**
 
@@ -78,6 +80,7 @@ The [scope](../../src/genomi/active_genome_index/read_scope.py) reuses verificat
 
 Owner approval covered discovery and evidence presentation. The [design principles](../../AGENTS.md) now specify the optional direct Lab surface and lossless compact representation. The reader boundary, central library manager, source-specific priors, session approval and scientific defaults are unchanged.
 
+* **Catalog search.** Use `genomi.list_resources` with `{"tools":{"match":"min_depth region"}}` for a literal search across names, capabilities, descriptions and parameter names. Narrow a broad match list or request the definition by exact name. The search never selects a tool for execution.
 * **Discovery.** Core startup has 19 tools. Expand `{"capability":"genomilab"}` via `tools/list` for the skill and 19 direct contracts. Tool-only hosts can inspect them via `genomi.list_resources` with `{"tools":{"capability":"genomilab"}}`. Static hosts need `GENOMI_MCP_GENOMILAB=1` on the local server and a restart to make those tools callable through their client. Lab remains direct-only. Discovery cannot grant consent or run the operations through an independent worker. The dependencies remain installed.
 * **Evidence.** Full presentation remains the default. Hosts may pass `{"tool":"clinvar.scan_candidates","params":{},"view":"compact"}` to `genomi.invoke` in an approved session. A completed background job can encode repeated objects using one ordered column list and a value array for each row. No scientific record is dropped to get the reduction. Different key sets stay in object form, preserving missing versus null. The envelope, defaults, conflicting groups and limitations stay available. Use the returned `check` when a job is pending. For full replay use `full_trace.operation` with `full_trace.params`. Read `operation_result`. Replay uses the original job, the normal context checks and a digest of the full presented result. It cannot reconstruct an expired job. Python, inline execution and results without a size benefit keep full presentation.
 
@@ -85,7 +88,7 @@ See the [follow-up measurements](measurements.md#approved-interface-follow-up) f
 
 ## Independent challenge
 
-Three reviewers worked in separate Git worktrees and examined functionality beyond the patches. Counts overlap and should not be added to the full suite.
+Three reviewers worked in separate Git worktrees and examined functionality beyond the patches. The [follow-up](measurements.md#sample-filtering-and-catalog-search) includes independent checks of annotations, schema migration, sample filters, lifted alleles and discovery. Counts overlap and should not be added to the full suite.
 
 | Review | Challenge and resolution |
 |---|---|

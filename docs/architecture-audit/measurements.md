@@ -163,3 +163,32 @@ python -m pytest -q -W error
 ```
 
 For fresh imports alternate `context.py --startup` five times per tree before the full invocation. Optional integration tests need local loopback, both public liftover chains, Java and the managed PharmCAT jar. The initial clean runtime candidate at `277bf64` passed **1,736 tests and 3,812 subtests** with warnings as errors, no skips, plus the locked dependency and Ruff checks. A restricted run lacked sockets and assets. The complete rerun used an isolated home with the requisite public assets and local sockets. These checks validate implementation behavior only.
+
+## AGI annotation storage on master
+
+The storage trial compares `b768f1b` with the schema 10 annotation codec in `1992376`. Both use a fresh home, the same approved public files above and the same disk-backed filesystem for the home and SQLite scratch. The codec ran before the final schema guards and later filter, block and catalog changes. These are full input builds. The new runner also checks raw INFO at the sampled anchors against unparsed tabix lines after the timed reads.
+
+| Measurement | [HG002 before](results/annotations-pregiab.txt) | [HG002 packed](results/annotations-postgiab.txt) | [HG00096 before](results/annotations-prekg.txt) | [HG00096 packed](results/annotations-postkg.txt) |
+|---|---:|---:|---:|---:|
+| Registered home, bytes | 7,329,084,890 | 4,429,903,325 | 40,170,974 | 40,170,977 |
+| Parse and register, seconds | 91.71 | 81.86 | 1.73 | 2.92 |
+| Parent peak KiB at registration | 572,916 | 572,796 | 106,640 | 105,064 |
+| Authorized open, repeat median ms | 4,296 | 1,967 | 20.8 | 26.6 |
+| 256 anchors with open reader, repeat median ms | 75.0 | 82.3 | 35.4 | 39.0 |
+| Six calls in a batch, repeat median ms | 3,751 | 1,974 | 142 | 167 |
+
+**Result.** HG002 saved 2.90 GB (39.6%). The shorter chromosome 22 annotations yielded no meaningful storage change. All 512 sampled anchor groups matched POS, REF, ordered ALT, genotype indices and raw annotation text. All 213 matched contributions on each file agreed with the independent calculation. HG00096 retained one additional unresolved overlap. The six separate calls and batch agreed within each run, including the six unknown results on HG00096. An independent prefix check also compared all INFO fields on the first 32,000 records of each input. We did not compare every whole-genome field.
+
+**Tradeoffs.** Both indexes retain a writable build and a physically independent approved revision. The immutable artifact still gets a full SHA-256 verification. Sharing the same inode would let a build-path edit change approved bytes. Repeated verification costs less work when the artifact shrinks. The packed HG002 home still takes about 28 times the bytes of the input plus tabix, which together occupy 157,902,367 bytes. The approved reader supplies additional genotype, interval and provenance semantics. For a standalone public position lookup tabix remains the cheaper choice.
+
+The first 70,000 HG002 INFO values averaged 625 bytes. A trial of ISA-L zlib levels 0 and 1 yielded about 403 and 277 bytes respectively. Schema 10 uses level 1 when a field of at least 256 characters fits the 1 MiB input bound and shrinks. A bounded batch-local cache reuses identical encodings. No source or dictionary is needed to recover the text. The [reader and export tests](../../tests/test_agi_info.py) cover corruption, Unicode, maximum size, phased multiallelic samples, annotation boundaries and schema refusal. On synthetic adjacent blocks both immediate and deferred reads preserved separate notes, LEN and minimum depth, with matching exported ends. Correctly retaining these boundaries can increase row count.
+
+**Timing limits.** The shared host varied substantially. The baseline six-call tail overlapped candidate preparation. The independent 32,000-record trials showed more serial build CPU time on both inputs. Even on HG002 the warm anchor read was slower in this pair. Use the byte count to justify the change. Treat elapsed times as observations with no general speed guarantee.
+
+**Replay.** Use the public input preparation and [runner](../../scripts/audit/genome.py) above. Set TMPDIR and SQLITE_TMPDIR to the same private directory on a disk with room for both full databases, canonical input, shard files and index creation. The runner creates and removes isolated homes. The previous measurements in this document remain historical results for their named commits.
+
+## Sample filtering and catalog search
+
+A PASS site can contain a failed genotype. [Matching tests](../../tests/test_clinvar_observed_alleles.py) keep FILTER and FORMAT/FT separate. In an independent direct and lifted fixture, each assembly produced five unfiltered matches and three passing matches. PASS/LowQual and FAIL/PASS were both excluded. Raw VCF and AGI agreed, all 16 AGI matches preserved INFO, and all four cache readbacks agreed.
+
+Literal discovery on `fe1b40b` uses all query terms and returns every match in name order. UTF-8 compact JSON for the disclosure object measured 229 bytes for `min_depth region` (one match), 593 for `overlap` (three), and 8,617 for `.` (all 125). More than 12 matches omit descriptions. Each definition is still available by exact name. These counts exclude the host wrapper. [Tests](../../tests/test_discovery_recovery.py) check keyword and parameter matches, empty results, invalid requests, broad result size and direct-only dispatch markers.

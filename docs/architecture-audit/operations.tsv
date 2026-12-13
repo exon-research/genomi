@@ -35,7 +35,7 @@ genomi.check_libraries	genomi	1	0	0	-	metadata_only	focused_tool	SKILL.md	839	ge
 genomi.describe_context	genomi	1	0	0	-	metadata_only	entry_tool	SKILL.md	807	genomi.operations.registry.handlers_agi_lifecycle._genomi_describe_context
 genomi.install	genomi	1	0	1	public_reference_downloads	local_private	entry_tool	SKILL.md	1665	genomi.operations.registry.handlers_admin._genomi_install
 genomi.invoke	genomi	1	0	0	-	local_private	entry_tool	SKILL.md	1300	genomi.operations.registry.handlers_admin._genomi_invoke
-genomi.list_resources	genomi	1	0	0	-	metadata_only	focused_tool	SKILL.md	1126	genomi.operations.registry.handlers_admin._resources_list
+genomi.list_resources	genomi	1	0	0	-	metadata_only	focused_tool	SKILL.md	1352	genomi.operations.registry.handlers_admin._resources_list
 genomi.parse_source	genomi	1	0	1	-	local_private	entry_tool	skills/active-genome-index/SKILL.md	1868	genomi.operations.registry.handlers_admin._genomi_parse_source
 genomi.search_indexes	genomi	1	0	0	-	metadata_only	focused_tool	SKILL.md	1704	genomi.operations.registry.handlers_admin._genomi_search_indexes
 genomi.set_response_profile	genomi	1	0	1	-	metadata_only	focused_tool	SKILL.md	857	genomi.operations.registry.handlers_admin._genomi_set_response_profile
