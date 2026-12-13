@@ -10,6 +10,7 @@ from ..clinvar_match_model import (
     MATCH_BASIS_EXACT_ALLELE,
     MATCH_BASIS_MULTIALLELIC_ALT,
 )
+from .agi_info import unpack_agi_info
 from .record_kinds import RECORD_KIND_ARRAY_CALL, RECORD_KIND_VARIANT_CALL
 from .reader import ActiveGenomeIndexReader
 
@@ -57,6 +58,8 @@ def stage_clinvar_match_records(
     """Materialize the AGI rows ClinVar matching may read into temp tables."""
 
     reader.ensure_ready()
+    # Keep staging and liftover compact. Only materialize text for matches.
+    connection.create_function("agi_info_text", 1, unpack_agi_info, deterministic=True)
     alias = "_agi_clinvar_records"
     reader.attach_to(connection, alias)
     try:

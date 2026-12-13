@@ -12,7 +12,11 @@ import contextlib
 import json
 import os
 import sqlite3
-from ._agi_readiness import ActiveGenomeIndexSchemaTooNew, _active_genome_index_readiness_from_connection
+from ._agi_readiness import (
+    _active_genome_index_readiness_from_connection,
+    ensure_active_genome_index_complete,
+    guard_agi_rebuild,
+)
 from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
 from .identity import agi_snapshot_identity_from_metadata, mint_agi_snapshot_identity, source_content_sha256 as _source_content_sha256
 from .record_kinds import RECORD_KIND_NO_CALL
@@ -43,6 +47,7 @@ def create_active_genome_index(
         Path(agi_path) if agi_path is not None else default_agi_path(vcf_path)
     )
     agi_path.parent.mkdir(parents=True, exist_ok=True)
+    _guard_agi_rebuild(agi_path)
     effective_source_format = source_format or ("gvcf" if include_reference else "vcf")
     # Schema v3 contract: the Active Genome Index must always carry a
     # canonical bgzip source so capability tools never reopen the intake.
@@ -111,6 +116,7 @@ def create_active_genome_index(
     # another process just finished — that converts the slow path into the
     # fast path for every follower.
     with _active_genome_index_build_lock(agi_path):
+        _guard_agi_rebuild(agi_path)
         if reuse_existing:
             cached = _cached_active_genome_index_if_usable(
                 vcf_path,
@@ -208,6 +214,12 @@ def _has_reference_tail(stats: ActiveGenomeIndexStats) -> bool:
     return stats.variant_records < stats.total_records
 
 
+def _guard_agi_rebuild(agi_path: Path) -> None:
+    if agi_path.exists():
+        with connect_existing(agi_path) as connection:
+            guard_agi_rebuild(connection)
+
+
 def _cached_active_genome_index_if_usable(
     vcf_path: Path,
     agi_path: Path,
@@ -231,20 +243,6 @@ def _cached_active_genome_index_if_usable(
     stat = vcf_path.stat()
     if not readiness["complete"]:
         return None
-    stored_schema_version = metadata.get("schema_version")
-    try:
-        stored_schema_version_int = int(stored_schema_version) if stored_schema_version is not None else None
-    except (TypeError, ValueError):
-        stored_schema_version_int = None
-    if stored_schema_version_int is None or stored_schema_version_int < SCHEMA_VERSION:
-        return None
-    if stored_schema_version_int > SCHEMA_VERSION:
-        raise ActiveGenomeIndexSchemaTooNew(
-            f"Active Genome Index at {agi_path} has schema_version="
-            f"{stored_schema_version_int}; this Genomi runtime only "
-            f"supports up to schema_version={SCHEMA_VERSION}. Upgrade "
-            "Genomi before reading this Active Genome Index."
-        )
     if metadata.get("vcf_path") != str(vcf_path):
         return None
     if source_format is not None and metadata.get("source_format") != source_format:
@@ -431,6 +429,7 @@ def append_reference_pass(
     vcf_path = Path(vcf_path) if vcf_path is not None else _canonical_source_for_index(agi_path)
     workers = _resolved_parallel_workers(vcf_path, parallel_workers=parallel_workers, max_records=None)
     with _active_genome_index_build_lock(agi_path):
+        ensure_active_genome_index_complete(agi_path)
         readiness = _active_genome_index_readiness_from_path(agi_path)
         if readiness.get("complete"):
             return {

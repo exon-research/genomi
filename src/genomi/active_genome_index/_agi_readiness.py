@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .agi_info import unpack_agi_info
 from .observations import vcf_call
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .vcf import iter_records
@@ -41,6 +42,18 @@ def active_genome_index_summary(agi_path: str | Path) -> dict[str, Any]:
         "metadata": readiness["metadata"],
         "stats": readiness["stats"],
     }
+
+def guard_agi_rebuild(connection: sqlite3.Connection) -> None:
+    """Reject newer schemas before resetting a build, including forced imports."""
+    metadata = connection.execute(
+        "select 1 from sqlite_master where type='table' and name='metadata'"
+    ).fetchone()
+    if metadata and check_agi_schema_compatibility(connection) == AGI_SCHEMA_TOO_NEW:
+        raise ActiveGenomeIndexSchemaTooNew(
+            f"Active Genome Index was built by a newer Genomi runtime "
+            f"(current schema {SCHEMA_VERSION}). Upgrade Genomi before rebuilding it."
+        )
+
 
 def stored_schema_version(agi_path: str | Path) -> int | None:
     try:
@@ -303,7 +316,7 @@ def _fail_example_rows(connection: sqlite3.Connection, limit: int, *, variants_o
                 "genotype": row["genotype"],
                 "depth": row["depth"],
                 "genotype_quality": row["genotype_quality"],
-                "info_raw": row["info"],
+                "info_raw": unpack_agi_info(row["info"]),
                 "format_raw": row["format"],
                 "sample_raw": row["sample"],
             }

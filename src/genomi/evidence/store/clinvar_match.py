@@ -604,7 +604,7 @@ def _clinvar_index_direct_select_sql(
                 r.genotype as agi_record_genotype,
                 r.record_kind as agi_record_kind,
                 r.observed_alleles as agi_record_observed_alleles,
-                r.info as agi_record_info,
+                agi_info_text(r.info) as agi_record_info,
                 null as source_format,
                 cv.chrom as chrom,
                 cv.pos as pos,

@@ -9,6 +9,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
+from .agi_info import unpack_agi_info
 from .filtering import passing_filter_sql
 from .observations import normalize_allele
 from .reference_coverage import reference_segments
@@ -405,7 +406,7 @@ def _index_record_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     ref = None if row["ref"] == "." else row["ref"]
     alt = None if row["alt"] == "." else row["alt"]
     info_genes = _json_list(row["info_genes"]) if _row_has_key(row, "info_genes") else []
-    info_raw = row["info"] if _row_has_key(row, "info") else ""
+    info_raw = unpack_agi_info(row["info"]) if _row_has_key(row, "info") else ""
     format_raw = row["format"] if _row_has_key(row, "format") else ""
     sample_raw = row["sample"] if _row_has_key(row, "sample") else ""
     payload: dict[str, Any] = {

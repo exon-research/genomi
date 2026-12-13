@@ -173,6 +173,23 @@ def run(path, build):
         flush=True,
     )
     assert actual == expected
+    # Preserve source spelling (including repeated tags, flags and precision).
+    # VariantFile serializes its parsed values, so compare raw tabix lines.
+    with pysam.TabixFile(str(path)) as source:
+        expected_info = [
+            [
+                row.split("\t")[7]
+                for row in source.fetch(c, p - 1, p)
+                if int(row.split("\t", 2)[1]) == p
+            ]
+            for c, p in targets
+        ]
+    observed_info = [
+        [record["info_raw"] for record in group]
+        for group in reader.query_anchors(targets)
+    ]
+    assert observed_info == expected_info
+    print(dict(exact_info=sum(map(len, expected_info))), flush=True)
     # A deterministic additive panel, independent of disease annotations.
     panel = []
     for (c, p), rows in zip(targets, expected, strict=True):

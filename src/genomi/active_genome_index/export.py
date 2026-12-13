@@ -10,8 +10,10 @@ from ..runtime.external import file_metadata, matching_manifest, utc_now, write_
 from ..runtime.handoff import evidence_context
 from .active_genome_index import (
     connect,
+    ensure_active_genome_index_complete,
     read_header_from_active_genome_index,
 )
+from .agi_info import unpack_agi_info
 from .filtering import passing_filter_sql
 from .vcf_info import format_vcf_info
 
@@ -46,6 +48,7 @@ def export_variants(
         raise ValueError("export writes plain VCF; use .vcf output, then normalize through genomi call genomi.parse_source")
     if chrom_style not in {"input", "no-chr", "chr"}:
         raise ValueError("chrom_style must be one of: input, no-chr, chr")
+    ensure_active_genome_index_complete(agi_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     selected_contigs = _selected_contigs(primary_contigs_only=primary_contigs_only, contigs=contigs)
@@ -233,7 +236,7 @@ def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_c
     rsid = first["rsid"] if first["rsid"] not in (None, "") else "."
     alt = first["alt"] if first["alt"] not in (None, "", ".") else "."
     qual = first["qual"] if first["qual"] not in (None, "") else "."
-    info = format_vcf_info(first["info"])
+    info = format_vcf_info(unpack_agi_info(first["info"]))
     fmt = first["format"] if first["format"] not in (None, "") else None
     fields = [
         chrom,

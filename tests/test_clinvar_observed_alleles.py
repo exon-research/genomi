@@ -159,6 +159,7 @@ class ClinvarObservedAlleleTests(unittest.TestCase):
             db = Path(tmp) / "evidence.sqlite"
             clinvar_vcf = self._write_clinvar_vcf(Path(tmp) / "clinvar.vcf")
             import_clinvar_vcf(clinvar_vcf, db, source_version="fixture")
+            info = "AF=0.200;FLAG;NOTE=" + "abcdef" * 100
             sample_vcf = Path(tmp) / "sample-non-pass.vcf"
             sample_vcf.write_text(
                 "\n".join(
@@ -167,7 +168,7 @@ class ClinvarObservedAlleleTests(unittest.TestCase):
                         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
                         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE",
                         "1\t100\trsFiltered\tA\tC\t.\tLowQual\t.\tGT\t0/1",
-                        "1\t100\trsPassing\tA\tC\t.\tPASS\t.\tGT\t0/1",
+                        f"1\t100\trsPassing\tA\tC\t.\tPASS\t{info}\tGT\t0/1",
                     ]
                 )
                 + "\n",
@@ -186,6 +187,8 @@ class ClinvarObservedAlleleTests(unittest.TestCase):
         self.assertEqual(sorted(payload), ["clinvar", "match_provenance", "sample_variant"])
         self.assertEqual(payload["match_provenance"]["source_format"], "vcf")
         self.assertEqual(payload["match_provenance"]["agi_record"]["source_format"], "vcf")
+        self.assertEqual(payload["match_provenance"]["agi_record"]["info"], info)
+        self.assertEqual(payload["sample_variant"]["agi_record_info"], info)
 
     def test_active_genome_index_max_records_windows_before_pass_filter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

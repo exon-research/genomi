@@ -14,6 +14,7 @@ from ...runtime.paths import (
     run_work_dir_for_source,
     sample_slug_from_source,
 )
+from .._agi_readiness import guard_agi_rebuild
 from .._agi_schema import (
     ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED,
     ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS,
@@ -75,6 +76,7 @@ def _array_record_row(
 
 
 def _reset_source_active_genome_index_schema(connection: sqlite3.Connection) -> None:
+    guard_agi_rebuild(connection)
     connection.executescript(
         """
         pragma page_size = 16384;

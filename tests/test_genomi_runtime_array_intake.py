@@ -243,10 +243,10 @@ class GenomiRuntimeArrayIntakeTests(ActiveGenomeIndexContractFixtureMixin, Genom
                     )
                     connection.commit()
 
-                with self.assertRaises(OperationError) as raised:
-                    call_operation("genomi.parse_source", {"source": str(raw)})
-
-                self.assertEqual(raised.exception.code, "active_genome_index_schema_too_new")
+                for force in (False, True):
+                    with self.assertRaises(OperationError) as raised:
+                        call_operation("genomi.parse_source", {"source": str(raw), "force": force})
+                    self.assertEqual(raised.exception.code, "active_genome_index_schema_too_new")
             finally:
                 os.chdir(previous)
 

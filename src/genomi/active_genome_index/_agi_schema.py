@@ -9,6 +9,7 @@ from ..runtime.external import utc_now
 from ..runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, run_output_path
 from ..runtime.sqlite_support import DEFAULT_BUSY_TIMEOUT_SECONDS
 from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
+from .agi_info import pack_agi_info
 from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
 from .vcf import VcfHeader
 from .vcf import VcfRecord
@@ -28,8 +29,8 @@ import sqlite3
 import time
 
 
-# Block spans and quality boundaries are materialized at intake.
-SCHEMA_VERSION = 9
+# INFO is stored as plain text or a bounded, lossless zlib stream.
+SCHEMA_VERSION = 10
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -377,6 +378,8 @@ _ROW_RSID = 4
 
 _ROW_SAMPLE_INDEX = 5
 
+_ROW_INFO = 8
+
 _ROW_ALT = 10
 
 _ROW_IS_VARIANT = 13
@@ -543,6 +546,12 @@ def _unique_gene_values(values: list[str]) -> list[str]:
 
 def _insert_record_batch(connection: sqlite3.Connection, batch: Iterable[tuple[Any, ...]]) -> None:
     rows = list(batch)
+    cache: dict[str, str | bytes] = {}
+    for i, row in enumerate(rows):
+        info = row[_ROW_INFO]
+        packed = pack_agi_info(info, cache)
+        if isinstance(packed, bytes):
+            rows[i] = (*row[:_ROW_INFO], packed, *row[_ROW_INFO + 1:])
     connection.executemany(
         """
         insert into records(
