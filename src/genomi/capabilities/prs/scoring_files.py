@@ -17,7 +17,7 @@ from typing import Any
 
 from ...runtime.libraries import manager as library_manager
 from ...runtime.sqlite_support import connect_sqlite
-from . import pgs_catalog, source_context
+from . import accounting, pgs_catalog, source_context
 from .score_builds import SUPPORTED_GENOME_BUILDS, normalize_build, validate_coordinate_build
 
 JsonObject = dict[str, Any]
@@ -315,6 +315,10 @@ def validate_score_cache(
         return {"valid": False, "reason": "manifest_variant_count_invalid", "manifest": manifest}
     if manifest_variant_count <= 0:
         return {"valid": False, "reason": "manifest_variant_count_empty", "manifest": manifest}
+    try:
+        accounting.source_term_count(manifest_variant_count, manifest.get("skipped"), metadata)
+    except ValueError as exc:
+        return {"valid": False, "reason": "invalid_score_row_count", "manifest": manifest, "error": str(exc)}
     db_path = variants_db_path(directory)
     if not db_path.exists():
         return {"valid": False, "reason": "missing_variants_db", "manifest": manifest}
@@ -609,6 +613,7 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
         variants.append(parsed["variant"])
     if header is None:
         raise ValueError(f"scoring file has no header row: {path}")
+    accounting.source_term_count(len(variants), skipped, metadata)
     pgs_id = _metadata_value(metadata, "pgs_id", "PGS ID", "Polygenic Score (PGS) ID")
     return {
         "pgs_id": pgs_catalog.normalize_pgs_id(pgs_id),
@@ -928,6 +933,8 @@ def _parse_metadata_line(line: str, metadata: JsonObject) -> None:
         return
     key = key.strip().strip("#").strip().replace(" ", "_").lower()
     if key:
+        if key == "variants_number" and key in metadata and metadata[key] != value.strip():
+            raise ValueError("Conflicting scoring file declarations for variants_number.")
         if key in {"genome_build", "hmpos_build"} and key in metadata:
             if normalize_build(metadata[key]) != normalize_build(value):
                 raise ValueError(f"Conflicting scoring file declarations for {key}.")

@@ -13,6 +13,7 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
     def test_incomplete_harmonization_does_not_borrow_original_position(self):
         path = self._write_scoring_file()
         path.write_text(
+            "#variants_number=4\n"
             "hm_chr\thm_pos\tchr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
             "1\t100\t1\t101\tC\tA\t0.1\n"
             "1\t\t1\t200\tG\tT\t0.2\n"
@@ -27,7 +28,17 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
         self._select_approved_agi(self._write_indexed_vcf("small.vcf"))
         with self._tiny_thresholds():
             result = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
-        coverage = result["sample_qc"]["absolute_weight_coverage"]
+        qc = result["sample_qc"]
+        self.assertEqual(result["polygenic_score"]["variant_count"], 4)
+        self.assertEqual(qc["score_variant_count"], 4)
+        self.assertEqual(qc["unaccounted_variant_count"], 3)
+        self.assertFalse(qc["accounting_complete"])
+        self.assertAlmostEqual(qc["overlap_fraction"], 0.25)
+        self.assertEqual(result["score_result"]["reference_distribution"]["status"], "incomplete_scoring_file")
+        with self._tiny_thresholds(min_fraction=0.5):
+            blocked = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        self.assertEqual(blocked["status"], "insufficient_overlap")
+        coverage = qc["absolute_weight_coverage"]
         self.assertEqual(coverage["status"], "incomplete_scoring_file")
         self.assertEqual(sum(coverage["skipped"].values()), 3)
         self.assertEqual(

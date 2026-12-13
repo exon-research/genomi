@@ -73,6 +73,19 @@ class ScoreBuildTests(PolygenicScoreTestBase):
                 self.assertEqual(result["status"], "invalid_scoring_file")
         self.assertEqual(call_operation("prs.list_imported_scores")["score_count"], 0)
 
+    def test_truncated_score_is_rejected_on_import_and_cache_read(self):
+        header = "#HmPOS_build=GRCh38"
+        self.assertEqual(self._import(header + "\n#variants_number=50")["status"], "invalid_scoring_file")
+        imported = self._import(header + "\n#variants_number=1")
+        path = Path(imported["score_cache"]["manifest_path"])
+        manifest = json.loads(path.read_text())
+        manifest["scoring_file_metadata"]["variants_number"] = "50"
+        path.write_text(json.dumps(manifest))
+        self._select_approved_agi(self._write_indexed_vcf("calls.vcf"))
+        blocked = call_operation("prs.check_score_overlap", {"pgs_id": "PGS900116"})
+        self.assertEqual(blocked["status"], "requires_score_import")
+        self.assertEqual(blocked["score_cache_status"]["validation"]["reason"], "invalid_score_row_count")
+
     def test_mislabeled_cache_blocks_scoring_and_reference_panel_materialization(self):
         result = self._import("#genome_build=GRCh37\n#HmPOS_build=GRCh38")
         path = Path(result["score_cache"]["manifest_path"])

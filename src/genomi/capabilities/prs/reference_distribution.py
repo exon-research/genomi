@@ -55,6 +55,10 @@ def build_reference_distribution(
 ) -> JsonObject:
     """The person's place in the reference distribution, or the typed state that blocks it."""
 
+    if score_manifest.get("skipped"):
+        # The coefficient mass of omitted terms is unknown. A panel matched
+        # only to imported rows cannot establish coverage of this score.
+        return {"status": "incomplete_scoring_file"}
     score_id = str(score_manifest.get("pgs_id") or "")
     score_build = str(score_manifest.get("genome_build") or genome_build)
     if _missing_genotypes_depend_on_genotype(matched, missing):

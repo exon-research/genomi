@@ -177,7 +177,7 @@ def collect_score_context(
 
     score_variants = scoring_files.load_variants(cache["score_dir"])
     variants = score_variants
-    original_variant_count = len(variants)
+    original_variant_count = score_summary["variant_count"]
     lift_summary: JsonObject | None = None
     liftover_excluded: list[JsonObject] = []
     if score_build != normalized_build:
@@ -379,7 +379,9 @@ def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> Jso
         "name": catalog_meta.get("name") or manifest.get("scoring_file_metadata", {}).get("pgs_name"),
         "reported_trait": catalog_meta.get("reported_trait") or manifest.get("scoring_file_metadata", {}).get("reported_trait"),
         "genome_build": manifest.get("genome_build"),
-        "variant_count": manifest.get("variant_count"),
+        "variant_count": accounting.source_term_count(
+            int(manifest["variant_count"]), manifest["skipped"], manifest["scoring_file_metadata"]
+        ),
         "harmonized": manifest["coordinate_basis"] == "harmonized_pair",
         "score_dir": str(score_dir),
         "source": manifest.get("source"),

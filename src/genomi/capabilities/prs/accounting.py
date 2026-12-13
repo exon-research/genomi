@@ -12,6 +12,18 @@ JsonObject = dict[str, Any]
 _AUTOSOMES = frozenset(str(i) for i in range(1, 23))
 
 
+def source_term_count(imported: int, skipped: dict[str, int], metadata: JsonObject) -> int:
+    """Count all score rows, even when no usable variant could be imported."""
+    if not isinstance(skipped, dict) or any(type(n) is not int or n < 0 for n in skipped.values()):
+        raise ValueError("Invalid skipped scoring file counts.")
+    count = imported + sum(skipped.values())
+    if "variants_number" in metadata:
+        declared = str(metadata["variants_number"]).strip()
+        if not declared.isdecimal() or int(declared) != count:
+            raise ValueError(f"Scoring file declares variants_number={declared!r} but contains {count} rows.")
+    return count
+
+
 def weight_coverage(
     qc: JsonObject,
     manifest: JsonObject,
