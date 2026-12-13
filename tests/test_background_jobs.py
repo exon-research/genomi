@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest import mock
+
 from genomi.runtime import background_jobs
 from genomi.runtime import context as runtime_context
 
@@ -79,3 +81,50 @@ class BackgroundJobTests(GenomiRuntimeTestCase):
 
         self.assertEqual(completed["job_id"], "newer")
         self.assertEqual(active["job_id"], "running")
+
+    def test_active_lookup_refreshes_replaced_files_and_keeps_completed_results_available(self) -> None:
+        operation = "genomi.list_resources"
+        digest = background_jobs.operation_params_digest(operation, {})
+        root = background_jobs.jobs_dir()
+        job = {"operation": operation, "params_digest": digest, "params": {}}
+        for index in range(4):
+            background_jobs.write_job(
+                root / f"done-{index}.json",
+                {**job, "job_id": f"done-{index}", "status": "completed", "created_at": str(index)},
+            )
+        self.assertIsNone(background_jobs.find_active_job(operation, digest))
+        background_jobs.write_job(root / "done-2.json", {**job, "job_id": "done-2", "status": "queued"})
+        with mock.patch.object(background_jobs, "read_job", wraps=background_jobs.read_job) as read:
+            active = background_jobs.find_active_job(operation, digest)
+        self.assertEqual((active["job_id"], read.call_count), ("done-2", 1))
+        latest = background_jobs.find_latest_job(operation, digest, statuses={"completed"})
+        self.assertEqual(latest["job_id"], "done-3")
+
+    def test_wait_observes_early_completion_and_respects_short_deadline(self) -> None:
+        operation = "genomi.list_resources"
+        job = {
+            "job_id": "short",
+            "status": "queued",
+            "operation": operation,
+            "params_digest": background_jobs.operation_params_digest(operation, {}),
+            "params": {},
+        }
+        path = background_jobs.jobs_dir() / "short.json"
+        background_jobs.write_job(path, job)
+        elapsed = 0.0
+
+        def advance(seconds: float) -> None:
+            nonlocal elapsed
+            elapsed += seconds
+            if elapsed >= 0.04:
+                background_jobs.write_job(path, {**job, "status": "completed", "result": {"count": 1}})
+
+        with mock.patch.object(background_jobs, "time") as clock:
+            clock.monotonic.side_effect = lambda: elapsed
+            clock.sleep.side_effect = advance
+            pending = background_jobs.wait_for_job("short", timeout_seconds=0.01)
+            self.assertEqual(pending["status"], "queued")
+            self.assertAlmostEqual(elapsed, 0.01)
+            finished = background_jobs.wait_for_job("short", timeout_seconds=1)
+            self.assertEqual(finished["result"], {"count": 1})
+            self.assertLess(elapsed, 0.1)

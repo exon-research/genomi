@@ -163,16 +163,33 @@ def wait_for_job(
 ) -> JsonObject:
     """The job once it reaches a terminal status, or as it stands when the wait window ends."""
 
-    deadline = time.monotonic() + (background_timeout_seconds() if timeout_seconds is None else max(0.0, timeout_seconds))
+    path = resolve_job_path(job_id=job_id, job_path=job_path)
+    started = time.monotonic()
+    deadline = started + (background_timeout_seconds() if timeout_seconds is None else max(0.0, timeout_seconds))
     while True:
-        job = read_job(job_id=job_id, job_path=job_path)
-        if job.get("status") in TERMINAL_STATUSES:
+        # Short jobs publish their result before the detached interpreter
+        # exits. Watch for atomic replacement without decoding large inputs
+        # more often. Still run the liveness check once per normal poll.
+        identity = _file_identity(path) if time.monotonic() < started + 1.0 else None
+        job = read_job(job_path=path)
+        now = time.monotonic()
+        if job.get("status") in TERMINAL_STATUSES or now >= deadline:
             require_job_context(job)
             return job
-        if time.monotonic() >= deadline:
-            require_job_context(job)
-            return job
-        time.sleep(POLL_INTERVAL_SECONDS)
+        wake = min(deadline, now + POLL_INTERVAL_SECONDS)
+        if identity is None:
+            time.sleep(wake - now)
+            continue
+        while now < wake:
+            time.sleep(min(0.025, wake - now))
+            if _file_identity(path) != identity:
+                break
+            now = time.monotonic()
+
+
+def _file_identity(path: Path | os.DirEntry[str]) -> tuple[int, ...]:
+    stat = path.stat(follow_symlinks=False)
+    return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_size
 
 
 def read_job(*, job_id: str | None = None, job_path: str | Path | None = None) -> JsonObject:
@@ -414,26 +431,46 @@ def find_active_job(operation: str, params_digest: str) -> JsonObject | None:
     return find_latest_job(operation, params_digest, statuses=ACTIVE_STATUSES)
 
 
+# Only immutable filesystem identities are retained, never a job payload,
+# path, operation, argument or session identifier. A replacement (including
+# one from a detached worker) has a new identity. Concurrent scans can swap
+# snapshots independently: a lost cache entry simply costs another read.
+_TERMINAL_FILES: frozenset[tuple[int, ...]] = frozenset()
+
+
 def find_latest_job(operation: str, params_digest: str, *, statuses: set[str] | frozenset[str] | None = None) -> JsonObject | None:
     root = jobs_dir()
     refuse_symlink(root)
     if not root.exists():
         return None
-    candidates: list[JsonObject] = []
-    allowed_statuses = set(statuses) if statuses is not None else None
-    for path in root.glob("*.json"):
-        try:
-            job = read_job(job_path=path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if job.get("operation") != operation or job.get("params_digest") != params_digest:
-            continue
-        if allowed_statuses is not None and job.get("status") not in allowed_statuses:
-            continue
-        candidates.append(job)
-    if not candidates:
-        return None
-    return sorted(candidates, key=lambda item: str(item.get("created_at") or ""), reverse=True)[0]
+    global _TERMINAL_FILES
+
+    best = None
+    previous = _TERMINAL_FILES
+    terminal = set()
+    active_only = statuses is not None and statuses <= ACTIVE_STATUSES
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".json"):
+                continue
+            try:
+                key = _file_identity(entry)
+                if active_only and key in previous:
+                    terminal.add(key)
+                    continue
+                job = read_job(job_path=entry.path)
+            except (OSError, ValueError):
+                continue
+            if job.get("status") in TERMINAL_STATUSES:
+                terminal.add(key)
+            if job.get("operation") != operation or job.get("params_digest") != params_digest:
+                continue
+            if statuses is not None and job.get("status") not in statuses:
+                continue
+            if best is None or str(job.get("created_at") or "") > str(best.get("created_at") or ""):
+                best = job
+    _TERMINAL_FILES = frozenset(terminal)
+    return best
 
 
 def resolve_job_path(*, job_id: str | None = None, job_path: str | Path | None = None) -> Path:
