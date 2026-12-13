@@ -178,3 +178,16 @@ class PublicOverlapTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                            chrom="22", pos=19947347, ref="G", alt="C")
         self.assertEqual(result["support_status"], "unknown")
         self.assertEqual(result["site_observation"]["site_status"], "complex_projection_unresolved")
+        markers = [
+            dict(chrom="22", marker_id=marker, pos=pos, ref=ref, alt="C")
+            for marker, pos, ref in (
+                ("rs60160543", 16061250, "T"),
+                ("rs11912354", 19947347, "G"),
+            )
+        ]
+        panel = collect_sample_genotypes(reader, genome_build="GRCh37", panel={"markers": markers})
+        self.assertEqual(panel["dosages"], {"rs60160543": 2.0})
+        self.assertEqual(panel["missing_marker_ids"], ["rs11912354"])
+        self.assertEqual(panel["missing_marker_examples"][0]["detail"], [
+            {"reason": "overlapping_variant", "basis": "covering_span", "pos": 19947294}
+        ])
