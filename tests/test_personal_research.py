@@ -231,6 +231,7 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
             ("active_genome_index.classify_genotype_support",
              {"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}),
             ("active_genome_index.classify_region_callability", {"region": "19:45411941-45411941"}),
+            ("variant.resolve", {"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}),
             ("ancestry.check_sample_overlap", {}),
             ("pharmacogenomics.preflight_pharmcat", {}),
         ):

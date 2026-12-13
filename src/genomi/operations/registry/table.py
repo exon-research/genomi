@@ -13,6 +13,7 @@ from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexSchemaTooNew as _ActiveGenomeIndexSchemaTooNew,
 )
 from ...active_genome_index.coordinate_build import AgiBuildMismatch
+from ...active_genome_index.reader import MultipleSamples
 from ...active_genome_index.read_scope import agi_read_scope
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
@@ -498,6 +499,15 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
         # materialized yet. Surface it as a structured error so agents know
         # which file to produce.
         raise OperationError("needs_file", f"required file not found: {exc}") from exc
+    except MultipleSamples as exc:
+        raise OperationError(
+            "out_of_scope_for_input", str(exc),
+            details={
+                "coverage_state": "out_of_scope_for_input",
+                "agi_sample_count": exc.count,
+                "next_actions": [{"action": "request_single_sample_source", "operation": "genomi.parse_source"}],
+            },
+        ) from exc
     except AgiBuildMismatch as exc:
         raise OperationError(
             "out_of_scope_for_input", str(exc),

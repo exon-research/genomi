@@ -48,6 +48,14 @@ JsonObject = dict[str, Any]
 _SQLITE_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+class MultipleSamples(ValueError):
+    """The callset cannot be interpreted as one individual's observations."""
+
+    def __init__(self, count: int):
+        self.count = count
+        super().__init__("Personal findings require a single sample.")
+
+
 class ActiveGenomeIndexNeed(Enum):
     """The class of AGI data a caller needs — governs the readiness gate and
     whether a result is stamped ``reference_pending``.
@@ -393,6 +401,12 @@ class ActiveGenomeIndexReader:
             yield connection
         finally:
             connection.close()
+
+    def single_sample(self) -> ActiveGenomeIndexReader:
+        count = self.readiness.get("agi_sample_count", 1)
+        if count > 1:
+            raise MultipleSamples(count)
+        return self
 
     def ensure_ready(self) -> None:
         """Apply this reader's readiness gate without opening a connection.

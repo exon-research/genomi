@@ -85,7 +85,7 @@ def _open_registered_reader(
             expected_artifact_sha256=str(revision["agi_artifact_sha256"]),
             expected_snapshot_id=str(revision["agi_snapshot_id"]),
         )
-        return _single_sample(reader)
+        return reader.single_sample()
     except ActiveGenomeIndexArtifactIntegrityError as exc:
         raise OperationError(
             "active_genome_index_artifact_integrity_failed",
@@ -202,7 +202,7 @@ def open_agi(
                 "operation_execution_context_need_mismatch",
                 "The execution context's Active Genome Index reader does not satisfy this operation.",
             )
-        return _single_sample(read_lease.reader)
+        return read_lease.reader.single_sample()
     explicit_path = params.get("agi_path")
     if explicit_path not in (None, "") and not agi_id and not params.get("agi_id"):
         run = _registered_run_for_agi_path(explicit_path)
@@ -267,20 +267,6 @@ def open_agi(
         need=need,
         genome_build=_clean_build(run.get("genome_build")),
     )
-
-
-def _single_sample(reader: ActiveGenomeIndexReader) -> ActiveGenomeIndexReader:
-    """Reject cohorts before any handler can choose or pool their genotypes."""
-    if reader.readiness.get("agi_sample_count", 1) > 1:
-        raise OperationError(
-            "out_of_scope_for_input", "Personal findings require a single sample.",
-            details={
-                "coverage_state": "out_of_scope_for_input",
-                "agi_sample_count": reader.readiness["agi_sample_count"],
-                "next_actions": [{"action": "request_single_sample_source", "operation": "genomi.parse_source"}],
-            },
-        )
-    return reader
 
 
 def require_uncapped_callset(reader: ActiveGenomeIndexReader) -> None:
