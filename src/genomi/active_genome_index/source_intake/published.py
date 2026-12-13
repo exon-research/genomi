@@ -7,10 +7,8 @@ VCF can release that exact build, after the durable registry write.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
-from collections.abc import Iterator
 from typing import Any
 
 from .._agi_readiness import ActiveGenomeIndexSchemaTooNew
@@ -18,19 +16,6 @@ from .._agi_schema import SCHEMA_VERSION, _active_genome_index_build_lock, conne
 from .._agi_build import _guard_agi_rebuild
 from ..identity import read_agi_snapshot_identity
 from ..revisions import immutable_agi_revision_path, verify_immutable_agi_revision
-from .detection import SourceDetection, detect_source
-
-
-@contextmanager
-def managed_intake(source: Path) -> Iterator[SourceDetection]:
-    """Serialize the canonical, build, registry pin and release for a single VCF."""
-    detection = detect_source(source)
-    if detection.source_format != "vcf":
-        yield detection
-        return
-    build = default_agi_path(source)
-    with _active_genome_index_build_lock(build.with_suffix(".intake")):
-        yield detection
 
 
 def published_cache(

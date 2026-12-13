@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...runtime.paths import expand_user_path
+from .._agi_schema import _active_genome_index_build_lock, default_agi_path
 from .agi_store import JsonObject
 from .arrays import (
     parse_consumer_array_source,
     SUPPORTED_CONSUMER_ARRAY_FORMATS,
 )
-from .detection import SourceDetection, detect_source
+from .detection import detect_source
 from .genome_bundle import parse_genome_bundle_source
 from .sequencing import parse_bam_source, parse_fastq_source
 from .vcf import _parse_vcf_active_genome_index
@@ -37,14 +39,20 @@ def parse_source(
     force: bool = False,
     max_records: int | None = None,
     parallel_workers: int | None = None,
-    managed_detection: SourceDetection | None = None,
+    publication_scope: ExitStack | None = None,
 ) -> JsonObject:
     source_path = expand_user_path(source)
-    detection = managed_detection or detect_source(source_path)
+    detection = detect_source(source_path)
     if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
+        # Hold the same content-specific lock through publication and
+        # registration. Direct callers retain their own mutable database.
+        managed = publication_scope is not None and detection.source_format == "vcf"
+        if managed:
+            build = default_agi_path(source_path)
+            publication_scope.enter_context(_active_genome_index_build_lock(build.with_suffix(".intake")))
         result = _parse_vcf_active_genome_index(
             source_path,
-            managed=managed_detection is not None,
+            managed=managed,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,

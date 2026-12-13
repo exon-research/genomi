@@ -5,10 +5,10 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...active_genome_index import source_intake
-from ...active_genome_index.source_intake.published import managed_intake
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, resources, skill_assets
 from ...runtime.libraries import manager as library_manager
@@ -883,10 +883,10 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
         raise _unusable_genome_source(source)
     set_default_user = _bool(params, "set_default_user")
-    with managed_intake(source) as detection:
+    with ExitStack() as publication_scope:
         result = source_intake.parse_source(
             source,
-            managed_detection=detection,
+            publication_scope=publication_scope,
             evidence_db=_optional_path(params, "db"),
             source_evidence_db=_optional_path(params, "source_evidence_db"),
             shared_evidence_db=_optional_path(params, "shared_db"),
