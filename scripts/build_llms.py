@@ -63,7 +63,7 @@ def write_llms(repo_base: str, repo_git: str, official_url: str) -> None:
         "## Core rules",
         "",
         "- For installation or setup, read INSTALL_FOR_AGENTS.md first and follow it. Use SKILL.md and focused skill docs for runtime operating rules.",
-        "- Direct MCP namespaces are genomi.*, genomilab.*, journal.*, and research.*. Load skills/genomilab/SKILL.md before GenomiLab work. Every other capability tool is reached via genomi.invoke after reading the relevant skills/<capability>/SKILL.md.",
+        "- Direct MCP namespaces are genomi.*, genomilab.*, journal.*, and research.*. Expand the optional genomilab capability or start the server with GENOMI_MCP_GENOMILAB=1. Load skills/genomilab/SKILL.md before GenomiLab work. Every other capability tool is reached via genomi.invoke after reading the relevant skills/<capability>/SKILL.md.",
         "- Treat genome source files as optional private context. Public-only genomic questions are valid.",
         "- After genomi.parse_source, use the Active Genome Index for normal future inquiries.",
         "- Use host_response_profiles for optional response-depth preferences; otherwise use the default without asking a standalone style question.",

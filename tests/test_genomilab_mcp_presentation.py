@@ -243,7 +243,7 @@ class GenomiLabMcpPresentationTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/list",
-                "params": {},
+                "params": {"capability": "genomilab"},
             },
             transport="stdio",
         )
@@ -296,7 +296,7 @@ class GenomiLabMcpPresentationTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/list",
-                "params": {},
+                "params": {"capability": "genomilab"},
             },
             transport="stdio",
         )
@@ -329,7 +329,7 @@ class GenomiLabMcpPresentationTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/list",
-                "params": {},
+                "params": {"capability": "genomilab"},
             },
             transport="stdio",
         )

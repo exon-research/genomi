@@ -11,7 +11,7 @@
         "genomilab.create_investigation",
         "genomilab.inspect_investigation"
       ],
-      "default_complete": true,
+      "default_complete": false,
       "operations": [
         "genomilab.open_workspace",
         "genomilab.create_investigation",

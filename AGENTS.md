@@ -97,6 +97,7 @@ Edit this section only with explicit owner approval.
 
 17. Progressive disclosure has a concrete contract.
    The root `SKILL.md` is static startup guidance and lists default tools.
+   GenomiLab contracts are optional in discovery and always direct-only.
    Default tools expose full metadata without expansion. If a category has only
    default tools, the capability catalog must say it is default-complete and
    include the full default tool definitions. Focused expansion by capability
@@ -277,9 +278,10 @@ comes from Genomi operations and result envelopes.
 2. Resolve context from this chat. If the user supplied a genome source, prepare or
    select the Active Genome Index before making sample-specific claims.
 3. Identify the user's intent and the matching capability. MCP `tools/list`
-   returns the default set (`genomi.*`, `research.*`, `journal.*`, and the
-   complete direct `genomilab.*` application boundary) plus the
-   `genomi.invoke` dispatcher; every other capability tool is reached by
+   returns the default set (`genomi.*` including `genomi.invoke`, `research.*`,
+   and `journal.*`). Request the `genomilab` capability for direct Lab tools.
+   For fixed-list hosts use `GENOMI_MCP_GENOMILAB=1` at server startup.
+   Every other capability tool is reached by
    reading `skills/<capability>/SKILL.md` first, then calling
    `genomi.invoke` with the registered operation name, for example
    `genomi.invoke({tool: "variant.resolve", params: {"rsid": "rs429358"}})`.
@@ -338,7 +340,7 @@ comes from Genomi operations and result envelopes.
 ## Tool Discovery
 
 - MCP `tools/list`: default tools list (`genomi.*` + `research.*` +
-  `journal.*` + `genomilab.*` + `genomi.invoke`).
+  `journal.*`). GenomiLab is an opt-in direct toolset.
 - Capability tools are dispatched at runtime through `genomi.invoke` after
   reading the relevant `skills/<capability>/SKILL.md`. Anthropic Claude Code
   Skills loads each `~/.claude/skills/genomi-<capability>/SKILL.md` based on

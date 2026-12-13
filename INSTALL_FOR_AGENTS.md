@@ -644,6 +644,12 @@ A few pointers so they can actually use Genomi:
 
 #### Optional: open GenomiLab
 
+Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
+contracts and skill. For hosts with a fixed tool list, set
+`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
+host and server. Call `genomilab.*` directly in the same stdio session.
+Discovery leaves patient authorization unchanged.
+
 GenomiLab uses this same MCP server and the host agent that is already running
 it. Do not install or launch a separate Codex app-server, and do not ask for a
 processing-destination CLI label. Claude Code, Codex, or another compatible MCP

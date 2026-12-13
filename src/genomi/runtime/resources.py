@@ -33,9 +33,8 @@ def list_resources() -> dict[str, Any]:
         "toolset_disclosure": {
             "model": "skill_gated_dispatcher",
             "default": (
-                "Default tools/list returns genomi.*, research.*, journal.*, the "
-                "complete direct genomilab.* application boundary, and the "
-                "genomi.invoke dispatcher."
+                "Core tools are genomi.*, research.* and journal.*. "
+                "Expand genomilab for direct calls or set GENOMI_MCP_GENOMILAB=1 at startup."
             ),
             "invoke_by_skill": _operations_by_skill(),
         },
@@ -109,10 +108,10 @@ def _child_count(path: Path) -> int:
 
 
 def _operations_by_skill() -> dict[str, list[str]]:
-    from ..operations.registry.catalog_meta import BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST, TOOL_CATALOG_OPERATIONS
+    from ..operations.registry.catalog_meta import DIRECT_CAPABILITIES, TOOL_CATALOG_OPERATIONS
 
     skills: dict[str, list[str]] = {}
     for name, operation in TOOL_CATALOG_OPERATIONS.items():
-        if operation["capability"] not in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST:
+        if operation["capability"] not in DIRECT_CAPABILITIES:
             skills.setdefault(operation["skill"], []).append(name)
     return skills

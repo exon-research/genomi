@@ -409,7 +409,7 @@ def _cmd_workflow(args: argparse.Namespace) -> dict[str, Any]:
         },
         "agent_usage": [
             "Read the relevant skill in skills/<capability>/SKILL.md (auto-loaded by Anthropic Claude Code Skills as genomi-<capability>) before calling capability tools.",
-            "Call genomi.*, genomilab.*, journal.*, and research.* directly via MCP; load skills/genomilab/SKILL.md before GenomiLab work. Reach every other capability tool through genomi.invoke({tool, params}).",
+            "Call genomi.*, journal.* and research.* directly. For direct Lab tools load skills/genomilab/SKILL.md and expand genomilab or set GENOMI_MCP_GENOMILAB=1 at startup. Reach every other capability tool through genomi.invoke({tool, params}).",
             "Use genotype support, callability, source review, or coverage tools only when those evidence facts matter.",
         ],
         "workflow": [

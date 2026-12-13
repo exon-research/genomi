@@ -69,7 +69,7 @@ from ...retrieval import semantic as retrieval_semantic
 # --- Core surface ---
 from .errors import JsonObject, OperationError, OperationHandler
 from .catalog_meta import (
-    BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST,
+    DIRECT_CAPABILITIES,
     CAPABILITY_ENTRY_OPERATION_NAMES,
     CAPABILITY_ENTRY_OPERATIONS,
     CAPABILITY_METADATA,

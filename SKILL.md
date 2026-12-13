@@ -95,6 +95,14 @@ host skills, libraries, indexes and stale genomes. The library selection
 defaults to everything. Use approved library IDs to narrow library downloads.
 Check availability with `genomi.check_libraries`.
 
+## Optional GenomiLab Research Desk
+
+Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
+contracts and skill. For hosts with a fixed tool list, set
+`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
+host and server. Call `genomilab.*` directly in the same stdio session.
+Discovery leaves patient authorization unchanged.
+
 ## Default Tools
 
 These tools appear in the default tool list. Their full metadata is available
@@ -117,34 +125,6 @@ Active Genome Index:
 
 All other `active_genome_index.*` and focused genetics tools are invoke-only:
 reach them via `genomi.invoke` after loading the matching capability skill.
-
-GenomiLab Research Desk (default-complete):
-
-- `genomilab.open_workspace`
-- `genomilab.create_investigation`
-- `genomilab.form_specialist_board`
-- `genomilab.report_specialist_progress`
-- `genomilab.record_specialist_report`
-- `genomilab.inspect_investigation`
-- `genomilab.prepare_authorization`
-- `genomilab.record_patient_observations`
-- `genomilab.submit_plan`
-- `genomilab.execute_request`
-- `genomilab.check_request`
-- `genomilab.submit_brief`
-- `genomilab.submit_research_artifact`
-- `genomilab.verify_sequence_substitution`
-- `genomilab.run_esm_substitution_analysis`
-- `genomilab.run_proto_blinded_experiment_design`
-- `genomilab.list_research_artifacts`
-- `genomilab.list_research_tools`
-- `genomilab.revoke_context`
-
-The agent creates investigations and owns all task lifecycle. The portal must
-not create, message, or cancel an agent task. A repeated local stdio MCP
-initialize is a new agent session and requires renewed patient authorization
-before private investigation state becomes visible. HTTP MCP initialization is
-public-tools-only and cannot create or replace the private GenomiLab runtime.
 
 Public research:
 

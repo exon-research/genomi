@@ -343,10 +343,8 @@ def _operation_namespace(name: str) -> str:
     return name.split(".", 1)[0] if "." in name else name
 
 
-# Capabilities whose tools are ALWAYS in tools/list. Capability tools outside
-# this set are reached via genomi.invoke after the agent reads the relevant
-# skill markdown. Keep this list in sync with the base-set filter in
-# `_select_operations`.
-BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST = frozenset(
+# Dispatch authority is independent of discovery. Lab writes stay in the
+# initialized application process, even when a host lists only core tools.
+DIRECT_CAPABILITIES = frozenset(
     {"genomi", "genomilab", "journal"}
 )

@@ -45,11 +45,11 @@ class GenomiLabAgentGuideTests(unittest.TestCase):
         ):
             self.assertIn(expected, normalized_guide)
 
-    def test_default_agent_surface_lists_board_operations(self) -> None:
+    def test_agent_can_find_lab_from_a_core_only_session(self) -> None:
         root_guide = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("`genomilab.form_specialist_board`", root_guide)
-        self.assertIn("`genomilab.report_specialist_progress`", root_guide)
-        self.assertIn("`genomilab.record_specialist_report`", root_guide)
+        for guide in (root_guide, self.focused_guide):
+            self.assertIn("GENOMI_MCP_GENOMILAB=1", guide)
+            self.assertIn('{"capability":"genomilab"}', guide)
 
     def test_private_lab_session_reset_is_scoped_to_local_stdio_mcp(self) -> None:
         normalized_guide = " ".join(self.focused_guide.split())

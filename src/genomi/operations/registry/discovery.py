@@ -7,10 +7,10 @@ may dispatch an operation or expand its skill documents.
 from __future__ import annotations
 
 import difflib
+import os
 
 from ...runtime import skill_assets
 from .catalog_meta import (
-    BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST,
     CAPABILITY_ENTRY_OPERATIONS,
     CAPABILITY_METADATA,
     CAPABILITY_ORDER,
@@ -20,6 +20,12 @@ from .catalog_meta import (
 )
 from .errors import JsonObject, OperationError
 from .model import Operation, _operation_capability
+
+
+def _listed(capability: str) -> bool:
+    if capability == "genomilab":
+        return os.environ.get("GENOMI_MCP_GENOMILAB") == "1"
+    return CAPABILITY_METADATA[capability]["default_complete"]
 
 
 def capability_index() -> JsonObject:
@@ -33,7 +39,7 @@ def capability_index() -> JsonObject:
             "skill_documents": list(metadata["skill_documents"]),
             **(
                 {"default_complete": True}
-                if metadata["default_complete"]
+                if _listed(capability)
                 else {"entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability])}
             ),
         }
@@ -90,10 +96,7 @@ def focused_skill_context(
             documents.append(document)
     return {
         "capabilities": capability_ids,
-        "default_complete": all(
-            bool((CAPABILITY_METADATA.get(capability_id) or {}).get("default_complete"))
-            for capability_id in capability_ids
-        ),
+        "default_complete": all(_listed(capability) for capability in capability_ids),
         "documents": documents,
     }
 
@@ -182,8 +185,7 @@ def select_operations(
         return [
             operation
             for operation in operations
-            if _operation_capability(operation)
-            in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST
+            if _listed(_operation_capability(operation))
         ]
     for key, value, choices in (
         ("capability", capability, CAPABILITY_ORDER),

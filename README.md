@@ -88,6 +88,12 @@ only for hosts that do not have Genomi yet.
 
 ## GenomiLab Local Research Workspace (Developer Preview)
 
+Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
+contracts and skill. For hosts with a fixed tool list, set
+`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
+host and server. Call `genomilab.*` directly in the same stdio session.
+Discovery leaves patient authorization unchanged.
+
 GenomiLab is the patient-facing disease-investigation application built on
 Genomi. Ask the Claude Code, Codex, or other MCP host that already runs
 `genomi serve` to open the Research Desk. The same long-lived Genomi MCP process

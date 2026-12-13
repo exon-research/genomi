@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from .catalog_meta import BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST
+from .catalog_meta import DIRECT_CAPABILITIES
 from .errors import JsonObject, OperationError
 from .model import Operation, _operation_capability
 
@@ -167,7 +167,7 @@ def validate_invocation(params: JsonObject) -> tuple[Operation, JsonObject]:
     require_params_in_input_schema("genomi.invoke", params)
     name = params["tool"]
     target = get_operation(name)
-    if _operation_capability(target) in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST:
+    if _operation_capability(target) in DIRECT_CAPABILITIES:
         raise OperationError(
             "tool_not_dispatchable",
             f"{name!r} is a base tool. Call it directly via MCP.",

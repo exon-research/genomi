@@ -418,12 +418,10 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         self.assertEqual(pgx_resources["pgx_capability_inventory"]["capabilities"]["status"], "completed")
         self.assertIn("broad_vcf_pgx_calling", pgx_resources["pgx_capability_inventory"]["capabilities"]["capability_axes"])
         self.assertIn("context_policy", result)
-        self.assertEqual(
-            result["toolset_disclosure"]["default"],
-            "Default tools/list returns genomi.*, research.*, journal.*, the "
-            "complete direct genomilab.* application boundary, and the "
-            "genomi.invoke dispatcher.",
-        )
+        disclosure = result["toolset_disclosure"]
+        self.assertIn("GENOMI_MCP_GENOMILAB=1", disclosure["default"])
+        for names in disclosure["invoke_by_skill"].values():
+            self.assertTrue(all(not name.startswith("genomilab.") for name in names))
         self.assertFalse(result["context_policy"]["active_genome_index_context_listed"])
         self.assertNotIn("context", result)
         self.assertNotIn("context_axes", result)

@@ -14,6 +14,12 @@ The portal is for patient onboarding, exact approvals, integration setup, and
 monitoring committed investigation milestones. Never start a second agent task
 from the portal.
 
+Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
+contracts and skill. For hosts with a fixed tool list, set
+`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
+host and server. Call `genomilab.*` directly in the same stdio session.
+Discovery leaves patient authorization unchanged.
+
 ## Start or resume
 
 1. Call `genomilab.open_workspace`.

@@ -9,10 +9,7 @@ from unittest import mock
 from genomi.operations import call_operation
 from genomi.runtime import context as runtime_context
 
-# Default tools/list returns ops in the base capabilities (`genomi`,
-# `genomilab`, and `journal`) plus the genomi.invoke dispatcher. GenomiLab is a
-# direct host-agent application boundary; focused genetics capabilities still
-# follow the point-of-need skill-read + genomi.invoke contract.
+# Startup surface for a host without the optional GenomiLab toolset.
 DEFAULT_TASK_ENTRY_TOOLS = {
     "genomi.check_background_job",
     "genomi.check_libraries",
@@ -23,25 +20,6 @@ DEFAULT_TASK_ENTRY_TOOLS = {
     "genomi.parse_source",
     "genomi.search_indexes",
     "genomi.set_response_profile",
-    "genomilab.check_request",
-    "genomilab.create_investigation",
-    "genomilab.execute_request",
-    "genomilab.form_specialist_board",
-    "genomilab.inspect_investigation",
-    "genomilab.list_research_artifacts",
-    "genomilab.list_research_tools",
-    "genomilab.open_workspace",
-    "genomilab.prepare_authorization",
-    "genomilab.record_patient_observations",
-    "genomilab.record_specialist_report",
-    "genomilab.report_specialist_progress",
-    "genomilab.run_esm_substitution_analysis",
-    "genomilab.run_proto_blinded_experiment_design",
-    "genomilab.revoke_context",
-    "genomilab.submit_brief",
-    "genomilab.submit_plan",
-    "genomilab.submit_research_artifact",
-    "genomilab.verify_sequence_substitution",
     "journal.append_entry",
     "journal.export_memory",
     "journal.search_entries",
