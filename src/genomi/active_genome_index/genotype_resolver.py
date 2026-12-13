@@ -14,6 +14,7 @@ from .array_genotypes import (
     count_array_allele,
     is_array_genotype_record,
 )
+from .filtering import is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
 from .reference_coverage import reference_issue
@@ -261,7 +262,7 @@ def _discordant_calls(records: list[dict[str, Any]], pos: int, ref: str, alt: st
     """Compare unphased calls for the same target, including explicit 0/0 rows."""
     by_sample: dict[int, set[tuple[str, ...]]] = {}
     for row in records:
-        if row.get("pos") != pos or row.get("filter") not in {"PASS", "."}:
+        if row.get("pos") != pos or not is_passing_call(row.get("filter"), row.get("sample")):
             continue
         if is_array_genotype_record(row):
             bases = array_genotype_bases(row)
@@ -736,6 +737,7 @@ def _compact_record(record: dict[str, Any]) -> dict[str, Any]:
         "alt": record.get("alt"),
         "alts": record.get("alts"),
         "filter": record.get("filter"),
+        **({"genotype_filter": ft} if (ft := (record.get("sample") or {}).get("FT")) else {}),
         "record_kind": record.get("record_kind"),
         "agi_source_format": record.get("agi_source_format"),
         "genotype": record.get("genotype"),
@@ -748,7 +750,7 @@ def _best_record(records: list[dict[str, Any]]) -> dict[str, Any]:
     return sorted(
         records,
         key=lambda item: (
-            0 if item.get("filter") in {"PASS", "."} else 1,
+            not is_passing_call(item.get("filter"), item.get("sample")),
             -int(item.get("depth") or 0),
             -int(item.get("genotype_quality") or 0),
         ),
@@ -855,7 +857,7 @@ def _genotype_allele_bases(genotype: str, ref: str, alts: list[str]) -> list[str
 
 
 def _weak_call_reason(record: dict[str, Any], *, min_depth: int, min_genotype_quality: int) -> str | None:
-    if str(record.get("filter") or "") not in {"", "PASS", "."}:
+    if not is_passing_call(record.get("filter"), record.get("sample")):
         return "The genotype has a non-PASS VCF filter."
     depth = _optional_int(record.get("depth"))
     genotype_quality = _optional_int(record.get("genotype_quality"))

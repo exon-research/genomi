@@ -111,3 +111,24 @@ def test_structural_event_span_does_not_supply_reference_calls(tmp_path):
     assert [row["state"] for row in states] == [
         "called", "no_record", "called", "no_record", "called"
     ]
+
+
+def test_sample_filter_qualifies_each_genotype_independently_of_the_site(tmp_path):
+    reader = build(
+        tmp_path,
+        "1 100 . A G . PASS . GT:DP:GQ:FT 1/1:30:90:LowQual",
+        "1 101 . A G . PASS . GT:DP:GQ:FT 1/1:50:90:LowQual",
+        "1 101 . A G . PASS . GT:DP:GQ:FT 0/1:25:60:PASS",
+        "1 102 . A G . PASS . GT:DP:GQ:FT 0/1:25:60:.",
+    )
+    assert [r["state"] for r in reader.classify_site_calls([("1", pos) for pos in (100, 101, 102)])] == [
+        "low_quality_call", "called", "called"
+    ]
+    for pos, status, count, ft in [
+        (100, "weak", 2, "LowQual"), (101, "supported", 1, "PASS"), (102, "supported", 1, ".")
+    ]:
+        result = reader.resolve_locus_genotype("1", pos, "A", "G")
+        assert result["support_status"] == status
+        observation = result["sample_observation"]
+        assert observation["alt_allele_count"] == count
+        assert observation["source_record"]["genotype_filter"] == ft

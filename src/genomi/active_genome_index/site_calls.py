@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from .filtering import is_passing_filter
+from .filtering import is_passing_call
 from .reference_coverage import reference_issue
 from .vcf import parse_sample
 from .record_kinds import (
@@ -153,12 +153,13 @@ def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality
     record_kind = str(row["record_kind"])
     if record_kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
         return SITE_NO_CALL
+    sample = parse_sample(row["format"], row["sample"]) if row["format"] else None
     if record_kind == RECORD_KIND_REFERENCE_BLOCK:
         record = dict(row)
-        record["sample"] = parse_sample(row["format"], row["sample"]) if row["format"] else {}
+        record["sample"] = sample
         issue = reference_issue(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
         return SITE_LOW_QUALITY_CALL if issue else SITE_CALLED
-    if not is_passing_filter(row["filter"]):
+    if not is_passing_call(row["filter"], sample):
         return SITE_LOW_QUALITY_CALL
     if record_kind == RECORD_KIND_ARRAY_CALL:
         return SITE_CALLED

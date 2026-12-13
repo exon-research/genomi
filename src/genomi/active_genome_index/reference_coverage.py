@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .filtering import is_passing_filter
+from .filtering import is_passing_call
 from .record_kinds import is_reference_block_record
 
 
@@ -12,10 +12,7 @@ def reference_issue(
     record: dict[str, Any], *, min_depth: int | None, min_genotype_quality: int | None
 ) -> str | None:
     """Use the same reference criteria for point, interval and panel reads."""
-    if not is_passing_filter(record.get("filter")):
-        return "filtered"
-    genotype_filter = (record.get("sample") or {}).get("FT")
-    if genotype_filter and not is_passing_filter(genotype_filter):
+    if not is_passing_call(record.get("filter"), record.get("sample")):
         return "filtered"
     if min_depth is not None:
         if record.get("depth") is None:
