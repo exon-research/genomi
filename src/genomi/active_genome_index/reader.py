@@ -48,6 +48,12 @@ JsonObject = dict[str, Any]
 _SQLITE_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+class CappedCallset(ValueError):
+    def __init__(self, limit: int):
+        self.limit = limit
+        super().__init__("Personal findings require an uncapped parse.")
+
+
 class MultipleSamples(ValueError):
     """The callset cannot be interpreted as one individual's observations."""
 
@@ -402,10 +408,12 @@ class ActiveGenomeIndexReader:
         finally:
             connection.close()
 
-    def single_sample(self) -> ActiveGenomeIndexReader:
+    def for_personal_evidence(self) -> ActiveGenomeIndexReader:
         count = self.readiness.get("agi_sample_count", 1)
         if count > 1:
             raise MultipleSamples(count)
+        if self.readiness.get("agi_record_limit") is not None:
+            raise CappedCallset(self.readiness["agi_record_limit"])
         return self
 
     def ensure_ready(self) -> None:

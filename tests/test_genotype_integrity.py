@@ -206,6 +206,23 @@ class GenotypeIntegrityTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             [{"start": 2000, "end": 2001}, {"start": 2003, "end": 2004}],
         )
 
+    def test_dosage_withholds_filtered_contradictory_and_spanning_calls(self):
+        with self.path.open("a") as handle:
+            handle.write(
+                "chr8\t2000\t.\tA\tG,T\t.\tPASS\t.\tGT\t0/1\n"
+                "chr8\t2000\t.\tA\tG,T\t.\tPASS\t.\tGT\t2/2\n"
+                "chr8\t2001\t.\tA\tG\t.\tPASS\t.\tGT:FT\t1/1:FAIL\n"
+                "chr8\t2002\t.\tA\t<NON_REF>\t.\tPASS\tEND=2010\tGT:DP:GQ\t0/0:30:45\n"
+                "chr8\t2004\t.\tAAA\tA\t.\tPASS\t.\tGT\t0/1\n"
+            )
+        terms = self.parse().dosage_for_variants([
+            dict(score(pos, "G"), other_allele="A", reference_allele="A")
+            for pos in (2000, 2001, 2005, 2007)
+        ])
+        self.assertEqual([term.get("reason") for term in terms[:3]],
+                         ["conflicting_genotype_calls", "genotype_filter_fail", "overlapping_variant"])
+        self.assertEqual(terms[3]["effect_allele_dosage"], 0)
+
     def test_alternate_must_differ_from_reference(self):
         self.parse()
         target = dict(chrom="8", pos=200, ref="A", alt="a")

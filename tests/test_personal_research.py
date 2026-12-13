@@ -114,6 +114,14 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
         blocked = self.tool("health_markers.review_genome", error=True)
         self.assertEqual(blocked["status"], "active_genome_index_incomplete")
         self.assertEqual(blocked["evidence_envelope"]["next_actions"][0]["operation"], "genomi.parse_source")
+        for name, params in (
+            ("active_genome_index.classify_region_callability", {"region": "1:101-101"}),
+            ("variant.resolve", {"chrom": "19", "pos": 45411941}),
+            ("active_genome_index.classify_genotype_support", {"chrom": "1", "pos": 101, "ref": "A", "alt": "T"}),
+        ):
+            result = self.tool(name, error=True, **params)
+            self.assertEqual(result["status"], "active_genome_index_incomplete")
+            self.assertEqual(result["agi_record_limit"], 1)
         self.tool("genomi.parse_source", source="subset.vcf", genome_build="GRCh37")
         self.assertEqual(self.tool("health_markers.review_genome")["haplotype_calls"][0]["e4_copies"], 2)
 

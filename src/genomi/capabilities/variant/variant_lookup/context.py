@@ -137,7 +137,7 @@ def _sample_context(
             expected_artifact_sha256=str(run["agi_artifact_sha256"]),
             expected_snapshot_id=str(run["agi_snapshot_id"]),
         )
-        reader.single_sample()
+        reader.for_personal_evidence()
         if bound_agi_reader is not None and (
             reader.agi_path.resolve(strict=False)
             != Path(str(agi_path)).resolve(strict=False)
@@ -212,7 +212,7 @@ def _support_context(
                 expected_artifact_sha256=str(run["agi_artifact_sha256"]),
                 expected_snapshot_id=str(run["agi_snapshot_id"]),
             )
-        reader.single_sample()
+        reader.for_personal_evidence()
         if bound_agi_reader is not None and (
             reader.agi_path.resolve(strict=False)
             != Path(str(agi_path)).resolve(strict=False)

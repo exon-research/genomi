@@ -1,4 +1,4 @@
-"""Offline regressions derived from the public GIAB v4.2.1 benchmark."""
+"""Offline public GIAB v4.2.1 and 1000 Genomes Phase 3 regressions."""
 
 from genomi.active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from genomi.capabilities.ancestry.overlap import collect_sample_genotypes
@@ -151,3 +151,30 @@ class AlleleFollowupTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.assertEqual(private["region_callability"]["best"]["chrom"], "chr1")
         provenance = result["sample_observation"]["records"][0]["match_provenance"]
         self.assertEqual(provenance["agi_record"]["genotype"], "0/1")
+
+
+class PublicOverlapTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
+    def test_kg_phased_deletion_and_internal_snv_remain_distinct(self):
+        # HG00096, chr22 v5a.20130502. See scripts/audit for extraction details.
+        self.genomi_home.mkdir(parents=True, exist_ok=True)
+        path = self.genomi_home / "overlap.vcf"
+        path.write_text(
+            "##fileformat=VCFv4.1\n##reference=GRCh37\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG00096\n"
+            "22\t16061250\trs60160543\tT\tA,C\t100\tPASS\t.\tGT\t2|2\n"
+            "22\t19947294\tesv3647283\tTGAGCCTTTGGCCTTGAGCACTTCCCCATCCCCCATGGCTCTTGGCCGTTGGGGCCCAGTTGGCCGCA\tT\t100\tPASS\t.\tGT\t1|1\n"
+            "22\t19947347\trs11912354\tG\tC\t100\tPASS\t.\tGT\t1|1\n"
+        )
+        self.tool("genomi.parse_source", source=str(path), genome_build="GRCh37")
+        reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reviewing public overlaps")
+        self.assertEqual(reader.query_rsid("rs11912354")[0]["genotype"], "1|1")
+        tri, conflict = reader.dosage_for_variants([
+            dict(variant_index=i, chrom="22", pos=pos, effect_allele="C", effect_weight=1)
+            for i, pos in enumerate((16061250, 19947347))
+        ])
+        self.assertEqual(tri["effect_allele_dosage"], 2)
+        self.assertEqual((conflict["status"], conflict["reason"]), ("missing", "overlapping_variant"))
+        result = self.tool("active_genome_index.classify_genotype_support",
+                           chrom="22", pos=19947347, ref="G", alt="C")
+        self.assertEqual(result["support_status"], "unknown")
+        self.assertEqual(result["site_observation"]["site_status"], "complex_projection_unresolved")

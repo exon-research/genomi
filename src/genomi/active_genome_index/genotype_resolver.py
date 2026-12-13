@@ -101,6 +101,22 @@ def resolve_locus_genotype_from_records(
     ]
     if exact_alt_records:
         record = _best_record(exact_alt_records)
+        # Direct GT cannot resolve how the same sample's spanning call
+        # changes copy number or phase at this base. Keep both source rows.
+        if any(
+            other.get("is_variant")
+            and other.get("sample_index") == record.get("sample_index")
+            and int(other["pos"]) < pos <= int(other["end"])
+            for other in records
+        ):
+            return _unresolved_complex_projection(
+                record, records,
+                _site_observation(
+                    record, matched_by="exact_variant", allele_bases=[], alt_allele_count=None,
+                    reference_call_supported=False, status="complex_projection_unresolved",
+                    limitation="overlapping_variant",
+                ),
+            )
         return _classify_variant_record(
             record,
             target_ref=ref,

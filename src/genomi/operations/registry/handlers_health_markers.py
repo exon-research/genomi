@@ -8,7 +8,7 @@ from ...capabilities.health_markers import measurement_catalog, measurement_inta
 from ...capabilities.health_markers import operations as health_marker_operations
 from ...capabilities.health_markers.review import genome_review
 from ...runtime import liftover
-from .agi_access import open_agi, require_uncapped_callset
+from .agi_access import open_agi
 from .coerce import _list_str, _optional_path, _with_context
 from .errors import JsonObject, OperationError
 from .handlers_clinvar import scan_agi_candidates
@@ -18,19 +18,16 @@ def _health_markers_list_domains(_: JsonObject) -> JsonObject:
     return health_marker_operations.list_domains()
 
 
-def _open_personal_genome(params: JsonObject, *, complete_callset: bool = False) -> ActiveGenomeIndexReader:
+def _open_personal_genome(params: JsonObject) -> ActiveGenomeIndexReader:
     agi_reader = open_agi(
         need=ActiveGenomeIndexNeed.REFERENCE, action="reviewing personal genome findings", params=params,
     )
-    if complete_callset:
-        require_uncapped_callset(agi_reader)
-    else:
-        agi_reader.ensure_ready()
+    agi_reader.ensure_ready()
     return agi_reader
 
 
 def _health_markers_review_genome(params: JsonObject) -> JsonObject:
-    agi_reader = _open_personal_genome(params, complete_callset=True)
+    agi_reader = _open_personal_genome(params)
     build = _agi_marker_build(agi_reader.genome_build)
     resolved = _with_context(params, reference_fasta=True)
     markers = health_marker_operations.scan_markers(

@@ -85,7 +85,7 @@ def _open_registered_reader(
             expected_artifact_sha256=str(revision["agi_artifact_sha256"]),
             expected_snapshot_id=str(revision["agi_snapshot_id"]),
         )
-        return reader.single_sample()
+        return reader.for_personal_evidence()
     except ActiveGenomeIndexArtifactIntegrityError as exc:
         raise OperationError(
             "active_genome_index_artifact_integrity_failed",
@@ -202,7 +202,7 @@ def open_agi(
                 "operation_execution_context_need_mismatch",
                 "The execution context's Active Genome Index reader does not satisfy this operation.",
             )
-        return read_lease.reader.single_sample()
+        return read_lease.reader.for_personal_evidence()
     explicit_path = params.get("agi_path")
     if explicit_path not in (None, "") and not agi_id and not params.get("agi_id"):
         run = _registered_run_for_agi_path(explicit_path)
@@ -267,18 +267,6 @@ def open_agi(
         need=need,
         genome_build=_clean_build(run.get("genome_build")),
     )
-
-
-def require_uncapped_callset(reader: ActiveGenomeIndexReader) -> None:
-    reader.ensure_ready()
-    if reader.readiness.get("agi_record_limit") is not None:
-        raise OperationError(
-            "active_genome_index_incomplete", "A personal inventory requires an uncapped parse.",
-            details={
-                "agi_record_limit": reader.readiness["agi_record_limit"],
-                "next_actions": [{"action": "parse_complete_source", "operation": "genomi.parse_source"}],
-            },
-        )
 
 
 def require_artifact_access(params: JsonObject) -> None:

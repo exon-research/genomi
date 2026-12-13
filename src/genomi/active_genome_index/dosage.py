@@ -6,7 +6,9 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
+from .filtering import is_passing_filter
 from .observations import called_indices
+from .vcf import parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
@@ -17,7 +19,8 @@ JsonObject = dict[str, Any]
 
 _MINIMAL_COLUMNS = (
     "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, "
-    "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort"
+    "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort, "
+    "case when instr(r.format, 'FT') then r.sample end as filtered_sample"
 )
 
 
@@ -71,40 +74,34 @@ def dosage_for_variants(
         if not candidate_records:
             results[i] = _missing(variant, "no_record_at_locus")
             continue
-        if any(r["record_kind"] == RECORD_KIND_NO_CALL for r in candidate_records):
-            # A reference span cannot fill a sample no-call.
-            candidate_records = [r for r in candidate_records if r["record_kind"] != RECORD_KIND_REFERENCE_BLOCK]
-        match: JsonObject | None = None
-        exclusion: JsonObject | None = None
-        first_missing: JsonObject | None = None
-        for record in candidate_records:
-            resolved = _dosage_from_record(record, variant)
-            if resolved["status"] == "matched":
-                # Compare every usable call. Either a different ploidy or a
-                # different effect count changes the scoring denominator.
-                if match is not None and (
-                    match["ploidy"] != resolved["ploidy"]
-                    or match["effect_allele_dosage"] != resolved["effect_allele_dosage"]
-                ):
-                    match = _excluded(variant, "conflicting_genotype_calls")
-                    break
-                if match is None:
-                    match = resolved
-                continue
-            if exclusion is None and resolved["status"] == "excluded":
-                exclusion = resolved
-            elif first_missing is None and resolved["status"] == "missing":
-                first_missing = resolved
-        if match is not None:
-            results[i] = match
-        elif exclusion is not None:
-            results[i] = exclusion
-        elif first_missing is not None:
-            results[i] = first_missing
-        else:
-            results[i] = _missing(variant, "alleles_not_observed_at_locus")
+        results[i] = _resolve_dosage(candidate_records, variant)
 
     return [item for item in results if item is not None]
+
+
+def _resolve_dosage(records: list[JsonObject], variant: JsonObject) -> JsonObject:
+    """Use concordant calls only. A span is never a second point genotype."""
+    match = None
+    gap = None
+    for record in records:
+        kind = record["record_kind"]
+        if kind in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
+            return _missing(variant, "no_call", record=record)
+        if record["pos"] != int(variant["pos"]) and kind != RECORD_KIND_REFERENCE_BLOCK:
+            return _missing(variant, "overlapping_variant", record=record)
+        resolved = _dosage_from_record(record, variant)
+        if resolved["status"] == "excluded":
+            return resolved
+        if resolved["status"] == "missing":
+            gap = resolved
+        elif match is None:
+            match = resolved
+        elif (match["ploidy"] != resolved["ploidy"]
+              or match["effect_allele_dosage"] != resolved["effect_allele_dosage"]):
+            return _excluded(variant, "conflicting_genotype_calls")
+    if match and gap:
+        return _excluded(variant, "conflicting_genotype_calls")
+    return match or gap or _missing(variant, "alleles_not_observed_at_locus")
 
 
 def dosage_for_variant(
@@ -152,8 +149,7 @@ def _bulk_fetch_records(
             seen_keys.add(dedupe_key)
             records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row))
 
-        # Seek the panel by interval. A deletion belongs at its anchor,
-        # while a no-call span can mask a reference inference.
+        # Interior deletions and no-calls both mask reference inference.
         span_rows = connection.execute(
             f"""
             select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
@@ -162,10 +158,8 @@ def _bulk_fetch_records(
             cross join records r
             where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
               and r.offset = sp.offset and r.sample_index = sp.sample_index
-              and r.record_kind in (?, ?)
             order by sp.pos desc
             """,
-            (RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_NO_CALL),
         ).fetchall()
         for row in span_rows:
             query_chrom = str(row["query_chrom"])
@@ -193,6 +187,7 @@ def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
         "alt": alt,
         "alts": alt.split(",") if alt else [],
         "filter": row["filter"],
+        "genotype_filter": parse_sample(row["format"], row["filtered_sample"]).get("FT") if row["filtered_sample"] else None,
         "format": row["format"],
         "genotype": row["genotype"],
         "record_kind": row["record_kind"],
@@ -233,8 +228,8 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
         )
     if str(record.get("filter") or "") not in {"PASS", "."}:
         return _excluded(variant, "filter_fail", record=record)
-    if record.get("record_kind") == RECORD_KIND_NO_CALL:
-        return _missing(variant, "no_call", record=record)
+    if record.get("genotype_filter") and not is_passing_filter(record["genotype_filter"]):
+        return _excluded(variant, "genotype_filter_fail", record=record)
     if not genotype or "." in genotype:
         return _missing(variant, "missing_genotype", record=record)
     effect = str(variant["effect_allele"]).upper()
