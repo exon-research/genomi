@@ -1,0 +1,29 @@
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+{"stage": "tabix_build", "first_ms": 7461.793, "median_repeat_ms": null, "peak_kib": 31712}
+{'indexer_peak_kib': 31712}
+{'total': 4048342}
+{"stage": "pysam_indexed", "first_ms": 84.716, "median_repeat_ms": 100.6515, "peak_kib": 48108}
+{"stage": "bcftools_targets", "first_ms": 98.624, "median_repeat_ms": 106.423, "peak_kib": 48236}
+{"stage": "parse_register", "first_ms": 134794.229, "median_repeat_ms": null, "peak_kib": 391568}
+{'source_bytes': 156252944, 'index_bytes': 1649423, 'home_bytes': 4142691805}
+{"stage": "authorize_verify", "first_ms": 1710.132, "median_repeat_ms": 1717.183, "peak_kib": 391568}
+{"stage": "reader_anchors", "first_ms": 25.927, "median_repeat_ms": 26.667, "peak_kib": 391568}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{'exact_info': 256}
+{"stage": "pysam_windows_1", "first_ms": 59.629, "median_repeat_ms": 60.126, "peak_kib": 391568}
+{"stage": "reader_windows_1", "first_ms": 29.08, "median_repeat_ms": 29.497500000000002, "peak_kib": 391568}
+{'width': 1, 'windows': 16, 'events': 16, 'mismatches': 0}
+{"stage": "reader_grouped_1", "first_ms": 3.626, "median_repeat_ms": 3.63, "peak_kib": 391568}
+{"stage": "pysam_windows_101", "first_ms": 52.491, "median_repeat_ms": 58.278999999999996, "peak_kib": 391568}
+{"stage": "reader_windows_101", "first_ms": 29.21, "median_repeat_ms": 30.0895, "peak_kib": 391568}
+{'width': 101, 'windows': 16, 'events': 21, 'mismatches': 0}
+{"stage": "reader_grouped_101", "first_ms": 5.597, "median_repeat_ms": 5.784, "peak_kib": 391568}
+{"stage": "site_calls", "first_ms": 16.068, "median_repeat_ms": 14.9245, "peak_kib": 391568}
+{'site_count': 256, 'state_digest': '1938c54c7d5384d2c7a5631d121aff47b2c01293c85a8c076e0d84532cf25d93'}
+{"stage": "pysam_panel", "first_ms": 77.842, "median_repeat_ms": 85.457, "peak_kib": 391568}
+{"stage": "reader_panel", "first_ms": 19.758, "median_repeat_ms": 18.761499999999998, "peak_kib": 391568}
+{'panel': 213, 'matched': 213, 'sum_matched': 0.0, 'gaps': []}
+{"stage": "schema_setup", "first_ms": 1251.26, "median_repeat_ms": null, "peak_kib": 391568}
+{"stage": "six_separate", "first_ms": 10405.323, "median_repeat_ms": 11553.403, "peak_kib": 391568}
+{"stage": "six_batched", "first_ms": 2229.149, "median_repeat_ms": 2054.9809999999998, "peak_kib": 391568}
+['supported', 'supported', 'supported', 'supported', 'supported', 'supported']

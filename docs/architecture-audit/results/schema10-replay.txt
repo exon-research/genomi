@@ -1,0 +1,31 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "tabix_build", "first_ms": 133.012, "median_repeat_ms": null, "peak_kib": 30856}
+{'indexer_peak_kib': 30856}
+{'total': 54175}
+{"stage": "pysam_indexed", "first_ms": 256.587, "median_repeat_ms": 226.54699999999997, "peak_kib": 32612}
+{"stage": "bcftools_targets", "first_ms": 57.827, "median_repeat_ms": 157.894, "peak_kib": 32612}
+{"stage": "parse_register", "first_ms": 12805.489, "median_repeat_ms": null, "peak_kib": 105000}
+{'source_bytes': 1702534, 'index_bytes': 19501, 'home_bytes': 40170977}
+{"stage": "authorize_verify", "first_ms": 80.645, "median_repeat_ms": 82.333, "peak_kib": 105000}
+{"stage": "reader_anchors", "first_ms": 288.269, "median_repeat_ms": 84.346, "peak_kib": 105000}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{'exact_info': 256}
+{"stage": "pysam_windows_1", "first_ms": 61.654, "median_repeat_ms": 26.055500000000002, "peak_kib": 105000}
+{"stage": "pysam_open_1", "first_ms": 23.603, "median_repeat_ms": 5.0055, "peak_kib": 105000}
+{"stage": "reader_windows_1", "first_ms": 154.738, "median_repeat_ms": 160.377, "peak_kib": 105000}
+{'width': 1, 'windows': 16, 'events': 16, 'mismatches': 0}
+{"stage": "pysam_windows_101", "first_ms": 24.738, "median_repeat_ms": 8.55, "peak_kib": 105000}
+{"stage": "pysam_open_101", "first_ms": 4.42, "median_repeat_ms": 10.6225, "peak_kib": 105000}
+{"stage": "reader_windows_101", "first_ms": 570.497, "median_repeat_ms": 613.8895, "peak_kib": 105000}
+{'width': 101, 'windows': 16, 'events': 27, 'mismatches': 0}
+{"stage": "site_calls", "first_ms": 10.608, "median_repeat_ms": 114.5065, "peak_kib": 105000}
+{'site_count': 256, 'state_counts': {'called': 256}, 'state_digest': '27cde59eec52eda2af1b3e19966fb17c7ee35c91026a4391d5b195163f7cc064'}
+{"stage": "pysam_panel", "first_ms": 614.841, "median_repeat_ms": 314.244, "peak_kib": 105000}
+{"stage": "pysam_panel_open", "first_ms": 184.639, "median_repeat_ms": 91.5635, "peak_kib": 105000}
+{"stage": "pysam_panel_overlap", "first_ms": 100.104, "median_repeat_ms": 140.892, "peak_kib": 105000}
+{"stage": "reader_panel", "first_ms": 67.308, "median_repeat_ms": 42.67, "peak_kib": 105000}
+{'panel': 214, 'matched': 213, 'sum_matched': -0.5, 'gaps': ['overlapping_variant']}
+{"stage": "schema_setup", "first_ms": 4189.42, "median_repeat_ms": null, "peak_kib": 105000}
+{"stage": "six_separate", "first_ms": 603.315, "median_repeat_ms": 496.55899999999997, "peak_kib": 105000}
+{"stage": "six_batched", "first_ms": 241.61, "median_repeat_ms": 237.8275, "peak_kib": 105000}
+['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']

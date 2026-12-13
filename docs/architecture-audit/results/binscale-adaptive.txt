@@ -1,0 +1,8 @@
+{"blocks": 10000, "sqlite_bytes": 2179072, "input_cpu_ms": 5.787, "build_cpu_ms": 270.708}
+{"sites": 16, "bisect_ms": 0.006, "reader_ms": 3.46, "mismatches": 0}
+{"sites": 256, "bisect_ms": 0.102, "reader_ms": 9.939, "mismatches": 0}
+{"sites": 8192, "bisect_ms": 4.094, "reader_ms": 112.692, "mismatches": 0}
+{"blocks": 100000, "sqlite_bytes": 20267008, "input_cpu_ms": 54.186, "build_cpu_ms": 2284.19}
+{"sites": 16, "bisect_ms": 0.007, "reader_ms": 2.477, "mismatches": 0}
+{"sites": 256, "bisect_ms": 0.12, "reader_ms": 11.405, "mismatches": 0}
+{"sites": 8192, "bisect_ms": 7.968, "reader_ms": 174.693, "mismatches": 0}

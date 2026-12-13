@@ -1,0 +1,31 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "tabix_build", "first_ms": 35.738, "median_repeat_ms": null, "peak_kib": 31032}
+{'indexer_peak_kib': 31032}
+{'total': 54175}
+{"stage": "pysam_indexed", "first_ms": 60.644, "median_repeat_ms": 48.4135, "peak_kib": 32800}
+{"stage": "bcftools_targets", "first_ms": 29.045, "median_repeat_ms": 27.9515, "peak_kib": 32800}
+{"stage": "parse_register", "first_ms": 1879.052, "median_repeat_ms": null, "peak_kib": 104588}
+{'source_bytes': 1702534, 'index_bytes': 19501, 'home_bytes': 36795873}
+{"stage": "authorize_verify", "first_ms": 19.767, "median_repeat_ms": 20.067, "peak_kib": 104588}
+{"stage": "reader_anchors", "first_ms": 18.845, "median_repeat_ms": 23.6535, "peak_kib": 104588}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{'exact_info': 256}
+{"stage": "pysam_windows_1", "first_ms": 4.918, "median_repeat_ms": 5.8149999999999995, "peak_kib": 104588}
+{"stage": "pysam_open_1", "first_ms": 3.703, "median_repeat_ms": 3.5525, "peak_kib": 104588}
+{"stage": "reader_windows_1", "first_ms": 40.16, "median_repeat_ms": 28.716, "peak_kib": 104588}
+{'width': 1, 'windows': 16, 'events': 16, 'mismatches': 0}
+{"stage": "reader_grouped_1", "first_ms": 3.292, "median_repeat_ms": 3.5810000000000004, "peak_kib": 104588}
+{"stage": "pysam_windows_101", "first_ms": 4.448, "median_repeat_ms": 4.406, "peak_kib": 104588}
+{"stage": "pysam_open_101", "first_ms": 3.231, "median_repeat_ms": 2.9515000000000002, "peak_kib": 104588}
+{"stage": "reader_windows_101", "first_ms": 31.371, "median_repeat_ms": 29.4, "peak_kib": 104588}
+{'width': 101, 'windows': 16, 'events': 27, 'mismatches': 0}
+{"stage": "reader_grouped_101", "first_ms": 3.759, "median_repeat_ms": 3.8360000000000003, "peak_kib": 104588}
+{"stage": "site_calls", "first_ms": 7.316, "median_repeat_ms": 7.647, "peak_kib": 104588}
+{'site_count': 256, 'state_counts': {'low_quality_call': 255, 'conflicting_calls': 1}, 'state_digest': '35c7b63a0c17edaedf922102e4a82920bf496d64d10241f10a9799e29c2f770f'}
+{"stage": "pysam_panel", "first_ms": 39.935, "median_repeat_ms": 52.3675, "peak_kib": 104588}
+{"stage": "reader_panel", "first_ms": 13.94, "median_repeat_ms": 11.645, "peak_kib": 104588}
+{'panel': 214, 'matched': 213, 'sum_matched': -0.5, 'gaps': ['overlapping_variant']}
+{"stage": "schema_setup", "first_ms": 1375.293, "median_repeat_ms": null, "peak_kib": 104588}
+{"stage": "six_separate", "first_ms": 280.485, "median_repeat_ms": 282.79999999999995, "peak_kib": 104588}
+{"stage": "six_batched", "first_ms": 203.373, "median_repeat_ms": 164.1285, "peak_kib": 104588}
+['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']

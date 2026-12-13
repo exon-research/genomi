@@ -1,0 +1,29 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "tabix_build", "first_ms": 43.022, "median_repeat_ms": null, "peak_kib": 31212}
+{'indexer_peak_kib': 31212}
+{'total': 54175}
+{"stage": "pysam_indexed", "first_ms": 65.295, "median_repeat_ms": 55.775999999999996, "peak_kib": 32996}
+{"stage": "bcftools_targets", "first_ms": 28.328, "median_repeat_ms": 32.6825, "peak_kib": 33124}
+{"stage": "parse_register", "first_ms": 2081.66, "median_repeat_ms": null, "peak_kib": 104720}
+{'source_bytes': 1702534, 'index_bytes': 19501, 'home_bytes': 36795873}
+{"stage": "authorize_verify", "first_ms": 21.163, "median_repeat_ms": 21.414, "peak_kib": 104720}
+{"stage": "reader_anchors", "first_ms": 23.101, "median_repeat_ms": 24.1355, "peak_kib": 104720}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{'exact_info': 256}
+{"stage": "pysam_windows_1", "first_ms": 5.014, "median_repeat_ms": 5.4830000000000005, "peak_kib": 104720}
+{"stage": "reader_windows_1", "first_ms": 25.387, "median_repeat_ms": 29.9925, "peak_kib": 104720}
+{'width': 1, 'windows': 16, 'events': 16, 'mismatches': 0}
+{"stage": "reader_grouped_1", "first_ms": 3.379, "median_repeat_ms": 3.436, "peak_kib": 104720}
+{"stage": "pysam_windows_101", "first_ms": 6.007, "median_repeat_ms": 4.9625, "peak_kib": 104720}
+{"stage": "reader_windows_101", "first_ms": 43.563, "median_repeat_ms": 34.8105, "peak_kib": 104720}
+{'width': 101, 'windows': 16, 'events': 27, 'mismatches': 0}
+{"stage": "reader_grouped_101", "first_ms": 4.638, "median_repeat_ms": 5.2, "peak_kib": 104720}
+{"stage": "site_calls", "first_ms": 8.749, "median_repeat_ms": 8.529, "peak_kib": 104720}
+{'site_count': 256, 'state_digest': '35c7b63a0c17edaedf922102e4a82920bf496d64d10241f10a9799e29c2f770f'}
+{"stage": "pysam_panel", "first_ms": 42.972, "median_repeat_ms": 50.054, "peak_kib": 104720}
+{"stage": "reader_panel", "first_ms": 16.818, "median_repeat_ms": 16.7875, "peak_kib": 104720}
+{'panel': 214, 'matched': 213, 'sum_matched': -0.5, 'gaps': ['overlapping_variant']}
+{"stage": "schema_setup", "first_ms": 1399.8, "median_repeat_ms": null, "peak_kib": 104720}
+{"stage": "six_separate", "first_ms": 321.71, "median_repeat_ms": 326.687, "peak_kib": 104720}
+{"stage": "six_batched", "first_ms": 225.15, "median_repeat_ms": 190.52949999999998, "peak_kib": 104720}
+['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']

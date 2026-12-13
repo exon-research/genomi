@@ -44,7 +44,7 @@ One withheld term materially changes the second calculation. The direct point ca
 
 Size is the sum of logical file lengths. Original input is external to the Genomi root. Temporary build space, public download, sample extraction, reference library setup and external processes beyond the reported indexer are excluded. Do not budget only the final size.
 
-**Break-even.** Let B be Genomi build time less tabix build time, V one verification, P the faster comparable ordinary query and R the ready reader. For a single scoped computation the optimistic crossover is ceil((B + V)/(P − R)). When verification recurs every request, use ceil(B/(P − R − V)). A nonpositive denominator means no crossover under those assumptions.
+**Historical break-even.** These figures apply to the original runner. See [the later persistent-handle comparison](#native-file-lifetime-changes-the-decision) before choosing an engine. Let B be Genomi build time less tabix build time, V one verification, P the faster comparable ordinary query and R the ready reader. For a single scoped computation the optimistic crossover is ceil((B + V)/(P − R)). When verification recurs every request, use ceil(B/(P − R − V)). A nonpositive denominator means no crossover under those assumptions.
 
 * HG002 point reads need about **1,507 batches of 256** with a single verification, or about 386,000 lookups. Fresh verification each time loses indefinitely. HG00096 has no crossover against the native target list. The HG002 sparse panel loses even warm.
 * For the smaller HG00096 panel against the measured pysam loop the optimistic threshold is **60 panels**, or **208** paying verification each time. These are timing projections with a deliberate semantic difference on one unresolved term. A native vectorized implementation, caching application results or keeping a pysam handle open could remove the crossover.
@@ -133,6 +133,8 @@ Use a clean checkout with project dependencies, pytest, bcftools, tabix and the 
 ```bash
 set -eu
 export PYTHONPATH="$PWD/src:$PWD"
+export TMPDIR=/path/to/disk-backed-scratch
+export SQLITE_TMPDIR="$TMPDIR"
 export HOME="$(mktemp -d)"
 export GENOMI_HOME="$HOME/data"
 unset GENOMI_CONTEXT GENOMI_SESSION_ID
@@ -143,6 +145,7 @@ bcftools index -t "$public/hg002.vcf.gz"
 bcftools query -r 22:19947347-19947347 -f '%POS\t%ID\t%END[\t%GT]\n' "$public/hg00096.vcf.gz"
 python scripts/audit/genome.py "$public/hg00096.vcf.gz" GRCh37
 python scripts/audit/genome.py "$public/hg002.vcf.gz" GRCh38
+python scripts/audit/span_scaling.py
 python -m scripts.audit.compare_releases
 python scripts/audit/alternatives.py
 python scripts/audit/inventory.py
@@ -192,3 +195,89 @@ The first 70,000 HG002 INFO values averaged 625 bytes. A trial of ISA-L zlib lev
 A PASS site can contain a failed genotype. [Matching tests](../../tests/test_clinvar_observed_alleles.py) keep FILTER and FORMAT/FT separate. In an independent direct and lifted fixture, each assembly produced five unfiltered matches and three passing matches. PASS/LowQual and FAIL/PASS were both excluded. Raw VCF and AGI agreed, all 16 AGI matches preserved INFO, and all four cache readbacks agreed.
 
 Literal discovery on `fe1b40b` uses all query terms and returns every match in name order. UTF-8 compact JSON for the disclosure object measured 229 bytes for `min_depth region` (one match), 593 for `overlap` (three), and 8,617 for `.` (all 125). More than 12 matches omit descriptions. Each definition is still available by exact name. These counts exclude the host wrapper. [Tests](../../tests/test_discovery_recovery.py) check keyword and parameter matches, empty results, invalid requests, broad result size and direct-only dispatch markers.
+
+## AGI 11 intervals and evidence
+
+**Comparison.** Rerun [genome.py](../../scripts/audit/genome.py) on the two hash-checked inputs above. The baseline is `124a8e5` with the same window loops except for the new grouped method and held-open pysam control. The first candidate included indexed windows and grouped reads before final refinements to panel planning and quality checks. The second uses `f335c9e`. The paired run adds a persistent native handle and counts by assessment state to the runner. A further panel comparison below uses the same runtime and extends the native control. The host was shared with integration tests. Tables show individual builds and medians of four warm repeats, except for two verification repeats. Use the raw files for first-call times.
+
+| Input | AGI 10 | First AGI 11 | Final runtime | Persistent native control |
+|---|---|---|---|---|
+| HG002, 4,048,342 records | [baseline](results/binpre-giab.txt) | [candidate](results/binpost-giab.txt) | [repeat](results/verifiedbin-giab.txt) | [paired](results/heldbin-giab.txt) |
+| HG00096 chr22, 54,175 records | [baseline](results/binpre-kg.txt) | [candidate](results/binpost-kg.txt) | [repeat](results/verifiedbin-kg.txt) | [paired](results/heldbin-kg.txt) |
+
+| Work | HG002 baseline | First | Final | HG00096 baseline | First | Final |
+|---|---:|---:|---:|---:|---:|---:|
+| Registered home, decimal MB | 4,429.90 | 4,142.69 | 4,142.69 | 40.17 | 36.80 | 36.80 |
+| Parse and register, s | 70.19 | 134.79 | 72.47 | 4.08 | 2.08 | 2.05 |
+| Peak parent RSS at registration, KiB | 572,744 | 391,568 | 391,316 | 106,908 | 104,720 | 104,512 |
+| Approval and digest, ms | 1,860.55 | 1,717.18 | 1,950.64 | 22.36 | 21.41 | 20.76 |
+| 16 separate 101-base windows, ms | 232.76 | 30.09 | 34.10 | 132.10 | 34.81 | 25.91 |
+| Same windows grouped, ms | unavailable | 5.78 | 6.01 | unavailable | 5.20 | 4.17 |
+| 256 site assessments, ms | 88.17 | 14.92 | 16.88 | 7.22 | 8.53 | 9.21 |
+| Additive panel, ms | 82.47 | 18.76 | 15.44 | 14.57 | 16.79 | 12.72 |
+
+The HG002 home fell 6.48% and still occupies 26.24 times the 157,902,367 bytes of BGZF plus tabix. No general build or approval speedup follows. Even on an open reader the separate anchor lookup went from 37.93 to 47.59 ms on the last repeat in the table. On the smaller input the site and panel timings do not consistently favor the new reader. The index removes a duplicated spans table and redundant indexes, while keeping an independently verifiable copy.
+
+**Scientific comparison.** Each file agreed at all 256 sampled anchors including ordered genotype indices and raw INFO. For each file compare 16 one-base queries and 16 windows of 101 bases against pysam by position, REF and ordered ALTs including multiplicity. HG002 returned 16 and 21 events, HG00096 returned 16 and 27. No mismatches for separate or grouped reads. Both revisions retained all 213 HG002 panel terms and 213 of 214 HG00096 terms. The excluded term overlapped another variant. These are sampled checks, with no claim about every genotype or disease association.
+
+HG002 retained the same assessment digest. On HG00096 the [baseline replay](results/schema10-replay.txt) directly confirmed 256 calls marked `called` and reproduced the original digest. AGI 11 marked 255 as `low_quality_call` because the GT-only input lacked the required quality evidence and one as `conflicting_calls`. The former label includes missing measurements. It does not prove that those genotypes were wrong. A genotype-only calculation can use the hard calls under its declared assumptions. Explicit zero depth prevents a variant dosage. A secondary screen can no longer treat those same sites as confidently assessed.
+
+**Replaying the older reader.** From the clean checkout and environment above, run the new harness against the archived runtime. Skip only the check for the unavailable grouped method. Later controls add work to the process, so timings will vary.
+
+```bash
+old="$(mktemp -d)"
+git archive 124a8e5 src skills SKILL.md pyproject.toml | tar -x -C "$old"
+sed '/^        grouped = measure(/,/^        ] == wanted$/d' scripts/audit/genome.py > "$old/probe.py"
+PYTHONPATH="$old/src:$PWD" python "$old/probe.py" "$public/hg00096.vcf.gz" GRCh37
+PYTHONPATH="$old/src:$PWD" python "$old/probe.py" "$public/hg002.vcf.gz" GRCh38
+PYTHONPATH="$old/src:$PWD" python scripts/audit/span_scaling.py
+```
+
+### When simple search wins
+
+[span_scaling.py](../../scripts/audit/span_scaling.py) generates sorted, disjoint nine-base blocks at ten-base intervals with known GQ and variable depth. CPU ms per panel after one warm-up, median of four. Input generation and build are separate in the logs. Python already holds the starts and depths. That favorable baseline implements the exact classification rule for this input and omits parsing, authorization, overlapping events and durable lookup. Every state agreed.
+
+| Blocks | Sites | [AGI 10](results/binscale10.txt) | [Always seek](results/binscale11.txt) | [Adaptive](results/binscale-adaptive.txt) | Python bisect in adaptive run |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 16 | 4.47 | 3.51 | 3.46 | 0.006 |
+| 10,000 | 256 | 9.38 | 12.19 | 9.94 | 0.102 |
+| 10,000 | 8,192 | 118.41 | 267.86 | 112.69 | 4.094 |
+| 100,000 | 16 | 28.63 | 2.57 | 2.48 | 0.007 |
+| 100,000 | 256 | 47.49 | 12.44 | 11.41 | 0.120 |
+| 100,000 | 8,192 | 183.65 | 260.27 | 174.69 | 7.968 |
+
+Always seeking lost on dense panels. The [planner](../../src/genomi/active_genome_index/intervals.py) normally makes six bin probes per chromosome alias, followed by exact overlap checks. For panels of at least 1,024 sites it probes up to 16 times panel size plus one span. If the index fits that bound it scans spans against an indexed temporary panel instead. The dosage planner counts expanded alias keys. These are empirical crossover heuristics. Highly clustered or very long intervals can still produce many candidate rows. The 100,000-block SQLite file fell from 23,166,976 to 20,267,008 bytes. Use direct search for small, disjoint arrays already held by the analysis. Use the reader for mixed evidence with approval and provenance requirements.
+
+### Independent challenges and recovery
+
+* **Scientific support.** Reviewers tested intervals against direct overlap and bcftools queries, including endpoints and aliases. The [durable oracle](../../tests/test_interval_access.py) compares both immediate and deferred builds across level boundaries, a 600 Mb event, gaps, truncation and duplicate targets. A truncated query that saw only the 90-base reference block would miss a deletion and overstate coverage. Returning unknown until a larger read gives 79 covered bases prevents that error. [Passing queries](../../tests/test_passing_call_queries.py) apply sample filters before pagination. A reviewer reran 12 synthetic screens on `f335c9e`. A different allele with good quality could previously rescue a match with missing GQ. Reversing agreeing duplicate rows also changed the result. [Both cases](../../tests/test_rare_variants.py) now check the matched call as well as site support before counting findings. Contradictions remain inspectable.
+* **Storage.** A separate reviewer alternated old and new registration order for 32 pairs on the same 13,369,344-byte synthetic artifact and checked unchanged snapshot identity. Median repeat registration fell from 42.13 to 25.14 ms. Matching metadata now requires one digest at registration instead of two. An independent open still verifies bytes. Removing the mutable working copy defeated same-source reuse and created another revision. Keep it until a replacement supports that lifecycle. [Snapshot tests](../../tests/test_agi_revision_storage.py) cover committed WAL content and sidecar-free publication.
+* **Scope and provenance.** An independent review used separate synthetic sessions, selection changes and revocation. A private row could land in shared storage. [Boundary tests](../../tests/test_agi_revision_integrity.py) cover routing, private GRCh37 variant write and retrieval, conflicting destinations and shared-store reads of historical data. Explicit standalone storage retains its own assembly behavior. A batch pins the registered genome, while evidence rows can still change. Existing private rows in a shared file remain on disk. No live journal was inspected or repaired.
+
+### Native file lifetime changes the decision
+
+Keeping a pysam handle alive changes the conclusion about repeated extraction. Each warm median below covers **16 windows together**. Each strategy was checked against the same record identities. Grouped Genomi timings include the connection and full record decoding. The pysam loop extracts only the fields needed for the comparison. Both start from already authorized or locally available files.
+
+| Input and width | Reopen pysam per group, ms | Keep pysam open, ms | AGI 11 grouped, ms |
+|---|---:|---:|---:|
+| HG002, one base | 77.23 | 2.80 | 7.46 |
+| HG002, 101 bases | 84.10 | 2.56 | 5.03 |
+| HG00096, one base | 5.81 | 3.55 | 3.58 |
+| HG00096, 101 bases | 4.41 | 2.95 | 3.84 |
+
+Against reopening HG002 for every group the apparent crossover is about 956 groups of 16 windows. Divide the extra setup of 79.48 s to parse and register plus 1.98 s to open and verify, less 5.92 s for tabix, by 79.08 ms saved per group. Reusing pysam erases the saving. **No finite break-even for raw extraction** under the open-handle measurements here. A session requiring fresh approval each time is even less favorable. These timings argue for keeping grouped queries as a facility for analyses that already require Genomi. They also strengthen the case for testing a native indexed source behind the approved reader before expanding the SQL schema again.
+
+### Can a short script recover the same exclusions?
+
+Yes, on these two additive panels. For the known single-sample biallelic SNVs in [the runner](../../scripts/audit/genome.py), fetch all overlapping records per target on one open handle. Withhold a term unless exactly one record starts there and no other record overlaps it. Otherwise count copies of ALT 1 and multiply by the coefficient. The runner asserts equality term by term, including missing positions. This control assumes the target and alleles came directly from this file. It cannot handle arbitrary imported panels, reference blocks, alternative representations or conflicting duplicates with the generality of the reader.
+
+| Input | Pysam, simple open count | Pysam, open with overlap check | AGI 11 ready | Agreed terms including gaps |
+|---|---:|---:|---:|---:|
+| [HG002](results/openpanel-giab.txt) | 25.27 ms | 27.46 ms | 14.11 ms | 213 of 213 |
+| [HG00096 chr22](results/openpanel-kg.txt) | 49.31 ms | 47.87 ms | 17.35 ms | 214 of 214 |
+
+For HG002 the open-handle comparison saves 13.35 ms per panel with matching exclusions. The build in this run took 147.59 s against 8.19 s for tabix, plus 1.75 s for verification. At those costs it takes **10,574 panels** to recover the difference. For HG00096, 3.28 s against 0.059 s plus 0.032 s for verification gives **107 panels**. Fresh verification per panel erases both savings in this run. These projections assume different queries of similar cost, one scoped computation and no reuse of final answers. An agent repeating an identical calculation could simply cache it. The results support reuse of a reader that is already needed for other reasons. They provide little reason to build a full index solely for an isolated panel. Neither comparison tests a cohort engine or estimates scientific performance on unseen work.
+
+### Integrated checks
+
+The final application and tests at `f335c9e` passed **1,762 tests and 3,819 subtests** in a clean detached checkout on Python 3.13.5. Warnings were errors, with no skips. The run used an isolated home, disk-backed SQLite and temporary directories, public liftover resources, PharmCAT and loopback access. The locked dependency check, Ruff 0.16.2 and generated skill parameters passed. Regenerating the contract manifests and LLM documentation produced no changes. The subsequent `9958b3d` change touched only the development harness. Both public inputs passed its full replay including the open native panel comparison. The previous reader was also replayed with that harness on HG00096, omitting only the new grouped method. No user installation or private genome was exercised.

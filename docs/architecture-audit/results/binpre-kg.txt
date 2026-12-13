@@ -1,0 +1,27 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "tabix_build", "first_ms": 51.911, "median_repeat_ms": null, "peak_kib": 31224}
+{'indexer_peak_kib': 31224}
+{'total': 54175}
+{"stage": "pysam_indexed", "first_ms": 73.371, "median_repeat_ms": 70.989, "peak_kib": 33060}
+{"stage": "bcftools_targets", "first_ms": 34.651, "median_repeat_ms": 31.8785, "peak_kib": 33188}
+{"stage": "parse_register", "first_ms": 4076.999, "median_repeat_ms": null, "peak_kib": 106908}
+{'source_bytes': 1702534, 'index_bytes': 19501, 'home_bytes': 40170977}
+{"stage": "authorize_verify", "first_ms": 24.125, "median_repeat_ms": 22.362000000000002, "peak_kib": 106908}
+{"stage": "reader_anchors", "first_ms": 34.749, "median_repeat_ms": 49.5695, "peak_kib": 106908}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{'exact_info': 256}
+{"stage": "pysam_windows_1", "first_ms": 7.179, "median_repeat_ms": 6.728, "peak_kib": 106908}
+{"stage": "reader_windows_1", "first_ms": 98.79, "median_repeat_ms": 65.9265, "peak_kib": 106908}
+{'width': 1, 'windows': 16, 'events': 16, 'mismatches': 0}
+{"stage": "pysam_windows_101", "first_ms": 5.523, "median_repeat_ms": 4.839, "peak_kib": 106908}
+{"stage": "reader_windows_101", "first_ms": 161.633, "median_repeat_ms": 132.0955, "peak_kib": 106908}
+{'width': 101, 'windows': 16, 'events': 27, 'mismatches': 0}
+{"stage": "site_calls", "first_ms": 9.538, "median_repeat_ms": 7.2215, "peak_kib": 106908}
+{'site_count': 256, 'state_digest': '27cde59eec52eda2af1b3e19966fb17c7ee35c91026a4391d5b195163f7cc064'}
+{"stage": "pysam_panel", "first_ms": 41.399, "median_repeat_ms": 45.739999999999995, "peak_kib": 106908}
+{"stage": "reader_panel", "first_ms": 19.098, "median_repeat_ms": 14.5725, "peak_kib": 106908}
+{'panel': 214, 'matched': 213, 'sum_matched': -0.5, 'gaps': ['overlapping_variant']}
+{"stage": "schema_setup", "first_ms": 1486.05, "median_repeat_ms": null, "peak_kib": 106908}
+{"stage": "six_separate", "first_ms": 268.009, "median_repeat_ms": 295.71000000000004, "peak_kib": 106908}
+{"stage": "six_batched", "first_ms": 165.204, "median_repeat_ms": 159.281, "peak_kib": 106908}
+['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']
