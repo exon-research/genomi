@@ -1,0 +1,4 @@
+{"source": "hg001.vcf.gz", "sha256": "1b4817526dcc249dd8e3aff48500ec8220bc865ba3743e62ba5468deda12fc61"}
+{"sample": "HG001", "header_lines": 121, "agi_bytes": 1021820928}
+{"data_rows": 3891440, "packed": 3865338, "data_sha256": "80ab75b72a39ae13f25aba29ea3dfc82429b994fc0294210203a453fb88f476c"}
+{"rows": 3891440, "compact_bytes": 248175934, "matched": {"query_anchors": 512, "classify_site_calls": 256, "dosage_for_variants": 256, "query_regions": 256}}

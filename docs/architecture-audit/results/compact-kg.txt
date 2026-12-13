@@ -1,0 +1,16 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "register", "first_ms": 2810.508, "median_repeat_ms": null, "peak_kib": 128044}
+{"stage": "copy_index_validate_pin", "first_ms": 955.617, "median_repeat_ms": null, "peak_kib": 128044}
+{"rows": 54175, "agi_bytes": 12156928, "sizes": {"calls.vcf.gz": 1702534, "directory.sqlite": 1605632}, "compact_bytes": 3308166, "directory_sha256": "2b94b4583097de0685b98943dcb696a7f1c8e7f0549386580bddd3272e2dad83"}
+{"stage": "eager_copy_index_validate_pin", "first_ms": 2583.655, "median_repeat_ms": null, "peak_kib": 128044}
+{"stage": "agi_authorize_verify", "first_ms": 14.34, "median_repeat_ms": 14.271, "peak_kib": 128044}
+{"stage": "compact_authorize_verify", "first_ms": 8.331, "median_repeat_ms": 7.811, "peak_kib": 128044}
+{"stage": "one", "count": 1, "sha256": "6cff63387983d9a16d52564df5e4160e94d4f70b40c27526a2bd86e74df06596", "agi_ms": 3.423, "compact_fresh_ms": 5.812, "compact_reuse_ms": 3.366}
+{"stage": "anchors", "count": 256, "sha256": "aef4f40ce9edd74f2387c8cf78d032db5449d6046484fd2ecf94f456ed640503", "agi_ms": 50.768, "compact_fresh_ms": 116.316, "compact_reuse_ms": 24.321}
+{"stage": "windows", "count": 16, "sha256": "69c5214bed14acc9970b84f722215c4e80242bb8d6a8818b59680186c08b03d0", "agi_ms": 8.734, "compact_fresh_ms": 14.893, "compact_reuse_ms": 5.553}
+{"stage": "sites", "count": 256, "sha256": "35c7b63a0c17edaedf922102e4a82920bf496d64d10241f10a9799e29c2f770f", "agi_ms": 11.648, "compact_fresh_ms": 89.69, "compact_reuse_ms": 8.66}
+{"stage": "dosage", "count": 214, "sha256": "324142fb67a576ebc3c23b7e92320dc13fa2ca507ef24448e7ddff74be14f9dd", "agi_ms": 14.611, "compact_fresh_ms": 84.347, "compact_reuse_ms": 12.668}
+{"stage": "identifiers", "count": 256, "sha256": "aef4f40ce9edd74f2387c8cf78d032db5449d6046484fd2ecf94f456ed640503", "agi_ms": 48.357, "compact_fresh_ms": 108.365, "compact_reuse_ms": 20.035}
+{"stage": "nearby", "count": 4, "sha256": "91412e0e1387fbc2c184d97b50af8a7cac64a800ecfdb8d4c4635d4b55ffdfe2", "agi_ms": 14.574, "compact_fresh_ms": 30.54, "compact_reuse_ms": 12.61}
+{"stage": "gaps", "count": 256, "sha256": "85e181c49ddbdcd4099fb87b23d92d22523ab3513c506f21d0a87a1617e6fb09", "agi_ms": 8.986, "compact_fresh_ms": 27.291, "compact_reuse_ms": 8.884}
+{"stage": "workflow", "count": 3, "sha256": "2be8158eba3c1381d8a93ff469e689b43fa1cb04dcb26d92238907dcfc588c9e", "agi_ms": 70.26, "compact_fresh_ms": 125.696, "compact_reuse_ms": 44.67}

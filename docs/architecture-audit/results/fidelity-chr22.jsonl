@@ -1,0 +1,13 @@
+{"source": "kg.vcf.gz", "sha256": "5d52145d6e3be132dc19ff525af2ae2e792511e60c49c148cb8eee669f114c2c"}
+{"sample": "NA12878", "header_lines": 253, "agi_bytes": 12517376}
+{"data_rows": 55716, "packed": 55716, "data_sha256": "59f35207927214b72fd21ad4ae4ea3624ad922209b71d3c2d26d7ea0a415d994"}
+{"rows": 55716, "compact_bytes": 3344904, "matched": {"query_anchors": 512, "classify_site_calls": 256, "dosage_for_variants": 256, "query_regions": 256}}
+{"sample": "NA18525", "header_lines": 253, "agi_bytes": 12320768}
+{"data_rows": 54851, "packed": 54851, "data_sha256": "2267fc4256e217cf54a032073543287af1564d1c8ea325ae413958cd0f43fe0b"}
+{"rows": 54851, "compact_bytes": 3316852, "matched": {"query_anchors": 512, "classify_site_calls": 256, "dosage_for_variants": 256, "query_regions": 256}}
+{"sample": "HG02057", "header_lines": 253, "agi_bytes": 12500992}
+{"data_rows": 55736, "packed": 55736, "data_sha256": "e44de47918dae48a591d6bc640f79c6af741719174347799b8aba3fa47ab5c62"}
+{"rows": 55736, "compact_bytes": 3375035, "matched": {"query_anchors": 512, "classify_site_calls": 256, "dosage_for_variants": 256, "query_regions": 256}}
+{"sample": "HG02568", "header_lines": 253, "agi_bytes": 15695872}
+{"data_rows": 69965, "packed": 69965, "data_sha256": "11e6c74d8ae585252308b95e453f30ca6c55a6b8a9f1ef68a1058fc6383374a0"}
+{"rows": 69965, "compact_bytes": 4137710, "matched": {"query_anchors": 512, "classify_site_calls": 256, "dosage_for_variants": 256, "query_regions": 256}}

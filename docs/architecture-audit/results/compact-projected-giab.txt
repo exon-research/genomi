@@ -1,0 +1,13 @@
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+{"stage": "registered_copy_index_validate_pin", "first_ms": 51691.154, "median_repeat_ms": null, "peak_kib": 314468}
+{"directory_sha256": "346ce1d7b3ec8e92a55f9a74cc38c2d4a96077c7721cad956fa3aa78c5c7e4c1", "rows": 4048342}
+{"stage": "agi_authorize_verify", "first_ms": 1623.132, "median_repeat_ms": 2611.512, "peak_kib": 314468}
+{"stage": "compact_authorize_verify", "first_ms": 328.274, "median_repeat_ms": 494.356, "peak_kib": 314468}
+{"stage": "one", "count": 1, "sha256": "4fd869188e56913f93d5c589d542b2e60c3f197d473cb960198d7a2d363fb10b", "agi_ms": 10.365, "compact_fresh_ms": 14.044, "compact_reuse_ms": 11.64}
+{"stage": "anchors", "count": 256, "sha256": "3563fc0734e5fc86e69fff579f9c9c2ca161d49639de2b5739c0e3b902e43657", "agi_ms": 138.221, "compact_fresh_ms": 182.335, "compact_reuse_ms": 39.938}
+{"stage": "windows", "count": 16, "sha256": "c4894389061b8bbcc24bf28381fd260b0f1fbe618bb6a16144c969fc9ca244d0", "agi_ms": 11.639, "compact_fresh_ms": 16.533, "compact_reuse_ms": 7.183}
+{"stage": "sites", "count": 256, "sha256": "1938c54c7d5384d2c7a5631d121aff47b2c01293c85a8c076e0d84532cf25d93", "agi_ms": 42.658, "compact_fresh_ms": 122.833, "compact_reuse_ms": 17.257}
+{"stage": "dosage", "count": 213, "sha256": "adc52dc00900bcf9f8ff4d367697e5d03454cbc86f7e5cf99922426c7fa59b9c", "agi_ms": 25.06, "compact_fresh_ms": 103.194, "compact_reuse_ms": 25.665}
+{"stage": "nearby", "count": 4, "sha256": "69682c9ae103e645be58605532aef602f1fa460d9b11e08235ccd3432a4715dd", "agi_ms": 21.958, "compact_fresh_ms": 51.665, "compact_reuse_ms": 21.747}
+{"stage": "gaps", "count": 256, "sha256": "429a5b9c41b9a33f551fbb5a9a192ae024d6b58dcbbb7fe1b02213fd525d4b05", "agi_ms": 35.714, "compact_fresh_ms": 159.255, "compact_reuse_ms": 29.299}
+{"stage": "workflow", "count": 3, "sha256": "40655d54f13418e4dd0a6c8fc51818158aeed1b4d4b3035305d44abdcc6c1adc", "agi_ms": 152.633, "compact_fresh_ms": 250.24, "compact_reuse_ms": 101.946}

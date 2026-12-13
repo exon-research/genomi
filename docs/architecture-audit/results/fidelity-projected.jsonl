@@ -1,0 +1,4 @@
+{"source": "hg002.vcf.gz", "sha256": "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c"}
+{"sample": "HG002", "projected_rows": 4048342, "fields": 23, "source_sha256": "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c", "directory_sha256": "346ce1d7b3ec8e92a55f9a74cc38c2d4a96077c7721cad956fa3aa78c5c7e4c1"}
+{"source": "hg00096.vcf.gz", "sha256": "5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34"}
+{"sample": "HG00096", "projected_rows": 54175, "fields": 23, "source_sha256": "5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34", "directory_sha256": "2b94b4583097de0685b98943dcb696a7f1c8e7f0549386580bddd3272e2dad83"}

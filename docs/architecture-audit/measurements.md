@@ -363,3 +363,126 @@ PYTHONPATH="$old/src:$PWD" python -m scripts.audit.storage "$public/hg00096.vcf.
 ### Release checks
 
 At `69b7f87`, pytest collected 1,773 tests in 168 modules. Four disjoint groups of 42 modules ran in separate homes with warnings treated as errors on Python 3.13.5. **1,773 tests and 3,819 subtests passed with no skips**, including actual Java PharmCAT execution, native sequencing tools, public liftover resources and loopback dashboard tests. The first full run caught a PharmCAT assertion that assumed parse output still named a separate working file. The revised test verifies the runner receives the same live published path and snapshot identity as the parse result and that the work file is absent. The locked dependency check, Ruff and generated skill parameters passed. Regenerating the LLM documents produced no changes. All profiling used public or synthetic fixtures and disk-backed scratch space.
+
+## Compact reader trial
+
+**Keep AGI 12 as the production reader.** The [second BGZF experiment](../../scripts/audit/packed_vcf.py) makes a smaller representation credible for single-sample, sorted BGZF inputs. It still needs a complete approved AGI for creation, has no durable registration of its own and supports a bounded selection of records. The application, public tool surface and installed storage format are unchanged.
+
+### What fits on disk
+
+Logical file lengths for one representation of each public fixture. The prototype includes its own BGZF copy and its entire SQLite directory of coordinates and identifiers. It uses the directory in place of tabix. All sizes exclude the supplied input, registry and temporary processing space.
+
+| Input | AGI 12 database | Earlier raw prototype | Compact directory | BGZF plus directory | Reduction vs AGI 12 |
+|---|---:|---:|---:|---:|---:|
+| HG002 GRCh38 | 1,047,166,976 | 157,910,559 | 14,794,752 | 171,047,696 | 83.67% |
+| HG00096 chr22 GRCh37 | 12,156,928 | 3,032,755 | 1,605,632 | 3,308,166 | 72.79% |
+
+The sample-aware representation costs 8.32% more than the raw prototype on HG002. The difference will depend on the frequency of identifiers, record lengths and span distribution. HG002 has no ID entries. The smaller chromosome 22 fixture exercises that path. The percentages describe possible replacement savings. The audit kept AGI 12 available throughout, so adding the experiment to an installation would use additional space.
+
+### Why file overlap alone failed
+
+On a 17-line synthetic input, raw pysam tabix lookups and AGI 12 returned different anchor lists at 19 of 101 positions. Five differences followed a sample length of four at position 10, where the file's END was 18. Nine followed a reference genotype at a structural ALT spanning 30–39. Five reflected two anonymous blocks that AGI represented as one. Those last positions retained reference evidence under a different anchor. File overlap and personal evidence are different contracts. See the [design and specification](research.md#what-belongs-in-a-bgzf-directory).
+
+The two scanning methods also exposed a difference **within AGI 12**. With an intervening variant, a delayed reference pass could merge two blocks that a single pass would keep separate. On a 6,000-row contiguous run, a one-worker build returned one record and a three-worker build split at 2,241 and 4,454. With a one-record limit, that changed complete coverage to an unknown total due to pagination. Both experimental scans rejected those mismatches and removed the incomplete copies. The third approach copies the registered grouping directly. That preserved all 4,723 stored records including offsets and line lengths across four synthetic inputs. At limits of one and two records, the split run still correctly withheld the total. At three it yielded 6,000 bases. The two public directories built by projection matched the corresponding scan hashes.
+
+### Evidence and permission checks
+
+* Independent synthetic replays exercised 17- and 4,702-line gVCFs with a deletion extending across multiple directory pages, duplicate identifiers, partial and phased genotypes, long UTF-8 annotations, sample filters and conflicting observations. After source removal, each scan mode matched 2,352 region groups, 624 anchor groups, 147 site states and 147 dosage results per input. An additional 6,756 results matched under repeated queries with changed thresholds, filters, order, operation and subset. A completed reference pass matched 6,001 site assessments and 12 windows.
+* The independent review found that a panel opened before a batch could fail to bind its first read to that batch. Every read now binds the current batch, including a cache hit. Synthetic checks rejected cross-session reuse even after separate approval, revocation during computation, forced replacement, changed or missing components, a different revision in the same batch and reuse after close. Incomplete, capped and unsupported sample counts were refused.
+* [Regression tests](../../tests/test_packed_vcf_audit.py) retain the important counterexamples. Comparisons share Genomi's query logic and test storage and selection parity. They cannot establish that the underlying scientific rules are correct or that the approach scales to genome-wide joins.
+
+### How the comparison works
+
+The [replay](../../scripts/audit/replay_packed.py) registers each approved public input in a fresh temporary home. It times a scan with deferred decoding, an optional fully decoded scan, and a direct projection of the registered layout. Creation includes the byte copy, approval, hashes and exhaustive location comparison. AGI registration is separate and precedes all three. A fresh compact open verifies its two files against an in-process pin. It checks the active registry and approval without rehashing the old AGI. This models a replacement read inside the lifetime of that pin. The in-memory pin does not survive a restart.
+
+The query timings use one verified session, alternated order and seven measured iterations after a warm-up. The AGI arm calls `open_agi` inside a scoped batch. The compact arm checks scope and file identity on each operation. The first compact measurement gathers a fresh selection. The second reuses its in-memory rows with the same reader, rerunning the evidence logic. Neither timing includes the independent open. A three-operation workflow asks for passing anchors, site calls at minimum depth 20 and additive dosage. The first run pays for the gather once, then uses the staged rows for two different operations. The second repeats that whole workflow. An agent could cache unchanged final answers for identical work.
+
+For each operation the harness checks full outputs against AGI 12, including missing results, and records a digest. The 256 evenly spaced positions, 16 grouped 101-base windows, 256 additional positions shifted by 17 bases and four wider windows exercise several access patterns. Only the chromosome 22 fixture supplies 256 identifier probes. Dosage covers 213 and 214 terms respectively. Time spent hashing JSON for comparison is outside the measurements.
+
+Use the [public fixture preparation](#reproduction) and disk-backed scratch settings. The input allowlist applies before registration. The command below runs all three methods. Omit `--eager` to skip the slowest cross-check.
+
+```bash
+python -m scripts.audit.replay_packed "$public/hg002.vcf.gz" GRCh38 --eager
+python -m scripts.audit.replay_packed "$public/hg00096.vcf.gz" GRCh37 --eager
+python -m pytest -q -W error tests/test_packed_vcf_audit.py
+```
+
+### Measured costs
+
+All three construction methods produced identical file digests per input. The main [HG002](results/compact-giab.txt) and [HG00096](results/compact-kg.txt) replays compared the two source scans. The [HG002 projection](results/compact-projected-giab.txt) used a separately registered copy and the [HG00096 projection trial](results/compact-projected-kg.txt) ran all three methods together. Directory hashes and result hashes matched across the runs. The initial replay preceded the nested-batch fix. The subsequent projection trials used the corrected binding.
+
+| Input | AGI registration | Scan and validate | Eager and validate | Project and validate | AGI open | Compact open |
+|---|---:|---:|---:|---:|---:|---:|
+| HG002 | 100.58 s | 73.57 s | 220.45 s | 51.69 s | 960 ms | 177 ms |
+| HG00096 | 2.81 s | 0.96 s | 2.58 s | 1.32 s | 14.3 ms | 7.8 ms |
+
+The first three costs and the warm median opens use the main replays. Projection times come from the separate trials. The numbers are wall times on a shared host. The alternate HG002 run measured 2,612 ms and 494 ms for the two opens while other jobs were running. Treat small differences cautiously. Projection and both scans are **additional** work in the experiment. The original database is required for every build.
+
+| Measurement, ms | AGI 12 | Compact fresh selection | Compact reused selection |
+|---|---:|---:|---:|
+| HG002, 256 anchors | 63.55 | 103.88 | 23.11 |
+| HG002, 16 windows | 8.33 | 12.07 | 4.72 |
+| HG002, site assessment | 20.30 | 71.03 | 7.38 |
+| HG002, dosage | 22.14 | 72.94 | 12.50 |
+| HG002, three operations | 101.66 | 121.43 | 52.46 |
+| HG00096, 256 anchors | 50.77 | 116.32 | 24.32 |
+| HG00096, 16 windows | 8.73 | 14.89 | 5.55 |
+| HG00096, site assessment | 11.65 | 89.69 | 8.66 |
+| HG00096, dosage | 14.61 | 84.35 | 12.67 |
+| HG00096, 256 identifiers | 48.36 | 108.37 | 20.04 |
+| HG00096, three operations | 70.26 | 125.70 | 44.67 |
+
+**The size advantage is clear. The speed advantage depends on reuse.** Adding measured medians for one HG002 open and a fresh three-operation panel gives about 1.06 s for AGI 12 and 0.30 s for compact. At the measured difference per fresh panel, roughly 40 disjoint panels erase that opening advantage. HG00096 already favors AGI 12 on the first such panel. This is an estimate after both representations exist. Actual multi-panel sessions, an equally cached AGI 12 and unrelated workloads may change the crossover. Reusing the same small SQL subset is a separate optimization that could benefit either storage layout.
+
+The audit-only change left installed readers unchanged. The suite passed 1,777 tests and 3,819 subtests. After adding registered projection, all five prototype tests including the new worker-boundary test passed again. A collection diff confirmed that this was the only additional case. The subsequent source-format audit below ran the combined suite.
+
+## Fidelity across supported inputs
+
+**No compression-induced mismatch appeared in these tests.** The checks distinguish preserving a VCF line, reproducing the records an importer derives and reproducing an entire input file. AGI 12 stores observations. Keep the original files for raw reads, alignment details, bundle columns outside the intake contract, archive structure and exact newline conventions. The compact experiment retains a byte-identical BGZF copy and targets complete, sorted single-sample callsets. The remaining formats exercise the production AGI 12 path.
+
+### More public VCFs
+
+The [replay](../../scripts/audit/lossless_vcf.py) verifies source SHA-256 digests before ingestion. For each single-sample file it checked the header in order and rebuilt every data line from the registered database with the production INFO decoder. All ten fields matched the input bytes, excluding line terminators. The comparison for subsets starts at the prepared bcftools output. Sample selection can change allele counts and other fields.
+
+| Additional GRCh37 input | Selections | Data rows matched | INFO values packed | Header lines matched |
+|---|---:|---:|---:|---:|
+| [HG001 autosomes](results/fidelity-hg001.jsonl) | 1 | 3,891,440 | 3,865,338 | 121 |
+| [Chromosome 22](results/fidelity-chr22.jsonl) | 4 | 236,268 | 236,268 | 1,012 |
+| [Chromosome Y](results/fidelity-y.jsonl) | 3 | 186,126 | 186,126 | 375 |
+| **Additional total** | **8** | **4,313,834** | **4,287,732** | **1,508** |
+
+Together with the [two previous comparisons](#agi-12-storage-and-reuse), that gives **8,416,351 matching single-sample data rows**. These are repeated tests of different representations and subsets. HG001 and NA12878 refer to the same individual. The counts measure records tested, with no inference about the accuracy or diversity of the underlying calls.
+
+For the eight additional files we verified the hash of each compact copy and decoded every directory entry against its registered chromosome, position, end and virtual offset. We compared full results for 256 coordinate and 256 identifier probes, 256 site classifications, 256 dosage requests and 256 windows per file. The probes include unresolved results. These are sampled query checks.
+
+We also [read every projected record](results/fidelity-projected.jsonl) in the two original public files through the compact reader, page by page. All 23 logical columns matched the decoded AGI 12 row for each of 4,048,342 HG002 and 54,175 HG00096 records, including sample, genotype, depth, quality, record kind, alleles, annotation text and offsets. Both directory hashes matched the timing trials. HG002 reused a previously registered public revision. The reproduction command below creates a fresh one. The two readers share parsing code, so independent comparison with the VCF fields remains important.
+
+A separate three-worker build kept all three Y samples together. It reconstructed all 62,042 lines with the sample labels, indexes and column order intact, including the 186,126 individual observations already counted above. Calling the personal evidence reader on the cohort raised `MultipleSamples` as required.
+
+### Where input handling matters
+
+The cross-format checks used synthetic fixtures with known expectations and repeated the imports with packing disabled. Counts include rewrapped data. The 61 cases span ten source types.
+
+* [VCF and gVCF](../../tests/test_agi_lossless_intake.py) covered 12 cases and 1,614 data rows across plain files, gzip, bzip2, xz, ZIP and tar.gz. After removing each source, both snapshots were read back. Headers, ten source fields, all decoded record columns and selected queries matched. The fixtures exercise CRLF, phased multiple alternatives, sample filters, aliases, numeric spelling, Unicode and a field over 80 KB.
+* [Five consumer array formats](results/fidelity-arrays.jsonl) covered 35 cases across 23andMe, AncestryDNA, Living DNA, FamilyTreeDNA and MyHeritage. All 50,333 observations, including 17,714 no-calls, matched the expected 23 columns after normalization. Header, statistics, stable metadata, anchors, call states and dosages also passed. One input crossed the 50,000-row write boundary. The INFO value is a literal dot on arrays, so the writer packed zero fields.
+* [BAM, paired FASTQ and .genome bundles](results/fidelity-sequencing.jsonl) covered 14 cases. Three alignment and five paired-read cases used synthetic reads with native tools. All 72 derived VCF lines and 232 header lines matched. Each control used the same caller output to avoid differences in timestamps. Six bundle cases supplied 24 records including long identifiers. Across all 96 records, 76 INFO values were packed and 20 remained plain. Decoded records, statistics, coverage, callability, locus support, ranking and dosage matched the controls.
+
+The [array probes before the fix](results/fidelity-array-before.jsonl) show why a control that shares a parser can miss data loss. Four observations vanished, six received calls and two were correctly unresolved. Both storage paths agreed on the same errors. The [corrected intake](../../src/genomi/active_genome_index/source_intake/arrays.py) preserves trailing tab fields, keeps the missing allele's place in a pair and limits consumer calls to one or two supported bases. [All 12 probes](results/fidelity-array-after.jsonl) now return no-call with no dosage. This rule is specific to these array importers.
+
+Direct reads of old synthetic snapshots still gave the old answers. A normal `genomi.parse_source` of each approved original file produced a new revision with corrected rows for all five providers. The next identical parse reused it. [Array row version 2](../../src/genomi/active_genome_index/source_intake/agi_store.py) invalidates the old array work file on reimport. No private data or installed indexes were touched.
+
+### Reproduce the fidelity checks
+
+Use the [disk-backed setup and chromosome 22 source](#reproduction). Also save [NIST GIAB HG001 v4.2.1 GRCh37](https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA12878_HG001/NISTv4.2.1/GRCh37/HG001_GRCh37_1_22_v4.2.1_benchmark.vcf.gz) as `hg001.vcf.gz` and [1000 Genomes Phase 3 GRCh37 chromosome Y](https://1000genomes.s3.amazonaws.com/release/20130502/ALL.chrY.phase3_integrated_v1b.20130502.genotypes.vcf.gz) as `y.vcf.gz` in the same public directory. The replay selects NA12878, NA18525, HG02057 and HG02568 on chromosome 22 and keeps records with at least one non-reference allele per selected individual. On Y it selects HG00101, HG01879 and NA18507 and retains all rows. The sequencing runs used samtools and bcftools 1.21, bgzip and minimap2 2.27-r1193.
+
+```bash
+for case in hg001 chr22 y hg00096 hg002; do
+  python -m scripts.audit.lossless_vcf "$public" "$case"
+done
+python -m scripts.audit.lossless_arrays --probe
+python -m scripts.audit.lossless_arrays
+python -m scripts.audit.lossless_sequencing
+python -m pytest -q -W error tests/test_agi_lossless_intake.py tests/test_packed_vcf_audit.py
+```
+
+At `adf941d`, all 1,795 tests and 3,819 subtests passed in four disjoint groups on Python 3.13.5 with warnings treated as errors and no skips. The subsequent cohort and full-field replay additions run separately from pytest.
