@@ -37,13 +37,17 @@ def single_snapshot_batch():
         _batch_snapshot.reset(token)
 
 
-def bind_snapshot(snapshot: str | None) -> None:
+def check_snapshot(snapshot: str | None) -> None:
+    """Reject a conflicting registration before hashing or opening its data."""
     pinned = _batch_snapshot.get()
-    if pinned is None:
-        return
-    if not snapshot or (pinned and pinned != snapshot):
-        raise SnapshotChanged("An evidence batch requires one verified genome snapshot.")
-    _batch_snapshot.set(snapshot)
+    if pinned is not None and (not snapshot or (pinned and pinned != snapshot)):
+        raise SnapshotChanged("An evidence batch requires one registered genome snapshot.")
+
+
+def bind_snapshot(snapshot: str | None) -> None:
+    if _batch_snapshot.get() is not None:
+        check_snapshot(snapshot)
+        _batch_snapshot.set(snapshot)
 
 
 @contextmanager

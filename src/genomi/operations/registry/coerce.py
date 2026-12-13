@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...active_genome_index.coordinate_build import require_agi_build
+from ...active_genome_index.read_scope import bind_snapshot
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
@@ -141,6 +142,7 @@ def _with_context(
 
         active = resolve_agi_record(resolved, require_approved=True)
     if active is not None:
+        bind_snapshot(active.get("agi_snapshot_id"))
         if db and not resolved.get("db"):
             resolved["db"] = active.get("evidence_db")
         if matches and not resolved.get("matches"):
@@ -278,7 +280,20 @@ def _pgx_include_active(params: JsonObject) -> bool:
     ))
 
 
+def _standalone_research_db(params: JsonObject) -> bool:
+    """An explicitly supplied standalone store has no session genome build."""
+    db = _optional_path(params, "db")
+    if db is None:
+        return False
+    active = runtime_context.active_accessible_agi_record() or {}
+    registered = _optional_path(active, "evidence_db")
+    return registered is None or db.resolve() != registered.resolve()
+
+
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
+    if operation_name == "research.query" and parameter == "genome_build":
+        if params.get("scope") != "private" or _standalone_research_db(params):
+            return "GRCh38"
     if operation_name == "variant.resolve" and parameter == "include_active_genome_index":
         named_agi = params.get("agi_id")
         return runtime_context.agi_access_approved() and not bool(named_agi)

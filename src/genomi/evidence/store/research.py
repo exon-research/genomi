@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from ...runtime.external import utc_now
 from ...runtime.handoff import evidence_context
+from ...runtime.paths import shared_evidence_db_path
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import semantic as retrieval_semantic
 
@@ -35,6 +36,9 @@ def record_research_findings(evidence_db: str | Path, payload: dict[str, Any] | 
 
     captured_at = utc_now()
     records = [_normalize_research_finding(finding, captured_at=captured_at) for finding in findings]
+    if any(record["research_scope"] == "private" for record in records):
+        if evidence_db.resolve() == shared_evidence_db_path().resolve():
+            raise ValueError("Private findings require a private evidence DB.")
     finding_ids = [record["finding_id"] for record in records]
 
     with connect_evidence(evidence_db, attach_shared=False) as connection:
@@ -102,7 +106,7 @@ def query_research_findings(
     )
     where = "target_type = ? and target_id = ?"
     params: list[Any] = [target["target_type"], target["target_id"]]
-    normalized_scope = _normalize_research_scope(scope) if scope is not None else None
+    normalized_scope = _research_read_scope(evidence_db, scope)
     if normalized_scope is not None:
         where += " and research_scope = ?"
         params.append(normalized_scope)
@@ -177,7 +181,7 @@ def search_research_findings(
     if target_type is not None:
         where_parts.append("target_type = ?")
         params.append(target_type)
-    normalized_scope = _normalize_research_scope(scope) if scope is not None else None
+    normalized_scope = _research_read_scope(evidence_db, scope)
     if normalized_scope is not None:
         where_parts.append("research_scope = ?")
         params.append(normalized_scope)
@@ -431,6 +435,16 @@ def _target_text_value(raw: dict[str, Any], field: str) -> str:
 
 def _target_text_key(value: str) -> str:
     return " ".join(value.casefold().split())
+
+
+def _research_read_scope(evidence_db: str | Path, scope: str | None) -> str | None:
+    """All callers, including gene and target packets, see only public rows in a shared store."""
+    requested = _normalize_research_scope(scope) if scope is not None else None
+    if requested != "shared" and Path(evidence_db).resolve() == shared_evidence_db_path().resolve():
+        if requested == "private":
+            raise ValueError("Private findings require a private evidence DB.")
+        return "shared"
+    return requested
 
 
 def _normalize_research_scope(raw: Any) -> str:

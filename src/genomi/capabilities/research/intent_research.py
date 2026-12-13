@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.coordinate_build import require_agi_build
 from ...evidence import (
     default_evidence_path,
     envelope as evidence_envelope,
@@ -611,10 +612,11 @@ def record_reviewed_research(
     payload: dict[str, Any] | list[dict[str, Any]],
     *,
     scope: str = "shared",
+    agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
 ) -> dict[str, Any]:
-    scoped_payload = _apply_scope(payload, scope)
+    scoped_payload = _apply_scope(payload, scope, agi_genome_build)
     result = record_research_findings(evidence_db, scoped_payload)
     result["workflow_area"] = WORKFLOW_AREA_ID
     result["scope"] = scope
@@ -637,6 +639,7 @@ def record_reviewed_research_file(
     input_path: str | Path,
     *,
     scope: str = "shared",
+    agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
 ) -> dict[str, Any]:
@@ -644,6 +647,7 @@ def record_reviewed_research_file(
         evidence_db,
         json.loads(Path(input_path).read_text(encoding="utf-8")),
         scope=scope,
+        agi_genome_build=agi_genome_build,
         shared_evidence_db=shared_evidence_db,
         sync_shared=sync_shared,
     )
@@ -774,23 +778,35 @@ def _sync_research_to_shared(
     }
 
 
-def _apply_scope(payload: dict[str, Any] | list[dict[str, Any]], scope: str) -> dict[str, Any] | list[dict[str, Any]]:
+def _apply_scope(
+    payload: dict[str, Any] | list[dict[str, Any]], scope: str, agi_genome_build: str | None,
+) -> dict[str, Any] | list[dict[str, Any]]:
     if scope not in research_scope_choices():
         raise ValueError("scope must be 'shared' or 'private'")
     if isinstance(payload, list):
-        return [_apply_scope_to_item(item, scope) for item in payload]
+        return [_apply_scope_to_item(item, scope, agi_genome_build) for item in payload]
     if not isinstance(payload, dict):
         raise ValueError("research payload must be an object or list")
     if isinstance(payload.get("findings"), list):
-        scoped = dict(payload)
-        scoped["findings"] = [_apply_scope_to_item(item, scope) for item in payload["findings"]]
+        scoped = _apply_scope_to_item(payload, scope, agi_genome_build)
+        scoped["findings"] = [_apply_scope_to_item(item, scope, agi_genome_build) for item in payload["findings"]]
         return scoped
-    return _apply_scope_to_item(payload, scope)
+    return _apply_scope_to_item(payload, scope, agi_genome_build)
 
 
-def _apply_scope_to_item(item: dict[str, Any], scope: str) -> dict[str, Any]:
+def _apply_scope_to_item(
+    item: dict[str, Any], scope: str, agi_genome_build: str | None,
+) -> dict[str, Any]:
     if not isinstance(item, dict):
         raise ValueError("research finding must be an object")
-    scoped = dict(item)
-    scoped.setdefault("scope", scope)
-    return scoped
+    for key in ("scope", "research_scope"):
+        if key in item and item[key] != scope:
+            raise ValueError("Each finding's scope must match the requested storage scope.")
+    target = item.get("target") or item
+    if agi_genome_build and isinstance(target, dict):
+        kind = str(target.get("type") or target.get("target_type") or "").strip().lower()
+        if kind == "variant":
+            build = require_agi_build(str(target.get("genome_build") or ""), agi_genome_build)
+            variant = {**target, "genome_build": build}
+            item = variant if target is item else {**item, "target": variant}
+    return {**item, "scope": scope}

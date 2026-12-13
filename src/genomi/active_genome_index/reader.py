@@ -448,6 +448,8 @@ def open_reader(
     before = read_scope.fingerprint(path)
     verified_identity: JsonObject | None = None
     if expected_artifact_sha256 is not None:
+        if expected_snapshot_id:
+            read_scope.check_snapshot(expected_snapshot_id)
         verified_identity = read_scope.verified_identity(
             path, expected_artifact_sha256, expected_snapshot_id
         ) or verify_immutable_agi_revision(

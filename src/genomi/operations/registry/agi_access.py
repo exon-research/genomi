@@ -34,6 +34,7 @@ from ...active_genome_index.active_genome_index import (
     open_reader,
 )
 from ...active_genome_index._agi_readiness import reference_pending as _reference_pending
+from ...active_genome_index.read_scope import bind_snapshot
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path
@@ -291,6 +292,7 @@ def require_artifact_access(params: JsonObject) -> None:
         field = "matches" if key == "matches" else "evidence_db"
         if not selected or not selected.get(field) or _resolved_path(selected[field]) != path or key == "shared_db":
             raise _approval_error("reading the selected genome's evidence artifacts")
+        bind_snapshot(selected.get("agi_snapshot_id"))
 
 
 def require_session_access(action: str) -> None:
