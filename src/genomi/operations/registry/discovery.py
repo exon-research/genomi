@@ -11,6 +11,7 @@ import difflib
 from ...runtime import skill_assets
 from .catalog_meta import (
     BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST,
+    CAPABILITY_ENTRY_OPERATIONS,
     CAPABILITY_METADATA,
     CAPABILITY_ORDER,
     NAMESPACE_ORDER,
@@ -21,7 +22,7 @@ from .errors import JsonObject, OperationError
 from .model import Operation, _operation_capability
 
 
-def _capability_index() -> JsonObject:
+def capability_index() -> JsonObject:
     """Link selectors to the skill paths without repeating tool definitions."""
     namespaces = {capability: set() for capability in CAPABILITY_ORDER}
     for name, entry in TOOL_CATALOG_OPERATIONS.items():
@@ -30,13 +31,19 @@ def _capability_index() -> JsonObject:
         capability: {
             "namespaces": sorted(namespaces[capability]),
             "skill_documents": list(metadata["skill_documents"]),
-            **({"default_complete": True} if metadata["default_complete"] else {}),
+            **(
+                {"default_complete": True}
+                if metadata["default_complete"]
+                else {"entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability])}
+            ),
         }
         for capability, metadata in CAPABILITY_METADATA.items()
     }
 
 
-def focused_skill_context(operations: list[Operation]) -> JsonObject:
+def focused_skill_context(
+    operations: list[Operation], *, exact: bool = False
+) -> JsonObject:
     """Return focused guidance beside an explicitly expanded tool category."""
 
     capability_ids = sorted(
@@ -46,7 +53,8 @@ def focused_skill_context(operations: list[Operation]) -> JsonObject:
     seen_paths: set[str] = set()
     for capability_id in capability_ids:
         metadata = CAPABILITY_METADATA.get(capability_id) or {}
-        for relative_path in metadata.get("skill_documents") or []:
+        paths = [operations[0].skill] if exact else metadata.get("skill_documents") or []
+        for relative_path in paths:
             path = str(relative_path)
             if path in seen_paths:
                 continue
@@ -168,7 +176,7 @@ def select_operations(
                 f"{key} must be one of: {', '.join(choices)}",
                 details={"next_actions": _discovery_actions(matches)}
                 if matches
-                else {"capability_index": _capability_index()},
+                else {"capability_index": capability_index()},
             )
     selected = [
         operation

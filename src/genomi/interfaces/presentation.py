@@ -62,6 +62,10 @@ def _present_operation(operation: str, result: JsonObject) -> JsonObject:
         return {**presented, "operation_result": result["operation_result"]}
     if operation.startswith("genomilab."):
         return _present_genomilab(operation, result)
+    if operation == "genomi.list_resources" and set(result) == {"toolset_disclosure"}:
+        # Static catalog schemas contain meaningful false flags, empty lists
+        # and parameter names such as db and output. Preserve the MCP contract.
+        return result
     if operation == "genomi.parse_source":
         return _present_active_genome_index_parse(result)
     if operation == "decode.build_dashboard_evidence":

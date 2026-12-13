@@ -7,7 +7,7 @@ import os
 from unittest import mock
 
 from genomi.interfaces import mcp
-from genomi.operations import NAMESPACE_ORDER
+from genomi.operations import NAMESPACE_ORDER, OPERATIONS
 from genomi.runtime import background_jobs
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -33,12 +33,13 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         self.addCleanup(mcp._FAILED_CALL_COUNTS.clear)
 
     def test_discovery_index_round_trips_every_capability_and_namespace(self) -> None:
-        unknown = _request("tools/list", capability="unregistered")
-        index = unknown["error"]["data"]["capability_index"]
+        result = _request("tools/list")["result"]
+        index = result["capability_index"]
+        self.assertEqual(next(iter(result)), "capability_index")
         self.assertLess(len(json.dumps(index).encode()), 4096)
-        default_tools = {
-            tool["name"] for tool in _request("tools/list")["result"]["tools"]
-        }
+        unknown = _request("tools/list", capability="unregistered")
+        self.assertEqual(index, unknown["error"]["data"]["capability_index"])
+        default_tools = {tool["name"] for tool in result["tools"]}
         namespaces = set()
         for capability, entry in index.items():
             with self.subTest(capability=capability):
@@ -56,8 +57,89 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                     entry.get("default_complete", False),
                     all(t["name"] in default_tools for t in focused["tools"]),
                 )
+                if not context["default_complete"]:
+                    names = {t["name"] for t in focused["tools"]}
+                    self.assertTrue(entry["entry_operations"])
+                    self.assertTrue(set(entry["entry_operations"]) <= names)
                 namespaces.update(entry["namespaces"])
         self.assertEqual(namespaces, set(NAMESPACE_ORDER))
+
+    def test_named_inspection_returns_the_complete_contract_and_its_own_skill(self):
+        def size(payload):
+            return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
+
+        categories = {}
+        named_bytes = category_bytes = 0
+        for op in OPERATIONS:
+            with self.subTest(operation=op.name):
+                result = _request("tools/list", operation=op.name)["result"]
+                self.assertEqual(result["tools"], [op.tool_definition()])
+                capability = result["tools"][0]["annotations"]["toolCapability"]
+                if capability not in categories:
+                    categories[capability] = _request("tools/list", capability=capability)["result"]
+                full = categories[capability]
+                context = result["skill_context"]
+                self.assertEqual(context["capabilities"], [capability])
+                doc, = context["documents"]
+                self.assertIn(doc, full["skill_context"]["documents"])
+                self.assertEqual(doc["path"], op.skill)
+                self.assertEqual(doc["status"], "available")
+                self.assertTrue(doc["content"])
+                self.assertLessEqual(size(result), size(full))
+                named_bytes += size(result)
+                category_bytes += size(full)
+        print("Named inspection bytes", named_bytes, "category bytes", category_bytes)
+        self.assertLess(named_bytes, category_bytes)
+
+    def test_invalid_named_inspection_rejects_ambiguous_requests_before_loading_skills(self):
+        with mock.patch("genomi.runtime.skill_assets.skill_document_path") as read:
+            for params in (
+                {"operation": "variant.resolve", "capability": "clinvar"},
+                {"operation": "variant.resolve", "namespace": "variant"},
+                {"operation": "variant.resolve", "namespace": []},
+                {"operation": "variant.resolve", "capability": False},
+                {"operation": None},
+                {"operation": []},
+                {"operation": " "},
+                {"operation": "prs.unknown"},
+            ):
+                with self.subTest(params=params):
+                    self.assertEqual(_request("tools/list", **params)["error"]["code"], -32602)
+            read.assert_not_called()
+
+    def test_tool_only_host_can_inspect_contracts_without_inventory_or_workers(self):
+        with (
+            mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+            mock.patch.object(background_jobs, "start_operation_job") as worker,
+            mock.patch("genomi.runtime.resources.list_resources") as inventory,
+        ):
+            index = _request("tools/list")["result"]["capability_index"]
+            listing = _call("genomi.list_resources", {"tools": {}}, failed=False)
+            self.assertEqual(listing["toolset_disclosure"], {"capability_index": index})
+            self.assertLess(len(json.dumps(listing).encode()), 4096)
+            for capability in index:
+                with self.subTest(capability=capability):
+                    params = {"capability": capability}
+                    response = _call("genomi.list_resources", {"tools": params}, failed=False)
+                    self.assertEqual(response["toolset_disclosure"], _request("tools/list", **params)["result"])
+            for op in OPERATIONS:
+                with self.subTest(operation=op.name):
+                    params = {"operation": op.name}
+                    response = _call("genomi.list_resources", {"tools": params}, failed=False)
+                    self.assertEqual(response["toolset_disclosure"], _request("tools/list", **params)["result"])
+            worker.assert_not_called()
+            inventory.assert_not_called()
+
+    def test_invalid_tool_selectors_return_structured_failures(self):
+        for options in (
+            {"capability": " ", "namespace": False},
+            {"operation": "prs.calculate_score", "namespace": "prs"},
+            {"namespace": []}, {"skill": "unknown"}, {"operation": None},
+        ):
+            with self.subTest(options=options):
+                payload = _call("genomi.list_resources", {"tools": options})
+                self.assertEqual(payload["error"], "invalid_params")
+                self.assertEqual(payload["validation_errors"][0]["path"][0], "tools")
 
     def test_invalid_selectors_expose_an_executable_focused_request(self) -> None:
         for params, capability, tool in (

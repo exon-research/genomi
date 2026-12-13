@@ -276,10 +276,22 @@
     "genomi.list_resources": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "List public agent-facing Genomi resources without exposing active or known Active Genome Index records.",
+      "description": "List public resources or inspect tool definitions and their focused skills without reading genome data.",
       "input_schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "tools": {
+            "type": "object",
+            "description": "Use {} for the capability index or one selector for full definitions and guidance. Omit for the resource inventory.",
+            "maxProperties": 1,
+            "properties": {
+              "capability": {"type": "string", "pattern": "\\S"},
+              "namespace": {"type": "string", "pattern": "\\S"},
+              "operation": {"type": "string", "pattern": "\\S"}
+            },
+            "additionalProperties": false
+          }
+        },
         "required": [],
         "additionalProperties": false
       },

@@ -33,17 +33,21 @@ comes from tool results.
 ## Call tools
 
 Call default tools directly via MCP. Load `skills/genomilab/SKILL.md` before
-any GenomiLab operation. For every other capability, read the matching focused
-skill, use its **Params** line and dispatch the qualified operation.
-A `session` parameter can use approved context when omitted.
+GenomiLab work. For focused tools, read the matching skill and use its
+**Params** line. Omit `session` parameters when approved context supplies them.
+
+For discovery, `tools/list` includes a `capability_index` with skill paths and
+entry operations. Tool-only hosts can call `genomi.list_resources` with
+`{"tools":{}}` for the index or `{"tools":{"operation":"variant.resolve"}}`
+for a definition and its skill. Use `capability` for a whole category.
+Dispatch focused calls with `genomi.invoke`.
 
 ```json
 {"tool":"health_markers.review_genome","params":{}}
 ```
 
-Pass that object to `genomi.invoke`. If a connected server is missing from the
-current host tool list, start a new host session. Namespace filters are for
-audits. Tool definitions expose `dependencyContract` and `parameterDefaults`.
+If the server is missing from the host tool list, start a new host session.
+Use namespace filters for audits. Inspect `dependencyContract` and `parameterDefaults`.
 
 Use arguments grounded in this chat, selected context, prior results or an
 explicit override. For searches supply the original wording as

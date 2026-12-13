@@ -104,10 +104,15 @@ def handle_request(
     if method == "ping":
         return _result(request_id, {})
     if method == "tools/list":
-        capability = params.get("capability") if isinstance(params, dict) else None
-        namespace = params.get("namespace") if isinstance(params, dict) else None
         try:
-            return _result(request_id, operation_discovery_payload(capability=capability, namespace=namespace))
+            for key in ("operation", "namespace", "capability"):
+                if key in params and (not isinstance(params[key], str) or not params[key].strip()):
+                    raise OperationError("invalid_params", f"{key} must be a nonempty string.")
+            return _result(request_id, operation_discovery_payload(
+                capability=params.get("capability"),
+                namespace=params.get("namespace"),
+                operation=params.get("operation"),
+            ))
         except OperationError as exc:
             return _error(request_id, -32602, exc.message, data=exc.details)
     if method == "tools/call":
@@ -136,7 +141,10 @@ def handle_request(
 def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObject:
     if name != "genomi.invoke":
         require_params_in_input_schema(name, arguments)
-    if _background_enabled() and name not in BACKGROUND_DIRECT_OPERATIONS and not name.startswith("genomilab."):
+    # Tool metadata is local and bounded, just like tools/list. The complete
+    # resource inventory can inspect installed data and still runs in a worker.
+    discovery = name == "genomi.list_resources" and "tools" in arguments
+    if _background_enabled() and not discovery and name not in BACKGROUND_DIRECT_OPERATIONS and not name.startswith("genomilab."):
         # Validate in the long-lived host. Queue the actual operation, so a
         # fresh worker need not load the dispatcher and validate a second time.
         operation, params = name, arguments

@@ -70,3 +70,29 @@ returned `background_job_context_changed`.
   measure model accuracy, clinical validity, latency or live provider
   availability. The [paired host evaluation](personal_research.md#paired-host-evaluation)
   describes how to assess answers and call efficiency independently.
+
+## Inspecting one operation
+
+The default listing now leads with a 3,616-byte directory. A tool-only
+client can retrieve it with `genomi.list_resources({"tools": {}})` and
+request a full definition and its focused document with
+`{"tools":{"operation":"region.retrieve_features"}}`. Static discovery
+needs neither a genome nor a running worker. The full default listing
+costs 67,626 bytes including the directory. Use category expansion when
+comparing operations. An exact lookup assumes a known name.
+
+| Known operation | Category bytes | Exact bytes |
+| --- | ---: | ---: |
+| region.retrieve_features | 13,324 | 8,117 |
+| phenotype.compare_drug_target_evidence | 46,717 | 8,684 |
+| variant.resolve | 27,034 | 18,269 |
+
+Sizes are UTF-8 bytes of `operation_discovery_payload` serialized with
+compact JSON and literal Unicode. For each row, compare the parent
+`capability` selector with the `operation` selector. The discovery tests
+check definition identity and document contents across 124 operations.
+An independent stdio check used the directory to retrieve overlapping
+features from synthetic GTF and BED files and distinguish empty coverage
+from unavailable libraries. Longer documents may still require log
+access. These are transport measurements. Actual context costs depend
+on host caching, tokenization and whether the agent uses the directory.

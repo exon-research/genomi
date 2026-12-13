@@ -572,8 +572,21 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
     return result
 
 
-def _resources_list(_: JsonObject) -> JsonObject:
-    return resources.list_resources()
+def _resources_list(params: JsonObject) -> JsonObject:
+    if "tools" not in params:
+        return resources.list_resources()
+
+    from .discovery import capability_index
+    from .table import operation_discovery_payload
+    from .validation import require_params_in_input_schema
+
+    require_params_in_input_schema("genomi.list_resources", params)
+    selectors = params["tools"]
+    disclosure = (
+        operation_discovery_payload(**selectors)
+        if selectors else {"capability_index": capability_index()}
+    )
+    return {"toolset_disclosure": disclosure}
 
 
 def _resources_libraries(params: JsonObject) -> JsonObject:

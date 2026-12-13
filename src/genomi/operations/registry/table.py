@@ -25,7 +25,7 @@ from ...lab.research_artifact_contract import (
     sequence_substitution_verification_input_schema,
 )
 from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
-from .discovery import focused_skill_context, select_operations, unknown_operation_error
+from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
 from .coerce import _int, _list_str, _str, _with_defaults_applied
 from .errors import JsonObject, OperationError
 from .execution import (
@@ -368,13 +368,21 @@ def all_operations() -> list[JsonObject]:
 def operation_discovery_payload(
     capability: str | None = None,
     namespace: str | None = None,
+    *,
+    operation: str | None = None,
 ) -> JsonObject:
-    selected_operations = select_operations(OPERATIONS, capability, namespace)
-    tools = [operation.tool_definition() for operation in selected_operations]
-    payload: JsonObject = {"tools": tools}
-    if capability or namespace:
-        payload["skill_context"] = focused_skill_context(selected_operations)
-    return payload
+    """Browse the directory, expand a category, or inspect one exact contract."""
+    if operation is not None:
+        if not isinstance(operation, str) or not operation.strip() or capability is not None or namespace is not None:
+            raise OperationError("invalid_params", "Supply one qualified operation alone.")
+        selected = [get_operation(operation)]
+    else:
+        selected = select_operations(OPERATIONS, capability, namespace)
+    tools = [op.tool_definition() for op in selected]
+    if operation is None and not capability and not namespace:
+        # Give streaming clients the selectors before the full direct contracts.
+        return {"capability_index": capability_index(), "tools": tools}
+    return {"tools": tools, "skill_context": focused_skill_context(selected, exact=operation is not None)}
 
 
 def get_operation(name: str) -> Operation:
