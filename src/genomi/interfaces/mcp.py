@@ -83,6 +83,9 @@ def handle_request(
         return None
     if method == "initialize":
         if transport == "stdio":
+            from ..runtime.context.anonymous import begin_anonymous_session
+
+            begin_anonymous_session()
             _FAILED_CALL_COUNTS.clear()
         try:
             from ..lab.agent_runtime import configure_mcp_host

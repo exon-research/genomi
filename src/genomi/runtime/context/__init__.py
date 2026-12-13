@@ -42,7 +42,6 @@ from .normalize import (
     _stable_session_id,
     _user_id_for_nickname,
     _user_map,
-    _workspace_session_id,
 )
 from .storage import (
     context_authority_lock,

@@ -18,8 +18,6 @@ GENOMI_SESSION_ENV = "GENOMI_SESSION_ID"
 GENOMI_CONTEXT_POLICY_ENV = "GENOMI_CONTEXT_POLICY"
 AGENT_SESSION_ENVS = (
     "CODEX_THREAD_ID",
-    "OPENHARNESS_DATA_DIR",
-    "OPENHARNESS_CONFIG_DIR",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_SESSION_ID",
 )
@@ -411,14 +409,10 @@ def _empty_registry() -> JsonObject:
     }
 
 
-def _workspace_session_id() -> str:
-    return "workspace-" + _digest(Path.cwd().expanduser().resolve(strict=False))
-
-
 def _agent_session_id() -> str | None:
     for env_name in AGENT_SESSION_ENVS:
         raw_value = os.environ.get(env_name)
-        if raw_value:
+        if raw_value and raw_value.strip():
             return f"{env_name}:{raw_value}"
     return None
 

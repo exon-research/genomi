@@ -17,6 +17,7 @@ from .background_jobs import (
     require_job_context,
     write_job,
 )
+from .context.anonymous import inherit_worker_session
 from .external import utc_now
 
 JsonObject = dict[str, Any]
@@ -32,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--job", required=True, help="Path to a Genomi background job JSON file.")
     args = parser.parse_args(argv)
     job_path = Path(args.job)
+    inherit_worker_session()
 
     stop_heartbeat = threading.Event()
     _install_termination_handlers(job_path, stop_heartbeat)

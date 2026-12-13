@@ -24,6 +24,7 @@ from ..private_storage import (
     read_private_json,
     refuse_symlink,
 )
+from .anonymous import anonymous_session_id
 from .normalize import (
     AGI_ACCESS_KEY,
     CONTEXT_FILE_NAME,
@@ -43,7 +44,6 @@ from .normalize import (
     _path_str,
     _redact_session_value,
     _stable_session_id,
-    _workspace_session_id,
 )
 
 
@@ -59,13 +59,7 @@ def context_path(root: str | Path | None = None) -> Path:
     configured_context = os.environ.get(GENOMI_CONTEXT_ENV)
     if configured_context:
         return Path(configured_context).expanduser()
-    session_id = os.environ.get(GENOMI_SESSION_ENV)
-    if session_id:
-        return genomi_data_root() / SESSIONS_DIR_NAME / _stable_session_id(session_id) / CONTEXT_FILE_NAME
-    agent_session = _agent_session_id()
-    if agent_session:
-        return genomi_data_root() / SESSIONS_DIR_NAME / _stable_session_id(agent_session) / CONTEXT_FILE_NAME
-    return genomi_data_root() / SESSIONS_DIR_NAME / _workspace_session_id() / CONTEXT_FILE_NAME
+    return genomi_data_root() / SESSIONS_DIR_NAME / context_scope()["id"] / CONTEXT_FILE_NAME
 
 
 @contextmanager
@@ -333,13 +327,13 @@ def context_scope(root: str | Path | None = None) -> JsonObject:
     if configured_context:
         return {"type": "context_file_env", "env": GENOMI_CONTEXT_ENV, "id": _path_str(configured_context)}
     session_id = os.environ.get(GENOMI_SESSION_ENV)
-    if session_id:
+    if session_id and session_id.strip():
         return {"type": "session_env", "env": GENOMI_SESSION_ENV, "id": _stable_session_id(session_id)}
     agent_session = _agent_session_id()
     if agent_session:
         env_name, raw_value = agent_session.split(":", 1)
         return {"type": "agent_chat_env", "env": env_name, "id": _stable_session_id(agent_session), "source": _redact_session_value(raw_value)}
-    return {"type": "workspace", "id": _workspace_session_id(), "workspace": _path_str(Path.cwd())}
+    return {"type": "anonymous", "id": anonymous_session_id()}
 
 
 def context_policy() -> JsonObject:

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..evidence import envelope as _env
+from .context.anonymous import worker_environment
 from .external import utc_now
 from .paths import genomi_data_root
 from .private_storage import (
@@ -113,6 +114,7 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env=worker_environment(),
             )
         except Exception as exc:
             job.update(
