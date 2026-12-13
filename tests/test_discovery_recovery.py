@@ -69,7 +69,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode())
 
         categories = {}
-        named_bytes = category_bytes = 0
+        named_bytes = category_bytes = full_text_bytes = exact_text_bytes = 0
         for op in OPERATIONS:
             with self.subTest(operation=op.name):
                 result = _request("tools/list", operation=op.name)["result"]
@@ -81,15 +81,31 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                 context = result["skill_context"]
                 self.assertEqual(context["capabilities"], [capability])
                 doc, = context["documents"]
-                self.assertIn(doc, full["skill_context"]["documents"])
+                source = next(d["content"] for d in full["skill_context"]["documents"] if d["path"] == op.skill)
+                heading = f"### {op.name}"
+                if heading in source.splitlines():
+                    lines = source.splitlines()
+                    start = lines.index(heading)
+                    end = next((i for i in range(start + 1, len(lines))
+                                if lines[i].startswith(("## ", "### "))), len(lines))
+                    self.assertIn("\n".join(lines[start:end]).strip(), doc["content"])
+                    self.assertEqual(
+                        [line for line in doc["content"].splitlines() if line.startswith("## ")],
+                        [line for line in lines if line.startswith("## ")],
+                    )
+                else:
+                    self.assertEqual(doc["content"], source)
                 self.assertEqual(doc["path"], op.skill)
                 self.assertEqual(doc["status"], "available")
                 self.assertTrue(doc["content"])
                 self.assertLessEqual(size(result), size(full))
+                full_text_bytes += len(source.encode())
+                exact_text_bytes += len(doc["content"].encode())
                 named_bytes += size(result)
                 category_bytes += size(full)
         print("Named inspection bytes", named_bytes, "category bytes", category_bytes)
         self.assertLess(named_bytes, category_bytes)
+        self.assertLess(exact_text_bytes, 0.8 * full_text_bytes)
 
     def test_invalid_named_inspection_rejects_ambiguous_requests_before_loading_skills(self):
         with mock.patch("genomi.runtime.skill_assets.skill_document_path") as read:

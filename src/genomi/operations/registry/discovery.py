@@ -41,6 +41,25 @@ def capability_index() -> JsonObject:
     }
 
 
+def _operation_guidance(content: str, name: str) -> str:
+    """Keep shared guidance and the named operation's complete reference.
+
+    Skill sources use a level-three qualified name for each reference. Only
+    sibling catalog entries are elided. Non-tool sections remain verbatim.
+    """
+    if f"### {name}" not in content.splitlines():
+        return content
+    lines = []
+    include = True
+    for line in content.splitlines(keepends=True):
+        if line.startswith(("# ", "## ", "### ")):
+            heading = line.removeprefix("### ").strip()
+            include = heading == name or heading not in TOOL_CATALOG_OPERATIONS
+        if include:
+            lines.append(line)
+    return "".join(lines)
+
+
 def focused_skill_context(
     operations: list[Operation], *, exact: bool = False
 ) -> JsonObject:
@@ -66,7 +85,8 @@ def focused_skill_context(
                 "status": "available" if candidate is not None else "unavailable",
             }
             if candidate is not None:
-                document["content"] = candidate.read_text(encoding="utf-8")
+                content = candidate.read_text(encoding="utf-8")
+                document["content"] = _operation_guidance(content, operations[0].name) if exact else content
             documents.append(document)
     return {
         "capabilities": capability_ids,
