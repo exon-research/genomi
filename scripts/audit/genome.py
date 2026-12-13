@@ -1,5 +1,6 @@
 """Measure a single-sample public VCF, with separate build and query accounting."""
 
+from collections import Counter
 import hashlib
 import json
 import subprocess
@@ -194,12 +195,15 @@ def run(path, build):
     # Include the starts and the interior of long events in each window.
     windows = targets[::16]
 
+    def fetch_windows(vcf, width):
+        return [
+            sorted((r.pos, r.ref, r.alts) for r in vcf.fetch(c, p - 1, p + width))
+            for c, p in windows
+        ]
+
     def native_windows(width):
         with pysam.VariantFile(path) as vcf:
-            return [
-                sorted((r.pos, r.ref, r.alts) for r in vcf.fetch(c, p - 1, p + width))
-                for c, p in windows
-            ]
+            return fetch_windows(vcf, width)
 
     def reader_windows(width):
         return [
@@ -212,6 +216,11 @@ def run(path, build):
 
     for width in (0, 100):
         wanted = measure(f"pysam_windows_{width + 1}", lambda: native_windows(width))
+        with pysam.VariantFile(path) as vcf:
+            held = measure(
+                f"pysam_open_{width + 1}", lambda: fetch_windows(vcf, width)
+            )
+        assert held == wanted
         observed = measure(f"reader_windows_{width + 1}", lambda: reader_windows(width))
         print(
             dict(
@@ -237,6 +246,7 @@ def run(path, build):
     print(
         dict(
             site_count=len(states),
+            state_counts=dict(Counter(row["state"] for row in states)),
             state_digest=hashlib.sha256(
                 json.dumps(states, sort_keys=True).encode()
             ).hexdigest(),
@@ -262,22 +272,43 @@ def run(path, build):
                 )
             )
 
+    def score_open(vcf):
+        return [
+            next(
+                r
+                for r in vcf.fetch(v["chrom"], v["pos"] - 1, v["pos"])
+                if r.pos == v["pos"]
+            )
+            .samples[0]["GT"]
+            .count(1)
+            * v["effect_weight"]
+            for v in panel
+        ]
+
     def score():
         with pysam.VariantFile(path) as vcf:
-            return [
-                next(
-                    r
-                    for r in vcf.fetch(v["chrom"], v["pos"] - 1, v["pos"])
-                    if r.pos == v["pos"]
-                )
-                .samples[0]["GT"]
-                .count(1)
-                * v["effect_weight"]
-                for v in panel
-            ]
+            return score_open(vcf)
 
     contributions = measure("pysam_panel", score)
+    with pysam.VariantFile(path) as vcf:
+        assert measure("pysam_panel_open", lambda: score_open(vcf)) == contributions
+
+        def overlapping_panel():
+            # Only for these known single-sample, biallelic SNV targets.
+            amounts = []
+            for v in panel:
+                rows = list(vcf.fetch(v["chrom"], v["pos"] - 1, v["pos"]))
+                if len(rows) != 1 or rows[0].pos != v["pos"]:
+                    amounts.append(None)
+                else:
+                    amounts.append(rows[0].samples[0]["GT"].count(1) * v["effect_weight"])
+            return amounts
+
+        conservative = measure("pysam_panel_overlap", overlapping_panel)
     terms = measure("reader_panel", lambda: reader.dosage_for_variants(panel))
+    assert conservative == [
+        row["contribution"] if row["status"] == "matched" else None for row in terms
+    ]
     matched = [
         (row["contribution"], amount)
         for row, amount in zip(terms, contributions, strict=True)
