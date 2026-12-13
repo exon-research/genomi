@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -229,20 +228,6 @@ def _mark_source_active_genome_index_completed(connection: sqlite3.Connection) -
 
 def _insert_source_stat_rows(connection: sqlite3.Connection, stats: JsonObject) -> None:
     connection.executemany("insert into stats(key, value) values(?, ?)", [(key, str(value)) for key, value in stats.items()])
-
-
-def _insert_source_record_batch(connection: sqlite3.Connection, batch: Iterable[tuple[Any, ...]]) -> None:
-    connection.executemany(
-        """
-        insert into records(
-            chrom, chrom_sort, pos, end, rsid, sample_index, sample_name, info_genes, info, ref, alt, qual, filter,
-            is_variant, format, sample, genotype, depth, genotype_quality, offset, line_length,
-            record_kind, observed_alleles
-        )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        list(batch),
-    )
 
 
 def _cached_array_active_genome_index_if_usable(

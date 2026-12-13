@@ -65,6 +65,48 @@ def read_anchors(
         output.append([_index_record_to_dict(row) for row in rows])
     return output
 
+
+def read_interval_variants(
+    connection: sqlite3.Connection,
+    intervals: Sequence[tuple[str, int, int]],
+    *,
+    skip: int,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Page distinct passing variant calls over the union of genomic intervals."""
+    if not intervals or limit <= 0:
+        return []
+    if skip < 0:
+        raise ValueError("Expected a nonnegative skip count")
+    targets = [
+        (alias, start, end)
+        for chrom, start, end in intervals
+        for alias in chromosome_aliases(chrom)
+    ]
+    marks = ",".join("(?, ?, ?)" for _ in targets)
+    args = [value for target in targets for value in target]
+    # Scan only the covering chromosome index for overlaps, including calls
+    # anchored before an interval. Resolve each matching record just once.
+    sql = f"""
+        with targets(contig, lo, hi) as (values {marks}),
+        hits(id) as (
+            select distinct r.rowid from targets t
+            cross join records r indexed by records_region_idx
+            where r.chrom=t.contig and r.pos<=t.hi and r.end>=t.lo
+        ),
+        page as (
+            select min(r.rowid) as chosen from hits h cross join records r
+            where r.rowid=h.id and r.is_variant=1 and {passing_filter_sql("r.filter")}
+            group by r.chrom, r.pos, r.end, r.rsid, r.ref, r.alt, r.sample_index, r.genotype, r.filter
+        )
+        select r.* from page p cross join records r where r.rowid=p.chosen
+        order by r.chrom_sort, r.pos, r.end, r.ref, r.alt, r.sample_index, r.offset, r.rowid
+        limit ? offset ?
+    """
+    rows = connection.execute(sql, [*args, limit, skip])
+    return [_index_record_to_dict(row) for row in rows]
+
+
 def query_variant(
     agi_path: str | Path,
     chrom: str,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +9,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...capabilities.analytical_grounding.analytical_grounding.gene_coordinates import (
     resolve_gencode_gene_intervals,
 )
+from ...coordinates import chromosome_aliases
 from ...evidence import envelope as evidence_envelope
 
 
@@ -19,6 +22,17 @@ DEFAULT_PER_GENE_LIMIT = 100
 MAX_PER_GENE_LIMIT = 200
 
 
+class InvalidGeneCursor(ValueError):
+    """The continuation belongs to another query or genome revision."""
+
+
+def _cursor_for(offset: int, snapshot: str | None, resolution: JsonObject) -> str:
+    scope = json.dumps(
+        [offset, snapshot, resolution], sort_keys=True, separators=(",", ":")
+    )
+    return f"{offset}-{hashlib.sha256(scope.encode()).hexdigest()[:32]}"
+
+
 def find_gene_variants(
     agi_reader: ActiveGenomeIndexReader,
     *,
@@ -28,6 +42,8 @@ def find_gene_variants(
     coordinate_source: JsonObject,
     per_gene_limit: int = DEFAULT_PER_GENE_LIMIT,
     agi_metadata: JsonObject | None = None,
+    cursor: str | None = None,
+    allow_continuation: bool = True,
 ) -> JsonObject:
     """Find passing AGI variant records overlapping exact GENCODE genes."""
 
@@ -36,12 +52,26 @@ def find_gene_variants(
         genes,
         genome_build=genome_build,
     )
+    snapshot = agi_reader.verified_snapshot_id or agi_reader.verified_artifact_sha256
+    offset = 0
+    if cursor is not None:
+        prefix = cursor.partition("-")[0] if isinstance(cursor, str) else ""
+        if (
+            not allow_continuation
+            or not snapshot
+            or not (0 < len(prefix) <= 18 and prefix.isascii() and prefix.isdecimal())
+        ):
+            raise InvalidGeneCursor
+        offset = int(prefix)
+        if not offset or cursor != _cursor_for(offset, snapshot, gene_resolution):
+            raise InvalidGeneCursor
     query_scope = {
         "genes": list(genes),
         "genome_build": genome_build,
         "match_basis": "gencode_gene_interval_overlap",
         "passing_filters_only": True,
         "per_gene_limit": per_gene_limit,
+        "per_gene_offset": offset,
     }
     agi_context = _agi_context(
         agi_reader,
@@ -107,39 +137,29 @@ def find_gene_variants(
     records_by_gene: dict[str, list[JsonObject]] = {}
     truncated_genes: list[str] = []
     for gene in gene_resolution["resolved_genes"]:
-        records: dict[tuple[object, ...], JsonObject] = {}
-        interval_hit_limit = False
-        for interval in intervals_by_gene[gene]:
-            rows = agi_reader.query_region(
-                str(interval["chrom"]),
-                int(interval["start"]),
-                int(interval["end"]),
-                variants_only=True,
-                pass_only=True,
-                limit=per_gene_limit + 1,
-            )
-            if len(rows) > per_gene_limit:
-                interval_hit_limit = True
-            for row in rows:
-                key = _variant_record_key(row)
-                current = records.setdefault(
-                    key,
-                    {
-                        **_present_variant(row),
-                        "matched_candidate_genes": [],
-                        "matched_gene_interval_ids": [],
-                        "match_basis": "gencode_gene_interval_overlap",
-                    },
-                )
-                _append_unique(current["matched_candidate_genes"], gene)
-                _append_unique(
-                    current["matched_gene_interval_ids"],
-                    str(interval["interval_id"]),
-                )
-        ordered = sorted(records.values(), key=_variant_order_key)
-        if interval_hit_limit or len(ordered) > per_gene_limit:
+        intervals = intervals_by_gene[gene]
+        rows = agi_reader.query_interval_variants(
+            [(str(i["chrom"]), int(i["start"]), int(i["end"])) for i in intervals],
+            skip=offset,
+            limit=per_gene_limit + 1,
+        )
+        if len(rows) > per_gene_limit:
             truncated_genes.append(gene)
-        records_by_gene[gene] = ordered[:per_gene_limit]
+        records_by_gene[gene] = [
+            {
+                **_present_variant(row),
+                "matched_candidate_genes": [gene],
+                "matched_gene_interval_ids": [
+                    i["interval_id"]
+                    for i in intervals
+                    if row["chrom"] in chromosome_aliases(str(i["chrom"]))
+                    and row["pos"] <= i["end"]
+                    and row["end"] >= i["start"]
+                ],
+                "match_basis": "gencode_gene_interval_overlap",
+            }
+            for row in rows[:per_gene_limit]
+        ]
 
     combined: dict[tuple[object, ...], JsonObject] = {}
     gene_results_by_gene: dict[str, JsonObject] = {}
@@ -151,9 +171,7 @@ def find_gene_variants(
                 key,
                 {
                     **record,
-                    "matched_candidate_genes": list(
-                        record["matched_candidate_genes"]
-                    ),
+                    "matched_candidate_genes": list(record["matched_candidate_genes"]),
                     "matched_gene_interval_ids": list(
                         record["matched_gene_interval_ids"]
                     ),
@@ -234,25 +252,9 @@ def find_gene_variants(
                 "unresolved_genes": gene_resolution["unresolved_genes"],
             }
         )
-    if truncated_genes:
-        if per_gene_limit < MAX_PER_GENE_LIMIT:
-            next_actions.append(
-                {
-                    "action": "increase_per_gene_limit",
-                    "per_gene_limit": min(
-                        MAX_PER_GENE_LIMIT,
-                        max(per_gene_limit + 1, per_gene_limit * 2),
-                    ),
-                    "truncated_genes": truncated_genes,
-                }
-            )
-        else:
-            next_actions.append(
-                {
-                    "action": "review_truncated_gene_intervals",
-                    "truncated_genes": truncated_genes,
-                }
-            )
+    if truncated_genes and allow_continuation and snapshot:
+        result["next_cursor"] = _cursor_for(offset + per_gene_limit, snapshot, gene_resolution)
+        next_actions.append({"action": "continue_gene_scan", "operation": OPERATION})
     if variants:
         next_actions.append({"action": "clinically_confirm_candidate_variants"})
     if variants:

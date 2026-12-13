@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
 from genomi.capabilities.analytical_grounding.analytical_grounding.library import (
@@ -12,6 +13,7 @@ from genomi.evidence import envelope as evidence_envelope
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
 
+from tests.support.active_genome_index.contract_fixtures import ActiveGenomeIndexContractFixtureMixin
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
@@ -95,7 +97,7 @@ class GeneVariantScanTests(GenomiRuntimeTestCase):
         self.assertEqual(result["coverage"]["truncated_genes"], ["CTLA4"])
         self.assertEqual(result["gene_results"][0]["returned_variant_count"], 1)
         self.assertIn(
-            "increase_per_gene_limit",
+            "continue_gene_scan",
             {
                 item["action"]
                 for item in result["evidence_envelope"]["next_actions"]
@@ -217,6 +219,107 @@ class GeneVariantScanTests(GenomiRuntimeTestCase):
         self.assertEqual(mismatch["status"], "out_of_scope_for_input")
         self.assertEqual(mismatch["active_genome_index_genome_build"], "GRCh38")
         self.assertEqual(mismatch["variants"], [])
+
+    def test_bundle_call_crossing_gene_start_continues_to_anchored_call(self) -> None:
+        self._write_gencode(
+            'chr1\tSRC\tgene\t100\t105\t.\t+\t.\tgene_id "X"; gene_name "GENEA";',
+            genome_build="GRCh37",
+        )
+        loci = [
+            dict(chrom="1", pos=98, ref="ATT", alt="A", rsid="rs1", vcf_gt="0/1"),
+            dict(chrom="1", pos=102, ref="A", alt="G", rsid="rs2", vcf_gt="0/1"),
+        ]
+        with patch(
+            "tests.support.active_genome_index.contract_fixtures.LOCUS_MODEL", loci
+        ):
+            bundle = (
+                ActiveGenomeIndexContractFixtureMixin()._write_genome_bundle_source(
+                    self.genomi_home / "sample"
+                )
+            )
+        call_operation("genomi.parse_source", {"source": str(bundle)})
+        params = {"genes": ["GENEA"], "per_gene_limit": 1}
+        op = "variant.find_gene_variants"
+        first = call_operation("genomi.invoke", {"tool": op, "params": params})
+        self.assertEqual(first["variants"][0]["end"], 100)
+        second = call_operation(
+            "genomi.invoke",
+            {"tool": op, "params": dict(params, cursor=first["next_cursor"])},
+        )
+        self.assertEqual(
+            [p["variants"][0]["rsid"] for p in (first, second)], ["rs1", "rs2"]
+        )
+
+    def test_cursor_pages_more_than_two_hundred_distinct_calls_with_overlaps(
+        self,
+    ) -> None:
+        self._write_gencode(
+            'chr1\tSRC\tgene\t10\t500\t.\t+\t.\tgene_id "X"; gene_name "GENEA";',
+            'chr1\tSRC\tgene\t180\t520\t.\t+\t.\tgene_id "Y"; gene_name "GENEA";',
+            'chr1\tSRC\tgene\t10\t12\t.\t+\t.\tgene_id "Z"; gene_name "GENEB";',
+        )
+        self._assign_sample(
+            "1\t1\trsSpan\tN\t<DEL>\t.\tPASS\tEND=190\tGT\t0/1",
+            "1\t10\tdup\tC\tG\t.\tPASS\t.\tGT\t0/1",
+            "1\t10\tdup\tC\tG\t.\tPASS\t.\tGT\t0/1",
+            *(
+                f"1\t{pos}\trs{pos}\tA\tG\t.\tPASS\t.\tGT\t1/1"
+                for pos in range(10, 261)
+            ),
+        )
+        params = {"genes": ["GENEA", "GENEB"], "per_gene_limit": 65}
+        seen = []
+        all_keys = []
+        while True:
+            page = call_operation(
+                "genomi.invoke",
+                {"tool": "variant.find_gene_variants", "params": params},
+            )
+            group = page["gene_results"][0]
+            self.assertEqual(page["query"]["per_gene_offset"], len(all_keys))
+            all_keys.extend(group["variant_record_keys"])
+            self.assertEqual(len(set(all_keys)), len(all_keys))
+            seen.extend(v["rsid"] for v in page["variants"])
+            self.assertLessEqual(len(all_keys), 253)
+            if page["query"]["per_gene_offset"] == 0:
+                span = page["variants"][0]
+                self.assertEqual(span["matched_candidate_genes"], ["GENEA", "GENEB"])
+                self.assertEqual(len(span["matched_gene_interval_ids"]), 3)
+            if not page["coverage"]["truncated"]:
+                break
+            params["cursor"] = page["next_cursor"]
+        self.assertEqual(len(all_keys), 253)
+        self.assertCountEqual(
+            seen, ["rsSpan", "dup", *(f"rs{i}" for i in range(10, 261))]
+        )
+
+    def test_cursor_rechecks_the_active_snapshot_intervals_and_gene_list(self) -> None:
+        interval = 'chr2\tSRC\tgene\t1\t300\t.\t+\t.\tgene_id "X"; gene_name "GENEA";'
+        self._write_gencode(interval)
+        self._assign_sample(
+            "2\t51\trs1\tA\tC\t.\tPASS\t.\tGT\t1/1",
+            "2\t51\trs2\tA\tG\t.\tPASS\t.\tGT\t0/1",
+        )
+        args = {"genes": ["GENEA"], "per_gene_limit": 1}
+        op = "variant.find_gene_variants"
+        first = call_operation(op, args)
+        cursor = first["next_cursor"]
+        second = call_operation(op, dict(args, cursor=cursor))
+        self.assertEqual(
+            [p["variants"][0]["rsid"] for p in (first, second)], ["rs1", "rs2"]
+        )
+        for other in ["bad", "2" + cursor[1:]]:
+            with self.assertRaises(OperationError):
+                call_operation(op, dict(args, cursor=other))
+        with self.assertRaises(OperationError):
+            call_operation(op, dict(args, genes=["GENEA", "GENEB"], cursor=cursor))
+        self._write_gencode(interval.replace("300", "60"))
+        with self.assertRaises(OperationError):
+            call_operation(op, dict(args, cursor=cursor))
+        self._write_gencode(interval)
+        self._assign_sample("2\t52\trs3\tG\tA\t.\tPASS\t.\tGT\t0/1")
+        with self.assertRaises(OperationError):
+            call_operation(op, dict(args, cursor=cursor))
 
     def test_candidate_gene_and_limit_bounds_are_enforced(self) -> None:
         self._assign_sample("2\t150\trs1\tA\tG\t.\tPASS\t.\tGT\t0/1")

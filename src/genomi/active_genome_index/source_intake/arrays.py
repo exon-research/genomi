@@ -19,6 +19,7 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
+from .._agi_schema import _insert_record_batch
 from ..array_genotypes import ARRAY_NO_CALLS, SUPPORTED_ARRAY_BASES
 from ..active_genome_index import SCHEMA_VERSION, _chrom_sort
 from ..active_genome_index import connect as connect_active_genome_index
@@ -30,7 +31,6 @@ from .agi_store import (
     _create_source_query_indexes,
     _init_source_evidence_db,
     _insert_source_active_genome_index_metadata,
-    _insert_source_record_batch,
     _insert_source_stat_rows,
     _mark_source_active_genome_index_completed,
     _reset_source_active_genome_index_schema,
@@ -364,11 +364,11 @@ def _populate_consumer_array_records(
                 )
             )
             if len(batch) >= 50_000:
-                _insert_source_record_batch(connection, batch)
+                _insert_record_batch(connection, batch)
                 connection.commit()
                 batch.clear()
     if batch:
-        _insert_source_record_batch(connection, batch)
+        _insert_record_batch(connection, batch)
     return (
         _array_record_stats(total=total, called=called, no_call=no_call, rsid_count=rsid_count),
         chrom_counts,

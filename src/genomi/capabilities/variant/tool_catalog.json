@@ -53,6 +53,11 @@
           "agi_id": {
             "type": "string"
           },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,17}-[a-f0-9]{32}$",
+            "description": "Use the previous next_cursor with the same genome and genes."
+          },
           "per_gene_limit": {
             "type": "integer",
             "default": 100,

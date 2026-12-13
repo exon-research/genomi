@@ -27,7 +27,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
-from ._agi_query import coverage_query, query_region, query_variant, read_anchors
+from ._agi_query import coverage_query, query_region, query_variant, read_anchors, read_interval_variants
 from ._agi_readiness import (
     REFERENCE_PENDING_NOTE,
     active_genome_index_summary,
@@ -135,6 +135,13 @@ class ActiveGenomeIndexReader:
         """
         with self.connect() as connection:
             return read_anchors(connection, targets, limit=limit, pass_only=pass_only)
+
+    def query_interval_variants(
+        self, intervals: Sequence[tuple[str, int, int]], *, skip: int, limit: int
+    ) -> list[JsonObject]:
+        """Retrieve a stable page across overlapping intervals, including spanning calls."""
+        with self.connect() as connection:
+            return read_interval_variants(connection, intervals, skip=skip, limit=limit)
 
     def query_variant(
         self, chrom: str, pos: int, ref: str, alt: str, *, limit: int = 50, pass_only: bool = False

@@ -101,7 +101,7 @@ Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 Find passing variant records in an approved Active Genome Index that overlap
 managed GENCODE gene intervals for 1–10 candidate genes.
 
-**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `per_gene_limit` (integer, default 100, at least 1, at most 200).
+**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `per_gene_limit` (integer, default 100, at least 1, at most 200).
 
 **Use when**: A public-evidence or phenotype investigation has produced a
 small, explicit candidate-gene set and the user has authorized access to the
@@ -215,7 +215,10 @@ uncertainty.
 - Use `variant.resolve` before narrower VCF or evidence tools when the input can
   be interpreted multiple ways or may exist in the Active Genome Index.
 - Use `variant.find_gene_variants` only after another evidence stream has
-  produced a bounded candidate-gene set; it does not generate candidates.
+  produced a bounded candidate-gene set. For a longer scan, pass
+  `next_cursor` as `cursor` with the same genome and genes. Each page advances
+  all genes. Use record keys to join overlapping genes across pages. An empty
+  later page for one gene describes only the remaining records.
 - Check ref/alt when rsID interpretation depends on the exact allele.
 - Keep gene background separate from sample-specific interpretation.
 - Use target-specific evidence packets for final interpretation.

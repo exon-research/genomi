@@ -84,8 +84,16 @@ def _variant_find_gene_variants(params: JsonObject) -> JsonObject:
             gencode_gtf=gencode_gtf,
             coordinate_source=coordinate_source,
             per_gene_limit=per_gene_limit,
+            cursor=params.get("cursor"),
+            allow_continuation=current_execution_context() is None,
             agi_metadata=agi_metadata,
         )
+    except gene_variants.InvalidGeneCursor as exc:
+        raise OperationError(
+            "invalid_params",
+            "This cursor does not match the approved genome and current gene intervals.",
+            details={"next_actions": [{"action": "restart_gene_scan", "operation": "variant.find_gene_variants"}]},
+        ) from exc
     except OSError as exc:
         return _gene_variant_source_unavailable(
             genes,

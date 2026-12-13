@@ -21,7 +21,7 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from .._agi_schema import SCHEMA_VERSION
+from .._agi_schema import SCHEMA_VERSION, _insert_record_batch
 from ..active_genome_index import _chrom_sort
 from ..active_genome_index import connect as connect_active_genome_index
 from ..observations import observed_alleles_from_vcf_genotype
@@ -39,7 +39,6 @@ from .agi_store import (
     _create_source_query_indexes,
     _init_source_evidence_db,
     _insert_source_active_genome_index_metadata,
-    _insert_source_record_batch,
     _insert_source_stat_rows,
     _mark_source_active_genome_index_completed,
     _reset_source_active_genome_index_schema,
@@ -251,7 +250,7 @@ def _populate_genome_bundle_records(
                     else:
                         variant_records += 1
                 batch.append(record)
-            _insert_source_record_batch(connection, batch)
+            _insert_record_batch(connection, batch)
             connection.commit()
             batch.clear()
     finally:
