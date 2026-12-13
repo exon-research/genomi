@@ -270,6 +270,7 @@ def _add_static(subparsers: argparse._SubParsersAction[argparse.ArgumentParser])
     callability.add_argument("--output", type=Path, default=None)
     callability.add_argument("--genome-build", default="auto")
     callability.add_argument("--min-depth", type=int, default=10)
+    callability.add_argument("--min-genotype-quality", type=int, default=20)
     callability.add_argument("--min-covered-fraction", type=float, default=0.95)
     callability.add_argument("--limit", type=int, default=5000)
     callability.set_defaults(func=_cmd_static_callability)
@@ -525,6 +526,7 @@ def _cmd_static_callability(args: argparse.Namespace) -> dict[str, Any]:
         output=args.output,
         genome_build=args.genome_build,
         min_depth=args.min_depth,
+        min_genotype_quality=args.min_genotype_quality,
         min_covered_fraction=args.min_covered_fraction,
         limit=args.limit,
     )

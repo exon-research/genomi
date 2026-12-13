@@ -101,7 +101,7 @@ class ExternalGenotypeContextTests(EvidenceImportTestBase):
                         "##reference=GRCh38",
                         "##contig=<ID=1,length=20>",
                         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE",
-                        "1\t5\t.\tA\t.\t.\tPASS\tEND=15\tGT:DP:GQ\t0/0:35:0",
+                        "1\t5\t.\tA\t.\t.\tPASS\tEND=15\tGT:DP:GQ\t0/0:35:60",
                     ]
                 )
                 + "\n",
@@ -260,6 +260,12 @@ class ExternalGenotypeContextTests(EvidenceImportTestBase):
                 agi_path=Path(tmp) / "active-genome-index.sqlite",
             )
 
+            self.assertEqual(callable_result["callability_status"], "not_callable")
+            self.assertFalse(callable_result["can_support_negative_or_reference_claim"])
+            callable_result = run_static_callability(
+                TINY_VCF, "1:10001-10249", evidence_db=db, agi_path=Path(tmp) / "active-genome-index.sqlite",
+                min_genotype_quality=0,
+            )
             self.assertEqual(callable_result["callability_status"], "callable")
             self.assertEqual(callable_result["agi_intake_source_path"], str(TINY_VCF))
             self.assertTrue(callable_result["can_support_negative_or_reference_claim"])

@@ -92,12 +92,13 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
             {
                 "reclassified": 2,
                 "review_status_changed": 1,
+                "context_changed": 0,
                 "newly_matched": 1,
                 "no_longer_matched": 1,
                 "unchanged": 2,
             },
         )
-        self.assertEqual(result["compared_fields"], ["clinical_significance", "review_status"])
+        self.assertEqual(result["compared_fields"], ["clinical_significance", "review_status", "conditions", "genes", "genotype"])
         self.assertFalse(result["active_genome_index_changed_since_snapshot"])
 
         reclassified = {row["clinvar_id"]: row for row in result["reclassified"]}
@@ -150,7 +151,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
                 )
             ],
         )
-        self.assertEqual(result["pathogenic_classification_change_count"], 3)
+        self.assertEqual(result["pathogenic_classification_change_count"], 2)
         self.assertEqual(
             result["change_counts_by_evidence_group"]["reclassified"],
             [
@@ -162,7 +163,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         envelope = result["evidence_envelope"]
         self.assertEqual(envelope["finding_state"], "evidence_present")
         self.assertEqual(envelope["answer_readiness"], "scoped_answer_only")
-        self.assertEqual(envelope["guidance"], ["classification_changes_found:report_from_and_to_with_review_status"])
+        self.assertEqual(envelope["guidance"], ["finding_changes_found:report_each_change_kind_with_its_evidence"])
         self.assertEqual(envelope["coverage"]["libraries"], [{"library": "clinvar-grch38", "state": "installed"}])
         self.assertEqual(
             envelope["next_actions"],
@@ -220,7 +221,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(result["current_reading"]["library_version"], "2026-01-19")
         self.assertEqual(
             result["change_counts"],
-            {"reclassified": 0, "review_status_changed": 0, "newly_matched": 0, "no_longer_matched": 0, "unchanged": 6},
+            {"reclassified": 0, "review_status_changed": 0, "context_changed": 0, "newly_matched": 0, "no_longer_matched": 0, "unchanged": 6},
         )
         envelope = result["evidence_envelope"]
         self.assertEqual(envelope["finding_state"], "not_observed_in_consulted_scope")
@@ -281,7 +282,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(result["truncated_change_lists"], ["reclassified"])
         # Both reclassifications touch the pathogenic group, so position decides which row is kept.
         self.assertEqual([row["clinvar_id"] for row in result["reclassified"]], ["9001000"])
-        self.assertIn("change_list_stopped_at_limit:report_counts_or_raise_limit", result["evidence_envelope"]["guidance"])
+        self.assertIn("change_list_stopped_at_limit:read_next_change_page", result["evidence_envelope"]["guidance"])
 
     def test_genome_parsed_again_after_the_snapshot_is_flagged(self) -> None:
         call_operation(RECORD, {})

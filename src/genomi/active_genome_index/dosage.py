@@ -4,8 +4,13 @@ import json
 import sqlite3
 from typing import Any
 
+from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
-from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
+from .record_kinds import (
+    RECORD_KIND_ARRAY_NO_CALL,
+    RECORD_KIND_NO_CALL,
+    RECORD_KIND_REFERENCE_BLOCK,
+)
 
 JsonObject = dict[str, Any]
 
@@ -31,7 +36,7 @@ def dosage_for_variants(
             results[i] = _excluded(variant, "ambiguous_palindromic_unharmonized")
             candidates_per_variant.append([])
             continue
-        candidates = _chrom_candidates(str(variant["chrom"]))
+        candidates = chromosome_aliases(str(variant["chrom"]))
         candidates_per_variant.append(candidates)
         pos = int(variant["pos"])
         for candidate in candidates:
@@ -134,14 +139,18 @@ def _bulk_fetch_records(
             seen_keys.add(dedupe_key)
             records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row))
 
+        # Only reference blocks describe unanchored positions. A deletion's
+        # ALT belongs at its anchor and is not a call at every deleted base.
         span_rows = connection.execute(
             f"""
             select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
             from _agi_dosage_sites s
-            inner join spans sp on sp.chrom = s.chrom and sp.pos <= s.pos and sp.end >= s.pos
+            inner join spans sp on sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
             inner join records r on r.offset = sp.offset and r.sample_index = sp.sample_index
+            where r.record_kind = ?
             order by sp.pos desc
-            """
+            """,
+            (RECORD_KIND_REFERENCE_BLOCK,),
         ).fetchall()
         for row in span_rows:
             query_chrom = str(row["query_chrom"])
@@ -217,7 +226,13 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     other = str(variant.get("other_allele") or "").upper()
     record_is_reference_block = record.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
     variant_ref = str(variant.get("reference_allele") or "").upper()
-    ref = variant_ref if record_is_reference_block and variant_ref else str(record.get("ref") or "").upper()
+    ref = str(record.get("ref") or "").upper()
+    if int(record["pos"]) != int(variant["pos"]):
+        if not record_is_reference_block or not variant_ref:
+            return _missing(variant, "unresolved_reference_base", record=record)
+        ref = variant_ref
+    elif variant_ref and variant_ref != ref:
+        return _missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
     genotype_tokens = genotype.replace("|", "/").split("/")
     allele_bases: list[str] = []
@@ -301,12 +316,6 @@ def _matched(
         },
         "match_type": match_type,
     }
-
-
-def _chrom_candidates(chrom: str) -> list[str]:
-    if chrom.startswith("chr"):
-        return [chrom, chrom[3:]]
-    return [chrom, f"chr{chrom}"]
 
 
 def _is_homozygous_reference_block(record: JsonObject, genotype_tokens: list[str]) -> bool:

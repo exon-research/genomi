@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from .vcf import parse_info
-from .vcf import parse_sample
-from collections.abc import Iterable
-from pathlib import Path
-from typing import Any
 import json
 import sqlite3
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
 from .filtering import is_passing_filter, passing_filter_sql
 from .record_kinds import is_reference_block_record
+from .vcf import parse_info, parse_sample
 
 
 def query_rsid(agi_path: str | Path, rsid: str, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -23,14 +24,46 @@ def query_rsid_filtered(
     limit: int = 50,
     pass_only: bool = False,
 ) -> list[dict[str, Any]]:
-    agi_path = Path(agi_path)
-    sql = "select offset, sample_index from records where rsid = ?"
-    params: list[Any] = [rsid]
-    if pass_only:
-        sql += f" and {passing_filter_sql()}"
-    sql += " order by chrom_sort, pos limit ?"
-    params.append(limit)
-    return _query_offsets(agi_path, sql, params)
+    ensure_active_genome_index_complete(agi_path)
+    with connect_existing_readonly(Path(agi_path)) as connection:
+        return read_anchors(connection, [rsid], limit=limit, pass_only=pass_only)[0]
+
+
+def read_anchors(
+    connection: sqlite3.Connection,
+    targets: Sequence[str | tuple[str, int]],
+    *,
+    limit: int,
+    pass_only: bool,
+) -> list[list[dict[str, Any]]]:
+    """Look up all anchors on one connection, without expanding spans."""
+    if limit < 1:
+        return [[] for _ in targets]
+    suffix = f" and {passing_filter_sql()}" if pass_only else ""
+    suffix += " order by chrom_sort, pos, offset, sample_index limit ?"
+    identifiers = {key: [key] for key in targets if isinstance(key, str)}
+    if identifiers:
+        # Read the small partial index once per batch. Preserve the source ID
+        # column on returned rows and apply each limit after combining matches.
+        for (value,) in connection.execute(
+            "select distinct rsid from records where rsid is not null and instr(rsid, ';') > 0"
+        ):
+            for label in set(value.split(";")).intersection(identifiers):
+                identifiers[label].append(value)
+    output = []
+    for target in targets:
+        if isinstance(target, str):
+            labels = identifiers[target]
+            where = f"rsid in ({','.join('?' for _ in labels)})"
+            params = (*labels, limit)
+        else:
+            chrom, pos = target
+            aliases = chromosome_aliases(chrom)
+            where = f"chrom in ({','.join('?' for _ in aliases)}) and pos = ?"
+            params = (*aliases, pos, limit)
+        rows = connection.execute("select * from records where " + where + suffix, params)
+        output.append([_index_record_to_dict(row) for row in rows])
+    return output
 
 def query_variant(
     agi_path: str | Path,
@@ -43,12 +76,16 @@ def query_variant(
     pass_only: bool = False,
 ) -> list[dict[str, Any]]:
     agi_path = Path(agi_path)
-    chrom_values = _chrom_query_values(chrom)
+    chrom_values = chromosome_aliases(chrom)
     chrom_placeholders = ", ".join("?" for _ in chrom_values)
     sql = """
         select offset, sample_index from records
-        where chrom in ({chrom_placeholders}) and pos = ? and ref = ? and alt = ? and is_variant = 1
+        where chrom in ({chrom_placeholders}) and pos = ? and ref = ? and is_variant = 1
+          and instr(',' || alt || ',', ',' || ? || ',') > 0
     """.format(chrom_placeholders=chrom_placeholders)
+    # Match a complete ALT token, retaining the original allele order for GT.
+    if not alt or "," in alt:
+        return []
     params: list[Any] = [*chrom_values, pos, ref, alt]
     if pass_only:
         sql += f" and {passing_filter_sql()}"
@@ -68,7 +105,7 @@ def query_region(
 ) -> list[dict[str, Any]]:
     agi_path = Path(agi_path)
     ensure_active_genome_index_complete(agi_path)
-    chrom_values = _chrom_query_values(chrom)
+    chrom_values = chromosome_aliases(chrom)
     if start == end:
         return _query_point_region(
             agi_path,
@@ -299,19 +336,6 @@ def _execute_offset_query(
         if "sample_index" not in str(exc):
             raise
         return list(connection.execute(sql.replace(", sample_index", ""), tuple(params)))
-
-
-def _chrom_query_values(chrom: str) -> list[str]:
-    value = str(chrom)
-    aliases = [value]
-    if value.startswith("chr"):
-        bare = value[3:]
-        aliases.append("MT" if bare == "M" else bare)
-    else:
-        aliases.append("chrM" if value == "MT" else f"chr{value}")
-    if value in {"M", "MT", "chrM", "chrMT"}:
-        aliases.extend(["M", "MT", "chrM", "chrMT"])
-    return list(dict.fromkeys(aliases))
 
 
 def _dedupe_offset_rows(offset_rows: list[tuple[int, int, int, int, int]]) -> list[tuple[int, int, int, int, int]]:

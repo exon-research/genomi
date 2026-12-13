@@ -402,9 +402,15 @@ For a broad first review, your agent can call `health_markers.review_genome`
 on one approved genome. It returns curated markers and a separate table of
 ClinVar matches, with counts for each evidence group and gaps in coverage.
 If the matching ClinVar library is missing, you still get the marker review.
-See the [personal research evaluations](evals/personal_research.md) and
+To track changes over time, record a finding snapshot before refreshing
+ClinVar. Compare it after the refresh to see which carried variants changed
+classification, review status or context. Both release dates stay visible.
+
+See the [personal research evaluations](evals/personal_research.md),
+[release comparison evaluations](evals/longitudinal_research.md) and
 [tooling evaluations](evals/tooling.md) for synthetic examples, evidence
-checks and context budgets.
+checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
+compares Genomi with independent readings of five public callsets on two assemblies.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.

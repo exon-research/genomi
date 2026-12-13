@@ -22,6 +22,8 @@ def project_evidence(operation: str, result: JsonObject) -> JsonObject:
                 for row in catalog.get("sources", [])
             ],
         }
+    if operation in {"variant.gather_allele_context", "variant.gather_gene_context"}:
+        _project_sample_matches(body)
     if operation == "variant.resolve" and isinstance(body.get("sample_context"), dict):
         sample = body["sample_context"]
         if isinstance(sample.get("matches"), list):
@@ -55,6 +57,36 @@ def project_evidence(operation: str, result: JsonObject) -> JsonObject:
         ):
             body.pop("top_record_research_payload", None)
     return body
+
+
+def _project_sample_matches(body: JsonObject) -> None:
+    """Keep raw call fields once under their provenance, even for INFO-heavy VCFs."""
+    for key in ("sample_matches", "sample_observation"):
+        matches = body.get(key)
+        if not isinstance(matches, dict) or not matches.get("records"):
+            continue
+        rows = []
+        for item in matches["records"]:
+            sample = dict(item.get("sample_variant") or {})
+            provenance = item.get("match_provenance") or {}
+            for source in ("agi_record", "source_record"):
+                for field, value in (provenance.get(source) or {}).items():
+                    name = f"{source}_{field}"
+                    if sample.get(name) == value:
+                        sample.pop(name, None)
+            rows.append({**item, "sample_variant": sample})
+        body[key] = {**matches, "records": rows}
+    private = body.get("private_sample_context")
+    if isinstance(private, dict):
+        projected = dict(private)
+        for key, item in private.items():
+            if not isinstance(item, dict):
+                continue
+            # A singleton row under latest/best is already the complete list.
+            selected = item.get("latest") or item.get("best")
+            if selected and item.get("records") == [selected]:
+                projected[key] = {k: v for k, v in item.items() if k != "records"}
+        body["private_sample_context"] = projected
 
 
 def _variant(row: JsonObject) -> JsonObject:

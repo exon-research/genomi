@@ -118,12 +118,10 @@ def _assert_variant_context_operations(
 ) -> None:
     evidence_db = ctx.tmp_path / f"{contract.expected_format}.evidence.sqlite"
     init_evidence_db(evidence_db)
-    matches_path = _empty_matches_path(ctx, contract)
     allele_context = call_operation(
         "variant.gather_allele_context",
         {
             "db": str(evidence_db),
-            "matches": str(matches_path),
             "chrom": allele_locus.chrom,
             "pos": allele_locus.pos,
             "ref": allele_locus.ref,
@@ -136,7 +134,7 @@ def _assert_variant_context_operations(
 
     gene_context = call_operation(
         "variant.gather_gene_context",
-        {"db": str(evidence_db), "matches": str(matches_path), "gene": "MTHFR", "genome_build": "GRCh37"},
+        {"db": str(evidence_db), "gene": "MTHFR", "genome_build": "GRCh37"},
     )
     seen_operations.add("variant.gather_gene_context")
     testcase.assertEqual(gene_context["query"]["gene"], "MTHFR")
@@ -240,9 +238,3 @@ def _assert_agi_and_user_context_operations(
     )
     testcase.assertEqual(restored_approval["status"], "completed")
     testcase.assertTrue(restored_approval["active_genome_index_access"]["approved"])
-
-
-def _empty_matches_path(ctx: MatrixCaseContext, contract: SourceContractCase) -> Path:
-    matches_path = ctx.tmp_path / f"{contract.expected_format}.clinvar.matches.jsonl"
-    matches_path.write_text("", encoding="utf-8")
-    return matches_path

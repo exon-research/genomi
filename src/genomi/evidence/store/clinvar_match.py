@@ -27,6 +27,7 @@ from .connection import (
     _clinvar_cache_identity,
     _ensure_schema,
     _has_attached_shared_evidence,
+    _local_clinvar_import,
     connect_evidence,
 )
 from .clinvar_query import (
@@ -92,7 +93,7 @@ def match_clinvar_variants(
     }
     if not force:
         cached = matching_manifest(manifest_path, cache_expected, required_paths=[output_path])
-        if cached is not None:
+        if cached is not None and cached.get("output_metadata") == file_metadata(output_path):
             return {
                 "status": "cached",
                 "output": str(output_path),
@@ -232,6 +233,7 @@ def match_clinvar_variants(
         "evidence_db": str(evidence_db),
         "clinvar_evidence": clinvar_identity,
         "output": str(output_path),
+        "output_metadata": file_metadata(output_path),
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
         "pass_only": pass_only,
@@ -307,7 +309,7 @@ def match_clinvar_variants_from_active_genome_index(
     }
     if not force:
         cached = matching_manifest(manifest_path, cache_expected, required_paths=[output_path])
-        if cached is not None:
+        if cached is not None and cached.get("output_metadata") == file_metadata(output_path):
             return {
                 "status": "cached",
                 "output": str(output_path),
@@ -485,6 +487,8 @@ def _write_clinvar_active_genome_index_direct_matches(
 
 def _clinvar_index_source_tables(connection: sqlite3.Connection) -> list[str]:
     tables = []
+    if _local_clinvar_import(connection):
+        return ["main.clinvar_variants"]
     if _table_has_rows(connection, "main.clinvar_variants"):
         tables.append("main.clinvar_variants")
     if _has_attached_shared_evidence(connection) and _attached_table_exists(connection, "clinvar_variants"):

@@ -70,7 +70,8 @@ class GenomiRuntimeVcfIntakeTests(GenomiRuntimeTestCase):
                     "active_genome_index.classify_genotype_support",
                     {"chrom": "1", "pos": 150, "ref": "A", "alt": "G"},
                 )
-                self.assertEqual(support["support_status"], "not_observed")
+                self.assertEqual(support["support_status"], "weak")
+                self.assertFalse(support["sample_observation"]["reference_call_supported"])
                 self.assertEqual(support["sample_observation"]["observed_genotype"], "A/A")
                 self.assertEqual(support["site_observation"]["reference_base_source"], "reference_fasta")
             finally:

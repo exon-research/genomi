@@ -8,9 +8,33 @@ from typing import Any
 from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
 from ....runtime.sqlite_support import connect_readonly_sqlite
-from .parsing import _chrom_aliases, _dedupe_records, _target_key
+from .parsing import _dedupe_records, _target_key
 
 JsonObject = dict[str, Any]
+
+
+def query_identifiers(
+    reader: ActiveGenomeIndexReader,
+    targets: list[JsonObject],
+    *,
+    run: JsonObject,
+    selection: str,
+    include_fail: bool,
+    limit: int,
+    warnings: list[str],
+) -> list[JsonObject]:
+    try:
+        groups = reader.query_anchors(
+            [str(target["rsid"]) for target in targets], limit=limit, pass_only=not include_fail
+        )
+    except sqlite3.Error:
+        warnings.append("active_genome_index_query_failed:sample_context_incomplete")
+        return []
+    return [
+        row
+        for target, records in zip(targets, groups, strict=True)
+        for row in _enrich_active_genome_index_records(records, run=run, selection=selection, target=target)
+    ]
 
 
 def _query_active_genome_index(
@@ -33,76 +57,28 @@ def _query_active_genome_index(
                 selection=selection,
                 target=target,
             )
+        # AGI queries resolve chromosome aliases in one read, before the limit.
+        chrom = str(target["chrom"])
         if target_type == "allele":
-            rows: list[JsonObject] = []
-            for chrom_value in _chrom_aliases(str(target["chrom"])):
-                rows.extend(
-                    reader.query_variant(
-                        chrom_value,
-                        int(target["pos"]),
-                        str(target["ref"]),
-                        str(target["alt"]),
-                        limit=limit,
-                        pass_only=pass_only,
-                    )
-                )
+            pos = int(target["pos"])
+            rows = reader.query_variant(
+                chrom, pos, str(target["ref"]), str(target["alt"]), limit=limit, pass_only=pass_only
+            )
             if not rows:
-                # Allele not observed as a variant call. For gVCF inputs the
-                # site may be covered by a reference block. Keep that as raw
-                # sample context only; genotype_support/callability owns any
-                # negative or homozygous-reference claim.
-                for chrom_value in _chrom_aliases(str(target["chrom"])):
-                    reference_rows = [
-                        row
-                        for row in reader.query_region(
-                            chrom_value,
-                            int(target["pos"]),
-                            int(target["pos"]),
-                            variants_only=False,
-                            pass_only=pass_only,
-                            limit=limit,
-                        )
-                        if row.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
-                    ]
-                    rows.extend(reference_rows)
-            return _dedupe_records(
-                _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target),
-                ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter"),
-            )
-        if target_type == "locus":
-            rows = []
-            for chrom_value in _chrom_aliases(str(target["chrom"])):
-                rows.extend(
-                    reader.query_region(
-                        chrom_value,
-                        int(target["pos"]),
-                        int(target["pos"]),
-                        variants_only=False,
-                        pass_only=pass_only,
-                        limit=limit,
-                    )
-                )
-            return _dedupe_records(
-                _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target),
-                ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter"),
-            )
-        if target_type == "region":
-            rows = []
-            for chrom_value in _chrom_aliases(str(target["chrom"])):
-                rows.extend(
-                    reader.query_region(
-                        chrom_value,
-                        int(target["start"]),
-                        int(target["end"]),
-                        variants_only=False,
-                        pass_only=pass_only,
-                        limit=limit,
-                    )
-                )
-            return _dedupe_records(
-                _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target),
-                ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter"),
-            )
+                # A reference block is sample context. Callability owns absence.
+                rows = [
+                    row for row in reader.query_region(chrom, pos, pos, pass_only=pass_only, limit=limit)
+                    if row.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
+                ]
+        elif target_type in {"locus", "region"}:
+            start, end = (target["pos"], target["pos"]) if target_type == "locus" else (target["start"], target["end"])
+            rows = reader.query_region(chrom, int(start), int(end), pass_only=pass_only, limit=limit)
+        else:
+            return []
+        return _dedupe_records(
+            _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target),
+            ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter"),
+        )
     except sqlite3.Error:
         warnings.append("active_genome_index_query_failed:sample_context_incomplete")
     return []

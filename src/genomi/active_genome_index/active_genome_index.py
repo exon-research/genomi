@@ -42,7 +42,6 @@ from ._agi_schema import (
     _ReferenceRunCoalescer as _ReferenceRunCoalescer,
     _min_optional as _min_optional,
     _record_row as _record_row,
-    _sample_metrics as _sample_metrics,
     _info_end_and_genes as _info_end_and_genes,
     _split_gene_values as _split_gene_values,
     _unique_gene_values as _unique_gene_values,

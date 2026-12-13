@@ -8,8 +8,10 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...runtime.libraries import manager as library_manager
-from ..clinvar.carried_classifications import read_carried_classifications
+from ..clinvar.carried_classifications import read_carried_classifications, release_date
 from . import clinvar_changes, snapshot_store
+from .comparison_scope import comparison_gap, page_position
+from .sample_support import attach_current_support
 
 JsonObject = dict[str, Any]
 
@@ -60,9 +62,6 @@ def record_finding_snapshot(
     """
 
     context = _CallContext(RECORD_OPERATION, source)
-    refused = _refuse_untracked_source(context)
-    if refused:
-        return refused
     reading = _current_reading(
         reader, context, evidence_db=evidence_db, matches=matches, genome_build=genome_build
     )
@@ -71,6 +70,10 @@ def record_finding_snapshot(
     classifications = reading["classifications"]
     snapshots = snapshot_store.list_snapshots(store, source)
     latest = snapshots[0] if snapshots else None
+    if latest:
+        previous = snapshot_store.snapshot_findings(store, latest["finding_snapshot_id"])
+        if gap := comparison_gap(latest, previous, reading, agi_snapshot_id):
+            return context.blocked(reading, gap, latest)
     if latest and _same_reading(latest, reading, agi_snapshot_id):
         snapshot, snapshot_state = latest, SNAPSHOT_ALREADY_RECORDED
     else:
@@ -121,6 +124,7 @@ def compare_finding_snapshot(
     genome_build: str,
     finding_snapshot_id: str | None = None,
     limit: int = DEFAULT_CHANGE_LIMIT,
+    cursor: str | None = None,
 ) -> JsonObject:
     """Report what differs between today's reading of ``source`` and a recorded snapshot.
 
@@ -128,9 +132,6 @@ def compare_finding_snapshot(
     """
 
     context = _CallContext(COMPARE_OPERATION, source, finding_snapshot_id=finding_snapshot_id)
-    refused = _refuse_untracked_source(context)
-    if refused:
-        return refused
     snapshots = snapshot_store.list_snapshots(store, source)
     earlier = _select_snapshot(snapshots, finding_snapshot_id)
     reading = _current_reading(
@@ -143,6 +144,8 @@ def compare_finding_snapshot(
         key: reading[key] for key in ("library", "library_version", "library_retrieved_at") if key in reading
     } | {"finding_count": len(classifications)}
 
+    if cursor and not finding_snapshot_id:
+        raise ValueError("A change cursor requires its finding_snapshot_id.")
     if earlier is None:
         result = context.result(
             status="completed",
@@ -150,7 +153,7 @@ def compare_finding_snapshot(
             current_reading=current_reading,
         )
         result["evidence_envelope"] = _env.not_assessed(
-            reason="no finding snapshot has been recorded for this genome and source",
+            reason=NO_EARLIER_SNAPSHOT,
             guidance=["no_earlier_snapshot:record_finding_snapshot_before_refreshing_library"],
             **context.envelope_fields(
                 reading,
@@ -168,16 +171,22 @@ def compare_finding_snapshot(
     shared = {
         "earlier_snapshot": _snapshot_facts(earlier),
         "current_reading": current_reading,
-        "other_finding_snapshots": other_snapshots,
+        "other_finding_snapshots": other_snapshots[:10],
+        **({"other_snapshot_count": len(other_snapshots)} if len(other_snapshots) > 10 else {}),
     }
+    previous = snapshot_store.snapshot_findings(store, earlier["finding_snapshot_id"])
+    if gap := comparison_gap(earlier, previous, reading, agi_snapshot_id):
+        return context.blocked(reading, gap, earlier)
     if _same_reading(earlier, reading, agi_snapshot_id):
+        if cursor:
+            raise ValueError("The change cursor does not match the installed release.")
         result = context.result(
             status="completed",
             comparison_state=LIBRARY_UNCHANGED,
             **shared,
         )
         result["evidence_envelope"] = _env.not_assessed(
-            reason="the installed library is the same version the snapshot was read from",
+            reason=LIBRARY_UNCHANGED,
             guidance=["library_unchanged_since_snapshot:ask_user_to_refresh_library_before_comparing"],
             **context.envelope_fields(
                 reading,
@@ -190,13 +199,29 @@ def compare_finding_snapshot(
         )
         return result
 
-    comparison = clinvar_changes.compare_classifications(
-        snapshot_store.snapshot_findings(store, earlier["finding_snapshot_id"]),
-        classifications,
-        limit=limit,
-    )
+    snapshot_id = earlier["finding_snapshot_id"]
+
+    def position() -> tuple[int, str]:
+        return page_position(cursor, snapshot_id=snapshot_id, agi_snapshot_id=agi_snapshot_id, reading=reading, limit=limit)
+
+    # Avoid hashing a genome's classifications for the common single-page case.
+    offset, next_cursor = position() if cursor else (0, None)
+    comparison = clinvar_changes.compare_classifications(previous, classifications, limit=limit, offset=offset)
+    attach_current_support(reader, comparison)
     counts = comparison["change_counts"]
     changed = sum(counts[kind] for kind in clinvar_changes.CHANGE_KINDS)
+    next_actions = []
+    if comparison["truncated_change_lists"]:
+        next_actions.append({
+            "action": "read_next_change_page",
+            "operation": COMPARE_OPERATION,
+            "params": {
+                "source": source, "finding_snapshot_id": snapshot_id, "limit": limit,
+                "cursor": next_cursor or position()[1],
+            },
+        })
+    elif changed:
+        next_actions.append(_record_action(source))
     agi_changed = earlier.get("agi_snapshot_id") != agi_snapshot_id
     comparison_state = CHANGES_FOUND if changed else NO_CHANGES_FOUND
     result = context.result(
@@ -216,17 +241,17 @@ def compare_finding_snapshot(
             "pathogenic_classification_change_count": comparison["pathogenic_classification_change_count"],
             "active_genome_index_changed_since_snapshot": agi_changed,
         },
-        next_actions=[_record_action(source)] if changed else [],
+        next_actions=next_actions,
     )
     guidance = []
     if agi_changed:
         guidance.append("active_genome_index_changed_since_snapshot:do_not_attribute_changes_to_library_alone")
     if comparison["truncated_change_lists"]:
-        guidance.append("change_list_stopped_at_limit:report_counts_or_raise_limit")
+        guidance.append("change_list_stopped_at_limit:read_next_change_page")
     if changed:
         result["evidence_envelope"] = _env.evidence_present(
             answer_readiness=_env.SCOPED_ANSWER_ONLY,
-            guidance=["classification_changes_found:report_from_and_to_with_review_status", *guidance],
+            guidance=["finding_changes_found:report_each_change_kind_with_its_evidence", *guidance],
             **envelope_fields,
         )
     else:
@@ -245,6 +270,8 @@ class _CallContext:
         self.operation = operation
         self.source = source
         self.query_scope: JsonObject = {"source": source}
+        if source == CLINVAR_SOURCE:
+            self.query_scope["classification_scope"] = "clinvar_variation_aggregate"
         if finding_snapshot_id:
             self.query_scope["finding_snapshot_id"] = finding_snapshot_id
         self.personal_context = _env._personal_context(uses_personal_dna=True, source="active_genome_index")
@@ -255,6 +282,20 @@ class _CallContext:
         result["tracked_sources"] = list(TRACKED_SOURCES)
         result["untracked_sources"] = [dict(entry) for entry in UNTRACKED_SOURCES]
         return result
+
+    def blocked(self, reading: JsonObject, reason: str, snapshot: JsonObject | None = None) -> JsonObject:
+        observations = {"reason": reason, "library_version": reading["library_version"]}
+        if snapshot:
+            observations["snapshot_library_version"] = snapshot["library_version"]
+            observations["finding_snapshot_id"] = snapshot["finding_snapshot_id"]
+        return self.result(
+            status="source_unavailable",
+            evidence_envelope=_env.not_assessed(
+                reason=reason,
+                guidance=["incomparable_reading:verify_release_and_allele_identity_before_comparing"],
+                **self.envelope_fields(reading, observations=observations, next_actions=[_refresh_action(reading["library"])]),
+            ),
+        )
 
     def envelope_fields(
         self, reading: JsonObject, *, observations: JsonObject, next_actions: list[JsonObject]
@@ -272,13 +313,15 @@ class _CallContext:
         }
 
 
-def _refuse_untracked_source(context: _CallContext) -> JsonObject | None:
-    if context.source in TRACKED_SOURCES:
+def refuse_untracked_source(operation: str, source: str) -> JsonObject | None:
+    if source in TRACKED_SOURCES:
         return None
+    context = _CallContext(operation, source)
+    context.personal_context = _env._personal_context()
     result = context.result(status="out_of_scope_for_input", coverage_state="out_of_scope_for_input")
     result["evidence_envelope"] = _env.not_assessed(
         operation=context.operation,
-        reason="source names a finding family that is not tracked across library versions",
+        reason="untracked_source",
         query_scope=context.query_scope,
         personal_context=context.personal_context,
         observations={"status": "out_of_scope_for_input"},
@@ -297,6 +340,9 @@ def _current_reading(
 ) -> JsonObject:
     """Today's reading, or the finished result that says why there is none."""
 
+    if refusal := refuse_untracked_source(context.operation, context.source):
+        return refusal
+    context.query_scope["genome_build"] = genome_build
     reading = read_carried_classifications(
         reader,
         evidence_db=evidence_db,
@@ -323,10 +369,12 @@ def _current_reading(
             guidance=["blocked_missing_library:ask_user_to_install"],
         )
         return result
+    if reading.get("status") == "source_unavailable":
+        return context.blocked(reading, reading["reason"])
     if not reading.get("library_version"):
         result = context.result(status="library_version_unavailable", library=reading["library"])
         result["evidence_envelope"] = _env.not_assessed(
-            reason="the installed library states no release, so a reading of it cannot be told from a later one",
+            reason="library_version_unavailable",
             guidance=["library_version_unavailable:ask_user_to_refresh_library"],
             **context.envelope_fields(
                 reading,
@@ -353,7 +401,7 @@ def _select_snapshot(snapshots: list[JsonObject], finding_snapshot_id: str | Non
 def _same_reading(snapshot: JsonObject, reading: JsonObject, agi_snapshot_id: str | None) -> bool:
     return (
         snapshot["library"] == reading["library"]
-        and snapshot["library_version"] == reading["library_version"]
+        and release_date(snapshot["library_version"]) == release_date(reading["library_version"])
         and snapshot.get("agi_snapshot_id") == agi_snapshot_id
     )
 

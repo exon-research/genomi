@@ -8,6 +8,8 @@ population rows already stored for many alleles.
 
 from __future__ import annotations
 
+from ...coordinates import chromosome_aliases
+
 import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
@@ -22,7 +24,7 @@ from .connection import (
     connect_evidence,
 )
 from .constants import DEFAULT_POPULATION_LABEL, SHARED_EVIDENCE_ALIAS
-from .helpers import _chrom_lookup_values, _iter_jsonl
+from .helpers import _iter_jsonl
 
 JsonObject = dict[str, Any]
 Allele = tuple[str, int, str, str]
@@ -177,7 +179,7 @@ def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele], *, chr
         [
             (allele_index, chrom_value, int(pos), ref, alt)
             for allele_index, (chrom, pos, ref, alt) in enumerate(alleles)
-            for chrom_value in (_chrom_lookup_values(str(chrom)) if chrom_aliases else [str(chrom)])
+            for chrom_value in (chromosome_aliases(str(chrom)) if chrom_aliases else [str(chrom)])
         ],
     )
 

@@ -102,6 +102,7 @@ def _agi_callability(params: JsonObject) -> JsonObject:
         output=_optional_path(params, "output"),
         genome_build=_str(resolved, "genome_build", "auto"),
         min_depth=_int(params, "min_depth", 10),
+        min_genotype_quality=_int(params, "min_genotype_quality", 20),
         min_covered_fraction=_float(params, "min_covered_fraction", 0.95),
         limit=_int(params, "limit", 5000),
     )

@@ -26,7 +26,7 @@ invalid installation inputs and session-scoped error recovery.
 | Measure on the same fixture | 944b23f separate scans | Current separate scans | Current broad review |
 | --- | ---: | ---: | ---: |
 | Calls including parse and context | 4 | 4 | 3 |
-| MCP result text in UTF-8 bytes | 826,719 | 49,398 | 24,687 |
+| MCP result text in UTF-8 bytes | 826,719 | 49,472 | 24,761 |
 | Index readiness checks per approved context read | 4 | 1 | 1 |
 | ClinVar variants matched | 151 | 151 | 151 |
 | Nonempty clinical groups shown | 2 | 3 | 3 |

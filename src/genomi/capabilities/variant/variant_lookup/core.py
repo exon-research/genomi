@@ -150,8 +150,14 @@ def lookup_variant(
         support_context=support_context,
         unanswered_components=unanswered_components,
         query_scope=query_scope,
-        clinvar_library_installed=clinvar_library_installed,
+        clinvar_library_installed=clinvar_library_installed and not public_context.get("clinvar_release_gap"),
     )
+    if public_context.get("clinvar_release_gap"):
+        variant_env.setdefault("guidance", []).append("stale_clinvar_release:refresh_matches_before_classification")
+        if runs:
+            variant_env.setdefault("next_actions", []).append(
+                {"action": "refresh_genome_matches", "operation": "clinvar.match_variants"}
+            )
     return {
         "query": query_scope,
         "resolved_targets": all_targets,

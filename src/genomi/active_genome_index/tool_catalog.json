@@ -242,6 +242,11 @@
             "type": "integer",
             "default": 10
           },
+          "min_genotype_quality": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 20
+          },
           "min_covered_fraction": {
             "type": "number",
             "default": 0.95

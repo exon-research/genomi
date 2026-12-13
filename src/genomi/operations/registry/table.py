@@ -586,6 +586,10 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
     operation = get_operation(name)
     safe_params = params
     try:
+        if any(safe_params.get(key) for key in ("matches", "db", "shared_db")):
+            from .agi_access import require_artifact_access
+
+            require_artifact_access(safe_params)
         result = operation.handler(safe_params)
     except OperationError:
         # Already structured — pass through so MCP/job_worker emits a clean

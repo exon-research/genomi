@@ -778,6 +778,7 @@ class ActiveGenomeIndexDownstreamContractTests(
                 {
                     "reclassified": 1,
                     "review_status_changed": 0,
+                    "context_changed": 0,
                     "newly_matched": 0,
                     "no_longer_matched": 0,
                     "unchanged": EXPECTED_CLINVAR_MATCHED_ALLELES - 1,

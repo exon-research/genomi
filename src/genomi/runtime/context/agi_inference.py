@@ -14,7 +14,6 @@ from ..paths import (
     expand_user_path,
     run_evidence_db_path_for_source,
     run_evidence_dir_for_source,
-    run_output_path,
     run_output_path_for_source,
     run_project_dir_for_source,
     run_reference_dir_for_source,
@@ -63,16 +62,13 @@ def infer_agi_record(
             root=root,
         )
     )
-    default_matches = (
-        run_output_path(agi_intake_path, CLINVAR_MATCHES_NAME, root=root)
-        if is_vcf
-        else None
-    )
-    default_candidate_inventory = (
-        run_output_path(agi_intake_path, CLINVAR_CANDIDATES_NAME, root=root)
-        if is_vcf
-        else None
-    )
+    # Downstream personal artifacts belong to the run across every intake
+    # format, independently of the immutable index revision directory.
+    work_dir = Path(result.get("work_dir") or run_work_dir_for_source(
+        agi_intake_path, source_format=effective_format, root=root
+    ))
+    default_matches = work_dir / CLINVAR_MATCHES_NAME
+    default_candidate_inventory = work_dir / CLINVAR_CANDIDATES_NAME
     resolved_agi_path = Path(agi_path or outputs.get("agi_path") or default_agi)
     try:
         snapshot_identity = read_agi_snapshot_identity(resolved_agi_path) if resolved_agi_path.is_file() else {}
@@ -100,10 +96,7 @@ def infer_agi_record(
             result.get("project_dir")
             or run_project_dir_for_source(agi_intake_path, source_format=effective_format, root=root)
         ),
-        "work_dir": _path_str(
-            result.get("work_dir")
-            or run_work_dir_for_source(agi_intake_path, source_format=effective_format, root=root)
-        ),
+        "work_dir": _path_str(work_dir),
         "evidence_dir": _path_str(
             result.get("evidence_dir")
             or run_evidence_dir_for_source(agi_intake_path, source_format=effective_format, root=root)

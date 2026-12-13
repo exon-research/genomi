@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+from .allele_depths import depth_vector
+
 VCF_COLUMNS = [
     "#CHROM",
     "POS",
@@ -129,12 +131,17 @@ class VcfRecord:
         return parse_sample(self.format, self.sample).get("GT")
 
     @property
+    def metrics(self) -> tuple[str | None, int | None, int | None]:
+        count = 1 if self.alt in ("", ".") else 2 + self.alt.count(",")
+        return sample_metrics(self.format, self.sample, self.info, allele_count=count)
+
+    @property
     def depth(self) -> int | None:
-        return sample_metrics(self.format, self.sample, self.info)[1]
+        return self.metrics[1]
 
     @property
     def genotype_quality(self) -> int | None:
-        return sample_metrics(self.format, self.sample, self.info)[2]
+        return self.metrics[2]
 
     @property
     def alts(self) -> list[str]:
@@ -151,7 +158,7 @@ class VcfRecord:
 
     def to_dict(self, include_raw_fields: bool = True) -> dict[str, Any]:
         sample_values = parse_sample(self.format, self.sample)
-        genotype, depth, genotype_quality = sample_metrics(self.format, self.sample, self.info)
+        genotype, depth, genotype_quality = self.metrics
         payload: dict[str, Any] = {
             "chrom": self.chrom,
             "pos": self.pos,
@@ -304,6 +311,8 @@ def sample_metrics(
     format_field: str,
     sample_field: str,
     info_field: str | dict[str, str | bool] | None = None,
+    *,
+    allele_count: int | None = None,
 ) -> tuple[str | None, int | None, int | None]:
     if not format_field or not sample_field:
         return None, None, None
@@ -326,7 +335,7 @@ def sample_metrics(
         elif key == "PL":
             phred_likelihoods = value
     if depth is None:
-        depth = _depth_from_allele_depths(allele_depths)
+        depth = _depth_from_allele_depths(allele_depths, allele_count)
     if depth is None:
         depth = _depth_from_info(info_field)
     if genotype_quality is None:
@@ -664,18 +673,9 @@ def _optional_int(value: str | None) -> int | None:
         return None
 
 
-def _depth_from_allele_depths(value: str | None) -> int | None:
-    if value in (None, "", "."):
-        return None
-    total = 0
-    observed = False
-    for token in str(value).split(","):
-        depth = _optional_int(token)
-        if depth is None:
-            continue
-        total += depth
-        observed = True
-    return total if observed else None
+def _depth_from_allele_depths(value: str | None, expected: int | None) -> int | None:
+    depths = depth_vector(value, expected)
+    return sum(depths) if depths is not None else None
 
 
 def _depth_from_info(value: str | dict[str, str | bool] | None) -> int | None:
@@ -690,7 +690,7 @@ def _depth_from_info(value: str | dict[str, str | bool] | None) -> int | None:
     dp4 = info.get("DP4")
     if not isinstance(dp4, str):
         return None
-    return _depth_from_allele_depths(dp4)
+    return _depth_from_allele_depths(dp4, 4)
 
 
 def _genotype_quality_from_likelihoods(genotype: str | None, value: str | None) -> int | None:

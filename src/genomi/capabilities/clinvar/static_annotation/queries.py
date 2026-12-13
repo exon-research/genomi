@@ -138,6 +138,7 @@ def run_static_callability(
     output: str | Path | None = None,
     genome_build: str = "auto",
     min_depth: int = 10,
+    min_genotype_quality: int = 20,
     min_covered_fraction: float = 0.95,
     limit: int = 5000,
 ) -> dict[str, Any]:
@@ -149,6 +150,7 @@ def run_static_callability(
         output=output,
         genome_build=genome_build,
         min_depth=min_depth,
+        min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
         limit=limit,
     )
@@ -162,6 +164,7 @@ def run_static_callability_from_agi(
     output: str | Path | None = None,
     genome_build: str = "auto",
     min_depth: int = 10,
+    min_genotype_quality: int = 20,
     min_covered_fraction: float = 0.95,
     limit: int = 5000,
 ) -> dict[str, Any]:
@@ -172,6 +175,7 @@ def run_static_callability_from_agi(
         output=output,
         genome_build=genome_build,
         min_depth=min_depth,
+        min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
         limit=limit,
     )

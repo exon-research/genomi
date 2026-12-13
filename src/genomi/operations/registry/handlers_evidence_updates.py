@@ -6,12 +6,16 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, Ac
 from ...capabilities.evidence_updates import operations as evidence_update_operations
 from ...capabilities.evidence_updates import snapshot_store
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import open_agi, require_personal_reading, resolve_agi_record
 from .coerce import _int, _optional_str, _path, _str, _with_context
 from .errors import JsonObject, OperationError
 
 
 def _evidence_updates_record_finding_snapshot(params: JsonObject) -> JsonObject:
+    if refusal := evidence_update_operations.refuse_untracked_source(
+        evidence_update_operations.RECORD_OPERATION, params.get("source", evidence_update_operations.CLINVAR_SOURCE)
+    ):
+        return refusal
     reader, reading_inputs = _approved_genome_reading_inputs(
         params, action="recording a finding snapshot for the Active Genome Index"
     )
@@ -23,9 +27,13 @@ def _evidence_updates_record_finding_snapshot(params: JsonObject) -> JsonObject:
 
 
 def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject:
+    if refusal := evidence_update_operations.refuse_untracked_source(
+        evidence_update_operations.COMPARE_OPERATION, params.get("source", evidence_update_operations.CLINVAR_SOURCE)
+    ):
+        return refusal
     limit = _int(params, "limit", evidence_update_operations.DEFAULT_CHANGE_LIMIT)
-    if limit < 1:
-        raise OperationError("invalid_params", "limit must be at least 1")
+    if not 1 <= limit <= 100:
+        raise OperationError("invalid_params", "limit must be between 1 and 100")
     reader, reading_inputs = _approved_genome_reading_inputs(
         params, action="comparing Active Genome Index findings against a finding snapshot"
     )
@@ -34,6 +42,7 @@ def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject
         source=_str(params, "source", evidence_update_operations.CLINVAR_SOURCE),
         finding_snapshot_id=_optional_str(params, "finding_snapshot_id"),
         limit=limit,
+        cursor=_optional_str(params, "cursor"),
         **reading_inputs,
     )
 
@@ -46,6 +55,7 @@ def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple
     """
 
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action=action, params=params)
+    require_personal_reading(reader, complete_callset=True)
     agi_record = resolve_agi_record(params, require_approved=True) or {}
     agi_work_dir = agi_record.get("work_dir")
     if not agi_work_dir:

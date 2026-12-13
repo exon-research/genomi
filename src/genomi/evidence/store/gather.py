@@ -3,16 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from ...runtime.handoff import evidence_context
 
-from .helpers import (
-    _gene_symbols,
-)
-from .connection import (
-    _ensure_schema,
-    _read_metadata,
-    connect_evidence,
-)
+from ...coordinates import chromosome_aliases
+from ...runtime.handoff import evidence_context
 from .clinvar_query import (
     _clinvar_gene_summary,
     _sample_gene_matches,
@@ -20,6 +13,14 @@ from .clinvar_query import (
     query_genotype_support,
     query_region_callability_for_locus,
     query_sample_qc,
+)
+from .connection import (
+    _ensure_schema,
+    _read_metadata,
+    connect_evidence,
+)
+from .helpers import (
+    _gene_symbols,
 )
 from .population import (
     query_population_frequency,
@@ -29,7 +30,6 @@ from .research import (
     _research_evidence_for_variant,
     query_research_findings,
 )
-
 
 
 def gather_variant_evidence(
@@ -65,21 +65,12 @@ def gather_variant_evidence(
         genome_build=genome_build,
         source=population_source,
         population=population,
-        limit=population_limit,
+        limit=max(population_limit, 500),
     )
     population_frequency_for_summary = population_frequency
-    if population_limit < 500:
-        population_frequency_for_summary = query_population_frequency(
-            evidence_db,
-            chrom,
-            pos,
-            ref,
-            alt,
-            genome_build=genome_build,
-            source=population_source,
-            population=population,
-            limit=500,
-        )
+    if population_frequency["count"] > population_limit:
+        selected = population_frequency["records"][:population_limit]
+        population_frequency = {**population_frequency, "records": selected, "count": len(selected)}
     sample_matches = None
     if matches_path is not None:
         sample_matches = _sample_variant_matches(
@@ -473,17 +464,19 @@ def _sample_variant_matches(
 
     total = 0
     records: list[dict[str, Any]] = []
+    chrom_values = chromosome_aliases(chrom)
     with matches_path.open("r", encoding="utf-8") as handle:
         for line in handle:
             if not line.strip():
                 continue
             item = json.loads(line)
             sample = item.get("sample_variant", {})
+            allele = (item.get("match_provenance") or {}).get("inferred_clinvar_allele") or sample
             if (
-                sample.get("chrom") != chrom
+                sample.get("chrom") not in chrom_values
                 or sample.get("pos") != pos
-                or sample.get("ref") != ref
-                or sample.get("alt") != alt
+                or allele.get("ref") != ref
+                or allele.get("alt") != alt
             ):
                 continue
             total += 1

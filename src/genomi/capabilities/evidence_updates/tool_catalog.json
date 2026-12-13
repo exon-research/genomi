@@ -34,9 +34,7 @@
           },
           "source": {
             "type": "string",
-            "enum": [
-              "clinvar"
-            ],
+            "minLength": 1,
             "default": "clinvar"
           }
         },
@@ -87,9 +85,7 @@
           },
           "source": {
             "type": "string",
-            "enum": [
-              "clinvar"
-            ],
+            "minLength": 1,
             "default": "clinvar"
           },
           "finding_snapshot_id": {
@@ -97,7 +93,15 @@
             "description": "Omit to compare against the most recent snapshot."
           },
           "limit": {
-            "$ref": "#/schema_fragments/properties/limit_25"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 25
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
           }
         },
         "required": [],
@@ -114,8 +118,10 @@
         "earlier_snapshot",
         "current_reading",
         "change_counts",
+        "current_call_thresholds",
         "reclassified",
         "review_status_changed",
+        "context_changed",
         "newly_matched",
         "no_longer_matched",
         "tracked_sources",

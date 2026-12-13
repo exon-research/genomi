@@ -268,6 +268,52 @@ def open_agi(
     )
 
 
+def require_personal_reading(reader: ActiveGenomeIndexReader, *, complete_callset: bool) -> None:
+    """One sample per personal claim. Only uncapped parses can support inventories."""
+    reader.ensure_ready()
+    if reader.readiness.get("agi_sample_count", 1) > 1:
+        raise OperationError(
+            "out_of_scope_for_input", "Personal findings require a single sample.",
+            details={
+                "coverage_state": "out_of_scope_for_input",
+                "agi_sample_count": reader.readiness["agi_sample_count"],
+                "next_actions": [{"action": "request_single_sample_source", "operation": "genomi.parse_source"}],
+            },
+        )
+    if complete_callset and reader.readiness.get("agi_record_limit") is not None:
+        raise OperationError(
+            "active_genome_index_incomplete", "A personal inventory requires an uncapped parse.",
+            details={
+                "agi_record_limit": reader.readiness["agi_record_limit"],
+                "next_actions": [{"action": "parse_complete_source", "operation": "genomi.parse_source"}],
+            },
+        )
+
+
+def require_artifact_access(params: JsonObject) -> None:
+    """An explicit artifact cannot select a second genome or bypass revocation."""
+    from ...runtime.paths import enclosing_project_dir
+
+    for key in ("matches", "db", "shared_db"):
+        if not params.get(key):
+            continue
+        path = _resolved_path(params[key])
+        if key != "matches" and enclosing_project_dir(path) is None:
+            # Public stores can live outside the Genomi data root. Registered
+            # per-genome stores can also have a caller-selected location.
+            if not any(
+                run.get(field) and _resolved_path(run[field]) == path
+                for records in (runtime_context.load_context(), runtime_context.load_registry())
+                for run in (records.get("agis") or {}).values() if isinstance(run, dict)
+                for field in ("evidence_db", "agi_path", "agi_build_path")
+            ):
+                continue
+        selected = resolve_agi_record(params, require_approved=True)
+        field = "matches" if key == "matches" else "evidence_db"
+        if not selected or not selected.get(field) or _resolved_path(selected[field]) != path or key == "shared_db":
+            raise _approval_error("reading the selected genome's evidence artifacts")
+
+
 def require_session_access(action: str) -> None:
     """Session-level personal-access gate (no specific run).
 

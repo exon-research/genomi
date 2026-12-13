@@ -27,7 +27,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
-from ._agi_query import coverage_query, query_region, query_rsid_filtered, query_variant
+from ._agi_query import coverage_query, query_region, query_variant, read_anchors
 from ._agi_readiness import (
     REFERENCE_PENDING_NOTE,
     active_genome_index_summary,
@@ -123,8 +123,18 @@ class ActiveGenomeIndexReader:
         return active_genome_index_summary(self.agi_path)
 
     def query_rsid(self, rsid: str, *, limit: int = 50, pass_only: bool = False) -> list[dict[str, Any]]:
-        self.ensure_ready()
-        return query_rsid_filtered(self.agi_path, rsid, limit=limit, pass_only=pass_only)
+        return self.query_anchors([rsid], limit=limit, pass_only=pass_only)[0]
+
+    def query_anchors(
+        self, targets: Sequence[str | tuple[str, int]], *, limit: int = 50, pass_only: bool = False
+    ) -> list[list[JsonObject]]:
+        """Read exact rsIDs or (chromosome, position) anchors in order, with a per-target limit.
+
+        Use query_region for overlapping records and resolve_locus_genotype for
+        allele support. Empty anchor lists do not establish reference calls.
+        """
+        with self.connect() as connection:
+            return read_anchors(connection, targets, limit=limit, pass_only=pass_only)
 
     def query_variant(
         self, chrom: str, pos: int, ref: str, alt: str, *, limit: int = 50, pass_only: bool = False
@@ -167,17 +177,18 @@ class ActiveGenomeIndexReader:
                 select chrom, pos, rsid, ref, alt, filter, genotype, depth, genotype_quality
                 from records
                 where rsid is not null
-                  and rsid glob 'rs*'
+                  and (rsid glob 'rs*' or instr(rsid, ';rs') > 0)
                   and is_variant = 1
                   and {passing_filter_sql()}
                 order by rsid, chrom_sort, pos
                 """
             ):
-                rsid = str(row["rsid"])
-                sample_by_rsid.setdefault(rsid, []).append(dict(row))
-                if len(sample_by_rsid) >= batch_size:
-                    yield sample_by_rsid
-                    sample_by_rsid = {}
+                for rsid in dict.fromkeys(str(row["rsid"]).split(";")):
+                    if rsid.startswith("rs"):
+                        sample_by_rsid.setdefault(rsid, []).append(dict(row))
+                        if len(sample_by_rsid) >= batch_size:
+                            yield sample_by_rsid
+                            sample_by_rsid = {}
         if sample_by_rsid:
             yield sample_by_rsid
 

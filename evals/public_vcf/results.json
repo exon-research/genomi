@@ -1,0 +1,259 @@
+{
+  "bcftools": "1.21",
+  "inputs_sha256": "32d6bec68d71e82fe142a70c33e13a6f376f40e729b552f11bf3e5a7300fb685",
+  "cases": {
+    "HG001_GRCh38": {
+      "rows": 10011,
+      "clinvar": 286,
+      "pgs_overlap": 37,
+      "changes": {
+        "context_changed": 45,
+        "newly_matched": 0,
+        "no_longer_matched": 0,
+        "reclassified": 8,
+        "review_status_changed": 4,
+        "unchanged": 229
+      }
+    },
+    "HG002_GRCh38": {
+      "rows": 9382,
+      "clinvar": 301,
+      "pgs_overlap": 36,
+      "changes": {
+        "context_changed": 62,
+        "newly_matched": 1,
+        "no_longer_matched": 1,
+        "reclassified": 11,
+        "review_status_changed": 6,
+        "unchanged": 221
+      }
+    },
+    "HG003_GRCh38": {
+      "rows": 9484,
+      "clinvar": 303,
+      "pgs_overlap": 41,
+      "changes": {
+        "context_changed": 60,
+        "newly_matched": 1,
+        "no_longer_matched": 2,
+        "reclassified": 9,
+        "review_status_changed": 6,
+        "unchanged": 227
+      }
+    },
+    "HG004_GRCh38": {
+      "rows": 9343,
+      "clinvar": 269,
+      "pgs_overlap": 31,
+      "changes": {
+        "context_changed": 61,
+        "newly_matched": 0,
+        "no_longer_matched": 2,
+        "reclassified": 7,
+        "review_status_changed": 6,
+        "unchanged": 195
+      }
+    },
+    "HG002_GRCh37": {
+      "rows": 10516,
+      "clinvar": 259,
+      "pgs_overlap": 35
+    }
+  },
+  "mcp": {
+    "before": {
+      "calls": 218,
+      "response_bytes": 1850465,
+      "allele_followup_bytes": 425193
+    },
+    "after": {
+      "calls": 218,
+      "response_bytes": 1865317,
+      "allele_followup_bytes": 408286
+    }
+  },
+  "current_call_support_run": {
+    "mcp_calls": 218,
+    "response_bytes": 1890946,
+    "all_checks": [138262, 138262],
+    "complete_change_list": [16, 16],
+    "change_support": {
+      "HG001_GRCh38": [57, 57],
+      "HG002_GRCh38": [80, 80],
+      "HG003_GRCh38": [76, 76],
+      "HG004_GRCh38": [74, 74]
+    }
+  },
+  "checks": {
+    "allele_followup": {
+      "attempts": 30,
+      "before_passed": 30,
+      "after_passed": 30
+    },
+    "baseline": {
+      "attempts": 4,
+      "before_passed": 4,
+      "after_passed": 4
+    },
+    "change_identities": {
+      "attempts": 12,
+      "before_passed": 12,
+      "after_passed": 12
+    },
+    "clinvar_count": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "clinvar_identity": {
+      "attempts": 1418,
+      "before_passed": 1418,
+      "after_passed": 1418
+    },
+    "copy_count": {
+      "attempts": 176,
+      "before_passed": 176,
+      "after_passed": 176
+    },
+    "decoy_score_blocked": {
+      "attempts": 5,
+      "before_passed": 0,
+      "after_passed": 5
+    },
+    "deleted_base_unassessed": {
+      "attempts": 1367,
+      "before_passed": 0,
+      "after_passed": 1367
+    },
+    "deleted_base_unmatched": {
+      "attempts": 1367,
+      "before_passed": 0,
+      "after_passed": 1367
+    },
+    "exact_dosage": {
+      "attempts": 49439,
+      "before_passed": 49439,
+      "after_passed": 49439
+    },
+    "gains": {
+      "attempts": 4,
+      "before_passed": 4,
+      "after_passed": 4
+    },
+    "individual_alt": {
+      "attempts": 1406,
+      "before_passed": 0,
+      "after_passed": 1406
+    },
+    "losses": {
+      "attempts": 4,
+      "before_passed": 4,
+      "after_passed": 4
+    },
+    "marker_dosage": {
+      "attempts": 14,
+      "before_passed": 14,
+      "after_passed": 14
+    },
+    "negative_guard": {
+      "attempts": 30,
+      "before_passed": 30,
+      "after_passed": 30
+    },
+    "panel_dosage": {
+      "attempts": 40932,
+      "before_passed": 40932,
+      "after_passed": 40932
+    },
+    "panel_ref_guard": {
+      "attempts": 40932,
+      "before_passed": 0,
+      "after_passed": 40932
+    },
+    "panel_totals": {
+      "attempts": 5,
+      "before_passed": 0,
+      "after_passed": 5
+    },
+    "percentile_withheld": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "raw_partial_score": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "reclassification": {
+      "attempts": 4,
+      "before_passed": 4,
+      "after_passed": 4
+    },
+    "record_count": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "region_linked": {
+      "attempts": 30,
+      "before_passed": 0,
+      "after_passed": 30
+    },
+    "resolved_multi": {
+      "attempts": 30,
+      "before_passed": 0,
+      "after_passed": 30
+    },
+    "scan_count": {
+      "attempts": 10,
+      "before_passed": 10,
+      "after_passed": 10
+    },
+    "score_overlap": {
+      "attempts": 10,
+      "before_passed": 10,
+      "after_passed": 10
+    },
+    "screen_accounting": {
+      "attempts": 420,
+      "before_passed": 420,
+      "after_passed": 420
+    },
+    "screen_scope": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "support_linked": {
+      "attempts": 30,
+      "before_passed": 0,
+      "after_passed": 30
+    },
+    "triage_carried": {
+      "attempts": 8,
+      "before_passed": 8,
+      "after_passed": 8
+    },
+    "unrepresented_marker": {
+      "attempts": 46,
+      "before_passed": 46,
+      "after_passed": 46
+    },
+    "variant_only": {
+      "attempts": 5,
+      "before_passed": 5,
+      "after_passed": 5
+    },
+    "wrong_ref_envelope": {
+      "attempts": 20,
+      "before_passed": 0,
+      "after_passed": 20
+    },
+    "wrong_ref_unknown": {
+      "attempts": 176,
+      "before_passed": 60,
+      "after_passed": 176
+    }
+  }
+}

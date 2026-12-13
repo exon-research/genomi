@@ -37,6 +37,7 @@ def inventory_table(scan: JsonObject, *, row_budget: int) -> JsonObject:
     return {
         "status": scan["status"],
         "coverage_state": scan["coverage_state"],
+        "clinvar_release": scan.get("clinvar_release"),
         "summary": {
             key: summary[key]
             for key in (

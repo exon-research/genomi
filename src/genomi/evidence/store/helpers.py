@@ -61,13 +61,6 @@ def _clinvar_raw_info_rsids(raw_info_json: str) -> list[str]:
     return _ordered_unique(iter(rsids))
 
 
-def _chrom_lookup_values(chrom: str) -> list[str]:
-    value = str(chrom)
-    if value.startswith("chr"):
-        return _ordered_unique(iter([value, value.removeprefix("chr")]))
-    return _ordered_unique(iter([value, f"chr{value}"]))
-
-
 def read_vcf_header_metadata(path: str | Path) -> dict[str, str]:
     metadata: dict[str, str] = {}
     opener = gzip.open if Path(path).suffix == ".gz" else open

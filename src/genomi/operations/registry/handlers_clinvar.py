@@ -65,21 +65,24 @@ def scan_agi_candidates(agi_reader: ActiveGenomeIndexReader, params: JsonObject)
         allow_shared_db_without_vcf=False,
     )
     materialized = _materialize_clinvar_matches_for_scan(agi_reader, resolved)
-    if isinstance(materialized, dict):
+    if materialized.get("status") == "requires_library_install":
         return materialized
-    return static_annotation.scan_static_candidates(
-        materialized,
+    scan = static_annotation.scan_static_candidates(
+        Path(materialized["output"]),
         evidence_db=_optional_path(resolved, "db"),
         output=_optional_path(params, "output"),
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         evidence_groups=_list_str(params, "evidence_groups") or None,
         force=_bool(resolved, "force"),
     )
+    release = materialized.get("clinvar_evidence") or {}
+    scan["clinvar_release"] = {k: release[k] for k in ("source_version", "genome_build") if release.get(k)}
+    return scan
 
 
 def _materialize_clinvar_matches_for_scan(
     reader: ActiveGenomeIndexReader, resolved: JsonObject
-) -> Path | JsonObject:
+) -> JsonObject:
     agi_path = reader.agi_path
     if not agi_path.exists():
         raise OperationError(
@@ -89,7 +92,7 @@ def _materialize_clinvar_matches_for_scan(
     output_path = Path(
         str(resolved.get("matches") or agi_path.with_name(CLINVAR_MATCHES_NAME))
     )
-    materialized = static_annotation.match_static_clinvar_from_active_genome_index(
+    return static_annotation.match_static_clinvar_from_active_genome_index(
         reader,
         evidence_db=_path(resolved, "db"),
         output=output_path,
@@ -98,7 +101,3 @@ def _materialize_clinvar_matches_for_scan(
         operation="clinvar.scan_candidates",
         intent="ClinVar candidate scanning for this Active Genome Index",
     )
-    if materialized.get("status") == "requires_library_install":
-        return materialized
-    materialized_output = materialized.get("output")
-    return Path(str(materialized_output)) if materialized_output else output_path

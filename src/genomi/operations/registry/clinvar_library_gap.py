@@ -7,15 +7,14 @@ result's evidence envelope so the two cases cannot be confused.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...evidence import envelope as _env
+from ...evidence.store.clinvar_release import clinvar_library_for_build, installed_release, stored_release
+from ...runtime.external import file_metadata, read_manifest
 from ...runtime.libraries import manager as library_manager
+from .agi_access import resolve_agi_record
 from .errors import JsonObject
-
-
-def clinvar_library_for_build(genome_build: str) -> str:
-    """The ClinVar library that holds records on ``genome_build``'s coordinates."""
-
-    return "clinvar-grch37" if str(genome_build or "").strip().lower() in {"grch37", "hg19"} else "clinvar-grch38"
 
 
 def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
@@ -82,3 +81,40 @@ def note_missing_clinvar_library(result: JsonObject, library: JsonObject) -> Jso
 
     _env.note_missing_library(result["evidence_envelope"], library)
     return result
+
+
+def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
+    """Keep a prior match file or evidence database from standing in for an installed release."""
+    build = str(resolved.get("genome_build") or "GRCh38")
+    installed = installed_release(build)
+    matches = Path(resolved["matches"]) if resolved.get("matches") else None
+    versions = set()
+    if installed and resolved.get("db"):
+        versions.add(stored_release(Path(resolved["db"]), build, include_linked=True))
+    incomplete = False
+    if matches and matches.is_file():
+        manifest = read_manifest(f"{matches}.genomi-manifest.json")
+        agi_record = resolve_agi_record(resolved, require_approved=True) or {}
+        if manifest:
+            versions.add((manifest.get("clinvar_evidence") or {}).get("source_version"))
+            incomplete = manifest.get("output_metadata") != file_metadata(matches)
+            if agi_path := agi_record.get("agi_path"):
+                incomplete |= manifest.get("input_active_genome_index") != file_metadata(agi_path)
+        elif agi_record:
+            incomplete = True
+    stale = sorted(v for v in versions if v and installed and v != installed)
+    if not stale and not incomplete:
+        return None
+    personal = bool(matches)
+    return {
+        "status": "materialization_incomplete",
+        "evidence_envelope": _env.not_assessed(
+            operation=operation,
+            reason="stale_clinvar_evidence",
+            query_scope={"genome_build": build},
+            personal_context=_env._personal_context(uses_personal_dna=personal, source="active_genome_index" if personal else None),
+            observations={"installed_release": installed, "stale_releases": stale, "incomplete_matches": incomplete},
+            guidance=["stale_clinvar_evidence:refresh_before_reporting_classifications"],
+            next_actions=[{"action": "refresh_genome_matches", "operation": "clinvar.match_variants"}] if personal else [],
+        ),
+    }

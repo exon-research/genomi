@@ -13,7 +13,6 @@ from .vcf import SIMPLE_GENE_KEYS
 from .vcf import VcfHeader
 from .vcf import VcfRecord
 from .vcf import _is_symbolic_non_ref_alt
-from .vcf import sample_metrics as _vcf_sample_metrics
 from .observations import observed_alleles_from_vcf_genotype
 from .identity import mint_agi_snapshot_identity
 from .record_kinds import (
@@ -35,7 +34,8 @@ import sqlite3
 import time
 
 
-SCHEMA_VERSION = 6
+# Stored sample depth requires a complete allele-depth vector when inferred.
+SCHEMA_VERSION = 7
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -262,6 +262,7 @@ def _create_query_indexes(connection: sqlite3.Connection) -> None:
     connection.executescript(
         """
         create index records_rsid_idx on records(rsid) where rsid is not null;
+        create index records_multiple_ids_idx on records(rsid) where rsid is not null and instr(rsid, ';') > 0;
         create index records_region_idx on records(chrom, pos, end);
         create index records_variant_idx on records(chrom, pos, ref, alt) where is_variant = 1;
         create index records_export_idx on records(is_variant, filter, chrom_sort, pos) where is_variant = 1;
@@ -458,7 +459,7 @@ def _min_optional(current: Any, candidate: Any) -> Any:
         return current
 
 def _record_row(record: VcfRecord) -> tuple[Any, ...]:
-    genotype, depth, genotype_quality = _sample_metrics(record.format, record.sample, record.info)
+    genotype, depth, genotype_quality = record.metrics
     end, info_genes = _info_end_and_genes(record.info, record.pos, record.ref)
     alts = [] if record.alt in ("", ".") else record.alt.split(",")
     no_call = _is_no_call_genotype(genotype)
@@ -499,13 +500,6 @@ def _record_row(record: VcfRecord) -> tuple[Any, ...]:
         json.dumps(observed_alleles, sort_keys=True) if observed_alleles is not None else None,
     )
 
-
-def _sample_metrics(
-    format_field: str,
-    sample_field: str,
-    info_field: str | dict[str, str | bool] | None = None,
-) -> tuple[str | None, int | None, int | None]:
-    return _vcf_sample_metrics(format_field, sample_field, info_field)
 
 def _info_end_and_genes(info: str, pos: int, ref: str) -> tuple[int, list[str]]:
     fallback_end = pos + max(len(ref), 1) - 1

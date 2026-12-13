@@ -1,9 +1,9 @@
 """Say, for many positions at once, whether this genome source holds a call there.
 
 A screen that reports "no variant found" needs to know at which positions the
-source could have shown one. A variant call, a reference block, or an array
-probe over a position is a call there; a position with no record was not read
-by this source.
+source could have shown one. A variant or array call assesses its anchor.
+Only explicit blocks extend assessment beyond that anchor. A spanning
+deletion does not establish independent calls at its interior bases.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
-from ._agi_query import _chrom_query_values
+from ..coordinates import chromosome_aliases
 from .filtering import is_passing_filter
 from .record_kinds import (
     RECORD_KIND_ARRAY_CALL,
@@ -88,7 +88,7 @@ def classify_site_calls(
                 [
                     (site_index, chrom_value, int(pos))
                     for site_index, (chrom, pos) in enumerate(sites)
-                    for chrom_value in _chrom_query_values(str(chrom))
+                    for chrom_value in chromosome_aliases(str(chrom))
                 ],
             )
             connection.execute("create index _agi_site_call_sites_idx on _agi_site_call_sites(chrom, pos)")
@@ -112,6 +112,7 @@ def classify_site_calls(
                 )
                 inner join records r on r.offset = sp.offset and r.sample_index = sp.sample_index
                 where sp.end >= s.pos
+                  and r.record_kind in ('{RECORD_KIND_REFERENCE_BLOCK}', '{RECORD_KIND_NO_CALL}')
                 """,
             ):
                 for row in connection.execute(query):

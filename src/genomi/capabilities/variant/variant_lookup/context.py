@@ -10,6 +10,7 @@ from ....active_genome_index.active_genome_index import (
     open_reader,
 )
 from ....evidence import envelope as _env
+from ....evidence.store.clinvar_release import installed_release, stored_release
 from ..effect_evidence import effect_evidence_actions
 from .parsing import _chrom_aliases, _dedupe_records
 from .queries import (
@@ -21,6 +22,7 @@ from .queries import (
     _query_population_allele,
     _query_research_topic,
     _query_research_variant,
+    query_identifiers,
 )
 from .runs import _public_db_descriptor, _run_summary
 
@@ -43,26 +45,37 @@ def _public_context(
     population_frequencies: list[JsonObject] = []
     reviewed_research: list[JsonObject] = []
 
+    installed = installed_release(genome_build) if evidence_dbs else None
+    stale_releases = set()
+    current_store = False
     for database in evidence_dbs:
         path = Path(database["path"])
         label = database["label"]
+        release = stored_release(path, genome_build) if installed else None
+        stale = bool(release and release != installed)
+        if stale:
+            stale_releases.add(release)
+        elif release:
+            current_store = True
         for target in targets:
             target_type = target["target_type"]
             if target_type == "rsid":
-                clinvar_by_rsid.extend(_query_clinvar_rsid(path, label, str(target["rsid"]), genome_build=genome_build, limit=limit, warnings=warnings))
+                if not stale:
+                    clinvar_by_rsid.extend(_query_clinvar_rsid(path, label, str(target["rsid"]), genome_build=genome_build, limit=limit, warnings=warnings))
                 reviewed_research.extend(_query_research_topic(path, label, str(target["rsid"]), limit=limit, warnings=warnings))
             elif target_type == "allele":
                 for chrom_value in _chrom_aliases(str(target["chrom"])):
                     allele = {**target, "chrom": chrom_value}
-                    clinvar_by_allele.extend(_query_clinvar_allele(path, label, allele, limit=limit, warnings=warnings))
+                    if not stale:
+                        clinvar_by_allele.extend(_query_clinvar_allele(path, label, allele, limit=limit, warnings=warnings))
                     population_frequencies.extend(_query_population_allele(path, label, allele, limit=limit, warnings=warnings))
                     reviewed_research.extend(_query_research_variant(path, label, allele, limit=limit, warnings=warnings))
-            elif target_type == "locus":
+            elif not stale and target_type == "locus":
                 for chrom_value in _chrom_aliases(str(target["chrom"])):
                     clinvar_by_locus.extend(
                         _query_clinvar_locus(path, label, chrom_value, int(target["pos"]), genome_build=genome_build, limit=limit, warnings=warnings)
                     )
-            elif target_type == "region":
+            elif not stale and target_type == "region":
                 for chrom_value in _chrom_aliases(str(target["chrom"])):
                     clinvar_by_locus.extend(
                         _query_clinvar_region(
@@ -78,6 +91,8 @@ def _public_context(
                     )
 
     return {
+        **({"clinvar_release_gap": {"installed": installed, "stored": sorted(stale_releases)}}
+           if stale_releases and not current_store else {}),
         "evidence_stores": [_public_db_descriptor(database) for database in evidence_dbs],
         "clinvar_by_rsid": _dedupe_records(clinvar_by_rsid, ("evidence_store", "rsid", "chrom", "pos", "ref", "alt", "clinvar_id")),
         "clinvar_by_allele": _dedupe_records(clinvar_by_allele, ("evidence_store", "chrom", "pos", "ref", "alt", "clinvar_id")),
@@ -135,6 +150,12 @@ def _sample_context(
             continue
         reader.ensure_ready()
         summary["query_available"] = True
+        if len(targets) > 1 and all(t["target_type"] == "rsid" for t in targets):
+            matches.extend(query_identifiers(
+                reader, targets, run=run, selection=selection, include_fail=include_fail,
+                limit=limit, warnings=warnings,
+            ))
+            continue
         for target in targets:
             matches.extend(
                 _query_active_genome_index(
@@ -198,30 +219,17 @@ def _support_context(
         for target in targets:
             if target["target_type"] != "allele":
                 continue
-            resolved_rows: list[JsonObject] = []
-            for chrom_value in _chrom_aliases(str(target["chrom"])):
-                try:
-                    support = reader.resolve_locus_genotype(
-                        chrom_value,
-                        int(target["pos"]),
-                        str(target["ref"]),
-                        str(target["alt"]),
-                    )
-                except Exception:
-                    warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")
-                    continue
-                row = _support_row_from_reader(
-                    support,
-                    run=run,
-                    selection=selection,
-                    target={**target, "chrom": chrom_value},
-                    genome_build=reader.genome_build or genome_build,
+            try:
+                support = reader.resolve_locus_genotype(
+                    str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"])
                 )
-                resolved_rows.append(row)
-                observation = support.get("sample_observation") if isinstance(support.get("sample_observation"), dict) else {}
-                if observation.get("site_status") != "not_represented" or support.get("support_status") != "unknown":
-                    break
-            genotype_support.extend(resolved_rows[:1] if resolved_rows else [])
+            except Exception:
+                warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")
+                continue
+            genotype_support.append(_support_row_from_reader(
+                support, run=run, selection=selection, target=target,
+                genome_build=reader.genome_build or genome_build,
+            ))
     return {
         "genotype_support": _dedupe_records(
             genotype_support[:limit],
@@ -448,6 +456,18 @@ def _build_variant_envelope(
             ):
                 if action not in next_actions:
                     next_actions.append(action)
+    support_rows = support_context.get("genotype_support") or []
+    mismatches = sum((row.get("site_observation") or {}).get("site_status") == "reference_mismatch"
+                     for row in support_rows)
+    if mismatches:
+        observations["reference_mismatch_count"] = mismatches
+        if mismatches == len(support_rows) and not has_public:
+            return _env.not_assessed(
+                operation="variant.resolve", reason="reference_mismatch",
+                query_scope=query_scope, personal_context=personal_context,
+                coverage=coverage, observations=observations,
+                guidance=["reference_mismatch:verify_assembly_and_reference_before_interpreting"],
+            )
     if not targets:
         return _env.not_assessed(
             operation="variant.resolve",
@@ -481,6 +501,7 @@ def _build_variant_envelope(
             coverage=coverage,
             observations=observations,
             answer_readiness=_env.SCOPED_ANSWER_ONLY,
+            guidance=["reference_mismatch:verify_assembly_and_reference_before_interpreting"] if mismatches else [],
             next_actions=next_actions,
         )
     return _env.empty_consulted_scope(

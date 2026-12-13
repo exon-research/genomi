@@ -146,6 +146,7 @@ def _create_source_query_indexes(connection: sqlite3.Connection) -> None:
     connection.executescript(
         """
         create index records_rsid_idx on records(rsid) where rsid is not null;
+        create index records_multiple_ids_idx on records(rsid) where rsid is not null and instr(rsid, ';') > 0;
         create index records_region_idx on records(chrom, pos, end);
         create index records_variant_idx on records(chrom, pos, ref, alt) where is_variant = 1;
         create index records_export_idx on records(is_variant, filter, chrom_sort, pos) where is_variant = 1;

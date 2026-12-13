@@ -62,6 +62,8 @@ def _evidence_packet(params: JsonObject) -> JsonObject:
 def _evidence_gather_allele(params: JsonObject) -> JsonObject:
     resolved = _with_context(params, db=True, matches=True, genome_build=True)
     genome_build = _str(resolved, "genome_build", "GRCh38")
+    if gap := clinvar_library_gap.stale_context(resolved, operation="variant.gather_allele_context"):
+        return gap
     result = intent_research.gather_allele_context(
         _path(resolved, "db"),
         _str(resolved, "chrom"),
@@ -79,6 +81,8 @@ def _evidence_gather_allele(params: JsonObject) -> JsonObject:
 def _evidence_gather_gene(params: JsonObject) -> JsonObject:
     resolved = _with_context(params, db=True, matches=True, genome_build=True)
     genome_build = _str(resolved, "genome_build", "GRCh38")
+    if gap := clinvar_library_gap.stale_context(resolved, operation="variant.gather_gene_context"):
+        return gap
     result = intent_research.gather_gene_context(
         _path(resolved, "db"),
         _str(resolved, "gene"),
@@ -105,10 +109,6 @@ def _clinvar_matches_artifact(params: JsonObject, resolved: JsonObject) -> Path 
 def _risk_investigate(params: JsonObject) -> JsonObject:
     include_active = _bool(params, "include_active_genome_index", False) or params.get("matches") not in (None, "")
     if include_active:
-        # Session-level auth gate: the ClinVar matches artifact is personal,
-        # AGI-derived evidence but not tied to one resolved run (a raw matches
-        # path may be supplied directly), so the session-approval gate fits
-        # better than the run-centric open_agi.
         require_session_access("reading parsed Active Genome Index artifacts for risk investigation")
         resolved = _with_context(params, db=True, matches=True, genome_build=True)
         if resolved.get("matches") in (None, ""):
@@ -121,6 +121,8 @@ def _risk_investigate(params: JsonObject) -> JsonObject:
         if not resolved.get("db"):
             resolved["db"] = str(shared_evidence_db_path())
         resolved.setdefault("genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    if gap := clinvar_library_gap.stale_context(resolved, operation="phenotype.plan_risk_investigation"):
+        return gap
     approved_agi = runtime_context.active_agi_record()
     return intent_research.risk_investigation_context(
         _path(resolved, "db"),

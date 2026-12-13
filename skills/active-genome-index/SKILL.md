@@ -121,7 +121,7 @@ Classify whether one exact allele has enough sample support to be used in a pers
 
 Classify whether a region can support reference or absence claims.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 

@@ -1467,9 +1467,15 @@ For a broad first review, your agent can call `health_markers.review_genome`
 on one approved genome. It returns curated markers and a separate table of
 ClinVar matches, with counts for each evidence group and gaps in coverage.
 If the matching ClinVar library is missing, you still get the marker review.
-See the [personal research evaluations](evals/personal_research.md) and
+To track changes over time, record a finding snapshot before refreshing
+ClinVar. Compare it after the refresh to see which carried variants changed
+classification, review status or context. Both release dates stay visible.
+
+See the [personal research evaluations](evals/personal_research.md),
+[release comparison evaluations](evals/longitudinal_research.md) and
 [tooling evaluations](evals/tooling.md) for synthetic examples, evidence
-checks and context budgets.
+checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
+compares Genomi with independent readings of five public callsets on two assemblies.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.
@@ -2550,7 +2556,7 @@ Classify whether one exact allele has enough sample support to be used in a pers
 
 Classify whether a region can support reference or absence claims.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
@@ -5026,80 +5032,59 @@ mutating: true
 
 # Evidence Updates
 
-Use this skill when the user asks what changed for their genome since an
-earlier reading, or whether a refreshed ClinVar library changes anything for
-them.
-
-## Goal
-
-Tell the person which ClinVar classifications of variants they carry moved
-between two named ClinVar library versions, and say plainly when nothing could
-be compared yet.
+Compare ClinVar variation-level records carried by one approved genome
+across two dated releases. A record aggregates assertions about a variant.
+Its condition list does not establish a separate classification for each
+condition.
 
 > **Convention:** See `skills/conventions/context-routing.md`.
 > **Convention:** See `skills/conventions/evidence-quality.md`.
 
-## Contract
+## Comparing releases
 
-- A finding snapshot holds the ClinVar classification and review status of
-  every ClinVar record the approved Active Genome Index carries, with the
-  ClinVar library and `library_version` (the ClinVar release date) it was read
-  from. Snapshots belong to one genome, are read only through an Active Genome
-  Index this session has approved, and are removed with that genome.
-- The order of work is: `evidence_updates.record_finding_snapshot`, then a
-  library refresh the user approves (`genomi.install` with
-  `{"libraries": "clinvar-grch38"}` or `clinvar-grch37`), then
-  `evidence_updates.compare_finding_snapshot`, then record again to move the
-  baseline forward. Comparing never records a snapshot.
-- `comparison_state` is one of:
-  - `changes_found`: at least one carried record differs. `earlier_snapshot`
-    and `current_reading` name both library versions.
-  - `no_changes_found`: the two readings differ in library version or Active
-    Genome Index revision and no carried record differs.
-  - `library_unchanged_since_snapshot`: the installed library is the version
-    the snapshot was read from, so nothing was compared. This is not "no
-    changes"; the library has to be refreshed first. When an older snapshot
-    from a different version exists, `next_actions` names it.
-  - `no_earlier_snapshot`: nothing has been recorded for this genome yet.
-- Change lists, each row identified by `clinvar_id`, position, alleles, `rsid`,
-  `genes`, `conditions`, and the person's `genotype`:
-  - `reclassified`: `clinical_significance` changed. `from` and `to` each carry
-    the classification and its ClinVar `review_status`.
-  - `review_status_changed`: same classification, different review status.
-  - `newly_matched`: carried record present now and absent from the snapshot.
-  - `no_longer_matched`: record in the snapshot and absent now.
-- `change_counts` counts every change kind and `unchanged` over all carried
-  records. `change_counts_by_evidence_group` counts moves between the
-  `clinvar.scan_candidates` evidence groups, and
-  `pathogenic_classification_change_count` counts changes that enter or leave
-  pathogenic or likely pathogenic.
-- Each change list holds at most `limit` rows, pathogenic, conflicting, and
-  uncertain classifications first. `truncated_change_lists` names the lists
-  that stopped at the limit; the counts stay complete.
-- `active_genome_index_changed_since_snapshot` is true when the genome was
-  parsed again after the snapshot. Changes then reflect the new parse as well
-  as the library.
-- A ClinVar record that ClinVar replaced with a new variation ID appears once
-  under `no_longer_matched` and once under `newly_matched`.
-- `tracked_sources` lists what is compared across versions (ClinVar).
-  `untracked_sources` lists finding families that are not, with the reason:
-  pharmacogenomic guideline results are read live without a pinned release,
-  and the curated health-marker catalog carries no version. A `source` outside
-  `tracked_sources` returns `out_of_scope_for_input`.
-- Without the build-specific ClinVar library the tools return
-  `status="requires_library_install"`; that is a setup gap, not a comparison.
+1. Use `evidence_updates.record_finding_snapshot` before a refresh. Each
+   baseline belongs to the approved genome and is removed with it.
+2. With user approval, refresh the build-specific library through
+   `genomi.install` using `clinvar-grch38` or `clinvar-grch37`.
+3. Use `evidence_updates.compare_finding_snapshot`. The latest baseline is
+   selected by default. Comparing leaves it intact. Record again only when
+   ready to move the baseline forward.
 
-## Answering
+A comparison needs one sample and a complete parse. An untracked source,
+missing library, unavailable release date or inconsistent record identity
+leaves the comparison unassessed. Use the envelope for the specific gap.
+A changed sample revision can also affect matches.
 
-Lead with classifications that entered or left pathogenic or likely
-pathogenic, then conflicting and uncertain ones, then the counts for the rest.
-State both ClinVar versions. Give each reclassification as from and to with
-the review status on each side; a classification backed by a single submitter
-or no assertion criteria is weaker than one with multiple submitters or expert
-review. A reclassification is a change in a public database label: follow it
-with `variant.gather_allele_context` before saying what it means for the
-person, and recommend clinical confirmation for anything that would change
-care.
+## Reading the evidence
+
+- `no_earlier_snapshot` means a baseline is needed. For
+  `library_unchanged_since_snapshot`, an older baseline may be available in
+  `next_actions`. Only `no_changes_found` reports a completed comparison
+  with no observed changes.
+- For `changes_found`, state both releases. Report the old and new
+  classification and review status of each `reclassified` record.
+  `pathogenic_classification_change_count` counts paired classifications
+  crossing into or out of pathogenic or likely pathogenic. Review-only,
+  context-only, newly matched and lost records have separate counts.
+- For a current match, `support_status` describes the sample call. Read
+  depth, genotype quality and filter alongside `current_call_thresholds`.
+  A public reclassification can coexist with weak or unknown sample support.
+- A reclassification can also carry `review_status_also_changed`. Count the
+  variation once. For an exact call, `alt_allele_count` gives the target
+  dosage. When available, `allele_depths` gives target reads and the sum
+  across all alleles for each depth field. The signed fraction difference
+  compares AD with ADALL within this call. It measures sensitivity to the
+  read set and does not establish pathogenicity.
+- A condition, gene or genotype change appears on the affected sides of a
+  row. `context_changed` holds these changes when classification and review
+  status stayed the same. A replacement variation ID produces a lost match
+  and a new match. Neither establishes a change in the person's DNA.
+- Counts cover the whole comparison. Follow the returned `next_actions`
+  parameters for another page when `truncated_change_lists` is present.
+  The cursor is bound to that baseline, sample, evidence and page size.
+- Use the row's alleles and build with `variant.gather_allele_context` for a
+  personal follow-up. Distinguish the sample match from ClinVar's aggregate
+  label and recommend clinical confirmation for decisions about care.
 
 ## Tools
 
@@ -5107,7 +5092,7 @@ care.
 
 Record the ClinVar classifications of the variants an approved Active Genome Index carries, with the ClinVar library version they were read from, as the baseline for later comparison.
 
-**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar).
+**Params**: `agi_path` (path, session); `source` (string, default clinvar).
 
 **Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
@@ -5121,7 +5106,7 @@ Record the ClinVar classifications of the variants an approved Active Genome Ind
 
 Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.
 
-**Params**: `agi_path` (path, session); `source` (string, one of clinvar, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25).
+**Params**: `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25, at least 1, at most 100); `cursor` (string).
 
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
 

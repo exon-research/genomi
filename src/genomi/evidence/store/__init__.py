@@ -74,7 +74,6 @@ from .constants import (
     research_target_type_choices,
 )
 from .helpers import (
-    _chrom_lookup_values,
     _clinical_significance_components,
     _clinvar_raw_info_rsids,
     _gene_symbols,
@@ -319,7 +318,6 @@ __all__ = [
     '_candidate_private_genotype_support',
     '_candidate_quality_context_needed',
     '_candidate_tags',
-    '_chrom_lookup_values',
     '_chrom_match_expression',
     '_chrom_match_modes',
     '_chrom_style_from_counts',

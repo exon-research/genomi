@@ -136,13 +136,22 @@ def _linked_shared_evidence_path(connection: sqlite3.Connection, evidence_db: Pa
     return None
 
 
+def _local_clinvar_import(connection: sqlite3.Connection) -> bool:
+    # A ClinVar import replaces the whole release, including records removed
+    # upstream. Only use a linked store when there is no local import.
+    return _metadata_key_exists(connection, "clinvar_source")
+
+
 def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
     if not _has_attached_shared_evidence(connection):
         return
+    local_clinvar = _local_clinvar_import(connection)
     for table in SHARED_EVIDENCE_TABLES:
         if not _attached_table_exists(connection, table):
             continue
         connection.execute(f"drop view if exists temp.{table}")
+        if local_clinvar and table.startswith("clinvar_"):
+            continue
         connection.execute(
             f"""
             create temp view {table} as

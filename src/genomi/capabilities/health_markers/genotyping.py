@@ -66,6 +66,12 @@ def observe_marker(
         # base. The curated reference base for this build is that base.
         allele_bases = _reference_block_bases(str(source_record.get("genotype") or ""), reference_base)
     call_source = site.get("record_type")
+    if site.get("site_status") == "reference_mismatch":
+        return {
+            "call_source": call_source, "call_state": UNEXPECTED_ALLELES,
+            "expected_reference": reference_base,
+            "observed_reference": site.get("reference_base") or source_record.get("ref"),
+        }
     if site.get("site_status") == "conflicting_genotypes":
         return {"call_source": call_source, "call_state": NO_CALL, "conflicting_genotypes": site["observed_genotypes"]}
     if not allele_bases:

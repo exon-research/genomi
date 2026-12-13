@@ -2,41 +2,19 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from unittest import mock
 
-from genomi.interfaces import mcp
 from genomi.operations.registry import handlers_admin
 from genomi.runtime.paths import genomi_data_root
 from tests.support.personal_research import write_case
+from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 from tests.test_health_markers import _variant_row
 from tests.test_rare_variants import ARRAY_HEADER, VCF_HEADER, RareVariantTestCase
 
 
-class PersonalResearchTests(RareVariantTestCase):
-    def setUp(self):
-        super().setUp()
-        self.costs = []
-
-    def tool(self, name, *, error=False, **params):
-        direct = name.startswith("genomi.")
-        response = mcp.handle_request(
-            {
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": name if direct else "genomi.invoke",
-                    "arguments": params if direct else {"tool": name, "params": params},
-                },
-            }
-        )["result"]
-        message = response["content"][0]["text"]
-        self.costs.append((name, len(message.encode())))
-        self.assertEqual(bool(response.get("isError")), error, message[:500])
-        return json.loads(message)
-
+class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
     def prepare(self, count=150, installed=True, risk_label="Risk_factor"):
         write_case(Path("fixture.vcf"), genomi_data_root(), count=count, installed=installed, risk_label=risk_label)
         return self.tool("genomi.parse_source", source="fixture.vcf", genome_build="GRCh37")

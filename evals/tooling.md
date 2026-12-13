@@ -19,7 +19,7 @@ changes. Both runs used the same fixture generators and operation parameters.
 | Scenario | Earlier bytes | Current bytes | What the host can still inspect |
 | --- | ---: | ---: | --- |
 | Default discovery | 65,534 | 63,632 | All default definitions |
-| One focused discovery per capability, summed over 20 capabilities | 1,790,328 | 471,089 | Full definitions and focused documents for each category |
+| One focused discovery per capability, summed over 20 capabilities | 1,790,328 | 469,329 | Full definitions and focused documents for each category |
 | Target packet for an uncatalogued synthetic gene | 25,839 | 11,705 | Stored result count and source options, with full details available through research.list_sources |
 | Import of 100 matching table rows | 1,123,793 | 243,682 | Each record, original row number, supporting spans and verification group membership |
 | Region with 150 sample calls | 126,032 | 88,486 | Every call, genotype, depth and index identity |

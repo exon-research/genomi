@@ -5,9 +5,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .array_genotypes import array_genotype_bases, called_genotype_tokens, count_array_allele, is_array_genotype_record
+from ..coordinates import chromosome_aliases
 from ._agi_query import query_region
 from ._agi_schema import connect_existing_readonly
+from .array_genotypes import (
+    array_genotype_bases,
+    called_genotype_tokens,
+    count_array_allele,
+    is_array_genotype_record,
+)
 from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
 
 
@@ -125,7 +131,10 @@ def resolve_locus_genotype_from_records(
         if record.get("is_variant") and int(record.get("pos") or 0) == int(pos)
     ]
     if same_site_variants:
-        record = _best_record(same_site_variants)
+        compatible = [row for row in same_site_variants if row.get("ref") == ref]
+        if not compatible:
+            return _reference_mismatch(_best_record(same_site_variants), records)
+        record = _best_record(compatible)
         return _classify_variant_record(
             record,
             target_ref=ref,
@@ -165,6 +174,7 @@ def resolve_locus_genotype_from_records(
             target_alt=alt,
             reference_fasta=reference_fasta,
             min_depth=min_depth,
+            min_genotype_quality=min_genotype_quality,
             records=records,
         )
 
@@ -182,6 +192,22 @@ def resolve_locus_genotype_from_records(
             "allele_bases": [],
             "reference_call_supported": False,
         },
+    )
+
+
+def _reference_mismatch(
+    record: dict[str, Any], records: list[dict[str, Any]], reference_base: str | None = None
+) -> dict[str, Any]:
+    site = _site_observation(
+        record, matched_by="overlapping_locus", allele_bases=[], alt_allele_count=None,
+        reference_call_supported=False, status="reference_mismatch", limitation="reference_mismatch",
+    )
+    if reference_base:
+        site["reference_base"] = reference_base
+    return _support_payload(
+        "unknown", "genotype_support_unknown", "reference_mismatch",
+        record=record, alt_allele_count=None, matched_records=records,
+        site_observation=site,
     )
 
 
@@ -261,20 +287,6 @@ def _agi_source_format(agi_path: Path) -> str | None:
     return str(decoded) if decoded not in (None, "") else None
 
 
-def _chrom_candidates(chrom: str) -> list[str]:
-    candidates = [chrom]
-    if chrom.startswith("chr"):
-        stripped = chrom[3:]
-        candidates.append("MT" if stripped == "M" else stripped)
-    else:
-        candidates.append("chrM" if chrom == "MT" else f"chr{chrom}")
-    if chrom == "M":
-        candidates.extend(["MT", "chrM"])
-    if chrom == "chrM":
-        candidates.extend(["M", "MT"])
-    return _unique(candidates)
-
-
 def _classify_variant_record(
     record: dict[str, Any],
     *,
@@ -286,6 +298,7 @@ def _classify_variant_record(
     records: list[dict[str, Any]],
     limitation: str | None = None,
 ) -> dict[str, Any]:
+    weak_reason = _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     genotype = str(record.get("genotype") or "")
     alts = [str(alt) for alt in (record.get("alts") or [])]
     alt_allele_count = _target_alt_count(genotype, alts, target_alt)
@@ -300,7 +313,7 @@ def _classify_variant_record(
             and str(record.get("ref") or "") == target_ref
             and bool(allele_bases)
             and all(base == target_ref for base in allele_bases)
-            and _record_quality_supported(record, min_depth=min_depth)
+            and weak_reason is None
         ),
         status="variant",
         limitation=limitation,
@@ -315,17 +328,6 @@ def _classify_variant_record(
             matched_records=records,
             site_observation=site_observation,
         )
-    if alt_allele_count == 0:
-        return _support_payload(
-            "not_observed",
-            "genotype_support_not_observed",
-            limitation or "The site is represented, but this target alternate allele is not carried by the sample.",
-            record=record,
-            alt_allele_count=0,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    weak_reason = _weak_variant_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     if weak_reason is not None:
         return _support_payload(
             "weak",
@@ -333,6 +335,16 @@ def _classify_variant_record(
             weak_reason,
             record=record,
             alt_allele_count=alt_allele_count,
+            matched_records=records,
+            site_observation=site_observation,
+        )
+    if alt_allele_count == 0:
+        return _support_payload(
+            "not_observed",
+            "genotype_support_not_observed",
+            limitation or "The site is represented, but this target alternate allele is not carried by the sample.",
+            record=record,
+            alt_allele_count=0,
             matched_records=records,
             site_observation=site_observation,
         )
@@ -367,8 +379,13 @@ def _classify_projected_variant_record(
     min_genotype_quality: int,
     records: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    weak_reason = _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     genotype = str(record.get("genotype") or "")
     alts = [str(alt) for alt in (record.get("alts") or [])]
+    offset = target_pos - int(record["pos"])
+    record_ref = str(record.get("ref") or "")
+    if record_ref[offset : offset + len(target_ref)] != target_ref:
+        return _reference_mismatch(record, records, record_ref[offset : offset + len(target_ref)])
     allele_bases = _project_genotype_bases_at_locus(
         genotype,
         str(record.get("ref") or ""),
@@ -415,19 +432,8 @@ def _classify_projected_variant_record(
     site_observation["reference_call_supported"] = (
         alt_allele_count == 0
         and all(base == target_ref for base in allele_bases)
-        and _record_quality_supported(record, min_depth=min_depth)
+        and weak_reason is None
     )
-    if alt_allele_count == 0:
-        return _support_payload(
-            "not_observed",
-            "genotype_support_not_observed",
-            "An overlapping complex variant record projects to the reference allele at this target site.",
-            record=record,
-            alt_allele_count=0,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    weak_reason = _weak_variant_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     if weak_reason is not None:
         return _support_payload(
             "weak",
@@ -435,6 +441,16 @@ def _classify_projected_variant_record(
             weak_reason,
             record=record,
             alt_allele_count=alt_allele_count,
+            matched_records=records,
+            site_observation=site_observation,
+        )
+    if alt_allele_count == 0:
+        return _support_payload(
+            "not_observed",
+            "genotype_support_not_observed",
+            "An overlapping complex variant record projects to the reference allele at this target site.",
+            record=record,
+            alt_allele_count=0,
             matched_records=records,
             site_observation=site_observation,
         )
@@ -485,6 +501,7 @@ def _classify_reference_record(
     target_alt: str,
     reference_fasta: str | Path | None,
     min_depth: int,
+    min_genotype_quality: int,
     records: list[dict[str, Any]],
 ) -> dict[str, Any]:
     genotype = str(record.get("genotype") or "")
@@ -507,11 +524,12 @@ def _classify_reference_record(
                 limitation="Pass a matching --reference-fasta to resolve interior gVCF reference-block bases.",
             ),
         )
+    if reference_base != target_ref:
+        return _reference_mismatch(record, records, reference_base)
     allele_bases = _reference_allele_bases(genotype, reference_base)
     reference_supported = (
-        reference_base == target_ref
-        and target_alt not in allele_bases
-        and _record_quality_supported(record, min_depth=min_depth)
+        target_alt not in allele_bases
+        and _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
     )
     site_observation = _site_observation(
         record,
@@ -520,9 +538,7 @@ def _classify_reference_record(
         alt_allele_count=0,
         reference_call_supported=reference_supported,
         status="homozygous_reference" if reference_supported else "reference_block_weak",
-        limitation=None
-        if reference_base == target_ref
-        else f"Reference FASTA base {reference_base} does not match target ref {target_ref}.",
+        limitation=None,
     )
     site_observation["reference_base"] = reference_base
     site_observation["reference_base_source"] = "reference_fasta" if reference_fasta is not None else "record_ref"
@@ -540,7 +556,7 @@ def _classify_reference_record(
         return _support_payload(
             "weak",
             "genotype_support_weak",
-            "A reference/nonvariant record covers this locus, but filter or depth does not support a reference inference.",
+            "A reference/nonvariant record covers this locus, but call quality does not support a reference inference.",
             record=record,
             alt_allele_count=0,
             matched_records=records,
@@ -580,7 +596,7 @@ def fetch_reference_base(reference_fasta: str | Path, chrom: str, pos: int) -> s
 
 def _fetch_reference_base_with_fai(fasta_path: Path, fai_path: Path, chrom: str, pos: int) -> str | None:
     rows = _read_fai(fai_path)
-    for candidate in _chrom_candidates(chrom):
+    for candidate in chromosome_aliases(chrom):
         row = rows.get(candidate)
         if row is None or pos < 1 or pos > row.length:
             continue
@@ -611,7 +627,7 @@ def _read_fai(fai_path: Path) -> dict[str, FastaIndexRow]:
 
 
 def _fetch_reference_base_sequential(fasta_path: Path, chrom: str, pos: int) -> str | None:
-    wanted = set(_chrom_candidates(chrom))
+    wanted = set(chromosome_aliases(chrom))
     current: str | None = None
     observed = 0
     with fasta_path.open("r", encoding="utf-8") as handle:
@@ -876,23 +892,16 @@ def _genotype_is_no_call(genotype: str) -> bool:
     return any(token == "." for token in genotype.replace("|", "/").split("/"))
 
 
-def _weak_variant_reason(record: dict[str, Any], *, min_depth: int, min_genotype_quality: int) -> str | None:
+def _weak_call_reason(record: dict[str, Any], *, min_depth: int, min_genotype_quality: int) -> str | None:
     if str(record.get("filter") or "") not in {"", "PASS", "."}:
-        return "The observed alternate allele has a non-PASS VCF filter."
+        return "The genotype has a non-PASS VCF filter."
     depth = _optional_int(record.get("depth"))
     genotype_quality = _optional_int(record.get("genotype_quality"))
     if depth is not None and depth < min_depth:
-        return "The observed alternate allele is below the minimum read-depth threshold."
+        return "The genotype is below the minimum read-depth threshold."
     if genotype_quality is not None and genotype_quality < min_genotype_quality:
-        return "The observed alternate allele is below the minimum genotype-quality threshold."
+        return "The genotype is below the minimum genotype-quality threshold."
     return None
-
-
-def _record_quality_supported(record: dict[str, Any], *, min_depth: int) -> bool:
-    if str(record.get("filter") or "") not in {"", "PASS", "."}:
-        return False
-    depth = _optional_int(record.get("depth"))
-    return depth is None or depth >= min_depth
 
 
 def _zygosity(genotype: Any, alt_allele_count: int | None) -> str:
@@ -914,11 +923,3 @@ def _optional_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
-
-
-def _unique(values: list[str]) -> list[str]:
-    unique: list[str] = []
-    for value in values:
-        if value not in unique:
-            unique.append(value)
-    return unique

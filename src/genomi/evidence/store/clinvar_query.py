@@ -6,18 +6,17 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .helpers import (
-    _chrom_lookup_values,
-    _gene_symbols,
-    _has_strict_pathogenic_component,
-    _json_object,
-)
+from ...coordinates import chromosome_aliases
 from .connection import (
     _ensure_schema,
     _read_metadata,
     connect_evidence,
 )
-
+from .helpers import (
+    _gene_symbols,
+    _has_strict_pathogenic_component,
+    _json_object,
+)
 
 
 def query_clinvar(
@@ -34,17 +33,8 @@ def query_clinvar(
         _ensure_schema(connection)
         rows = [
             dict(row)
-            for row in connection.execute(
-                """
-                select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
-                       clinical_significance, review_status, conditions, gene_info,
-                       hgvs, source_path, source_version, imported_at
-                from clinvar_variants
-                where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
-                order by imported_at desc
-                limit ?
-                """,
-                (chrom, pos, ref, alt, genome_build, limit),
+            for row in _query_clinvar_exact_rows(
+                connection, chrom=chrom, pos=pos, ref=ref, alt=alt, genome_build=genome_build, limit=limit
             )
         ]
     return {
@@ -107,19 +97,21 @@ def query_genotype_support(
 ) -> dict[str, Any]:
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
+        chrom_values = chromosome_aliases(chrom)
+        placeholders = ", ".join("?" for _ in chrom_values)
         rows = [
             _genotype_support_row(row)
             for row in connection.execute(
-                """
+                f"""
                 select agi_path, chrom, pos, ref, alt, genome_build, support_status,
                        evidence_class, genotype, zygosity, depth, genotype_quality,
                        filter, raw_json, created_at
                 from genotype_support
-                where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
+                where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
                 order by created_at desc
                 limit ?
                 """,
-                (chrom, pos, ref, alt, genome_build, limit),
+                (*chrom_values, pos, ref, alt, genome_build, limit),
             )
         ]
     return {
@@ -147,19 +139,21 @@ def query_region_callability_for_locus(
 ) -> dict[str, Any]:
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
+        chrom_values = chromosome_aliases(chrom)
+        placeholders = ", ".join("?" for _ in chrom_values)
         rows = [
             _region_callability_row(row)
             for row in connection.execute(
-                """
+                f"""
                 select agi_path, region, chrom, start, end, genome_build, callability_status,
                        covered_fraction, can_support_negative_claim, evidence_class,
                        raw_json, created_at
                 from region_callability
-                where chrom = ? and start <= ? and end >= ? and genome_build = ?
+                where chrom in ({placeholders}) and start <= ? and end >= ? and genome_build = ?
                 order by can_support_negative_claim desc, (end - start) asc, created_at desc
                 limit ?
                 """,
-                (chrom, pos, pos, genome_build, limit),
+                (*chrom_values, pos, pos, genome_build, limit),
             )
         ]
     return {
@@ -185,7 +179,7 @@ def _query_clinvar_exact_rows(
     genome_build: str,
     limit: int,
 ) -> list[sqlite3.Row]:
-    chrom_values = _chrom_lookup_values(chrom)
+    chrom_values = chromosome_aliases(chrom)
     chrom_placeholders = ", ".join("?" for _chrom in chrom_values)
     return connection.execute(
         f"""

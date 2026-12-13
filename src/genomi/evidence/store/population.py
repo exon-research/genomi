@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 from ...active_genome_index.vcf import parse_info
+from ...coordinates import chromosome_aliases
 from ...runtime.external import file_metadata, utc_now
 
 from .constants import (
@@ -182,8 +183,10 @@ def query_population_frequency(
     population: str | None = None,
     limit: int = 20,
 ) -> dict[str, Any]:
-    clauses = ["chrom = ?", "pos = ?", "ref = ?", "alt = ?", "genome_build = ?"]
-    params: list[Any] = [chrom, pos, ref, alt, genome_build]
+    aliases = chromosome_aliases(chrom)
+    placeholders = ", ".join("?" for _ in aliases)
+    clauses = [f"chrom in ({placeholders})", "pos = ?", "ref = ?", "alt = ?", "genome_build = ?"]
+    params: list[Any] = [*aliases, pos, ref, alt, genome_build]
     if source is not None:
         clauses.append("source = ?")
         params.append(source)

@@ -240,6 +240,7 @@ def assess_region_callability(
     output: str | Path | None = None,
     genome_build: str = "auto",
     min_depth: int = DEFAULT_MIN_DEPTH,
+    min_genotype_quality: int = DEFAULT_MIN_GENOTYPE_QUALITY,
     min_covered_fraction: float = DEFAULT_CALLABLE_FRACTION,
     limit: int = 5000,
 ) -> dict[str, Any]:
@@ -254,6 +255,7 @@ def assess_region_callability(
         output=output,
         genome_build=resolve_genome_build(vcf_path, genome_build),
         min_depth=min_depth,
+        min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
         limit=limit,
         extra_payload={"agi_intake_source_path": str(vcf_path)},
@@ -268,6 +270,7 @@ def assess_region_callability_from_agi(
     output: str | Path | None = None,
     genome_build: str = "auto",
     min_depth: int = DEFAULT_MIN_DEPTH,
+    min_genotype_quality: int = DEFAULT_MIN_GENOTYPE_QUALITY,
     min_covered_fraction: float = DEFAULT_CALLABLE_FRACTION,
     limit: int = 5000,
     extra_payload: dict[str, Any] | None = None,
@@ -285,6 +288,7 @@ def assess_region_callability_from_agi(
         end,
         has_reference_blocks=counts["reference_records"] > 0,
         min_depth=min_depth,
+        min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
         truncated=len(records) >= limit,
     )
@@ -308,6 +312,7 @@ def assess_region_callability_from_agi(
         "accepted_report_evidence_classes": callability["accepted_report_evidence_classes"],
         "quality_thresholds": {
             "min_depth": min_depth,
+            "min_genotype_quality": min_genotype_quality,
             "min_covered_fraction": min_covered_fraction,
         },
         "matched_records": records[:20],
@@ -462,6 +467,7 @@ def _classify_callability(
     *,
     has_reference_blocks: bool,
     min_depth: int,
+    min_genotype_quality: int,
     min_covered_fraction: float,
     truncated: bool,
 ) -> dict[str, Any]:
@@ -486,7 +492,8 @@ def _classify_callability(
                 continue
             if not is_reference_block_record(record):
                 continue
-            if depth < min_depth:
+            quality = _optional_int(record.get("genotype_quality"))
+            if depth < min_depth or (quality is not None and quality < min_genotype_quality):
                 continue
             segment_start = max(start, int(record["pos"]))
             segment_end = min(end, int(record["end"]))

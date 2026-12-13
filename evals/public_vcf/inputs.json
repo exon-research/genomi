@@ -1,0 +1,74 @@
+{
+  "HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz": {
+    "url": "https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
+    "sha256": "93bc4c2c696eaf13515ab058caecc064bfed704f85bac7482330ca91bc730daa"
+  },
+  "HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi": {
+    "url": "https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi",
+    "sha256": "68a91b78042e66ed9a53ae4069ac7686abf02ea9a1f88da00e0054a7db06dccc"
+  },
+  "HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/NISTv4.2.1/GRCh38/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
+    "sha256": "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c"
+  },
+  "HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/NISTv4.2.1/GRCh38/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi",
+    "sha256": "23162712553413b10f88916c28bd1238deb703a7237be2910440773beea71894"
+  },
+  "HG003_GRCh38_1_22_v4.2.1_benchmark.vcf.gz": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG003_NA24149_father/NISTv4.2.1/GRCh38/HG003_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
+    "sha256": "a4f8fefa826f8d2c9457eacf6f4b2f6bfa29daef429d570ce04254c5e7b1121e"
+  },
+  "HG003_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG003_NA24149_father/NISTv4.2.1/GRCh38/HG003_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi",
+    "sha256": "989305947e5af2e81ca8ad1087262a12cc87499b36163c49a7878dc9e18fcaa5"
+  },
+  "HG004_GRCh38_1_22_v4.2.1_benchmark.vcf.gz": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG004_NA24143_mother/NISTv4.2.1/GRCh38/HG004_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
+    "sha256": "13c113d93eb2884ebb97573cbe558554d3fb0a8748a6d2263cf4616312ac14ff"
+  },
+  "HG004_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG004_NA24143_mother/NISTv4.2.1/GRCh38/HG004_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi",
+    "sha256": "05925a6b43cd6894b65a47a3b9612fee634d6a7164fdd02b5f4890f40e36cb9a"
+  },
+  "HG002_GRCh37_1_22_v4.2.1_benchmark.vcf.gz": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/NISTv4.2.1/GRCh37/HG002_GRCh37_1_22_v4.2.1_benchmark.vcf.gz",
+    "sha256": "a40525db0ecba79a7e5c28e7765b97a265f3a143fd1141c66b1f5fd7c6092e69"
+  },
+  "HG002_GRCh37_1_22_v4.2.1_benchmark.vcf.gz.tbi": {
+    "url": "https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/NISTv4.2.1/GRCh37/HG002_GRCh37_1_22_v4.2.1_benchmark.vcf.gz.tbi",
+    "sha256": "a67da54fc965bbb4268c649a58763ad9f641c8f3746a9faf7bbc5d10b58b630f"
+  },
+  "clinvar.vcf.gz": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar_20261208.vcf.gz",
+    "sha256": "cfdad8dd8215e51d385a34184fd20699dc840924182c14224bdf66d572e295e6"
+  },
+  "clinvar.vcf.gz.tbi": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar_20261208.vcf.gz.tbi",
+    "sha256": "f43af1096a9429a134e2d1e6dc9dbec0b493685c6122858290479e82c85654b3"
+  },
+  "PGS000001_hmPOS_GRCh37.txt.gz": {
+    "url": "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/PGS000001/ScoringFiles/Harmonized/PGS000001_hmPOS_GRCh37.txt.gz",
+    "sha256": "5a3069e1a1844df02f3d24e889f97dfad03ee0c40888fc5ecf5f44dc5c36ffc3"
+  },
+  "PGS000001_hmPOS_GRCh38.txt.gz": {
+    "url": "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/PGS000001/ScoringFiles/Harmonized/PGS000001_hmPOS_GRCh38.txt.gz",
+    "sha256": "27ce4c57928a9dc40ddb982c899012d66b88d2d3fcae8f84aecdc48279f5615e"
+  },
+  "GRCh37/clinvar.vcf.gz": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh37/clinvar_20261208.vcf.gz",
+    "sha256": "736f9ad658eb013b8798387fe9206a312667e09bc4c6e43096a4a80f5a104cba"
+  },
+  "GRCh37/clinvar.vcf.gz.tbi": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh37/clinvar_20261208.vcf.gz.tbi",
+    "sha256": "ce72c76f93f707d01a6390c9cb4573b38cefe94551a4361ee5ce150991aafa18"
+  },
+  "clinvar_20251208.vcf.gz": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/archive_2.0/2025/clinvar_20251208.vcf.gz",
+    "sha256": "26cc27f97d1d638ff10d2fdbee555cb5371845699d740e4289f0395c4302e261"
+  },
+  "clinvar_20251208.vcf.gz.tbi": {
+    "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/archive_2.0/2025/clinvar_20251208.vcf.gz.tbi",
+    "sha256": "eddeebdd3766a940a271fe6b4e94f200a7a6f24b326abc79f2ed6e725278997d"
+  }
+}

@@ -8,7 +8,7 @@ from ...capabilities.health_markers import measurement_catalog, measurement_inta
 from ...capabilities.health_markers import operations as health_marker_operations
 from ...capabilities.health_markers.review import genome_review
 from ...runtime import liftover
-from .agi_access import open_agi
+from .agi_access import open_agi, require_personal_reading
 from .coerce import _list_str, _optional_path, _with_context
 from .errors import JsonObject, OperationError
 from .handlers_clinvar import scan_agi_candidates
@@ -18,35 +18,16 @@ def _health_markers_list_domains(_: JsonObject) -> JsonObject:
     return health_marker_operations.list_domains()
 
 
-def _open_personal_genome(params: JsonObject) -> ActiveGenomeIndexReader:
+def _open_personal_genome(params: JsonObject, *, complete_callset: bool = False) -> ActiveGenomeIndexReader:
     agi_reader = open_agi(
         need=ActiveGenomeIndexNeed.REFERENCE, action="reviewing personal genome findings", params=params,
     )
-    agi_reader.ensure_ready()
-    if agi_reader.readiness.get("agi_sample_count", 1) > 1:
-        raise OperationError(
-            "out_of_scope_for_input",
-            "Personal health markers require a single sample.",
-            details={
-                "coverage_state": "out_of_scope_for_input",
-                "agi_sample_count": agi_reader.readiness["agi_sample_count"],
-                "next_actions": [{"action": "request_single_sample_source", "operation": "genomi.parse_source"}],
-            },
-        )
+    require_personal_reading(agi_reader, complete_callset=complete_callset)
     return agi_reader
 
 
 def _health_markers_review_genome(params: JsonObject) -> JsonObject:
-    agi_reader = _open_personal_genome(params)
-    if agi_reader.readiness.get("agi_record_limit") is not None:
-        raise OperationError(
-            "active_genome_index_incomplete",
-            "A genome review requires an uncapped parse.",
-            details={
-                "agi_record_limit": agi_reader.readiness["agi_record_limit"],
-                "next_actions": [{"action": "parse_complete_source", "operation": "genomi.parse_source"}],
-            },
-        )
+    agi_reader = _open_personal_genome(params, complete_callset=True)
     build = _agi_marker_build(agi_reader.genome_build)
     resolved = _with_context(params, reference_fasta=True)
     markers = health_marker_operations.scan_markers(
