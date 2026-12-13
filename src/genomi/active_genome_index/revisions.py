@@ -139,6 +139,11 @@ def materialize_immutable_agi_revision(agi_build_path: str | Path) -> dict[str, 
                 try:
                     source_connection.backup(destination)
                     destination.commit()
+                    # A backup can inherit WAL mode. Publish one self-contained
+                    # file so even a read-only open needs no WAL or SHM sidecar.
+                    mode = destination.execute("pragma journal_mode = delete").fetchone()[0]
+                    if mode != "delete":
+                        raise ValueError("Could not finalize a single-file Active Genome Index revision")
                 finally:
                     destination.close()
             _assert_revision_identity(temporary_path, snapshot_id=snapshot_id)

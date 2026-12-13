@@ -130,12 +130,7 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
             "created_at": run.get("agi_snapshot_created_at") or run.get("created_at") or _now(),
         }
     )
-    verified = verify_immutable_agi_revision(
-        str(agi_path),
-        expected_artifact_sha256=str(revision.get("agi_artifact_sha256") or ""),
-        expected_snapshot_id=snapshot_id,
-    )
-    revision["agi_artifact_sha256"] = verified["agi_artifact_sha256"]
+    expected_digest = str(revision.get("agi_artifact_sha256") or "").strip().lower()
     revisions = registry.setdefault("agi_revisions", {})
     existing = revisions.get(snapshot_id)
     if isinstance(existing, dict):
@@ -143,18 +138,22 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
             str(existing.get("agi_id") or "") != agi_id
             or Path(str(existing.get("agi_path") or "")).resolve(strict=False)
             != Path(str(agi_path)).resolve(strict=False)
-            or str(existing.get("agi_artifact_sha256") or "")
-            != str(revision.get("agi_artifact_sha256") or "")
+            or str(existing.get("agi_artifact_sha256") or "") != expected_digest
         ):
             raise ValueError(
                 "agi_snapshot_id is already registered to a different immutable artifact"
             )
-        verify_immutable_agi_revision(
-            str(existing["agi_path"]),
-            expected_artifact_sha256=str(existing.get("agi_artifact_sha256") or ""),
-            expected_snapshot_id=snapshot_id,
-        )
+        # Both records name the same artifact. Check its bytes once against
+        # the registry pin, even when the caller supplied matching metadata.
+        agi_path = existing["agi_path"]
+    verified = verify_immutable_agi_revision(
+        str(agi_path),
+        expected_artifact_sha256=expected_digest,
+        expected_snapshot_id=snapshot_id,
+    )
+    if isinstance(existing, dict):
         return
+    revision["agi_artifact_sha256"] = verified["agi_artifact_sha256"]
     revisions[snapshot_id] = revision
 
 
