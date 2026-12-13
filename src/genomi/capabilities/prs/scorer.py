@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from math import fsum
 from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
-from . import harmonize, reference_distribution, scoring_files, source_context
-from .call_loss import call_loss_distribution
-from .sensitivity import dosage_sensitivity
+from . import accounting, harmonize, reference_distribution, scoring_files, source_context
 
 JsonObject = dict[str, Any]
 
@@ -37,6 +36,10 @@ def check_score_overlap(
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
+    term_status: str = "all",
+    order_by: str = "score_file",
+    offset: int = 0,
+    limit: int = 10,
 ) -> JsonObject:
     collected = collect_score_context(
         agi_reader,
@@ -53,7 +56,9 @@ def check_score_overlap(
         "personal_context": {"uses_personal_dna": True},
         "polygenic_score": collected["polygenic_score"],
         "sample_qc": collected["sample_qc"],
-        "variant_accounting": collected["variant_accounting"],
+        "score_terms": accounting.term_page(
+            collected, term_status=term_status, order_by=order_by, offset=offset, limit=limit
+        ),
         "limitations": source_context.limitations(),
         "next_actions": _overlap_next_actions(collected["sample_qc"], collected["polygenic_score"]),
     }
@@ -68,7 +73,6 @@ def calculate_score(
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
-    call_loss: JsonObject | None = None,
 ) -> JsonObject:
     collected = collect_score_context(
         agi_reader,
@@ -88,7 +92,6 @@ def calculate_score(
             "polygenic_score": collected["polygenic_score"],
             "sample_qc": sample_qc,
             "score_result": None,
-            "variant_accounting": collected["variant_accounting"],
             "interpretation": _interpretation(sample_qc, score_result=None),
             "limitations": source_context.limitations(),
             "next_actions": _overlap_next_actions(sample_qc, collected["polygenic_score"]),
@@ -106,25 +109,13 @@ def calculate_score(
         min_compared_variants=MIN_SCORE_VARIANTS,
     )
     score_result = _score_result(collected["matched_variants"], reference)
-    score_result["dosage_sensitivity"] = dosage_sensitivity(collected)
-    if call_loss is not None:
-        unresolved = None
-        if (
-            call_loss.get("gap_condition")
-            and not collected["score_manifest"].get("skipped")
-            and sample_qc["accounting_complete"]
-        ):
-            unresolved = collected["missing_variants"] + collected["excluded_variants"]
-        score_result["call_loss"] = call_loss_distribution(
-            collected["matched_variants"], call_loss, unresolved=unresolved
-        )
+    score_result["unresolved_contribution_bounds"] = accounting.unresolved_bounds(collected)
     result = {
         "status": "completed",
         "personal_context": {"uses_personal_dna": True},
         "polygenic_score": collected["polygenic_score"],
         "sample_qc": sample_qc,
         "score_result": score_result,
-        "variant_accounting": collected["variant_accounting"],
         "interpretation": _interpretation(sample_qc, score_result=score_result),
         "limitations": source_context.limitations(),
         "next_actions": _score_next_actions(sample_qc, collected["polygenic_score"], reference),
@@ -211,7 +202,7 @@ def collect_score_context(
             variants, source_build=score_build, target_build=normalized_build
         )
         variants = lift_result["lifted"]
-        liftover_excluded = _liftover_excluded_variants(
+        liftover_excluded = accounting.liftover_exclusions(
             lift_result["dropped"],
             source_build=score_build,
             target_build=normalized_build,
@@ -256,6 +247,9 @@ def collect_score_context(
         note=_overlap_note(len(matched), original_variant_count),
         liftover=lift_summary,
     )
+    sample_qc["absolute_weight_coverage"] = accounting.weight_coverage(
+        sample_qc, manifest, matched, missing, excluded
+    )
     return {
         "status": "completed",
         "polygenic_score": score_summary,
@@ -265,7 +259,6 @@ def collect_score_context(
         "matched_variants": matched,
         "missing_variants": missing,
         "excluded_variants": excluded,
-        "variant_accounting": _variant_accounting(matched, missing, excluded),
     }
 
 
@@ -370,7 +363,7 @@ def _active_genome_index_build_mismatch(
 
 def _score_result(matched: list[JsonObject], reference: JsonObject) -> JsonObject:
     return {
-        "raw_weighted_score": sum(float(item["contribution"]) for item in matched),
+        "raw_weighted_score": fsum(float(item["contribution"]) for item in matched),
         "weighted_allele_count": sum(float(item["effect_allele_dosage"]) for item in matched),
         "matched_variant_count": len(matched),
         "reference_distribution": {key: value for key, value in reference.items() if key != "ask_user"},
@@ -392,64 +385,6 @@ def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> Jso
         "ancestry_distribution": catalog_meta.get("ancestry_distribution") or {},
         "license_terms": manifest.get("scoring_file_metadata", {}).get("license"),
     }
-
-
-def _variant_accounting(matched: list[JsonObject], missing: list[JsonObject], excluded: list[JsonObject]) -> JsonObject:
-    return {
-        "matched_count": len(matched),
-        "missing_count": len(missing),
-        "excluded_count": len(excluded),
-        "accounted_variant_count": len(matched) + len(missing) + len(excluded),
-        "matched_examples": _compact_variant_examples(matched[:20]),
-        "missing_examples": _compact_variant_examples(missing[:20]),
-        "excluded_examples": _compact_variant_examples(excluded[:20]),
-        "missing_reasons": dict(Counter(str(item.get("reason") or "missing") for item in missing)),
-        "excluded_reasons": dict(Counter(str(item.get("reason") or "excluded") for item in excluded)),
-    }
-
-
-def _compact_variant_examples(items: list[JsonObject]) -> list[JsonObject]:
-    return [
-        {
-            "variant_id": item.get("variant_id"),
-            "rsid": item.get("rsid"),
-            "chrom": item.get("chrom"),
-            "pos": item.get("pos"),
-            "effect_allele": item.get("effect_allele"),
-            "effect_weight": item.get("effect_weight"),
-            **({"effect_allele_dosage": item.get("effect_allele_dosage"), "contribution": item.get("contribution")} if item.get("status") == "matched" else {"reason": item.get("reason")}),
-        }
-        for item in items
-    ]
-
-
-def _liftover_excluded_variants(
-    dropped: list[JsonObject],
-    *,
-    source_build: str,
-    target_build: str,
-) -> list[JsonObject]:
-    excluded: list[JsonObject] = []
-    for variant in dropped:
-        liftover_reason = str(variant.get("liftover_reason") or "unknown")
-        excluded.append(
-            {
-                "status": "excluded",
-                "reason": f"liftover_{liftover_reason}",
-                "liftover_reason": liftover_reason,
-                "liftover_source_build": source_build,
-                "liftover_target_build": target_build,
-                "variant_index": variant.get("variant_index"),
-                "variant_id": variant.get("variant_id"),
-                "rsid": variant.get("rsid"),
-                "chrom": variant.get("chrom"),
-                "pos": variant.get("pos"),
-                "effect_allele": variant.get("effect_allele"),
-                "other_allele": variant.get("other_allele"),
-                "effect_weight": variant.get("effect_weight"),
-            }
-        )
-    return excluded
 
 
 def _overlap_status(matched_count: int, overlap_fraction: float) -> str:
@@ -552,6 +487,7 @@ def _score_next_actions(sample_qc: JsonObject, score: JsonObject, reference: Jso
         actions.append({"action": "check_ancestry_marker_overlap", "operation": "ancestry.check_sample_overlap"})
     if sample_qc.get("overlap_quality") in {"low", "insufficient"}:
         actions.append({"action": "use_more_complete_or_matching_genotype_source"})
+    actions.append({"action": "inspect_terms", "operation": "prs.check_score_overlap", "pgs_id": score.get("pgs_id")})
     actions.append({"action": "review_score_metadata", "operation": "prs.fetch_score_metadata", "pgs_id": score.get("pgs_id")})
     return actions
 
@@ -679,7 +615,7 @@ def _prs_envelope(operation: str, result: JsonObject) -> JsonObject:
     reference = score_result.get("reference_distribution") if isinstance(score_result.get("reference_distribution"), dict) else {}
     query_scope = {"method": "published_polygenic_score", "pgs_id": score.get("pgs_id"), "genome_build": sample_qc.get("genome_build")}
     score_library = {"library": str(score.get("pgs_id") or "local_prs_score"), "state": "installed"}
-    if result.get("status") == "completed" or sample_qc.get("calculation_allowed"):
+    if result.get("status") == "completed" or operation == "prs.check_score_overlap":
         observations: JsonObject = {
             "matched_variant_count": sample_qc.get("matched_variant_count"),
             "overlap_fraction": sample_qc.get("overlap_fraction"),
@@ -687,6 +623,15 @@ def _prs_envelope(operation: str, result: JsonObject) -> JsonObject:
         libraries = [score_library]
         consulted = ["local_active_genome_index", "local_prs_score_cache"]
         guidance = RAW_SCORE_GUIDANCE
+        if operation == "prs.check_score_overlap":
+            page = result["score_terms"]
+            query_scope.update({key: page[key] for key in ("term_status", "order_by", "offset")})
+            observations.update({
+                "overlap_status": sample_qc["overlap_status"],
+                "selected_term_count": page["total"],
+                "returned_term_count": len(page["rows"]),
+            })
+            guidance = "prs_overlap_assessed:report_coverage_without_inferring_risk"
         if reference:
             observations["reference_distribution_status"] = reference.get("status")
             guidance = REFERENCE_GUIDANCE.get(str(reference.get("status")), RAW_SCORE_ONLY_GUIDANCE)

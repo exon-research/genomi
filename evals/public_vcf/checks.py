@@ -185,24 +185,65 @@ def check_marker_panel(run, reader, build, truth):
 
 
 def check_score(run, build, path, score, truth):
-    terms = []
+    terms, known_weights, unknown_weights, expected = [], [], [], []
     for row in score:
-        record = truth.get((row["hm_chr"], int(row["hm_pos"])))
+        locus = row["hm_chr"], int(row["hm_pos"])
+        record = truth.get(locus)
         pair = {row["effect_allele"], row["other_allele"]}
+        weight = float(row["effect_weight"])
+        copies = None
         if record and {record[0], *record[1]} == pair:
-            terms.append(
-                record[3].count(row["effect_allele"]) * float(row["effect_weight"])
-            )
+            copies = record[3].count(row["effect_allele"])
+            terms.append(copies * weight)
+            known_weights.append(weight)
+        else:
+            unknown_weights.append(weight)
+        expected.append((locus, row["effect_allele"], row["other_allele"], copies, weight))
     params = dict(genome_build=build, pgs_id="PGS000001")
     run.tool("prs.import_scoring_file", scoring_file=str(path), **params)
-    for op in ("prs.check_score_overlap", "prs.calculate_score"):
-        result = run.tool(op, **params)
-        qc = result["sample_qc"]
+    audit = run.tool("prs.check_score_overlap", limit=25, **params)
+    page = audit["score_terms"]
+    rows = list(page["rows"])
+    while "next_offset" in page:
+        if not page["rows"] or page["next_offset"] != len(rows) or len(rows) >= len(score):
+            raise ValueError("Invalid continuation for score terms")
+        page = run.tool("prs.check_score_overlap", limit=25, offset=len(rows), **params)["score_terms"]
+        rows.extend(page["rows"])
+    for term, (locus, effect, other, copies, weight) in zip(rows, expected, strict=True):
+        if copies is None:
+            valid = term["status"] in {"missing", "excluded"} and bool(term.get("reason"))
+        else:
+            valid = term["status"] == "matched" and term["contribution"] == copies * weight
+        run.check(
+            "score_term",
+            (term["chrom"], term["pos"]) == locus
+            and (term["effect_allele"], term["other_allele"]) == (effect, other)
+            and term["effect_weight"] == weight
+            and term.get("effect_allele_dosage") == copies
+            and valid,
+        )
+    result = run.tool("prs.calculate_score", **params)
+    for record in (audit, result):
+        qc = record["sample_qc"]
         run.check(
             "score_overlap",
             qc["matched_variant_count"] == len(terms)
             and qc["accounted_variant_count"] == len(score),
         )
+        coverage = qc["absolute_weight_coverage"]
+        run.check(
+            "score_weight_coverage",
+            math.isclose(
+                coverage["fraction"],
+                math.fsum(map(abs, known_weights)) / math.fsum(map(abs, known_weights + unknown_weights)),
+            ),
+        )
+    bounds = result["score_result"]["unresolved_contribution_bounds"]
+    run.check(
+        "unresolved_weight_bounds",
+        math.isclose(bounds["minimum"], math.fsum(min(0, 2 * w) for w in unknown_weights))
+        and math.isclose(bounds["maximum"], math.fsum(max(0, 2 * w) for w in unknown_weights)),
+    )
     weighted = result.get("score_result", {}).get("raw_weighted_score")
     run.check(
         "raw_partial_score",

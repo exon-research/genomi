@@ -170,6 +170,10 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
             mock.patch.object(prs_harmonize, "get_liftover", return_value=FakeLifter()),
             self._tiny_thresholds(min_variants=1, min_fraction=0.10),
         ):
+            overlap = call_operation(
+                "prs.check_score_overlap",
+                {"score_dir": imported["score_cache"]["score_dir"]},
+            )
             result = call_operation(
                 "prs.calculate_score",
                 {"score_dir": imported["score_cache"]["score_dir"]},
@@ -189,11 +193,12 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
         self.assertEqual(sample_qc["excluded_reasons"]["liftover_strand_flipped"], 1)
         self.assertEqual(sample_qc["liftover"]["dropped_variant_count"], 2)
         self.assertEqual(sample_qc["liftover"]["dropped_reasons"], {"unmapped": 1, "strand_flipped": 1})
-        accounting = result["variant_accounting"]
-        self.assertEqual(accounting["accounted_variant_count"], 4)
-        self.assertEqual(accounting["excluded_count"], 2)
-        excluded_reasons = {item["reason"] for item in accounting["excluded_examples"]}
-        self.assertEqual(excluded_reasons, {"liftover_unmapped", "liftover_strand_flipped"})
+        terms = overlap["score_terms"]
+        self.assertEqual(terms["total"], 4)
+        self.assertEqual([row["genome_build"] for row in terms["rows"]], ["GRCh37", "GRCh38", "GRCh38", "GRCh37"])
+        excluded = [row["reason"] for row in terms["rows"] if row["status"] == "excluded"]
+        self.assertEqual(excluded, ["liftover_unmapped", "liftover_strand_flipped"])
+        self.assertEqual(result["score_result"]["unresolved_contribution_bounds"]["status"], "unmapped_score_terms")
 
     def test_low_overlap_blocks_default_score_calculation(self) -> None:
         scoring_file = self._write_scoring_file()
@@ -220,6 +225,7 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
                 "unaccounted_variant_count",
                 "overaccounted_variant_count",
                 "accounting_complete",
+                "absolute_weight_coverage",
                 "overlap_fraction",
                 "overlap_status",
                 "calculation_allowed",

@@ -102,3 +102,22 @@ complete. Lost matches have no current record to assess. The same 218
 MCP calls used 1,890,946 bytes with this extra evidence. See
 [the synthetic quality controls](../longitudinal_research.md) for cases
 near the thresholds or with missing measurements.
+
+## Auditing the terms behind a partial score
+
+The [score audit](../score_sensitivity.md) reads all 77 PGS000001 terms
+per callset in pages of up to 25. Across the five callsets, all 385 rows
+agreed with the scoring file and independent VCF decoding on coordinates,
+alleles, weight and dosage. Each observed contribution matched, and each
+unresolved row supplied a reason. Both operations reported the expected
+absolute weight fraction in all five cases. All five partial sums and
+all five pairs of unresolved contribution bounds agreed. All five
+percentiles remained withheld.
+
+Compared with [070519d](https://github.com/exon-research/genomi/commit/070519d048563508ba51208dbdb419dba8c14ae1)
+on the same inputs, the five `prs.calculate_score` responses fell from
+75,451 to 25,528 UTF-8 bytes. Full evidence retrieval costs more. Reading
+all terms plus the five synthetic controls used 25 `prs.check_score_overlap`
+calls and 212,905 bytes. The earlier summary and example rows used 10 calls
+and 89,138 bytes. These measure MCP response text only. The two runs did
+different amounts of work and provide no estimate of Gemini cost savings.

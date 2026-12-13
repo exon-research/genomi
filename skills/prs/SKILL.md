@@ -62,39 +62,33 @@ published scoring file to their genome.
 7. Use `prs.build_source_context` when the user asks what PRS can or cannot
    tell them.
 
-## Score sensitivity
+## Auditing an imported score
 
-For a partial score, `score_result.dosage_sensitivity` separates observed
-contributions by autosome from the minimum and maximum additional weights
-if each unresolved dosage ranges independently from zero to two. These
-mathematical extremes do not predict likely genotypes.
+Use `prs.check_score_overlap` to inspect the evidence before interpreting
+a score. Compare `sample_qc.overlap_fraction` with
+`sample_qc.absolute_weight_coverage.fraction`. The latter counts the
+absolute coefficients of matched terms, including measured zero dosages,
+divided by the total absolute coefficient weight. A few missing high-weight
+terms can matter even when most sites match. Neither fraction measures
+predictive accuracy.
 
-For a fixed number of lost calls, supply `call_loss` to `prs.calculate_score`,
-for example `{"lost_counts":[2,5],"thresholds":[0.05,0.1]}`. Thresholds
-are in raw score units. Each matched locus is equally likely to be lost,
-without replacement. For each scenario, divide the counts strictly below
-the negative threshold and above the positive threshold by `subsets`.
-The remaining fraction stays inside the inclusive band. Report this as a
-sensitivity scenario. Real assays can lose correlated or nonrandom loci.
-A scoped refusal leaves the raw score and overlap evidence available.
+- For the largest missing or excluded coefficients, use
+  `term_status="unresolved"` and `order_by="absolute_weight"`.
+- For observed terms that move the raw sum most, use
+  `term_status="matched"` and `order_by="absolute_contribution"`.
+  Read the signed contribution, effect allele, dosage and match method
+  together. Magnitude describes this calculation only.
+- `score_terms` follows scoring-file order by default. Use its
+  `next_offset` as `offset` with the same selection to continue. File row
+  numbers distinguish repeated positions. Missing and excluded rows give
+  reasons. A missing genotype has unknown dosage.
 
-To condition on the pattern of missing calls, include
-`"gap_condition":{"max_distance_bp":1000000,"count_change":0}` in
-`call_loss`. This example keeps the initial number of gaps. Each gap is a
-run of consecutive unresolved score loci on the same chromosome within
-the chosen distance of the previous locus. A matched call breaks a run.
-Use the eligible subset count as the denominator. With `"by_locus":true`,
-each `by_locus["chrom:pos"]` gives its own denominator and tails among
-losses containing that locus. Zero eligible subsets means the conditional
-fraction is undefined.
-
-For a joint loss, add `"window_size":3` alongside `by_locus` and
-`gap_condition`. Each key is the start of an overlapping window of
-three consecutive matched score targets on one chromosome. `positions`
-lists the required targets. The denominator counts losses containing
-all three. Windows can span unresolved anchors and long distances.
-The gap calculation still uses every score position. Changing
-`count_change` compares different degrees of fragmentation.
+For a calculated score, `score_result.unresolved_contribution_bounds`
+gives the minimum and maximum **additional** raw contribution under
+independent diploid autosomal dosages from zero to two. Use only completed
+bounds. They describe mathematical extremes, with no imputation or
+likelihood assigned. An incomplete scoring file cannot support full
+weight coverage or bounds.
 
 ## Reading the reference distribution
 
@@ -206,7 +200,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
 
-**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `call_loss` (object); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
@@ -220,9 +214,9 @@ Apply a published polygenic score to an approved Active Genome Index and place i
 
 ### prs.check_score_overlap
 
-Check how many variants from a polygenic score are usable in an approved Active Genome Index.
+Audit coverage and inspect matched, missing or excluded score terms in an approved Active Genome Index.
 
-**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer, default 10, at least 1, at most 25).
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
@@ -230,9 +224,9 @@ Check how many variants from a polygenic score are usable in an approved Active 
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
-**Example prompts**: Does my genome have enough overlap with PGS000001?
+**Example prompts**: Does my genome have enough overlap with PGS000001? Which heavily weighted terms were excluded?
 
-**Result semantics**: Reports overlap and calculation readiness only; missing score variants are not negative evidence for disease risk.
+**Result semantics**: Reports full-score QC and a page of term evidence. A successful audit can identify insufficient overlap for scoring.
 
 ### prs.fetch_score_metadata
 

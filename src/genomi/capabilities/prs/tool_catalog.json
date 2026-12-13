@@ -255,10 +255,14 @@
     "prs.check_score_overlap": {
       "capability": "polygenic-score",
       "namespace": "prs",
-      "description": "Check how many variants from a polygenic score are usable in an approved Active Genome Index.",
+      "description": "Audit coverage and inspect matched, missing or excluded score terms in an approved Active Genome Index.",
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -274,6 +278,38 @@
           "skip_ambiguous_palindromic": {
             "type": "boolean",
             "default": true
+          },
+          "term_status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "matched",
+              "missing",
+              "excluded",
+              "unresolved"
+            ],
+            "default": "all"
+          },
+          "order_by": {
+            "type": "string",
+            "enum": [
+              "score_file",
+              "absolute_weight",
+              "absolute_contribution"
+            ],
+            "default": "score_file",
+            "description": "Magnitudes descending. Contribution order requires matched terms."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25,
+            "default": 10
           }
         },
         "required": [],
@@ -287,11 +323,13 @@
       ],
       "produces": [
         "prs_variant_overlap",
+        "score_terms",
         "sample_qc",
         "score_readiness",
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path",
         "pgs_id",
         "score_dir",
@@ -314,6 +352,10 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -325,68 +367,6 @@
           },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
-          },
-          "call_loss": {
-            "type": "object",
-            "properties": {
-              "window_size": {
-                "type": "integer",
-                "minimum": 2,
-                "maximum": 32,
-                "description": "With by_locus and gap_condition, condition on losing this many consecutive matched loci from each start within a chromosome."
-              },
-              "by_locus": {
-                "type": "boolean",
-                "default": false
-              },
-              "gap_condition": {
-                "type": "object",
-                "properties": {
-                  "max_distance_bp": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 1000000000
-                  },
-                  "count_change": {
-                    "type": "integer",
-                    "minimum": -32,
-                    "maximum": 32
-                  }
-                },
-                "required": [
-                  "max_distance_bp",
-                  "count_change"
-                ],
-                "additionalProperties": false
-              },
-              "lost_counts": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 32
-                },
-                "minItems": 1,
-                "maxItems": 16,
-                "uniqueItems": true
-              },
-              "thresholds": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1000000000000
-                },
-                "minItems": 1,
-                "maxItems": 16,
-                "uniqueItems": true
-              }
-            },
-            "required": [
-              "lost_counts",
-              "thresholds"
-            ],
-            "additionalProperties": false
           },
           "skip_ambiguous_palindromic": {
             "type": "boolean",
@@ -405,8 +385,7 @@
       ],
       "produces": [
         "raw_polygenic_score",
-        "autosomal_dosage_sensitivity",
-        "call_loss_distribution",
+        "unresolved_contribution_bounds",
         "reference_distribution_z_score_and_percentile",
         "development_population_distance",
         "prs_variant_overlap",
@@ -415,6 +394,7 @@
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path",
         "pgs_id",
         "score_dir",

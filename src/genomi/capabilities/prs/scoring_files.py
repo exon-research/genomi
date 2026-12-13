@@ -349,8 +349,14 @@ def _score_variants_row_count(db_path: Path) -> int:
         }
         if required_columns - columns:
             raise sqlite3.DatabaseError("score_variants schema is missing required columns")
-        row = connection.execute("select count(*) from score_variants").fetchone()
-    return int(row[0] if row else 0)
+        # The writer uses a zero-based INTEGER PRIMARY KEY. The term audit
+        # uses it to join a dosage back to its original scoring-file row.
+        count, first, last = connection.execute(
+            "select count(*), min(variant_index), max(variant_index) from score_variants"
+        ).fetchone()
+        if count and (first != 0 or last != count - 1):
+            raise sqlite3.DatabaseError("score variant indices are not contiguous")
+    return count
 
 
 def _new_staging_dir(genome_build: str) -> Path:

@@ -1,9 +1,11 @@
 # Unreleased
 
-- Added [score sensitivity](evals/score_sensitivity.md) for unresolved
-  autosomal terms and exact fixed-size call loss on matched loci. Reimport
-  scoring files cached before additive weight validation. Earlier genome
-  indexes require reparsing for schema 7, which validates inferred depth.
+- Use `prs.check_score_overlap` for [paged score evidence](evals/score_sensitivity.md),
+  including observed contributions, exclusion reasons and absolute weight
+  coverage. `prs.calculate_score` reports bounds for unresolved autosomal
+  terms. Custom loss simulations now belong in the researcher's analysis.
+  Reimport scoring files cached before additive weight validation. Earlier
+  genome indexes require reparsing for schema 7, which validates inferred depth.
 
 - Added a host-owned GenomiLab developer preview. Claude Code, Codex, or another
   compatible MCP host keeps its native conversation, planning, subagents,
