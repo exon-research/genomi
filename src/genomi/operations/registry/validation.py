@@ -155,7 +155,7 @@ def require_params_in_input_schema(
             "unknown_params": unknown,
             "missing_required_params": missing,
             **({"validation_errors": issues} if issues else {}),
-            **({"accepted_params": accepted} if accepted else {}),
+            **({"accepted_params": accepted} if unknown or missing or fields else {}),
             "next_actions": actions,
         },
     )
