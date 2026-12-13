@@ -33,9 +33,7 @@ def measure(label, func, n=5):
     return result
 
 
-def run(path, build):
-    import pysam
-
+def verify_public_input(path, build):
     # Limit this development harness to the public files documented in the audit.
     known = {
         "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c": "GRCh38",
@@ -48,6 +46,12 @@ def run(path, build):
     if known.get(digest.hexdigest()) != build:
         raise ValueError("Expected the public audit fixture and matching build")
     print(digest.hexdigest(), build, flush=True)
+
+
+def run(path, build):
+    import pysam
+
+    verify_public_input(path, build)
     with tempfile.TemporaryDirectory() as index_dir:
         index = Path(index_dir) / "copy.tbi"
         measure(
