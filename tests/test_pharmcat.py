@@ -799,10 +799,14 @@ class PharmCATIntegrationTests(unittest.TestCase):
             Path(active["agi_path"]).resolve(strict=False),
         )
         self.assertTrue(active["agi_snapshot_id"])
-        self.assertNotEqual(
-            Path(active["agi_path"]).resolve(strict=False),
-            Path(parsed["outputs"]["agi_path"]).resolve(strict=False),
-        )
+        # A completed managed VCF now returns the published revision itself.
+        registered = runtime_context.active_agi_record()
+        revision = Path(active["agi_path"])
+        self.assertTrue(revision.is_file())
+        self.assertEqual(revision, Path(parsed["outputs"]["agi_path"]))
+        self.assertEqual(active["agi_snapshot_id"], parsed["active_genome_index"]["agi_snapshot_id"])
+        self.assertNotEqual(revision, Path(registered["agi_build_path"]))
+        self.assertFalse(Path(registered["agi_build_path"]).exists())
         self.assertTrue(runner.call_args.kwargs["dry_run"])
 
     def test_run_pharmcat_accepts_agi_path_without_original_vcf(self) -> None:
