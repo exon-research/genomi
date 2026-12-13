@@ -8,11 +8,13 @@ deletion does not establish independent calls at its interior bases.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
 from ..coordinates import chromosome_aliases
+from .intervals import panel_span_join
 from .filtering import is_passing_call
 from .reference_coverage import reference_issue
 from .vcf import parse_sample
@@ -31,7 +33,8 @@ SITE_CALLED = "called"
 SITE_LOW_QUALITY_CALL = "low_quality_call"
 SITE_NO_CALL = "no_call"
 SITE_NO_RECORD = "no_record"
-SITE_CALL_STATES = (SITE_CALLED, SITE_LOW_QUALITY_CALL, SITE_NO_CALL, SITE_NO_RECORD)
+SITE_CONFLICT = "conflicting_calls"
+SITE_CALL_STATES = (SITE_CALLED, SITE_LOW_QUALITY_CALL, SITE_NO_CALL, SITE_NO_RECORD, SITE_CONFLICT)
 
 # An array reads a fixed set of positions. A callset that lists only variant
 # sites does not say whether an unlisted position was read as reference.
@@ -42,7 +45,7 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
 _COLUMNS = """
-    r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality,
+    r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
     case when instr(r.format, 'FT') then r.format end as format,
     case when instr(r.format, 'FT') then r.sample end as sample
 """
@@ -76,14 +79,13 @@ def classify_site_calls(
 ) -> list[JsonObject]:
     """Return one ``{"state", "record_kind"}`` per site, in the order given.
 
-    Prefer a direct variant or array call, then a no-call, then reference
-    coverage. A reference span must never mask a no-call or a weak
-    reference block. Among direct calls, return the best available state:
-    ``called`` (a passing genotype at or above the depth and genotype-quality
-    floors, or a passing array genotype), ``low_quality_call``, ``no_call``,
-    or ``no_record`` when nothing in the index covers the position.
+    A covering deletion or discordant observed alleles block assessment.
+    Genotypes must satisfy the requested quality floors. Arrays report
+    direct genotypes without sequencing metrics.
     """
 
+    calls: dict[int, str] = {}
+    conflicts: set[int] = set()
     best: dict[int, tuple[str, str]] = {}
     spanning_variants: set[int] = set()
     if sites:
@@ -100,22 +102,15 @@ def classify_site_calls(
                     for chrom_value in chromosome_aliases(str(chrom))
                 ],
             )
-            connection.execute("create index _agi_site_call_sites_idx on _agi_site_call_sites(chrom, pos)")
             for query in (
                 f"""
                 select s.site_index, 0 as interior, {_COLUMNS}
                 from _agi_site_call_sites s
-                inner join records r on r.chrom = s.chrom and r.pos = s.pos
+                cross join records r on r.chrom = s.chrom and r.pos = s.pos
                 """,
-                # Visit spans once and range-seek the indexed panel. Limiting
-                # by start proximity loses long blocks behind short deletions.
                 f"""
                 select s.site_index, 1 as interior, {_COLUMNS}
-                from spans sp
-                cross join _agi_site_call_sites s
-                cross join records r
-                where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
-                  and r.offset = sp.offset and r.sample_index = sp.sample_index
+                {panel_span_join(connection, "_agi_site_call_sites", len(sites))}
                 """,
             ):
                 for row in connection.execute(query):
@@ -124,6 +119,11 @@ def classify_site_calls(
                         spanning_variants.add(site_index)
                         continue
                     state = _record_call_state(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+                    if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
+                        alleles = row["observed_alleles"]
+                        previous = calls.setdefault(site_index, alleles)
+                        if previous != alleles and sorted(json.loads(previous)) != sorted(json.loads(alleles)):
+                            conflicts.add(site_index)
                     current = best.get(site_index)
                     candidate = (state, str(row["record_kind"]))
                     if current is None or _priority(*candidate) < _priority(*current):
@@ -133,10 +133,15 @@ def classify_site_calls(
     # A spanning deletion cannot produce an interior call or support
     # reference inference from an overlapping block.
     for index in spanning_variants:
-        if index in best and best[index][1] == RECORD_KIND_REFERENCE_BLOCK:
-            del best[index]
+        if index in best:
+            if best[index][1] == RECORD_KIND_REFERENCE_BLOCK:
+                del best[index]
+            elif best[index][0] != SITE_NO_CALL:
+                conflicts.add(index)
     return [
-        {"state": best[site_index][0], "record_kind": best[site_index][1]}
+        {"state": SITE_CONFLICT}
+        if site_index in conflicts
+        else {"state": best[site_index][0], "record_kind": best[site_index][1]}
         if site_index in best
         else {"state": SITE_NO_RECORD}
         for site_index in range(len(sites))
@@ -165,8 +170,8 @@ def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality
         return SITE_CALLED
     depth = row["depth"]
     genotype_quality = row["genotype_quality"]
-    if (depth is not None and depth < min_depth) or (
-        genotype_quality is not None and genotype_quality < min_genotype_quality
+    if (min_depth > 0 and (depth is None or depth < min_depth)) or (
+        min_genotype_quality > 0 and (genotype_quality is None or genotype_quality < min_genotype_quality)
     ):
         return SITE_LOW_QUALITY_CALL
     return SITE_CALLED

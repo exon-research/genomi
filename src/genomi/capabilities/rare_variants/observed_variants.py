@@ -183,12 +183,12 @@ def genotype_evidence(match: JsonObject) -> JsonObject:
     genotype_quality = sample.get("genotype_quality")
     if is_array:
         call_confidence = ARRAY_GENOTYPE
-    elif depth is None and genotype_quality is None:
-        call_confidence = QUALITY_NOT_REPORTED
     elif (depth is not None and depth < MIN_DEPTH) or (
         genotype_quality is not None and genotype_quality < MIN_GENOTYPE_QUALITY
     ):
         call_confidence = LOW_QUALITY_CALL
+    elif depth is None or genotype_quality is None:
+        call_confidence = QUALITY_NOT_REPORTED
     else:
         call_confidence = CONFIDENT_CALL
     evidence: JsonObject = {
@@ -232,13 +232,14 @@ def row_id(identity: JsonObject) -> str:
 def best_matches_by_allele(matches: Iterable[JsonObject], info_by_allele: dict[Allele, JsonObject]) -> dict[Allele, JsonObject]:
     """Keep, per allele, the ClinVar record with the strongest classification and review."""
 
-    best: dict[Allele, tuple[tuple[int, int], JsonObject]] = {}
+    best: dict[Allele, tuple[tuple[int, int, bool], JsonObject]] = {}
     for match in matches:
         allele = clinvar_allele(match)
         record = match["clinvar"]
         rank = (
             _CLASSIFICATION_ORDER.index(classification(record.get("clinical_significance"), info_by_allele.get(allele, {}))),
             -review_stars(record.get("review_status")),
+            genotype_evidence(match)["call_confidence"] != CONFIDENT_CALL,
         )
         if allele not in best or rank < best[allele][0]:
             best[allele] = (rank, match)

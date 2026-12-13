@@ -179,16 +179,11 @@ def memory_prs_index() -> sqlite3.Connection:
             offset integer not null,
             sample_index integer not null
         );
-        create table spans (
-            chrom text not null,
-            chrom_sort integer not null,
-            pos integer not null,
-            end integer not null,
-            offset integer not null,
-            sample_index integer not null
-        );
         """
     )
+    from genomi.active_genome_index.intervals import SPAN_INDEX_SQL
+
+    connection.execute(SPAN_INDEX_SQL)
     return connection
 
 

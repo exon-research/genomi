@@ -6,6 +6,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
+from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
 from .vcf import parse_sample
@@ -125,7 +126,6 @@ def _bulk_fetch_records(
     connection.execute("create temp table _agi_dosage_sites (chrom text not null, pos integer not null)")
     try:
         connection.executemany("insert into _agi_dosage_sites(chrom, pos) values (?, ?)", sites)
-        connection.execute("create index _agi_dosage_sites_idx on _agi_dosage_sites(chrom, pos)")
 
         records_by_key: dict[tuple[str, int], list[JsonObject]] = {}
         seen_keys: set[tuple[str, int, int, int]] = set()
@@ -155,12 +155,8 @@ def _bulk_fetch_records(
         span_rows = connection.execute(
             f"""
             select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
-            from spans sp
-            cross join _agi_dosage_sites s
-            cross join records r
-            where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
-              and r.offset = sp.offset and r.sample_index = sp.sample_index
-            order by sp.pos desc
+            {panel_span_join(connection, "_agi_dosage_sites", len(sites))}
+            order by r.pos desc, r.offset, r.sample_index
             """,
         )
         for row in span_rows:
@@ -238,6 +234,8 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     effect = str(variant["effect_allele"]).upper()
     other = str(variant.get("other_allele") or "").upper()
     record_is_reference_block = record.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
+    if not record_is_reference_block and record["depth"] == 0:
+        return _missing(variant, "zero_depth_variant_call", record=record)
     variant_ref = str(variant.get("reference_allele") or "").upper()
     ref = str(record.get("ref") or "").upper()
     if int(record["pos"]) != int(variant["pos"]):

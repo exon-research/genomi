@@ -438,7 +438,7 @@ def _ensure_ready_for_clinvar_match(connection: sqlite3.Connection, alias: str, 
             """
         )
     }
-    required_indexes = {"records_export_idx", "records_variant_idx"}
+    required_indexes = {"records_region_idx", "records_record_kind_idx"}
     missing_indexes = sorted(required_indexes - index_names)
     if stats_count == 0 or missing_indexes:
         details = []

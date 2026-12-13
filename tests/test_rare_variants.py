@@ -407,6 +407,39 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         for added_in_v3_3 in ("ABCD1", "CYP27A1", "PLN"):
             self.assertIn(added_in_v3_3, rules)
 
+    def test_conflicting_or_weak_matches_cannot_satisfy_reporting_rules(self) -> None:
+        self._install_clinvar()
+        cases = [
+            ("conflict", "43045712 . C T . PASS . GT:DP:GQ 0/0:30:80", "1/1:30:80", "conflicting_calls_at_position"),
+            ("overlap", "43045710 . ACCAA A . PASS . GT:DP:GQ 0/1:30:80", "0/1:30:80", "conflicting_calls_at_position"),
+            ("depth", "", "1/1:0:1", "low_quality_call_at_position"),
+            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "low_quality_call_at_position"),
+        ]
+        for name, extra, sample, reason in cases:
+            with self.subTest(name=name):
+                prefix = "17\t" + extra.replace(" ", "\t") + "\n" if extra else ""
+                self._parse(f"{name}.vcf", VCF_HEADER + prefix + f"17\t43045712\t.\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t{sample}\n")
+                result = self._screen()
+                self.assertEqual(result["findings"], [])
+                unresolved, = result["unresolved_matches"]
+                self.assertEqual(unresolved["reason"], reason)
+                self.assertEqual(unresolved["genotype"]["call_confidence"], "unresolved")
+                self.assertNotIn("acmg_reporting_fit", unresolved)
+                gene = next(g for g in result["genes"] if g["gene"] == "BRCA1")
+                self.assertEqual(gene["assessed_variant_count"], 0)
+                self.assertEqual(gene["not_assessed_reasons"][reason], 1)
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+
+    def test_allele_quality_is_independent_of_duplicate_record_order(self) -> None:
+        self._install_clinvar()
+        site = "17\t43045712\t.\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+        strong, weak = site + "0/1:30:99\n", site + "0/1:2:10\n"
+        for index, rows in enumerate((weak + strong, strong + weak)):
+            self._parse(f"duplicates-{index}.vcf", VCF_HEADER + rows)
+            finding, = self._screen()["findings"]
+            self.assertEqual(finding["genotype"]["depth"], 30)
+            self.assertEqual(finding["genotype"]["call_confidence"], "confident")
+
     def test_reference_blocks_make_listed_variants_assessable_per_gene(self) -> None:
         self._install_clinvar()
         self._parse("sample.g.vcf", GVCF)

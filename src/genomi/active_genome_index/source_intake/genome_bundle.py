@@ -21,7 +21,7 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from .._agi_schema import SCHEMA_VERSION, _insert_record_batch
+from .._agi_schema import SCHEMA_VERSION, _create_query_indexes, _insert_record_batch
 from ..active_genome_index import _chrom_sort
 from ..active_genome_index import connect as connect_active_genome_index
 from ..observations import normalize_allele, normalize_alt, vcf_call
@@ -35,7 +35,6 @@ from ..vcf_info import format_vcf_info
 from .agi_store import (
     JsonObject,
     _cached_array_active_genome_index_if_usable,
-    _create_source_query_indexes,
     _init_source_evidence_db,
     _insert_source_active_genome_index_metadata,
     _insert_source_stat_rows,
@@ -163,7 +162,7 @@ def _build_genome_bundle_active_genome_index(
             bundle_dir,
             max_records=max_records,
         )
-        _create_source_query_indexes(connection)
+        _create_query_indexes(connection)
         _insert_source_stat_rows(connection, stats)
         _mark_source_active_genome_index_completed(connection)
         connection.commit()

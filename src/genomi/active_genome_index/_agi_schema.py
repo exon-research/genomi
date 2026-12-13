@@ -9,6 +9,7 @@ from ..runtime.external import utc_now
 from ..runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, run_output_path
 from ..runtime.sqlite_support import DEFAULT_BUSY_TIMEOUT_SECONDS
 from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
+from .intervals import SPAN_INDEX_SQL
 from .agi_info import pack_agi_info
 from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
 from .vcf import VcfHeader
@@ -29,8 +30,8 @@ import sqlite3
 import time
 
 
-# INFO is stored as plain text or a bounded, lossless zlib stream.
-SCHEMA_VERSION = 10
+# Spanning records use a partial expression index on their closed interval.
+SCHEMA_VERSION = 11
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -49,15 +50,13 @@ REQUIRED_QUERY_OBJECTS = {
     ("table", "metadata"),
     ("table", "stats"),
     ("table", "records"),
-    ("table", "spans"),
     ("table", "source_header_lines"),
     ("index", "records_rsid_idx"),
     ("index", "records_region_idx"),
-    ("index", "records_variant_idx"),
     ("index", "records_export_idx"),
     ("index", "records_offset_sample_idx"),
     ("index", "records_record_kind_idx"),
-    ("index", "spans_region_idx"),
+    ("index", "records_span_idx"),
 }
 
 @dataclass(frozen=True)
@@ -232,15 +231,6 @@ def _reset_schema(connection: sqlite3.Connection) -> None:
             observed_alleles text
         );
 
-        create table spans (
-            chrom text not null,
-            chrom_sort integer not null,
-            pos integer not null,
-            end integer not null,
-            offset integer not null,
-            sample_index integer not null default 0
-        );
-
         -- Parse self-sufficiency: persist the source VCF header verbatim so
         -- the structured Active Genome Index can reconstruct the header (meta
         -- lines + #CHROM columns) without ever reopening the source/canonical.
@@ -259,13 +249,12 @@ def _create_query_indexes(connection: sqlite3.Connection) -> None:
         create index records_rsid_idx on records(rsid) where rsid is not null;
         create index records_multiple_ids_idx on records(rsid) where rsid is not null and instr(rsid, ';') > 0;
         create index records_region_idx on records(chrom, pos, end);
-        create index records_variant_idx on records(chrom, pos, ref, alt) where is_variant = 1;
         create index records_export_idx on records(is_variant, filter, chrom_sort, pos) where is_variant = 1;
         create index records_offset_sample_idx on records(offset, sample_index);
-        create index records_record_kind_idx on records(record_kind, chrom, pos);
-        create index spans_region_idx on spans(chrom, pos, end);
+        create index records_record_kind_idx on records(record_kind);
         """
     )
+    connection.execute(SPAN_INDEX_SQL)
 
 def _insert_metadata(
     connection: sqlite3.Connection,
@@ -577,17 +566,6 @@ def _insert_record_batch(connection: sqlite3.Connection, batch: Iterable[tuple[A
         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         rows,
-    )
-    connection.executemany(
-        """
-        insert into spans(chrom, chrom_sort, pos, end, offset, sample_index)
-        values (?, ?, ?, ?, ?, ?)
-        """,
-        [
-            (row[0], row[1], row[2], row[3], row[19], row[5])
-            for row in rows
-            if int(row[3]) > int(row[2])
-        ],
     )
 
 def _insert_stat_rows(connection: sqlite3.Connection, stats: ActiveGenomeIndexStats) -> None:

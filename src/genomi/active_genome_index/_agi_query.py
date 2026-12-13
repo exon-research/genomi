@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +10,8 @@ from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
 from .agi_info import unpack_agi_info
-from .filtering import passing_filter_sql
+from .filtering import passing_call_sql
+from .intervals import covering_sql
 from .observations import normalize_allele
 from .reference_coverage import reference_segments
 from .vcf import parse_info, parse_sample
@@ -41,7 +42,7 @@ def read_anchors(
     """Look up all anchors on one connection, without expanding spans."""
     if limit < 1:
         return [[] for _ in targets]
-    suffix = f" and {passing_filter_sql()}" if pass_only else ""
+    suffix = f" and {passing_call_sql(connection)}" if pass_only else ""
     suffix += " order by chrom_sort, pos, offset, sample_index limit ?"
     identifiers = {key: [key] for key in targets if isinstance(key, str)}
     if identifiers:
@@ -92,13 +93,17 @@ def read_interval_variants(
     sql = f"""
         with targets(contig, lo, hi) as (values {marks}),
         hits(id) as (
-            select distinct r.rowid from targets t
+            select r.rowid from targets t
             cross join records r indexed by records_region_idx
-            where r.chrom=t.contig and r.pos<=t.hi and r.end>=t.lo
+            where r.chrom=t.contig and r.pos between t.lo and t.hi
+            union
+            select r.rowid from targets t
+            cross join records r indexed by records_span_idx
+            where r.chrom=t.contig and {covering_sql("t.lo")}
         ),
         page as (
             select min(r.rowid) as chosen from hits h cross join records r
-            where r.rowid=h.id and r.is_variant=1 and {passing_filter_sql("r.filter")}
+            where r.rowid=h.id and r.is_variant=1 and {passing_call_sql(connection, "r")}
             group by r.chrom, r.pos, r.end, r.rsid, r.ref, r.alt, r.sample_index, r.genotype, r.filter
         )
         select r.* from page p cross join records r where r.rowid=p.chosen
@@ -119,23 +124,25 @@ def query_variant(
     limit: int = 50,
     pass_only: bool = False,
 ) -> list[dict[str, Any]]:
-    agi_path = Path(agi_path)
-    chrom_values = chromosome_aliases(chrom)
-    chrom_placeholders = ", ".join("?" for _ in chrom_values)
-    sql = """
-        select offset, sample_index from records
-        where chrom in ({chrom_placeholders}) and pos = ? and ref = ? and is_variant = 1
-          and instr(',' || alt || ',', ',' || ? || ',') > 0
-    """.format(chrom_placeholders=chrom_placeholders)
-    # Match a complete ALT token, retaining the original allele order for GT.
-    if not alt or "," in alt:
+    if not alt or "," in alt or limit < 1:
         return []
-    params: list[Any] = [*chrom_values, pos, normalize_allele(ref), normalize_allele(alt)]
-    if pass_only:
-        sql += f" and {passing_filter_sql()}"
-    sql += " order by chrom_sort, pos limit ?"
-    params.append(limit)
-    return _query_offsets(agi_path, sql, params)
+    ensure_active_genome_index_complete(agi_path)
+    chrom_values = chromosome_aliases(chrom)
+    marks = ", ".join("?" for _ in chrom_values)
+    # Match a complete token in the original ALT at this exact position.
+    with connect_existing_readonly(agi_path) as connection:
+        passing = f" and {passing_call_sql(connection)}" if pass_only else ""
+        rows = connection.execute(
+            f"""
+            select * from records indexed by records_region_idx
+            where chrom in ({marks}) and pos = ? and ref = ? and is_variant = 1
+              and instr(',' || alt || ',', ',' || ? || ',') > 0 {passing}
+            order by chrom_sort, pos, offset, sample_index limit ?
+            """,
+            (*chrom_values, pos, normalize_allele(ref), normalize_allele(alt), limit),
+        )
+        return [_index_record_to_dict(row) for row in rows]
+
 
 def query_region(
     agi_path: str | Path,
@@ -147,31 +154,51 @@ def query_region(
     pass_only: bool = False,
     limit: int = 200,
 ) -> list[dict[str, Any]]:
-    agi_path = Path(agi_path)
     ensure_active_genome_index_complete(agi_path)
-    chrom_values = chromosome_aliases(chrom)
-    if start == end:
-        return _query_point_region(
-            agi_path,
-            chrom_values,
-            start,
-            variants_only=variants_only,
-            pass_only=pass_only,
-            limit=limit,
-        )
-    chrom_placeholders = ", ".join("?" for _ in chrom_values)
-    sql = """
-        select offset, sample_index from records
-        where chrom in ({chrom_placeholders}) and pos <= ? and end >= ?
-    """.format(chrom_placeholders=chrom_placeholders)
-    params: list[Any] = [*chrom_values, end, start]
+    with connect_existing_readonly(agi_path) as connection:
+        return read_region(connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only, limit=limit)
+
+
+def read_region(
+    connection: sqlite3.Connection,
+    chrom: str,
+    start: int,
+    end: int,
+    *,
+    variants_only: bool,
+    pass_only: bool,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Return distinct source rows, retaining every sample and alternate."""
+    if limit < 1 or start > end:
+        return []
+    aliases = {f"chrom{i}": name for i, name in enumerate(chromosome_aliases(chrom))}
+    marks = ", ".join(f":{key}" for key in aliases)
+    where = f"r.chrom in ({marks})"
     if variants_only:
-        sql += " and is_variant = 1"
+        where += " and r.is_variant = 1"
     if pass_only:
-        sql += f" and {passing_filter_sql()}"
-    sql += " order by chrom_sort, pos limit ?"
-    params.append(limit)
-    return _query_offsets(agi_path, sql, params)
+        where += f" and {passing_call_sql(connection, 'r')}"
+    # Earlier spans and anchors within the interval are disjoint. A point
+    # read prioritizes the anchor, then the nearest covering spans, before
+    # restoring genomic order. A range pages in genomic order throughout.
+    order = "pos desc" if start == end else "chrom_sort, pos"
+    sql = f"""
+        with hits as (
+            select r.* from records r indexed by records_region_idx
+            where {where} and r.pos between :lo and :hi
+            union all
+            select r.* from records r indexed by records_span_idx
+            where {where} and {covering_sql(":lo")}
+        )
+        select * from hits order by {order}, offset, sample_index limit :limit
+    """
+    rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit))
+    records = [_index_record_to_dict(row) for row in rows]
+    if start == end:
+        records.sort(key=lambda r: (r["pos"], r["offset"], r["sample_index"]))
+    return records
+
 
 def coverage_query(
     agi_path: str | Path,
@@ -181,8 +208,11 @@ def coverage_query(
     *,
     limit: int = 200,
 ) -> dict[str, Any]:
-    records = query_region(agi_path, chrom, start, end, variants_only=False, limit=limit)
-    merged, _ = reference_segments(records, start, end)
+    # A hidden deletion or no-call may invalidate the entire first page.
+    limit = max(0, limit)
+    records = query_region(agi_path, chrom, start, end, variants_only=False, limit=limit + 1)
+    truncated = len(records) > limit
+    merged, _ = reference_segments([] if truncated else records, start, end)
     covered_bases = sum(segment_end - segment_start + 1 for segment_start, segment_end in merged)
     requested_bases = end - start + 1
     result: dict[str, Any] = {
@@ -190,217 +220,16 @@ def coverage_query(
         "start": start,
         "end": end,
         "requested_bases": requested_bases,
-        "covered_bases": covered_bases,
-        "covered_fraction": covered_bases / requested_bases if requested_bases else 0,
+        "covered_bases": None if truncated else covered_bases,
+        "covered_fraction": covered_bases / requested_bases if requested_bases and not truncated else None,
         "segments": [{"start": left, "end": right} for left, right in merged],
-        "records": records,
-        "truncated": len(records) >= limit,
+        "records": records[:limit],
+        "truncated": truncated,
     }
     # reference_pending is stamped once, centrally, by the dispatch chokepoint
     # (operations.registry.table) for reference-dependent operations — not here,
     # so there is a single source of truth.
     return result
-
-def _query_offsets(
-    agi_path: str | Path,
-    sql: str,
-    params: Iterable[Any],
-) -> list[dict[str, Any]]:
-    ensure_active_genome_index_complete(agi_path)
-    with connect_existing_readonly(agi_path) as connection:
-        offsets = [
-            (int(row["offset"]), _row_sample_index(row))
-            for row in _execute_offset_query(connection, sql, params)
-        ]
-    return _records_from_active_genome_index_offsets(agi_path, offsets)
-
-def _query_point_region(
-    agi_path: Path,
-    chrom_values: list[str],
-    pos: int,
-    *,
-    variants_only: bool,
-    pass_only: bool,
-    limit: int,
-) -> list[dict[str, Any]]:
-    if limit <= 0:
-        return []
-
-    chrom_placeholders = ", ".join("?" for _ in chrom_values)
-    exact_sql = """
-        select offset, sample_index, chrom_sort, pos, end
-        from records
-        where chrom in ({chrom_placeholders}) and pos = ?
-    """.format(chrom_placeholders=chrom_placeholders)
-    exact_params: list[Any] = [*chrom_values, pos]
-    if variants_only:
-        exact_sql += " and is_variant = 1"
-    if pass_only:
-        exact_sql += f" and {passing_filter_sql()}"
-    exact_sql += " order by chrom_sort, pos limit ?"
-    exact_params.append(limit)
-
-    offset_rows: list[tuple[int, int, int, int, int]] = []
-    with connect_existing_readonly(agi_path) as connection:
-        offset_rows.extend(_offset_rows(_execute_offset_query(connection, exact_sql, exact_params)))
-        remaining = limit - len(offset_rows)
-        if remaining > 0:
-            offset_rows.extend(
-                _point_spanning_offset_rows(
-                    connection,
-                    chrom_values,
-                    pos,
-                    variants_only=variants_only,
-                    pass_only=pass_only,
-                    limit=remaining,
-                )
-            )
-
-    offset_rows = _dedupe_offset_rows(offset_rows)
-    offset_rows.sort(key=lambda item: (item[2], item[3], item[0], item[1]))
-    return _records_from_active_genome_index_offsets(
-        agi_path,
-        [(offset, sample_index) for offset, sample_index, _chrom_sort_value, _pos, _end in offset_rows[:limit]],
-    )
-
-def _point_spanning_offset_rows(
-    connection: sqlite3.Connection,
-    chrom_values: list[str],
-    pos: int,
-    *,
-    variants_only: bool,
-    pass_only: bool,
-    limit: int,
-) -> list[tuple[int, int, int, int, int]]:
-    rows = _point_spanning_offset_rows_from_spans(
-        connection,
-        chrom_values,
-        pos,
-        variants_only=variants_only,
-        pass_only=pass_only,
-        limit=limit,
-    )
-    if rows is not None:
-        return rows
-    return _point_spanning_offset_rows_from_records(
-        connection,
-        chrom_values,
-        pos,
-        variants_only=variants_only,
-        pass_only=pass_only,
-        limit=limit,
-    )
-
-def _point_spanning_offset_rows_from_spans(
-    connection: sqlite3.Connection,
-    chrom_values: list[str],
-    pos: int,
-    *,
-    variants_only: bool,
-    pass_only: bool,
-    limit: int,
-) -> list[tuple[int, int, int, int, int]] | None:
-    chrom_placeholders = ", ".join("?" for _ in chrom_values)
-    sql = """
-        select r.offset, r.sample_index, r.chrom_sort, r.pos, r.end
-        from spans s
-        join records r on r.offset = s.offset and r.sample_index = s.sample_index
-        where s.chrom in ({chrom_placeholders}) and s.pos < ? and s.end >= ?
-    """.format(chrom_placeholders=chrom_placeholders)
-    params: list[Any] = [*chrom_values, pos, pos]
-    if variants_only:
-        sql += " and r.is_variant = 1"
-    if pass_only:
-        sql += f" and {passing_filter_sql('r.filter')}"
-    sql += " order by s.pos desc limit ?"
-    params.append(limit)
-    try:
-        return _offset_rows(_execute_offset_query(connection, sql, params))
-    except sqlite3.OperationalError as exc:
-        if "no such table: spans" in str(exc):
-            return None
-        raise
-
-def _point_spanning_offset_rows_from_records(
-    connection: sqlite3.Connection,
-    chrom_values: list[str],
-    pos: int,
-    *,
-    variants_only: bool,
-    pass_only: bool,
-    limit: int,
-) -> list[tuple[int, int, int, int, int]]:
-    chrom_placeholders = ", ".join("?" for _ in chrom_values)
-    covering_sql = """
-        select offset, sample_index, chrom_sort, pos, end
-        from records
-        where chrom in ({chrom_placeholders}) and pos < ?
-    """.format(chrom_placeholders=chrom_placeholders)
-    covering_params: list[Any] = [*chrom_values, pos]
-    if variants_only:
-        covering_sql += " and is_variant = 1"
-    if pass_only:
-        covering_sql += f" and {passing_filter_sql()}"
-    covering_sql += " order by pos desc limit ?"
-    covering_params.append(max(limit, 25))
-    return [
-        row
-        for row in _offset_rows(_execute_offset_query(connection, covering_sql, covering_params))
-        if row[4] >= pos
-    ][:limit]
-
-def _offset_rows(rows: Iterable[sqlite3.Row]) -> list[tuple[int, int, int, int, int]]:
-    return [
-        (
-            int(row["offset"]),
-            _row_sample_index(row),
-            int(row["chrom_sort"]),
-            int(row["pos"]),
-            int(row["end"]),
-        )
-        for row in rows
-    ]
-
-def _execute_offset_query(
-    connection: sqlite3.Connection,
-    sql: str,
-    params: Iterable[Any],
-) -> list[sqlite3.Row]:
-    try:
-        return list(connection.execute(sql, tuple(params)))
-    except sqlite3.OperationalError as exc:
-        if "sample_index" not in str(exc):
-            raise
-        return list(connection.execute(sql.replace(", sample_index", ""), tuple(params)))
-
-
-def _dedupe_offset_rows(offset_rows: list[tuple[int, int, int, int, int]]) -> list[tuple[int, int, int, int, int]]:
-    seen: set[tuple[int, int]] = set()
-    output = []
-    for row in offset_rows:
-        key = (row[0], row[1])
-        if key in seen:
-            continue
-        seen.add(key)
-        output.append(row)
-    return output
-
-def _records_from_active_genome_index_offsets(agi_path: str | Path, offsets: Iterable[tuple[int, int]]) -> list[dict[str, Any]]:
-    records = []
-    with connect_existing_readonly(agi_path) as connection:
-        for offset, sample_index in offsets:
-            row = connection.execute(
-                """
-                select *
-                from records
-                where offset = ? and sample_index = ?
-                limit 1
-                """,
-                (offset, sample_index),
-            ).fetchone()
-            if row is not None:
-                records.append(_index_record_to_dict(row))
-    return records
 
 def _index_record_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     ref = None if row["ref"] == "." else row["ref"]

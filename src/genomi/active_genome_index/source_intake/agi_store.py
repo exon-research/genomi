@@ -19,6 +19,7 @@ from .._agi_schema import (
     ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED,
     ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS,
     REQUIRED_QUERY_OBJECTS,
+    _reset_schema,
 )
 from ..active_genome_index import ActiveGenomeIndexSchemaTooNew, SCHEMA_VERSION, _chrom_sort
 from ..active_genome_index import connect as connect_active_genome_index
@@ -77,85 +78,7 @@ def _array_record_row(
 
 def _reset_source_active_genome_index_schema(connection: sqlite3.Connection) -> None:
     guard_agi_rebuild(connection)
-    connection.executescript(
-        """
-        pragma page_size = 16384;
-        pragma journal_mode = off;
-        pragma synchronous = off;
-        pragma temp_store = memory;
-
-        drop table if exists metadata;
-        drop table if exists stats;
-        drop table if exists spans;
-        drop table if exists records;
-        drop table if exists source_header_lines;
-
-        create table metadata (
-            key text primary key,
-            value text not null
-        );
-
-        create table stats (
-            key text primary key,
-            value text not null
-        );
-
-        create table records (
-            chrom text not null,
-            chrom_sort integer not null,
-            pos integer not null,
-            end integer not null,
-            rsid text,
-            sample_index integer not null default 0,
-            sample_name text,
-            info_genes text,
-            info text,
-            ref text not null,
-            alt text not null,
-            qual text,
-            filter text not null,
-            is_variant integer not null,
-            format text,
-            sample text,
-            genotype text,
-            depth integer,
-            genotype_quality integer,
-            offset integer not null,
-            line_length integer not null,
-            record_kind text not null,
-            observed_alleles text
-        );
-
-        create table spans (
-            chrom text not null,
-            chrom_sort integer not null,
-            pos integer not null,
-            end integer not null,
-            offset integer not null,
-            sample_index integer not null default 0
-        );
-
-        create table source_header_lines (
-            line_number integer primary key,
-            line text not null
-        );
-        """
-    )
-
-
-def _create_source_query_indexes(connection: sqlite3.Connection) -> None:
-    connection.executescript(
-        """
-        create index records_rsid_idx on records(rsid) where rsid is not null;
-        create index records_multiple_ids_idx on records(rsid) where rsid is not null and instr(rsid, ';') > 0;
-        create index records_region_idx on records(chrom, pos, end);
-        create index records_variant_idx on records(chrom, pos, ref, alt) where is_variant = 1;
-        create index records_export_idx on records(is_variant, filter, chrom_sort, pos) where is_variant = 1;
-        create index records_offset_sample_idx on records(offset, sample_index);
-        create index records_record_kind_idx on records(record_kind, chrom, pos);
-        create index spans_region_idx on spans(chrom, pos, end);
-        """
-    )
+    _reset_schema(connection)
 
 
 def _insert_source_active_genome_index_metadata(

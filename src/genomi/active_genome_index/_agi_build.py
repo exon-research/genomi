@@ -649,7 +649,6 @@ def _merge_active_genome_index_shards(connection: sqlite3.Connection, shard_resu
         connection.execute(f"attach database ? as {alias}", (str(result["shard_path"]),))
         try:
             connection.execute(f"insert into records select * from {alias}.records")
-            connection.execute(f"insert into spans select * from {alias}.spans")
             connection.commit()
         finally:
             connection.execute(f"detach database {alias}")

@@ -27,7 +27,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
-from ._agi_query import coverage_query, query_region, query_variant, read_anchors, read_interval_variants
+from ._agi_query import coverage_query, query_variant, read_anchors, read_interval_variants, read_region
 from ._agi_readiness import (
     REFERENCE_PENDING_NOTE,
     active_genome_index_summary,
@@ -35,7 +35,7 @@ from ._agi_readiness import (
     ensure_active_genome_index_complete,
 )
 from ._agi_schema import connect_existing_readonly, read_header_from_active_genome_index
-from .filtering import passing_filter_sql
+from .filtering import passing_call_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
 from .site_calls import callset_scope as _callset_scope
@@ -175,16 +175,24 @@ class ActiveGenomeIndexReader:
         pass_only: bool = False,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
-        self.ensure_ready()
-        return query_region(
-            self.agi_path,
-            chrom,
-            start,
-            end,
-            variants_only=variants_only,
-            pass_only=pass_only,
-            limit=limit,
-        )
+        return self.query_regions(
+            [(chrom, start, end)], variants_only=variants_only, pass_only=pass_only, limit=limit
+        )[0]
+
+    def query_regions(
+        self,
+        intervals: Sequence[tuple[str, int, int]],
+        *,
+        variants_only: bool = False,
+        pass_only: bool = False,
+        limit: int = 200,
+    ) -> list[list[JsonObject]]:
+        """Read one group per closed interval in input order, with independent limits."""
+        with self.connect() as connection:
+            return [
+                read_region(connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only, limit=limit)
+                for chrom, start, end in intervals
+            ]
 
     def coverage(self, chrom: str, start: int, end: int, *, limit: int = 200) -> dict[str, Any]:
         self.ensure_ready()
@@ -200,7 +208,7 @@ class ActiveGenomeIndexReader:
                 where rsid is not null
                   and (rsid glob 'rs*' or instr(rsid, ';rs') > 0)
                   and is_variant = 1
-                  and {passing_filter_sql()}
+                  and {passing_call_sql(connection)}
                 order by rsid, chrom_sort, pos
                 """
             ):

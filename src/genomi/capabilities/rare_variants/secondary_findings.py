@@ -51,7 +51,11 @@ _NO_RECORD_REASON_BY_SCOPE = {
     "variant_sites_only": NOT_ASSESSED_REFERENCE_NOT_RECORDED,
     "variant_sites_and_reference_blocks": NOT_ASSESSED_NOT_COVERED,
 }
-_SITE_STATE_REASONS = {"no_call": NOT_ASSESSED_NO_CALL, "low_quality_call": NOT_ASSESSED_LOW_QUALITY}
+_SITE_STATE_REASONS = {
+    "no_call": NOT_ASSESSED_NO_CALL,
+    "low_quality_call": NOT_ASSESSED_LOW_QUALITY,
+    "conflicting_calls": "conflicting_calls_at_position",
+}
 _TWO_COPY_RULES = {acmg.TWO_COPIES, acmg.HFE_C282Y_TWO_COPIES}
 
 
@@ -102,23 +106,30 @@ def screen_secondary_findings(
     )
 
     findings: list[JsonObject] = []
+    unresolved: list[JsonObject] = []
     genes: list[JsonObject] = []
     for gene in sorted(acmg.GENES):
         definition = acmg.GENES[gene]
-        gene_findings = [
-            _finding(best[allele], info_by_allele.get(allele, {}), definition)
-            for allele in sorted(listed.get(gene, ()))
-            if allele in best
-        ]
-        _set_reporting_fit(gene_findings, definition["reporting_rule"])
-        findings.extend(gene_findings)
+        gene_findings = []
         not_assessed: Counter[str] = Counter()
-        for allele in listed.get(gene, ()):
+        for allele in sorted(listed.get(gene, ())):
+            # An allele join alone cannot settle contradictory or weak calls.
+            # Apply the site assessment before counting either copy of a pair.
+            reason = _not_assessed_reason(allele, calls.get(allele[:2]), callset_scope)
             if allele in best:
-                continue
-            reason = _not_assessed_reason(allele, calls.get((allele[0], allele[1])), callset_scope)
+                finding = _finding(best[allele], info_by_allele.get(allele, {}), definition)
+                genotype = finding["genotype"]
+                if genotype["call_confidence"] in {observed.LOW_QUALITY_CALL, observed.QUALITY_NOT_REPORTED} and not reason:
+                    reason = NOT_ASSESSED_LOW_QUALITY
+                if reason:
+                    genotype["call_confidence"] = "unresolved"
+                    unresolved.append({**finding, "reason": reason})
+                else:
+                    gene_findings.append(finding)
             if reason:
                 not_assessed[reason] += 1
+        _set_reporting_fit(gene_findings, definition["reporting_rule"])
+        findings.extend(gene_findings)
         listed_count = len(listed.get(gene, ()))
         gene_row: JsonObject = {
             "gene": gene,
@@ -142,13 +153,15 @@ def screen_secondary_findings(
     result: JsonObject = {
         "capability": CAPABILITY_ID,
         "status": "completed",
-        "coverage_state": "data_returned" if findings else "in_scope_empty",
+        "coverage_state": "data_returned" if findings or unresolved else "in_scope_empty",
         "genome_build": genome_build,
         "secondary_findings_list": {**acmg.LIST_SOURCE, "gene_count": len(acmg.GENES)},
         "findings": findings,
         "genes": genes,
         "not_covered_by_screen": list(acmg.NOT_COVERED_BY_SCREEN),
     }
+    if unresolved:
+        result["unresolved_matches"] = unresolved
     coverage = _env._coverage(
         libraries=[{"library": f"clinvar-{clinvar_build.lower()}", "state": "installed", "release": release["release"]}],
         consulted_sources=["active_genome_index", "clinvar", "acmg_secondary_findings_list"],
