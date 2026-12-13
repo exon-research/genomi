@@ -75,13 +75,14 @@ Edit this section only with explicit owner approval.
    allowed in tool output is evidence content authored by the user or by
    an upstream public source.
 
-15. Every tool returns one presented shape.
-   The shape leads with the envelope (headline first), keeps the full
-   work-trace — steps, coverage, observations, source-level lists,
-   materialization state, typed warnings — so the host agent can judge
-   what the tool did, and prunes pure noise (empty arrays,
-   false-defaulted scalars, local filesystem paths). Hosts read it as
-   delivered.
+15. Preserve one canonical presentation and its full work trace.
+   Keep the envelope, steps, coverage, observations, source records,
+   materialization state and typed warnings. Prune empty noise and local
+   paths. A host may request compact tables for completed evidence jobs.
+   Each row must reconstruct its canonical record exactly, including nulls,
+   order and contradictory evidence. Keep policy and defaults intact.
+   Include a session-checked, digest-bound replay of the full presentation.
+   Return the canonical shape if replay is unavailable or tables cost more.
 
 16. Guidance codes must be self-explanatory.
    Each `guidance` entry is a stable identifier shaped as
@@ -299,7 +300,10 @@ comes from Genomi operations and result envelopes.
 7. Inspect `defaults_applied` in every result. These defaults are part of the
    reasoning chain; change them in a follow-up call when the user's intent or
    evidence context requires a different assumption.
-8. Inspect the returned evidence. When the investigation spans multiple tools or
+8. For repeated evidence rows, `view="compact"` on `genomi.invoke` or
+   `genomi.check_background_job` can reduce context. Read each row using its
+   table's ordered columns. Follow `full_trace` to replay the full result.
+   Inspect the returned evidence. When the investigation spans multiple tools or
    produces a material finding, append a journal entry with evidence links.
 9. Continue within the same category when the next question is local to that
    evidence. If the evidence shows another category is needed, discover that

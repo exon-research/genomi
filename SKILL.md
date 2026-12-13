@@ -54,6 +54,19 @@ explicit override. For searches supply the original wording as
 `semantic_context.raw_query`. Optional `host_expansions` and `host_entities`
 are retrieval terms. Check `term_matches`, `term_misses` and source coverage.
 
+## Optional compact evidence
+
+Pass `"view":"compact"` beside `tool` and `params` in `genomi.invoke`, or
+beside `job_id` in `genomi.check_background_job`. Completed evidence jobs
+can return repeated records as `{"columns":[...],"rows":[[...]]}`.
+Pair each row with its table's ordered columns. Every value is retained.
+Small results, irregular records and inline calls keep their usual shape.
+
+For the original records, call `full_trace.operation` with `full_trace.params`
+in the same approved session and read `operation_result`. A changed result,
+lost job or changed authorization can prevent replay. For pending work
+use the returned `check` parameters to keep the view.
+
 ## Continue from evidence
 
 Read `defaults_applied`, the `evidence_envelope`, source records and warnings.

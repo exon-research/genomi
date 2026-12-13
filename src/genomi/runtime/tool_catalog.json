@@ -35,6 +35,11 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "view": {
+            "type": "string",
+            "enum": ["full", "compact"],
+            "description": "Compact requests lossless tables with full_trace for completed evidence jobs. Otherwise full."
+          },
           "tool": {
             "type": "string",
             "description": "Qualified operation from the skill, such as health_markers.review_genome."
@@ -145,6 +150,16 @@
         "properties": {
           "job_id": {
             "type": "string"
+          },
+          "view": {
+            "type": "string",
+            "enum": ["full", "compact"],
+            "description": "Use compact to request lossless tables for completed evidence jobs."
+          },
+          "trace_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Replay the full result using the job_id and digest supplied in full_trace."
           },
           "job_path": {
             "$ref": "#/schema_fragments/properties/local_path"

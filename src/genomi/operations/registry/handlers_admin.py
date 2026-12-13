@@ -772,11 +772,16 @@ def _refresh_active_metadata_index(active: JsonObject) -> JsonObject:
 
 
 def _runtime_check_background_job(params: JsonObject) -> JsonObject:
+    from ...interfaces.evidence_view import job_evidence_view
     from ...interfaces.presentation import present_result
     from ...runtime import background_jobs
 
     job_id = _optional_str(params, "job_id")
     job_path = _optional_str(params, "job_path")
+    compact = params.get("view") == "compact"
+    expected = params.get("trace_sha256")
+    if expected is not None and (compact or not job_id or job_path):
+        raise OperationError("invalid_params", "Use the supplied trace digest with only its job_id for full replay.")
     if not job_id and not job_path:
         raise OperationError("invalid_params", "genomi.check_background_job requires job_id or job_path")
     try:
@@ -789,7 +794,11 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise OperationError("background_job_not_found", str(exc)) from exc
 
+    if expected is not None and (job.get("status") != "completed" or job.get("job_id") != job_id):
+        raise OperationError("evidence_trace_changed", "The completed evidence job is unavailable.")
     payload = background_jobs.public_job_status(job)
+    if compact and job_id and payload.get("status") == "in_progress":
+        payload["check"]["params"]["view"] = "compact"
     if isinstance(job.get("params"), dict):
         try:
             defaults = defaults_applied_for_call(str(job.get("operation") or ""), dict(job.get("params") or {}))
@@ -802,7 +811,10 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
         result = job.get("result") or {}
         if not isinstance(result, dict):
             raise OperationError("invalid_background_result", "background operation result must be an object")
-        payload["operation_result"] = present_result(operation, result)
+        payload["operation_result"] = job_evidence_view(
+            job, present_result(operation, result),
+            compact=compact and job_id == job.get("job_id") and not job_path, expected=expected,
+        )
     return payload
 
 

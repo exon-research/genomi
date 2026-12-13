@@ -18,6 +18,7 @@ from ..operations import (
 )
 from ..runtime import background_jobs, context
 from .presentation import present_error, present_result
+from .evidence_view import job_evidence_view
 
 JsonObject = dict[str, Any]
 JSONRPC_VERSION = "2.0"
@@ -163,7 +164,10 @@ def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObjec
             result = job.get("result") or {}
             if not isinstance(result, dict):
                 raise OperationError("invalid_background_result", "background operation result must be an object")
-            presented = present_result(operation, result)
+            presented = job_evidence_view(
+                job, present_result(operation, result),
+                compact=name == "genomi.invoke" and arguments.get("view") == "compact",
+            )
         elif job.get("status") == "failed":
             error = job.get("error") if isinstance(job.get("error"), dict) else {}
             failure = OperationError.from_job_error(
@@ -176,6 +180,8 @@ def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObjec
             raise failure
         else:
             presented = background_jobs.public_job_status(job, timeout_seconds=timeout_seconds)
+            if name == "genomi.invoke" and arguments.get("view") == "compact":
+                presented["check"]["params"]["view"] = "compact"
             defaults = defaults_applied_for_call(operation, params)
             if defaults:
                 presented["defaults_applied"] = defaults
