@@ -288,6 +288,20 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(reference["status"], "completed")
         self.assertEqual(reference["development_population_distance"], {"status": "development_ancestry_not_reported"})
 
+    def test_disjoint_reference_samples_preserve_the_raw_score(self) -> None:
+        # The genotype VCFs are already written. Give the PCA panel disjoint IDs.
+        for sample in self.world.samples:
+            sample["sample_id"] = f"other_{sample['sample_id']}"
+        result = self._ready()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "insufficient_reference_samples")
+        self.assertEqual(reference["reference_sample_count"], 0)
+        self.assertEqual(reference["reference_panel"]["sample_count"], 120)
+        self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
+
     def test_missing_reference_genotypes_ask_before_any_percentile(self) -> None:
         self.world.install_ancestry_panel()
         self._use_person()

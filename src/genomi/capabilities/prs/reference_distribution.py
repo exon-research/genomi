@@ -379,7 +379,7 @@ def _labelled_reference_samples(panel_samples: list[str], placement_samples: lis
     return {
         "columns": np.asarray(columns, dtype=int),
         "labels": labels,
-        "coordinates": np.asarray(coordinates, dtype=float).reshape(len(labels), -1),
+        "coordinates": np.asarray(coordinates, dtype=float) if coordinates else np.empty((0, 0)),
     }
 
 
