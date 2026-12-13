@@ -8,7 +8,7 @@ from .arrays import (
     parse_consumer_array_source,
     SUPPORTED_CONSUMER_ARRAY_FORMATS,
 )
-from .detection import detect_source
+from .detection import SourceDetection, detect_source
 from .genome_bundle import parse_genome_bundle_source
 from .sequencing import parse_bam_source, parse_fastq_source
 from .vcf import _parse_vcf_active_genome_index
@@ -37,12 +37,14 @@ def parse_source(
     force: bool = False,
     max_records: int | None = None,
     parallel_workers: int | None = None,
+    managed_detection: SourceDetection | None = None,
 ) -> JsonObject:
     source_path = expand_user_path(source)
-    detection = detect_source(source_path)
+    detection = managed_detection or detect_source(source_path)
     if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
         result = _parse_vcf_active_genome_index(
             source_path,
+            managed=managed_detection is not None,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,

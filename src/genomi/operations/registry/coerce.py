@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.read_scope import bind_snapshot
+from ...active_genome_index.source_intake.published import finish_publication
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
@@ -187,6 +188,7 @@ def _remember_source_result(
         )
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
+    finish_publication(agi_intake_source_path, result, active)
     agent_result = _hide_intake_source_after_digitization(result) if status == "parsed" else dict(result)
     agent_result["active_genome_index"] = runtime_context.describe_agi_record(active)
     return agent_result

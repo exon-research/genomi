@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from ...active_genome_index import source_intake
+from ...active_genome_index.source_intake.published import managed_intake
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, resources, skill_assets
 from ...runtime.libraries import manager as library_manager
@@ -882,27 +883,29 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
         raise _unusable_genome_source(source)
     set_default_user = _bool(params, "set_default_user")
-    result = source_intake.parse_source(
-        source,
-        evidence_db=_optional_path(params, "db"),
-        source_evidence_db=_optional_path(params, "source_evidence_db"),
-        shared_evidence_db=_optional_path(params, "shared_db"),
-        reference_fasta=_optional_path(params, "reference_fasta"),
-        auto_reference_fasta=_bool(params, "auto_reference_fasta", True),
-        genome_build=_str(params, "genome_build", "auto"),
-        force=_bool(params, "force"),
-        max_records=params.get("max_records"),
-        parallel_workers=_optional_int(params, "parallel_workers"),
-    )
-    result_status = str(result.get("status") or "")
-    parse_completed = result_status == "completed"
-    parsed = _remember_source_result(
-        source,
-        result,
-        status="parsed" if parse_completed else (result_status or "blocked"),
-        user_nickname=params.get("user_nickname"),
-        set_default_user=set_default_user,
-    )
+    with managed_intake(source) as detection:
+        result = source_intake.parse_source(
+            source,
+            managed_detection=detection,
+            evidence_db=_optional_path(params, "db"),
+            source_evidence_db=_optional_path(params, "source_evidence_db"),
+            shared_evidence_db=_optional_path(params, "shared_db"),
+            reference_fasta=_optional_path(params, "reference_fasta"),
+            auto_reference_fasta=_bool(params, "auto_reference_fasta", True),
+            genome_build=_str(params, "genome_build", "auto"),
+            force=_bool(params, "force"),
+            max_records=params.get("max_records"),
+            parallel_workers=_optional_int(params, "parallel_workers"),
+        )
+        result_status = str(result.get("status") or "")
+        parse_completed = result_status == "completed"
+        parsed = _remember_source_result(
+            source,
+            result,
+            status="parsed" if parse_completed else (result_status or "blocked"),
+            user_nickname=params.get("user_nickname"),
+            set_default_user=set_default_user,
+        )
     build_status = ""
     steps = result.get("steps")
     if isinstance(steps, list) and steps and isinstance(steps[0], dict):

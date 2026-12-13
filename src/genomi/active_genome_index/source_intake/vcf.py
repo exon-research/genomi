@@ -23,6 +23,8 @@ from ..active_genome_index import (
     default_agi_path,
 )
 from .._agi_schema import _upsert_metadata
+from .._agi_build import _cached_active_genome_index_if_usable
+from .published import published_cache
 from ..canonical import build_canonical_bgzip
 from ..identity import source_content_sha256
 from .agi_store import JsonObject, _init_source_evidence_db
@@ -45,6 +47,7 @@ def _parse_vcf_active_genome_index(
     max_records: int | None,
     parallel_workers: int | None,
     agi_source_format: str | None = None,
+    managed: bool = False,
 ) -> JsonObject:
     effective_agi_source_format = agi_source_format or detection.source_format
     effective_build = resolve_genome_build(source_path, genome_build)
@@ -100,7 +103,18 @@ def _parse_vcf_active_genome_index(
                 with contextlib.suppress(FileNotFoundError):
                     intake_for_canonical.unlink()
         canonical_path = Path(canonical_result["canonical_path"])
-        agi_result = create_active_genome_index(
+        cache = None
+        if managed and detection.source_format == "vcf":
+            cache = published_cache(
+                agi_path, intake_content_sha256,
+                agi_id=sample_slug_from_source(source_path, source_format="vcf"), force=force,
+            )
+        cached = _cached_active_genome_index_if_usable(
+            canonical_path, cache, include_reference=True, max_records=max_records,
+            source_format=effective_agi_source_format, provider=detection.provider,
+            genome_build=effective_build, source_content_sha256=intake_content_sha256,
+        ) if cache else None
+        agi_result = cached or create_active_genome_index(
             canonical_path,
             agi_path,
             include_reference=True,
@@ -128,7 +142,7 @@ def _parse_vcf_active_genome_index(
         else:
             _discard_canonical(canonical_path, keep=None)
             _discard_canonical(index_canonical, keep=None)
-    outputs: dict[str, Any] = {"agi_path": str(agi_path)}
+    outputs: dict[str, Any] = {"agi_path": agi_result["agi_path"]}
     if reference_job is not None:
         outputs["reference_pass_job_id"] = reference_job.get("job_id")
         outputs["reference_pass_job_path"] = reference_job.get("job_path")

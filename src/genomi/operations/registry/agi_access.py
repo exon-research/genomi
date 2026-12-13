@@ -316,7 +316,9 @@ def _resolved_index_path(params: JsonObject | None, *, agi_id: str | None = None
     if not run:
         return None
     if run.get("agi_build_path"):
-        return expand_user_path(str(run["agi_build_path"]))
+        build = expand_user_path(str(run["agi_build_path"]))
+        if build.is_file():
+            return build
     return _index_path_for_run(run, {})
 
 

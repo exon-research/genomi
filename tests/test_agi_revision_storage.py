@@ -10,6 +10,7 @@ from genomi.active_genome_index import revisions
 from genomi.active_genome_index.active_genome_index import connect_existing, create_active_genome_index
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
 from genomi.runtime import context as runtime_context
+from genomi.operations.registry.errors import OperationError
 
 
 @pytest.fixture
@@ -76,3 +77,98 @@ def test_repeat_registration_checks_one_artifact_and_rejects_changes(agi_build, 
     with pytest.raises(revisions.ActiveGenomeIndexArtifactIntegrityError):
         runtime_context.save_agi_to_registry(run, root=tmp_path)
     assert runtime_context.load_registry(tmp_path)["agi_revisions"][run["agi_snapshot_id"]] == pin
+
+
+@pytest.fixture
+def managed_vcf(tmp_path, monkeypatch):
+    from genomi.operations import call_operation
+
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GENOMI_CONTEXT", "")
+    monkeypatch.setenv("GENOMI_SESSION_ID", "test-vcf-publication")
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
+    source = tmp_path / "calls.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join(
+            f"1\t{i}\trs{i}\tA\tG\t.\tPASS\tNOTE={'t' * 200}{i}\tGT:DP:GQ\t0/1:31:99\n"
+            for i in range(1, 201)
+        )
+    )
+
+    def parse(**options):
+        return call_operation("genomi.parse_source", {"source": str(source), "genome_build": "GRCh38", **options})
+
+    return parse
+
+
+def test_registered_vcf_reuses_one_snapshot_and_retains_forced_history(managed_vcf):
+    first = managed_vcf()
+    run = runtime_context.active_agi_record()
+    original = Path(run["agi_path"])
+    build = Path(run["agi_build_path"])
+    assert first["outputs"]["agi_path"] == run["outputs"]["agi_path"] == str(original)
+    assert first["steps"][0]["result"]["agi_path"] == str(original)
+    assert [p for p in build.parent.rglob("*.sqlite") if p.is_file()] == [original]
+    for params in ({}, {"max_records": 4}):
+        repeat = managed_vcf(**params)
+        assert repeat["steps"][0]["result"]["status"] == "cached"
+        assert repeat["outputs"] == first["outputs"]
+        assert runtime_context.active_agi_record()["agi_build_path"] == str(build)
+    limited = managed_vcf(force=True, max_records=3)
+    assert limited["steps"][0]["result"]["stats"]["total_records"] == 3
+    assert managed_vcf(max_records=3)["outputs"] == limited["outputs"]
+    full = managed_vcf()
+    assert full["steps"][0]["result"]["stats"]["total_records"] == 200
+    changed = managed_vcf(genome_build="GRCh37")
+    assert len({r["outputs"]["agi_path"] for r in (first, limited, full, changed)}) == 4
+    assert sum(p.is_file() for p in build.parent.rglob("*.sqlite")) == 4
+    old = open_reader(
+        original,
+        need=ActiveGenomeIndexNeed.VARIANT,
+        expected_artifact_sha256=run["agi_artifact_sha256"],
+        expected_snapshot_id=run["agi_snapshot_id"],
+    )
+    assert old.query_rsid("rs200")[0]["info"]["NOTE"] == "t" * 200 + "200"
+
+
+def test_registration_failure_retains_reusable_work(managed_vcf):
+    with mock.patch(
+        "genomi.runtime.context.agi_selection.save_context_and_registry",
+        side_effect=OSError("publication interrupted"),
+    ):
+        with pytest.raises(OSError, match="publication interrupted"):
+            managed_vcf()
+    recovered = managed_vcf()
+    assert recovered["steps"][0]["result"]["status"] == "cached"
+    assert recovered["steps"][0]["result"]["stats"]["total_records"] == 200
+
+
+def test_registered_vcf_checks_bytes_before_returning_a_cache_hit(managed_vcf):
+    first = managed_vcf()
+    path = Path(first["outputs"]["agi_path"])
+    path.chmod(0o600)
+    with connect_existing(path) as connection:
+        connection.execute("update records set depth=1 where pos=5")
+    with pytest.raises(OperationError, match="integrity") as error:
+        managed_vcf()
+    assert error.value.code == "active_genome_index_artifact_integrity_failed"
+    recovered = managed_vcf(force=True)
+    assert recovered["outputs"]["agi_path"] != str(path)
+    assert path.exists()
+
+
+def test_assign_source_with_explicit_build_preserves_published_revision(managed_vcf):
+    from genomi.operations import call_operation
+
+    managed_vcf()
+    run = runtime_context.active_agi_record()
+    for extra in ({"genome_build": "GRCh38"}, {"agi_path": run["agi_build_path"]}):
+        call_operation("active_genome_index.assign_user_genome", {
+            "nickname": "New profile", "source": run["agi_intake_source_path"], **extra
+        })
+        updated = runtime_context.active_agi_record()
+        assert updated["agi_snapshot_id"] == run["agi_snapshot_id"]
+        assert updated["agi_path"] == run["agi_path"]
+        assert runtime_context.require_registered_agi_revision(updated)["agi_artifact_sha256"] == run["agi_artifact_sha256"]
