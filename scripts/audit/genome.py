@@ -1,0 +1,265 @@
+"""Measure a single-sample public VCF, with separate build and query accounting."""
+
+import hashlib
+import json
+import subprocess
+import os
+import resource
+import statistics
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def measure(label, func, n=5):
+    times = []
+    for _ in range(n):
+        start = time.perf_counter()
+        result = func()
+        times.append(round((time.perf_counter() - start) * 1000, 3))
+    print(
+        json.dumps(
+            dict(
+                stage=label,
+                first_ms=times[0],
+                median_repeat_ms=statistics.median(times[1:]) if n > 1 else None,
+                peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            )
+        ),
+        flush=True,
+    )
+    return result
+
+
+def run(path, build):
+    import pysam
+
+    # Limit this development harness to the public files documented in the audit.
+    known = {
+        "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c": "GRCh38",
+        "5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34": "GRCh37",
+    }
+    with path.open("rb") as f:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1048576), b""):
+            digest.update(chunk)
+    if known.get(digest.hexdigest()) != build:
+        raise ValueError("Expected the public audit fixture and matching build")
+    print(digest.hexdigest(), build, flush=True)
+    with tempfile.TemporaryDirectory() as index_dir:
+        index = Path(index_dir) / "copy.tbi"
+        measure(
+            "tabix_build",
+            lambda: subprocess.run(
+                ["bcftools", "index", "-ft", "-o", str(index), str(path)], check=True
+            ),
+            1,
+        )
+        print(
+            dict(
+                indexer_peak_kib=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            ),
+            flush=True,
+        )
+    # Sample across all autosomes in HG002 and the available chromosome in HG00096.
+    total = int(subprocess.check_output(["bcftools", "index", "-n", str(path)]))
+    print(dict(total=total), flush=True)
+    stride = max(1, total // 256)
+    with pysam.VariantFile(path) as vcf:
+        assert len(vcf.header.samples) == 1
+        targets = [(r.contig, r.pos) for i, r in enumerate(vcf) if i % stride == 0][
+            :256
+        ]
+
+    def indexed():
+        with pysam.VariantFile(path) as vcf:
+            return [
+                [
+                    (r.pos, r.ref, r.alts, r.samples[0]["GT"])
+                    for r in vcf.fetch(c, p - 1, p)
+                    if r.pos == p
+                ]
+                for c, p in targets
+            ]
+
+    expected = measure("pysam_indexed", indexed)
+    with tempfile.TemporaryDirectory() as tmp:
+        positions = Path(tmp) / "targets.tsv"
+        positions.write_text("".join(f"{c}\t{p}\n" for c, p in targets))
+
+        def native():
+            import re
+
+            data = subprocess.check_output(
+                [
+                    "bcftools",
+                    "query",
+                    "-R",
+                    str(positions),
+                    "--regions-overlap",
+                    "0",
+                    "-f",
+                    "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\n",
+                    str(path),
+                ],
+                text=True,
+            )
+            rows = {}
+            for line in data.splitlines():
+                c, p, ref, alt, gt = line.split("\t")
+                rows.setdefault((c, int(p)), []).append(
+                    (
+                        int(p),
+                        ref,
+                        tuple(alt.split(",")),
+                        tuple(map(int, re.split(r"[|/]", gt))),
+                    )
+                )
+            return [rows.get(site, []) for site in targets]
+
+        assert measure("bcftools_targets", native) == expected
+    from genomi.operations import call_operation, require_params_in_input_schema
+    from genomi.operations.registry.agi_access import open_agi
+    from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
+    from genomi.active_genome_index.observations import called_indices
+
+    root = Path(os.environ["GENOMI_HOME"])
+    measure(
+        "parse_register",
+        lambda: call_operation(
+            "genomi.parse_source", dict(source=str(path), genome_build=build)
+        ),
+        1,
+    )
+    print(
+        dict(
+            source_bytes=path.stat().st_size,
+            index_bytes=Path(str(path) + ".tbi").stat().st_size,
+            home_bytes=sum(p.stat().st_size for p in root.rglob("*") if p.is_file()),
+        ),
+        flush=True,
+    )
+
+    def authorize():
+        return open_agi(
+            need=ActiveGenomeIndexNeed.VARIANT, action="measuring public fixture"
+        )
+
+    reader = measure("authorize_verify", authorize, 3)
+    assert reader.complete
+
+    def anchors():
+        return [
+            [
+                (
+                    r["pos"],
+                    r["ref"],
+                    tuple(r["alts"]),
+                    tuple(called_indices(r["genotype"], r["alts"])),
+                )
+                for r in group
+            ]
+            for group in reader.query_anchors(targets)
+        ]
+
+    actual = measure("reader_anchors", anchors)
+    print(
+        dict(
+            anchors=len(targets),
+            records=sum(map(len, expected)),
+            mismatched=sum(x != y for x, y in zip(expected, actual, strict=True)),
+        ),
+        flush=True,
+    )
+    assert actual == expected
+    # A deterministic additive panel, independent of disease annotations.
+    panel = []
+    for (c, p), rows in zip(targets, expected, strict=True):
+        if len(rows) != 1:
+            continue
+        _, ref, alts, gt = rows[0]
+        if len(alts) == 1 and len(ref) == len(alts[0]) == 1 and alts[0].isalpha():
+            panel.append(
+                dict(
+                    chrom=c,
+                    pos=p,
+                    variant_index=len(panel),
+                    reference_allele=ref,
+                    effect_allele=alts[0],
+                    other_allele=ref,
+                    effect_weight=(-1) ** len(panel) * 0.125,
+                )
+            )
+
+    def score():
+        with pysam.VariantFile(path) as vcf:
+            return [
+                next(
+                    r
+                    for r in vcf.fetch(v["chrom"], v["pos"] - 1, v["pos"])
+                    if r.pos == v["pos"]
+                )
+                .samples[0]["GT"]
+                .count(1)
+                * v["effect_weight"]
+                for v in panel
+            ]
+
+    contributions = measure("pysam_panel", score)
+    terms = measure("reader_panel", lambda: reader.dosage_for_variants(panel))
+    matched = [
+        (row["contribution"], amount)
+        for row, amount in zip(terms, contributions, strict=True)
+        if row["status"] == "matched"
+    ]
+    assert matched and all(x == y for x, y in matched)
+    print(
+        dict(
+            panel=len(panel),
+            matched=len(matched),
+            sum_matched=sum(x for x, y in matched),
+            gaps=[t.get("reason") for t in terms if t["status"] != "matched"],
+        ),
+        flush=True,
+    )
+    probes = [
+        dict(chrom=c, pos=p, ref=rows[0][1], alt=rows[0][2][0])
+        for (c, p), rows in zip(targets, expected, strict=True)
+        if rows and rows[0][2][0].isalpha()
+    ][:6]
+    name = "active_genome_index.classify_genotype_support"
+    from genomi.interfaces.presentation import present_result
+
+    def separate():
+        results = []
+        for params in probes:
+            require_params_in_input_schema(name, params)
+            results.append(present_result(name, call_operation(name, params)))
+        return results
+
+    measure("schema_setup", lambda: require_params_in_input_schema(name, probes[0]), 1)
+    before = measure("six_separate", separate, 3)
+    from genomi.analysis import analyze
+
+    calls = [(name, params) for params in probes]
+    after = measure("six_batched", lambda: analyze(calls), 3)
+    print([row.get("support_status") for row in before], flush=True)
+    assert len(before) == len(after) == 6
+    for x, y in zip(before, after, strict=True):
+        for key in (
+            "support_status",
+            "evidence_envelope",
+            "sample_observation",
+            "agi_snapshot_id",
+            "defaults_applied",
+        ):
+            assert key in x and x[key] == y[key], key
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as home:
+        os.environ.update(
+            GENOMI_HOME=home, GENOMI_CONTEXT="", GENOMI_SESSION_ID="public-audit"
+        )
+        run(Path(sys.argv[1]).resolve(), sys.argv[2])
