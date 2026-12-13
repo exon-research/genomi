@@ -960,6 +960,8 @@ def _string_notes(result: dict[str, Any]) -> list[str]:
 
 
 def _status_guidance(status: str) -> list[str]:
+    if status == "background_job_context_changed":
+        return ["background_job_context_changed:verify_session_and_genome_before_retry"]
     if status == "out_of_scope_for_input":
         return ["out_of_scope_for_input:verify_input_against_source_scope"]
     if status in {"active_genome_index_incomplete", "active_genome_index_needs_reparse"}:
@@ -1000,6 +1002,8 @@ def _status_next_actions(status: str, result: dict[str, Any]) -> list[dict[str, 
     explicit = result.get("next_actions")
     if isinstance(explicit, list) and explicit:
         return [dict(item) for item in explicit if isinstance(item, dict)]
+    if status == "background_job_context_changed":
+        return [{"action": "verify_current_context", "operation": "genomi.describe_context"}]
     if status == "in_progress":
         job_id = result.get("job_id")
         return [

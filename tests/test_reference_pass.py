@@ -183,6 +183,38 @@ class ReferencePassRegistrationTests(GenomiRuntimeTestCase):
             self.assertFalse(agi_access.reference_pending_for_call({}))
 
 
+class MixedCallsetTests(GenomiRuntimeTestCase):
+    def test_plain_vcf_is_ready_for_immediate_reference_and_variant_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            vcf = Path(raw) / "mixed.vcf"
+            vcf.write_text(
+                "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
+                "1\t500\trs500\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:42:99\n"
+                "1\t900\trs900\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t0/0:38:99\n"
+                "1\t950\trs950\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t./.:0:0\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(background_jobs, "background_enabled", return_value=True),
+                mock.patch.object(background_jobs, "start_operation_job") as queue,
+            ):
+                parsed = call_operation("genomi.parse_source", {"source": str(vcf)})
+            self.assertTrue(parsed["active_genome_index"]["active_genome_index_readiness"]["complete"])
+            queue.assert_not_called()
+            reader = agi_access.open_agi(
+                need=ActiveGenomeIndexNeed.REFERENCE, action="reading mixed callset", params={}
+            )
+            results = [
+                reader.resolve_locus_genotype("1", pos, ref, alt)["site_observation"]
+                for pos, ref, alt in ((500, "A", "G"), (900, "C", "T"), (950, "C", "T"))
+            ]
+            self.assertEqual(
+                [r["record_type"] for r in results],
+                ["variant_call", "reference_block", "no_call"],
+            )
+
+
 class VariantOnlySourceTests(GenomiRuntimeTestCase):
     """A source whose every record is a variant has no reference tail, so its
     index is complete after the variants pass and no reference job is started."""

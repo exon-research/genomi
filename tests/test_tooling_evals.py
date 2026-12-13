@@ -405,9 +405,13 @@ class ToolingEvals(RareVariantTestCase):
                 "background_job_context_changed",
             )
         self.tool("active_genome_index.revoke_access")
-        self.assertEqual(
-            self.tool(check, error=True, job_id=job_id)["error"],
-            "background_job_context_changed",
+        failure = self.tool(check, error=True, job_id=job_id)
+        self.assertEqual(failure["error"], "background_job_context_changed")
+        envelope = failure["evidence_envelope"]
+        self.assertEqual(envelope["next_actions"][0]["operation"], "genomi.describe_context")
+        self.assertIn(
+            "background_job_context_changed:verify_session_and_genome_before_retry",
+            envelope["guidance"],
         )
 
     def test_dispatched_job_tracks_the_capability_and_contextual_defaults(self):

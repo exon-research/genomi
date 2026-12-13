@@ -76,18 +76,12 @@ def _parse_vcf_active_genome_index(
         source_evidence_db=source_evidence_db,
         shared_evidence_db=shared_db,
     )
-    # Every source parses in two phases on one unified path: Phase A stores
-    # every variant and returns variants_ready (the whole interpretation surface
-    # is live in minutes); Phase B appends the reference-block tail. A gVCF is
-    # ~96% reference blocks so its tail is the bulk of the work; a plain VCF's
-    # reference tail (homref/no-call rows) is tiny and Phase B finishes almost
-    # immediately — but it travels the same code path either way. Only a
-    # capped/forced build (max_records) stays single-phase, since there is no
-    # stable reference tail to defer.
+    # Plain callsets include scattered hom-ref and no-call genotypes. Store
+    # them with the variants so the first query sees one complete revision.
+    # Defer only a reference-confidence tail. Always resume a pending build.
     readiness = active_genome_index_readiness(agi_path)
-    two_phase = max_records is None
     reference_job: JsonObject | None = None
-    if two_phase and readiness.get("variants_ready") and not readiness.get("complete") and not force:
+    if max_records is None and readiness.get("variants_ready") and not readiness.get("complete") and not force:
         # Phase A already done from a prior call; just make sure the reference
         # tail is (still) being built instead of rebuilding variants.
         agi_result = {
@@ -113,7 +107,7 @@ def _parse_vcf_active_genome_index(
             max_records=max_records,
             parallel_workers=parallel_workers,
             reuse_existing=not force,
-            defer_reference=two_phase,
+            defer_reference=max_records is None and detection.source_format == "gvcf",
             source_format=effective_agi_source_format,
             provider=detection.provider,
             genome_build=effective_build,

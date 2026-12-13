@@ -507,6 +507,11 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         ordered["headline"] = headline
     if envelope:
         ordered["evidence_envelope"] = envelope
+    if operation == "genomi.list_resources":
+        # Workers persist sorted JSON. Restore discovery before the inventory.
+        for key in ("context_policy", "toolset_disclosure"):
+            if key in body:
+                ordered[key] = body.pop(key)
     # The library inventory (genomi.check_libraries) keeps one compact row per
     # library: a capped inventory cannot say what is installed.
     libs = result.get("libraries") if isinstance(result, dict) else None

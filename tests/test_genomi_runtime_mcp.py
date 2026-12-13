@@ -267,7 +267,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             "job_id": "runtime-list-resources-done",
             "operation": "genomi.list_resources",
             "status": "completed",
-            "result": raw_result,
+            "result": json.loads(json.dumps(raw_result, sort_keys=True)),
         }
         with (
             mock.patch.dict(os.environ, {"GENOMI_MCP_BACKGROUND": "1"}),
@@ -288,6 +288,12 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         payload = json.loads(response["result"]["content"][0]["text"])
         self.assertEqual(set(payload), {"context_policy", "host_response_profiles", "local_runtime", "resource_groups", "toolset_disclosure"})
         self.assertIn("resource_groups", payload)
+
+        self.assertEqual(list(payload)[:2], ["context_policy", "toolset_disclosure"])
+        self.assertEqual(
+            payload["toolset_disclosure"]["invoke_by_skill"],
+            raw_result["toolset_disclosure"]["invoke_by_skill"],
+        )
 
     def test_runtime_check_background_job_waits_for_a_running_job_to_finish(self) -> None:
         job_id = "runtime-list-resources-running"
