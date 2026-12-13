@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import difflib
 import json
 from pathlib import Path
-from typing import Any
 
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexIncomplete as _ActiveGenomeIndexIncomplete,
@@ -26,16 +24,8 @@ from ...lab.research_artifact_contract import (
     research_artifact_submission_input_schema,
     sequence_substitution_verification_input_schema,
 )
-from ...runtime import skill_assets
-from .catalog_meta import (
-    BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST,
-    CAPABILITY_METADATA,
-    CAPABILITY_ORDER,
-    EVIDENCE_PRODUCING_OPERATIONS,
-    NAMESPACE_ORDER,
-    TOOL_CATALOG_OPERATIONS,
-    _operation_namespace,
-)
+from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
+from .discovery import focused_skill_context, select_operations, unknown_operation_error
 from .coerce import _int, _list_str, _str, _with_defaults_applied
 from .errors import JsonObject, OperationError
 from .execution import (
@@ -44,7 +34,7 @@ from .execution import (
     activate_execution_context,
     reset_execution_context,
 )
-from .model import Operation, _operation_capability
+from .model import Operation
 from .handlers_agi_lifecycle import (
     _genomi_approve_agi_access,
     _genomi_assign_user_genome,
@@ -362,7 +352,7 @@ def list_operations(
 ) -> list[JsonObject]:
     return [
         operation.tool_definition()
-        for operation in _select_operations(capability=capability, namespace=namespace)
+        for operation in select_operations(OPERATIONS, capability, namespace)
     ]
 
 
@@ -379,124 +369,19 @@ def operation_discovery_payload(
     capability: str | None = None,
     namespace: str | None = None,
 ) -> JsonObject:
-    selected_operations = _select_operations(capability=capability, namespace=namespace)
+    selected_operations = select_operations(OPERATIONS, capability, namespace)
     tools = [operation.tool_definition() for operation in selected_operations]
     payload: JsonObject = {"tools": tools}
     if capability or namespace:
-        payload["skill_context"] = _focused_skill_context(selected_operations)
+        payload["skill_context"] = focused_skill_context(selected_operations)
     return payload
-
-
-def _focused_skill_context(operations: list[Operation]) -> JsonObject:
-    """Return focused guidance beside an explicitly expanded tool category."""
-
-    capability_ids = sorted({_operation_capability(operation) for operation in operations})
-    documents: list[JsonObject] = []
-    seen_paths: set[str] = set()
-    for capability_id in capability_ids:
-        metadata = CAPABILITY_METADATA.get(capability_id) or {}
-        for relative_path in metadata.get("skill_documents") or []:
-            path = str(relative_path)
-            if path in seen_paths:
-                continue
-            seen_paths.add(path)
-            candidate = skill_assets.skill_document_path(path)
-            document: JsonObject = {
-                "capability": capability_id,
-                "path": path,
-                "status": "available" if candidate is not None else "unavailable",
-            }
-            if candidate is not None:
-                document["content"] = candidate.read_text(encoding="utf-8")
-            documents.append(document)
-    return {
-        "capabilities": capability_ids,
-        "default_complete": all(
-            bool((CAPABILITY_METADATA.get(capability_id) or {}).get("default_complete"))
-            for capability_id in capability_ids
-        ),
-        "documents": documents,
-    }
-
-
-def _select_operations(
-    capability: str | None = None,
-    namespace: str | None = None,
-) -> list[Operation]:
-    capability_key = _optional_capability(capability)
-    namespace_key = _optional_namespace(namespace)
-    # No filter: return the base set (genomi + journal capabilities plus the
-    # genomi.invoke dispatcher). Capability tools outside the base set are
-    # reached via genomi.invoke after the agent reads the relevant skill
-    # markdown.
-    # Explicit capability/namespace filter: return every op in that scope,
-    # used by `genomi tools --capability X` CLI debug and capability browsing.
-    if capability_key is None and namespace_key is None:
-        selected = [
-            operation for operation in OPERATIONS
-            if _operation_capability(operation) in BASE_CAPABILITIES_IN_DEFAULT_TOOLS_LIST
-        ]
-    else:
-        selected = list(OPERATIONS)
-    if capability_key is not None:
-        selected = [operation for operation in selected if _operation_capability(operation) == capability_key]
-    if namespace_key is not None:
-        selected = [operation for operation in selected if _operation_namespace(operation.name) == namespace_key]
-    if not selected:
-        raise OperationError("invalid_params", "No operations match the selected capability and namespace.")
-    return selected
-
-
-def _optional_capability(capability: Any) -> str | None:
-    if capability in (None, ""):
-        return None
-    capability_key = str(capability)
-    if capability_key not in CAPABILITY_METADATA:
-        raise OperationError("invalid_params", f"capability must be one of: {', '.join(CAPABILITY_ORDER)}")
-    return capability_key
-
-
-def _optional_namespace(namespace: Any) -> str | None:
-    if namespace in (None, ""):
-        return None
-    namespace_key = str(namespace)
-    if namespace_key not in NAMESPACE_ORDER:
-        raise OperationError("invalid_params", f"namespace must be one of: {', '.join(NAMESPACE_ORDER)}")
-    return namespace_key
 
 
 def get_operation(name: str) -> Operation:
     try:
         return _OPERATION_BY_NAME[name]
     except KeyError as exc:
-        raise _unknown_operation_error(name) from exc
-
-
-def _unknown_operation_error(name: str) -> OperationError:
-    """Name the registered operations the host can choose from instead."""
-
-    namespace = name.split(".", 1)[0]
-    details: JsonObject = {"requested_operation": name}
-    in_namespace = sorted(
-        operation for operation in _OPERATION_BY_NAME if operation.split(".", 1)[0] == namespace
-    )
-    if in_namespace:
-        details["available_operations"] = in_namespace
-        skill_documents = sorted(
-            {
-                skill
-                for operation in in_namespace
-                if (skill := str(TOOL_CATALOG_OPERATIONS.get(operation, {}).get("skill") or ""))
-            }
-        )
-        if skill_documents:
-            details["skill_documents"] = skill_documents
-    else:
-        details["closest_operations"] = difflib.get_close_matches(
-            name, list(_OPERATION_BY_NAME), n=5, cutoff=0.5
-        )
-        details["operation_namespaces"] = list(NAMESPACE_ORDER)
-    return OperationError("unknown_operation", f"Unknown operation: {name}", details=details)
+        raise unknown_operation_error(name) from exc
 
 
 def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: object) -> object:

@@ -109,7 +109,7 @@ def handle_request(
         try:
             return _result(request_id, operation_discovery_payload(capability=capability, namespace=namespace))
         except OperationError as exc:
-            return _error(request_id, -32602, exc.message)
+            return _error(request_id, -32602, exc.message, data=exc.details)
     if method == "tools/call":
         if not isinstance(params, dict):
             return _error(request_id, -32602, "tools/call params must be an object")
@@ -323,8 +323,11 @@ def _result(request_id: Any, result: JsonObject) -> JsonObject:
     return {"jsonrpc": JSONRPC_VERSION, "id": request_id, "result": result}
 
 
-def _error(request_id: Any, code: int, message: str) -> JsonObject:
-    return {"jsonrpc": JSONRPC_VERSION, "id": request_id, "error": {"code": code, "message": message}}
+def _error(request_id: Any, code: int, message: str, *, data: JsonObject | None = None) -> JsonObject:
+    error: JsonObject = {"code": code, "message": message}
+    if data:
+        error["data"] = data
+    return {"jsonrpc": JSONRPC_VERSION, "id": request_id, "error": error}
 
 
 def _write(stream: TextIO, payload: JsonObject) -> None:

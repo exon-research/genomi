@@ -21,14 +21,61 @@ def _validator(name: str):
 def _expected(prop: JsonObject) -> JsonObject:
     expected = {
         key: prop[key]
-        for key in ("type", "enum", "default", "minimum", "maximum")
+        for key in ("type", "enum", "default", "minimum", "maximum", "pattern")
         if key in prop
     }
     if isinstance(prop.get("items"), dict):
         expected["items"] = {
-            k: prop["items"][k] for k in ("type", "required", "enum") if k in prop["items"]
+            k: prop["items"][k]
+            for k in ("type", "required", "enum")
+            if k in prop["items"]
         }
     return expected
+
+
+def _missing(value: object) -> bool:
+    return (
+        value is None or value == [] or (isinstance(value, str) and not value.strip())
+    )
+
+
+def _repair_actions(
+    operation: Operation,
+    params: JsonObject,
+    missing: list[str],
+    issues: list[JsonObject],
+) -> list[JsonObject]:
+    actions = []
+    if missing:
+        if "source" in missing and "genome_source_file" in operation.requires:
+            actions.append({"action": "ask_user_for_genome_source_path"})
+        else:
+            actions.append({"action": "fix_inputs", "missing_inputs": sorted(missing)})
+    for issue in issues:
+        # A root requirement group describes alternatives, never a union of
+        # mandatory inputs. A supplied part of a group need not be supplied again.
+        alternatives = issue.get("alternatives")
+        if not issue["path"] and alternatives and all(alternatives):
+            groups = [
+                [key for key in group if _missing(params.get(key))]
+                for group in alternatives
+            ]
+            if all(groups):
+                actions.append(
+                    {
+                        "action": "complete_one_input_group",
+                        "alternatives": groups,
+                    }
+                )
+    if not actions:
+        actions.append(
+            {
+                "action": "correct_validation_errors"
+                if issues
+                else "correct_unknown_parameter_names"
+            }
+        )
+    return actions
 
 
 def require_params_in_input_schema(
@@ -44,9 +91,7 @@ def require_params_in_input_schema(
             "invalid_params", "Tool arguments must be an object.", details=details
         )
     unknown = sorted(set(params) - set(properties))
-    missing = [
-        key for key in schema.get("required", []) if params.get(key) in (None, "", [])
-    ]
+    missing = [key for key in schema.get("required", []) if _missing(params.get(key))]
     issues = []
     for error in _validator(name).iter_errors(params):
         if not error.path and error.validator in {"required", "additionalProperties"}:
@@ -68,13 +113,39 @@ def require_params_in_input_schema(
             "maxLength",
             "required",
             "const",
+            "pattern",
         }:
             issue["expected"] = error.validator_value
         issues.append(issue)
         if len(issues) >= 12:
             break
+    # JSON Schema counts an empty field as present. Require a usable value
+    # in at least one whole group, just as for unconditional required inputs.
+    for keyword in ("anyOf", "oneOf"):
+        groups = [option.get("required", []) for option in schema.get(keyword, [])]
+        if groups and all(
+            any(_missing(params.get(key)) for key in group) for group in groups
+        ):
+            if not any(
+                not issue["path"] and issue["constraint"] == keyword for issue in issues
+            ):
+                issues.append(
+                    {"path": [], "constraint": keyword, "alternatives": groups}
+                )
     if not (unknown or missing or issues):
         return
+    actions = _repair_actions(operation, params, missing, issues)
+    fields = {
+        field
+        for action in actions
+        for group in action.get("alternatives", [])
+        for field in group
+    }
+    accepted = {
+        key: _expected(prop)
+        for key, prop in properties.items()
+        if unknown or missing or key in fields
+    }
     raise OperationError(
         "invalid_params",
         f"{name} params do not fit its input schema.",
@@ -84,11 +155,8 @@ def require_params_in_input_schema(
             "unknown_params": unknown,
             "missing_required_params": missing,
             **({"validation_errors": issues} if issues else {}),
-            **(
-                {"accepted_params": {k: _expected(v) for k, v in properties.items()}}
-                if unknown or missing
-                else {}
-            ),
+            **({"accepted_params": accepted} if accepted else {}),
+            "next_actions": actions,
         },
     )
 

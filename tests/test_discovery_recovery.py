@@ -1,0 +1,239 @@
+"""Exercise recovery through the public MCP boundary using an isolated runtime."""
+
+from __future__ import annotations
+
+import json
+import os
+from unittest import mock
+
+from genomi.interfaces import mcp
+from genomi.operations import NAMESPACE_ORDER
+from genomi.runtime import background_jobs
+from tests.support.runtime.genomi import GenomiRuntimeTestCase
+
+
+def _request(method: str, **params: object) -> dict:
+    response = mcp.handle_request(
+        {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    )
+    assert response is not None
+    return response
+
+
+def _call(name: str, arguments: dict, *, failed: bool = True) -> dict:
+    result = _request("tools/call", name=name, arguments=arguments)["result"]
+    assert bool(result.get("isError")) == failed, result
+    return json.loads(result["content"][0]["text"])
+
+
+class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        mcp._FAILED_CALL_COUNTS.clear()
+        self.addCleanup(mcp._FAILED_CALL_COUNTS.clear)
+
+    def test_discovery_index_round_trips_every_capability_and_namespace(self) -> None:
+        unknown = _request("tools/list", capability="unregistered")
+        index = unknown["error"]["data"]["capability_index"]
+        self.assertLess(len(json.dumps(index).encode()), 4096)
+        default_tools = {
+            tool["name"] for tool in _request("tools/list")["result"]["tools"]
+        }
+        namespaces = set()
+        for capability, entry in index.items():
+            with self.subTest(capability=capability):
+                focused = _request("tools/list", capability=capability)["result"]
+                context = focused["skill_context"]
+                self.assertEqual(
+                    entry["skill_documents"],
+                    [doc["path"] for doc in context["documents"]],
+                )
+                self.assertEqual(
+                    set(entry["namespaces"]),
+                    {t["annotations"]["area"] for t in focused["tools"]},
+                )
+                self.assertEqual(
+                    entry.get("default_complete", False),
+                    all(t["name"] in default_tools for t in focused["tools"]),
+                )
+                namespaces.update(entry["namespaces"])
+        self.assertEqual(namespaces, set(NAMESPACE_ORDER))
+
+    def test_invalid_selectors_expose_an_executable_focused_request(self) -> None:
+        for params, capability, tool in (
+            ({"capability": "prs"}, "polygenic-score", "prs.search_scores"),
+            (
+                {"namespace": "analytical-grounding"},
+                "analytical-grounding",
+                "region.retrieve_features",
+            ),
+            (
+                {"capability": "drug-targets"},
+                "phenotype-gene",
+                "phenotype.compare_drug_target_evidence",
+            ),
+            (
+                {"namespace": "skills/gwas-catalog/SKILL.md"},
+                "gwas-catalog",
+                "gwas.compare_gene_associations",
+            ),
+        ):
+            with self.subTest(params=params):
+                error = _request("tools/list", **params)["error"]
+                self.assertEqual(error["code"], -32602)
+                self.assertLess(len(json.dumps(error).encode()), 1024)
+                (action,) = error["data"]["next_actions"]
+                self.assertEqual(action["params"], {"capability": capability})
+                result = _request(action["method"], **action["params"])["result"]
+                self.assertIn(
+                    tool, {definition["name"] for definition in result["tools"]}
+                )
+                self.assertTrue(result["skill_context"]["documents"][0]["content"])
+
+    def test_incompatible_filters_keep_the_two_valid_scopes_separate(self) -> None:
+        error = _request("tools/list", namespace="gwas", capability="polygenic-score")[
+            "error"
+        ]
+        self.assertEqual(
+            [a["params"] for a in error["data"]["next_actions"]],
+            [{"capability": "gwas-catalog"}, {"capability": "polygenic-score"}],
+        )
+
+    def test_wrong_prefix_only_suggests_registered_operations_in_that_scope(
+        self,
+    ) -> None:
+        for name, matches in (
+            ("polygenic-score.fetch_score_metadata", ["prs.fetch_score_metadata"]),
+            (
+                "drug-targets",
+                [
+                    "phenotype.compare_drug_target_evidence",
+                    "phenotype.retrieve_disease_drug_targets",
+                ],
+            ),
+            ("analytical-grounding.retrieve_features", ["region.retrieve_features"]),
+        ):
+            with (
+                self.subTest(tool=name),
+                mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+                mock.patch.object(background_jobs, "start_operation_job") as queue,
+            ):
+                result = _call("genomi.invoke", {"tool": name, "params": {}})
+                self.assertEqual(result["status"], "unknown_operation")
+                self.assertEqual(result["available_operations"], matches)
+                envelope = result["evidence_envelope"]
+                self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
+                (action,) = envelope["next_actions"]
+                tools = _request(action["method"], **action["params"])["result"][
+                    "tools"
+                ]
+                skills = {tool["name"]: tool["annotations"]["skill"] for tool in tools}
+                self.assertEqual(
+                    set(result["skill_documents"]), {skills[match] for match in matches}
+                )
+                queue.assert_not_called()
+
+    def test_declared_dependencies_form_a_runnable_read_only_check(self) -> None:
+        result = _call(
+            "genomi.check_libraries",
+            {
+                "libraries": [
+                    "pharmacogenomics",
+                    "prs.search_scores",
+                    "gwas-catalog",
+                    "polygenic-score",
+                ]
+            },
+        )
+        self.assertEqual(
+            result["closest_libraries"], ["pgs-catalog-score-metadata", "pharmcat"]
+        )
+        (action,) = result["evidence_envelope"]["next_actions"]
+        self.assertEqual(action["operation"], "genomi.check_libraries")
+        checked = _call(action["operation"], action["params"], failed=False)
+        self.assertEqual(
+            {item["library"] for item in checked["libraries"]},
+            {"pharmcat", "pgs-catalog-score-metadata", "gwas-catalog"},
+        )
+
+    def test_typo_candidates_need_a_choice_even_with_other_exact_matches(self) -> None:
+        result = _call(
+            "genomi.check_libraries", {"libraries": ["pharmacogenomics", "hpoo"]}
+        )
+        self.assertIn("hpo", result["closest_libraries"])
+        self.assertEqual(
+            result["evidence_envelope"]["next_actions"],
+            [{"action": "choose_from_known_libraries"}],
+        )
+
+    def test_missing_genome_source_requests_the_input_before_starting_work(
+        self,
+    ) -> None:
+        with (
+            mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+            mock.patch.object(background_jobs, "start_operation_job") as queue,
+        ):
+            result = _call("genomi.parse_source", {})
+            self.assertEqual(
+                result["evidence_envelope"]["next_actions"],
+                [{"action": "ask_user_for_genome_source_path"}],
+            )
+            queue.assert_not_called()
+
+    def test_missing_alternative_groups_only_request_outstanding_fields(self) -> None:
+        for name, params, key, shape in (
+            ("variant.resolve", {"chrom": "1"}, "pos", {"type": "integer"}),
+            (
+                "phenotype.compare_gene_hpo_evidence",
+                {"genes": ["GENE"]},
+                "hpo_ids",
+                {"type": "array", "items": {"type": "string"}},
+            ),
+        ):
+            with self.subTest(tool=name):
+                result = _call("genomi.invoke", {"tool": name, "params": params})
+                (action,) = result["evidence_envelope"]["next_actions"]
+                self.assertEqual(action["action"], "complete_one_input_group")
+                self.assertIn([key], action["alternatives"])
+                self.assertEqual(result["accepted_params"][key], shape)
+                self.assertEqual(
+                    set(result["accepted_params"]),
+                    {field for group in action["alternatives"] for field in group},
+                )
+
+    def test_empty_alternatives_are_missing_before_a_worker_can_run(self) -> None:
+        for name, params, field in (
+            ("variant.resolve", {"rsid": "  "}, "rsid"),
+            (
+                "phenotype.compare_gene_hpo_evidence",
+                {"genes": ["GENE"], "hpo_ids": []},
+                "hpo_ids",
+            ),
+            ("pathway.retrieve_members", {"pathway_name": ""}, "pathway_name"),
+        ):
+            with (
+                self.subTest(tool=name),
+                mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+                mock.patch.object(background_jobs, "start_operation_job") as queue,
+            ):
+                result = _call("genomi.invoke", {"tool": name, "params": params})
+                self.assertEqual(result["status"], "invalid_params")
+                (action,) = result["evidence_envelope"]["next_actions"]
+                self.assertIn([field], action["alternatives"])
+                queue.assert_not_called()
+
+    def test_identifier_error_returns_the_declared_pattern(self) -> None:
+        result = _call(
+            "genomi.invoke",
+            {"tool": "prs.fetch_score_metadata", "params": {"pgs_id": "invalid"}},
+        )
+        self.assertEqual(
+            result["validation_errors"],
+            [
+                {
+                    "constraint": "pattern",
+                    "path": ["pgs_id"],
+                    "expected": "^PGS[0-9]{6}$",
+                }
+            ],
+        )

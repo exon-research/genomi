@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import difflib
 import json
 import os
 import shutil
@@ -37,6 +36,7 @@ from .coerce import (
     _str,
     defaults_applied_for_call,
 )
+from .discovery import unknown_library_error
 from .errors import JsonObject, OperationError
 
 # Gate for the runtime git pull. The pull is the default on `genomi install`;
@@ -580,18 +580,7 @@ def _resources_libraries(params: JsonObject) -> JsonObject:
     names = _list_str(params, "libraries")
     unknown = [name for name in names if not library_registry.has(name)]
     if unknown:
-        known = library_registry.all_ids()
-        raise OperationError(
-            "unknown_library",
-            f"Unknown Genomi library: {', '.join(unknown)}",
-            details={
-                "requested_libraries": unknown,
-                "closest_libraries": sorted(
-                    {match for name in unknown for match in difflib.get_close_matches(name, known, n=5, cutoff=0.4)}
-                ),
-                "known_libraries": known,
-            },
-        )
+        raise unknown_library_error(names, unknown, library_registry.all_ids())
     if names:
         return {
             "libraries": [library_status(name) for name in names],
