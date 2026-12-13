@@ -11,7 +11,7 @@ import tempfile
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
 from genomi.operations import call_operation
 from genomi.operations.registry.agi_access import open_agi
-from scripts.audit.packed_vcf import Pin
+from scripts.audit.packed_vcf import Pin, _unpack
 from scripts.audit.storage import compare_lines
 
 
@@ -67,7 +67,93 @@ def inspect(path, root):
                           matched=results)), flush=True)
 
 
+def cohort_y(path, work, samples):
+    """Check every haploid observation without treating a cohort as an individual."""
+    import pysam
+    from genomi.active_genome_index.active_genome_index import create_active_genome_index
+    from genomi.active_genome_index.agi_info import InfoReader
+    from genomi.active_genome_index.reader import MultipleSamples, open_reader
+
+    target = work / "cohort.sqlite"
+    create_active_genome_index(path, target, genome_build="GRCh37", parallel_workers=3)
+    agi = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE)
+    assert agi.complete and agi.header().samples == samples
+    try:
+        agi.for_personal_evidence()
+    except MultipleSamples:
+        pass
+    else:
+        raise AssertionError("Cohort passed the single-sample gate")
+    digest = hashlib.sha256()
+    count = packed = 0
+    with agi.connect() as db, pysam.BGZFile(str(path), "rb") as vcf:
+        decode = InfoReader(db)
+        rows = iter(db.execute("select * from records order by offset, sample_index"))
+        for line in vcf:
+            if line.startswith(b"#"):
+                continue
+            fixed = None
+            calls = []
+            for index, name in enumerate(samples):
+                row = next(rows)
+                assert row["sample_name"] == name and row["sample_index"] == index
+                packed += isinstance(row["info"], int)
+                fields = [row["chrom"], str(row["pos"]), row["rsid"] or ".", row["ref"],
+                          row["alt"], row["qual"] or ".", row["filter"], decode(row["info"]), row["format"]]
+                if fixed is None:
+                    fixed = fields
+                assert fields == fixed
+                calls.append(row["sample"])
+            reconstructed = "\t".join(fixed + calls).encode()
+            if reconstructed != line:
+                raise AssertionError(f"Cohort line {count + 1} differs")
+            digest.update(reconstructed + b"\n")
+            count += 1
+        assert count and next(rows, None) is None
+    print(json.dumps(dict(cohort_lines=count, samples=samples, observations=count * len(samples),
+                          packed=packed, sha256=digest.hexdigest(), personal_gate="refused")), flush=True)
+
+
+def compare_projected_rows(agi, pin):
+    """Read each directory page back through the compact reader, including derived fields."""
+    from genomi.active_genome_index._agi_schema import _RECORD_COLUMNS
+    from genomi.active_genome_index.agi_info import InfoReader
+
+    count = 0
+    with pin.open() as compact, agi.connect() as db:
+        decode = InfoReader(db)
+        fields = ", ".join(_RECORD_COLUMNS)
+        expected = iter(db.execute(f"select {fields} from records order by offset, sample_index"))
+        for (page,) in compact.directory.execute("select payload from records order by rowid"):
+            _, ends, offsets = _unpack(page)
+            hits = dict(zip(offsets.tolist(), ends.tolist(), strict=True))
+            for actual in compact._selected(hits):
+                row = dict(next(expected))
+                row["info"] = decode(row["info"])
+                for key, value in zip(_RECORD_COLUMNS, actual, strict=True):
+                    if row[key] != value:
+                        raise AssertionError(f"Projected row {count+1} differs at {key}")
+                count += 1
+        assert next(expected, None) is None and count == pin.rows
+    print(json.dumps(dict(sample=pin.sample, projected_rows=count, fields=len(_RECORD_COLUMNS),
+                          source_sha256=pin.hashes[0], directory_sha256=pin.hashes[1])), flush=True)
+
+
 def run(root, case):
+    if case in ("hg002", "hg00096"):
+        build, sha = {
+            "hg002": ("GRCh38", "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c"),
+            "hg00096": ("GRCh37", "5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34"),
+        }[case]
+        path = root / f"{case}.vcf.gz"
+        check_file(path, sha)
+        with tempfile.TemporaryDirectory() as work:
+            os.environ.update(GENOMI_HOME=str(Path(work) / "agi"), GENOMI_CONTEXT="",
+                              GENOMI_SESSION_ID="public-vcf-audit", GENOMI_MCP_BACKGROUND="0")
+            call_operation("genomi.parse_source", dict(source=str(path), genome_build=build))
+            agi = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="checking compact fields")
+            compare_projected_rows(agi, Pin.create(path, Path(work) / "projected", layout="registered"))
+        return
     if case == "hg001":
         path = root / "hg001.vcf.gz"
         check_file(path, "1b4817526dcc249dd8e3aff48500ec8220bc865ba3743e62ba5468deda12fc61")
@@ -87,11 +173,13 @@ def run(root, case):
         selected = Path(cohort) / "selected.vcf.gz"
         subprocess.run(["bcftools", "view", "--no-version", "-s", ",".join(samples),
                         "-Oz", "-o", selected, path], check=True)
+        if case == "y":
+            cohort_y(selected, Path(cohort), samples)
         for sample in samples:
-            subset(selected, case, sample)
+            subset(selected, sample, case)
 
 
-def subset(path, case, sample):
+def subset(path, sample, case):
     with tempfile.TemporaryDirectory() as work:
         out = Path(work) / f"{sample}.vcf.gz"
         filters = [] if case == "y" else ["-c", "1:nref"]
@@ -103,6 +191,8 @@ def subset(path, case, sample):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", type=Path)
-    parser.add_argument("case", choices=("hg001", "y", "chr22"))
+    parser.add_argument("case", choices=("hg001", "y", "chr22", "hg002", "hg00096"))
     args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Assertions are required for this audit")
     run(args.public.resolve(), args.case)
