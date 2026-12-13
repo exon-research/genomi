@@ -14,6 +14,7 @@ from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
 from ...runtime.libraries import manager as library_manager
 from . import source_context
+from .score_builds import SUPPORTED_GENOME_BUILDS, normalize_build
 
 JsonObject = dict[str, Any]
 USER_AGENT = "Genomi PRS/0.1"
@@ -180,7 +181,7 @@ def refresh_score_search_index(rows: list[JsonObject] | None = None) -> JsonObje
 
 
 def scoring_file_source_from_metadata(metadata: JsonObject, genome_build: str) -> JsonObject:
-    requested_build = _normalize_build(genome_build)
+    requested_build = normalize_build(genome_build)
     harmonized = metadata.get("ftp_harmonized_scoring_files")
     if isinstance(harmonized, dict):
         for build_key, build_payload in harmonized.items():
@@ -240,7 +241,7 @@ def scoring_file_url_from_metadata(metadata: JsonObject, genome_build: str) -> s
     choice = scoring_file_source_from_metadata(metadata, genome_build)
     if choice.get("status") != "available":
         return None
-    if choice.get("genome_build") != _normalize_build(genome_build):
+    if choice.get("genome_build") != normalize_build(genome_build):
         return None
     return str(choice.get("url") or "") or None
 
@@ -662,18 +663,9 @@ def _invalid_input(message: str) -> JsonObject:
     }
 
 
-def _normalize_build(genome_build: str) -> str:
-    lowered = str(genome_build or "").strip().lower()
-    if lowered in {"grch38", "hg38", "38"}:
-        return "GRCh38"
-    if lowered in {"grch37", "hg19", "37"}:
-        return "GRCh37"
-    return str(genome_build or "").strip()
-
-
 def _normalize_supported_build(genome_build: str) -> str:
-    normalized = _normalize_build(genome_build)
-    return normalized if normalized in {"GRCh37", "GRCh38"} else ""
+    normalized = normalize_build(genome_build)
+    return normalized if normalized in SUPPORTED_GENOME_BUILDS else ""
 
 
 def _metadata_supported_build(metadata: JsonObject) -> str:

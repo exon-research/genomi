@@ -8,7 +8,7 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
-from . import accounting, harmonize, reference_distribution, scoring_files, source_context
+from . import accounting, harmonize, reference_distribution, score_builds, scoring_files, source_context
 
 JsonObject = dict[str, Any]
 
@@ -135,8 +135,8 @@ def collect_score_context(
     skip_ambiguous_palindromic: bool = True,
     operation: str = "prs.calculate_score",
 ) -> JsonObject:
-    normalized_build = scoring_files.normalize_build(genome_build)
-    if not scoring_files.is_supported_build(normalized_build):
+    normalized_build = score_builds.normalize_build(genome_build)
+    if normalized_build not in score_builds.SUPPORTED_GENOME_BUILDS:
         result = scoring_files.unsupported_genome_build_result(normalized_build)
         _add_unsupported_genome_build_envelope(
             result,
@@ -170,7 +170,7 @@ def collect_score_context(
         return result
 
     manifest = cache["manifest"]
-    score_build = scoring_files.normalize_build(str(manifest.get("genome_build") or normalized_build))
+    score_build = score_builds.normalize_build(str(manifest.get("genome_build") or normalized_build))
     score_summary = _polygenic_score_summary(cache["score_dir"], manifest)
 
     score_variants = scoring_files.load_variants(cache["score_dir"])
@@ -313,8 +313,8 @@ def _active_genome_index_build_mismatch(
     reader_build = str(getattr(agi_reader, "genome_build", "") or "").strip()
     if not reader_build or reader_build == "auto":
         return None
-    agi_build = scoring_files.normalize_build(reader_build)
-    if not scoring_files.is_supported_build(agi_build):
+    agi_build = score_builds.normalize_build(reader_build)
+    if agi_build not in score_builds.SUPPORTED_GENOME_BUILDS:
         result = scoring_files.unsupported_genome_build_result(agi_build)
         result["active_genome_index_genome_build"] = agi_build
         _add_unsupported_genome_build_envelope(
@@ -331,7 +331,7 @@ def _active_genome_index_build_mismatch(
         "coverage_state": "out_of_scope_for_input",
         "requested_genome_build": requested_build,
         "active_genome_index_genome_build": agi_build,
-        "supported_genome_builds": list(scoring_files.SUPPORTED_GENOME_BUILDS),
+        "supported_genome_builds": list(score_builds.SUPPORTED_GENOME_BUILDS),
         "personal_context": {"uses_personal_dna": True},
         "next_actions": [
             {
@@ -515,7 +515,7 @@ def _add_unsupported_genome_build_envelope(
             "unavailable_sources": [],
             "materialization": [],
         },
-        observations={"supported_genome_builds": list(scoring_files.SUPPORTED_GENOME_BUILDS)},
+        observations={"supported_genome_builds": list(score_builds.SUPPORTED_GENOME_BUILDS)},
         next_actions=result.get("next_actions") or [],
         guidance=["out_of_scope_for_input:choose_supported_genome_build"],
     )

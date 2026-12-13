@@ -16,7 +16,7 @@ from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import reference_genotypes as panel_genotypes
 from ...runtime.liftover import liftover_preflight
-from . import harmonize, scoring_files
+from . import harmonize, score_builds, scoring_files
 
 JsonObject = dict[str, Any]
 OPERATION = "prs.import_reference_genotypes"
@@ -27,13 +27,13 @@ def import_reference_genotypes(
     pgs_id: str | None = None,
     genome_build: str = "GRCh38",
 ) -> JsonObject:
-    normalized_build = scoring_files.normalize_build(genome_build)
+    normalized_build = score_builds.normalize_build(genome_build)
     cache = scoring_files.resolve_score_cache(pgs_id=pgs_id, genome_build=normalized_build)
     if cache.get("status") != "installed":
         return dict(cache)
     score_manifest = cache["manifest"]
     score_id = str(score_manifest.get("pgs_id") or pgs_id or "")
-    score_build = scoring_files.normalize_build(str(score_manifest.get("genome_build") or normalized_build))
+    score_build = score_builds.normalize_build(str(score_manifest.get("genome_build") or normalized_build))
     variants = scoring_files.load_variants(cache["score_dir"])
     if len(variants) > panel_genotypes.VARIANT_LIMIT:
         return _outside_retrieval_limit(score_id, score_build, len(variants))

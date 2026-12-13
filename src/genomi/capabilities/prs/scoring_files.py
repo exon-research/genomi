@@ -18,13 +18,13 @@ from typing import Any
 from ...runtime.libraries import manager as library_manager
 from ...runtime.sqlite_support import connect_sqlite
 from . import pgs_catalog, source_context
+from .score_builds import SUPPORTED_GENOME_BUILDS, normalize_build, validate_coordinate_build
 
 JsonObject = dict[str, Any]
 MANIFEST_NAME = "manifest.json"
 VARIANTS_DB_NAME = "variants.sqlite"
 SOURCE_FILE_NAME = "scoring_file.txt.gz"
 USER_AGENT = "Genomi PRS scoring-file importer/0.1"
-SUPPORTED_GENOME_BUILDS = ("GRCh37", "GRCh38")
 _MODEL_FLAGS = {"is_haplotype", "is_diplotype", "is_interaction", "is_dominant", "is_recessive"}
 _DOSAGE_WEIGHTS = {"dosage_0_weight", "dosage_1_weight", "dosage_2_weight"}
 
@@ -38,7 +38,7 @@ def import_scoring_file(
     force: bool = False,
 ) -> JsonObject:
     requested_build = normalize_build(genome_build)
-    if not is_supported_build(requested_build):
+    if requested_build not in SUPPORTED_GENOME_BUILDS:
         return unsupported_genome_build_result(requested_build)
     authoritative_build = requested_build
     clean_pgs_id = pgs_catalog.normalize_pgs_id(pgs_id)
@@ -76,10 +76,11 @@ def import_scoring_file(
             "source_urls": source_context.source_urls(),
         }
 
-    if clean_pgs_id:
+    # Explicit inputs must pass header and identity checks even on a warm cache.
+    if clean_pgs_id and not (scoring_file or scoring_url):
         known_dir = library_manager.prs_scoring_file_dir(clean_pgs_id, authoritative_build)
         if validate_score_cache(known_dir, expected_pgs_id=clean_pgs_id, expected_genome_build=authoritative_build)["valid"] and not force:
-            return _already_imported(known_dir, requested_genome_build=requested_build, source_choice=source_choice)
+            return _already_imported(known_dir, requested_genome_build=requested_build)
 
     staging_dir: Path | None = None
     try:
@@ -108,6 +109,13 @@ def import_scoring_file(
                 }
         try:
             parsed = parse_scoring_file(cached_source)
+            harmonized = parsed["harmonized"]
+            source_choice["harmonized"] = harmonized
+            field = validate_coordinate_build(
+                parsed["metadata"], harmonized=harmonized, genome_build=authoritative_build
+            )
+            if field:
+                source_choice["build_evidence"] = field
         except (OSError, ValueError, UnicodeError) as exc:
             return {
                 "status": "invalid_scoring_file",
@@ -151,7 +159,7 @@ def import_scoring_file(
             }
         out_dir = library_manager.prs_scoring_file_dir(score_id, authoritative_build)
         if validate_score_cache(out_dir, expected_pgs_id=score_id, expected_genome_build=authoritative_build)["valid"] and not force:
-            return _already_imported(out_dir, requested_genome_build=requested_build, source_choice=source_choice)
+            return _already_imported(out_dir, requested_genome_build=requested_build)
 
         db_path = variants_db_path(staging_dir)
         write_variants_db(db_path, parsed["variants"])
@@ -176,7 +184,7 @@ def import_scoring_file(
             )
             == "already_exists"
         ):
-            return _already_imported(out_dir, requested_genome_build=requested_build, source_choice=source_choice)
+            return _already_imported(out_dir, requested_genome_build=requested_build)
         staging_dir = None
     finally:
         if staging_dir is not None and staging_dir.exists():
@@ -274,7 +282,7 @@ def validate_score_cache(
             "expected_pgs_id": clean_expected_id,
         }
     manifest_build = normalize_build(str(manifest.get("genome_build") or ""))
-    if not is_supported_build(manifest_build):
+    if manifest_build not in SUPPORTED_GENOME_BUILDS:
         return {
             "valid": False,
             "reason": "unsupported_genome_build",
@@ -282,6 +290,17 @@ def validate_score_cache(
             "genome_build": manifest_build,
             "supported_genome_builds": list(SUPPORTED_GENOME_BUILDS),
         }
+    if manifest.get("coordinate_basis") not in ("harmonized_pair", "reported_pair"):
+        return {"valid": False, "reason": "unverified_coordinate_basis", "manifest": manifest}
+    metadata = manifest.get("scoring_file_metadata")
+    if not isinstance(metadata, dict):
+        return {"valid": False, "reason": "invalid_scoring_file_metadata", "manifest": manifest}
+    try:
+        validate_coordinate_build(
+            metadata, harmonized=manifest.get("coordinate_basis") == "harmonized_pair", genome_build=manifest_build
+        )
+    except ValueError as exc:
+        return {"valid": False, "reason": "coordinate_build_mismatch", "manifest": manifest, "error": str(exc)}
     expected_build = normalize_build(expected_genome_build) if expected_genome_build else ""
     if expected_build and manifest_build != expected_build:
         return {
@@ -318,8 +337,6 @@ def validate_score_cache(
         }
     if manifest.get("weight_model") != "additive_per_copy":
         return {"valid": False, "reason": "unverified_weight_model", "manifest": manifest}
-    if manifest.get("coordinate_basis") not in ("harmonized_pair", "reported_pair"):
-        return {"valid": False, "reason": "unverified_coordinate_basis", "manifest": manifest}
     return {
         "valid": True,
         "reason": "valid",
@@ -416,7 +433,7 @@ def resolve_score_cache(
     genome_build: str = "GRCh38",
 ) -> JsonObject:
     normalized_build = normalize_build(genome_build)
-    if not is_supported_build(normalized_build):
+    if normalized_build not in SUPPORTED_GENOME_BUILDS:
         return unsupported_genome_build_result(normalized_build)
     if score_dir:
         directory = Path(score_dir).expanduser()
@@ -666,19 +683,6 @@ def write_variants_db(path: str | Path, variants: Iterable[JsonObject]) -> None:
         _unlink_if_exists(tmp_path.with_name(tmp_path.name + "-shm"))
 
 
-def normalize_build(genome_build: str) -> str:
-    lowered = str(genome_build or "").strip().lower()
-    if lowered in {"grch38", "hg38", "38"}:
-        return "GRCh38"
-    if lowered in {"grch37", "hg19", "37"}:
-        return "GRCh37"
-    return str(genome_build or "").strip() or "GRCh38"
-
-
-def is_supported_build(genome_build: str) -> bool:
-    return normalize_build(genome_build) in SUPPORTED_GENOME_BUILDS
-
-
 def unsupported_genome_build_result(genome_build: str) -> JsonObject:
     normalized_build = normalize_build(genome_build)
     return {
@@ -858,7 +862,6 @@ def _already_imported(
     score_dir: Path,
     *,
     requested_genome_build: str | None = None,
-    source_choice: JsonObject | None = None,
 ) -> JsonObject:
     manifest = read_manifest(score_dir)
     result = {
@@ -870,8 +873,8 @@ def _already_imported(
     }
     if requested_genome_build:
         result["requested_genome_build"] = requested_genome_build
-    if source_choice:
-        result["source_choice"] = source_choice
+    if manifest.get("source_choice"):
+        result["source_choice"] = manifest["source_choice"]
     return result
 
 
@@ -925,6 +928,9 @@ def _parse_metadata_line(line: str, metadata: JsonObject) -> None:
         return
     key = key.strip().strip("#").strip().replace(" ", "_").lower()
     if key:
+        if key in {"genome_build", "hmpos_build"} and key in metadata:
+            if normalize_build(metadata[key]) != normalize_build(value):
+                raise ValueError(f"Conflicting scoring file declarations for {key}.")
         metadata[key] = value.strip()
 
 
