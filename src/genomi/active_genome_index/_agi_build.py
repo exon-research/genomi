@@ -17,7 +17,7 @@ from ._agi_readiness import (
     ensure_active_genome_index_complete,
     guard_agi_rebuild,
 )
-from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
+from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _merge_records, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
 from .identity import agi_snapshot_identity_from_metadata, mint_agi_snapshot_identity, source_content_sha256 as _source_content_sha256
 from .record_kinds import RECORD_KIND_NO_CALL
 from .revisions import require_mutable_agi_build_path
@@ -648,7 +648,7 @@ def _merge_active_genome_index_shards(connection: sqlite3.Connection, shard_resu
         alias = f"shard_{index}"
         connection.execute(f"attach database ? as {alias}", (str(result["shard_path"]),))
         try:
-            connection.execute(f"insert into records select * from {alias}.records")
+            _merge_records(connection, alias)
             connection.commit()
         finally:
             connection.execute(f"detach database {alias}")

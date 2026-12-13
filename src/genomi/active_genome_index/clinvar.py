@@ -10,7 +10,7 @@ from ..clinvar_match_model import (
     MATCH_BASIS_EXACT_ALLELE,
     MATCH_BASIS_MULTIALLELIC_ALT,
 )
-from .agi_info import unpack_agi_info
+from .agi_info import InfoReader
 from .filtering import passing_filter_sql
 from .vcf import parse_sample
 from .record_kinds import RECORD_KIND_ARRAY_CALL, RECORD_KIND_VARIANT_CALL
@@ -70,7 +70,7 @@ def stage_clinvar_match_records(
 
     reader.ensure_ready()
     # Keep staging and liftover compact. Only materialize text for matches.
-    connection.create_function("agi_info_text", 1, unpack_agi_info, deterministic=True)
+    connection.create_function("agi_info_text", 1, InfoReader(connection, staged=True), deterministic=True)
     connection.create_function("agi_genotype_filter", 2, _genotype_filter, deterministic=True)
     alias = "_agi_clinvar_records"
     reader.attach_to(connection, alias)
@@ -78,6 +78,8 @@ def stage_clinvar_match_records(
         _ensure_ready_for_clinvar_match(connection, alias, reader.agi_path)
         connection.executescript(
             """
+            drop table if exists temp.agi_info_blocks;
+            create temp table agi_info_blocks (id integer primary key, payload blob not null);
             drop table if exists temp.selected_active_genome_index_agi_records;
             drop table if exists temp.selected_active_genome_index_records;
             create temp table selected_active_genome_index_agi_records (
@@ -90,7 +92,7 @@ def stage_clinvar_match_records(
                 alt text,
                 qual text,
                 filter text,
-                info text,
+                info,
                 sample_index integer,
                 sample_name text,
                 format text,
@@ -111,7 +113,7 @@ def stage_clinvar_match_records(
                 alt text,
                 qual text,
                 filter text,
-                info text,
+                info,
                 sample_index integer,
                 sample_name text,
                 format text,
@@ -130,6 +132,9 @@ def stage_clinvar_match_records(
                 on selected_active_genome_index_records(chrom, pos);
             """
         )
+        # The source is detached before matching. Preserve its block IDs
+        # through both direct and lifted temporary record sets.
+        connection.execute(f"insert into temp.agi_info_blocks select * from {alias}.info_blocks")
         sql = f"""
             insert into temp.selected_active_genome_index_agi_records (
                 record_rowid, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
@@ -317,7 +322,7 @@ def populate_lifted_clinvar_match_records_table(
             rsid text,
             ref text,
             alt text,
-            info text,
+            info,
             qual text,
             filter text,
             genotype_filter text,

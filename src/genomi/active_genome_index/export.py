@@ -13,7 +13,7 @@ from .active_genome_index import (
     ensure_active_genome_index_complete,
     read_header_from_active_genome_index,
 )
-from .agi_info import unpack_agi_info
+from .agi_info import InfoReader
 from .filtering import passing_filter_sql
 from .vcf_info import format_vcf_info
 
@@ -196,6 +196,7 @@ def _write_variant_vcf(
     # offset, sample_index); consecutive rows sharing an offset are one source
     # record (multi-sample), recombined in sample-index order.
     exported = 0
+    decode = InfoReader(connection)
     header = read_header_from_active_genome_index(connection)
     # #CHROM POS ID REF ALT QUAL FILTER INFO [FORMAT sample...] — 8 fixed columns,
     # then FORMAT at index 8 and one column per declared sample from index 9 on.
@@ -215,7 +216,7 @@ def _write_variant_vcf(
         def flush() -> int:
             if not group:
                 return 0
-            output.write(_synthesize_record_line(group, chrom_style, sample_count) + "\n")
+            output.write(_synthesize_record_line(group, chrom_style, sample_count, decode) + "\n")
             return 1
 
         for row in connection.execute(sql, params):
@@ -230,13 +231,13 @@ def _write_variant_vcf(
     return exported
 
 
-def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_count: int) -> str:
+def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_count: int, decode: InfoReader) -> str:
     first = group[0]
     chrom = _transform_chrom(str(first["chrom"]), chrom_style)
     rsid = first["rsid"] if first["rsid"] not in (None, "") else "."
     alt = first["alt"] if first["alt"] not in (None, "", ".") else "."
     qual = first["qual"] if first["qual"] not in (None, "") else "."
-    info = format_vcf_info(unpack_agi_info(first["info"]))
+    info = format_vcf_info(decode(first["info"]))
     fmt = first["format"] if first["format"] not in (None, "") else None
     fields = [
         chrom,

@@ -9,7 +9,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
-from .agi_info import unpack_agi_info
+from .agi_info import InfoReader
 from .filtering import passing_call_sql
 from .intervals import covering_sql
 from .observations import normalize_allele
@@ -53,6 +53,7 @@ def read_anchors(
         ):
             for label in set(value.split(";")).intersection(identifiers):
                 identifiers[label].append(value)
+    decode = InfoReader(connection)
     output = []
     for target in targets:
         if isinstance(target, str):
@@ -65,7 +66,7 @@ def read_anchors(
             where = f"chrom in ({','.join('?' for _ in aliases)}) and pos = ?"
             params = (*aliases, pos, limit)
         rows = connection.execute("select * from records where " + where + suffix, params)
-        output.append([_index_record_to_dict(row) for row in rows])
+        output.append([_index_record_to_dict(row, decode) for row in rows])
     return output
 
 
@@ -110,8 +111,9 @@ def read_interval_variants(
         order by r.chrom_sort, r.pos, r.end, r.ref, r.alt, r.sample_index, r.offset, r.rowid
         limit ? offset ?
     """
+    decode = InfoReader(connection)
     rows = connection.execute(sql, [*args, limit, skip])
-    return [_index_record_to_dict(row) for row in rows]
+    return [_index_record_to_dict(row, decode) for row in rows]
 
 
 def query_variant(
@@ -131,6 +133,7 @@ def query_variant(
     marks = ", ".join("?" for _ in chrom_values)
     # Match a complete token in the original ALT at this exact position.
     with connect_existing_readonly(agi_path) as connection:
+        decode = InfoReader(connection)
         passing = f" and {passing_call_sql(connection)}" if pass_only else ""
         rows = connection.execute(
             f"""
@@ -141,7 +144,7 @@ def query_variant(
             """,
             (*chrom_values, pos, normalize_allele(ref), normalize_allele(alt), limit),
         )
-        return [_index_record_to_dict(row) for row in rows]
+        return [_index_record_to_dict(row, decode) for row in rows]
 
 
 def query_region(
@@ -194,7 +197,8 @@ def read_region(
         select * from hits order by {order}, offset, sample_index limit :limit
     """
     rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit))
-    records = [_index_record_to_dict(row) for row in rows]
+    decode = InfoReader(connection)
+    records = [_index_record_to_dict(row, decode) for row in rows]
     if start == end:
         records.sort(key=lambda r: (r["pos"], r["offset"], r["sample_index"]))
     return records
@@ -231,11 +235,11 @@ def coverage_query(
     # so there is a single source of truth.
     return result
 
-def _index_record_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader) -> dict[str, Any]:
     ref = None if row["ref"] == "." else row["ref"]
     alt = None if row["alt"] == "." else row["alt"]
     info_genes = _json_list(row["info_genes"]) if _row_has_key(row, "info_genes") else []
-    info_raw = unpack_agi_info(row["info"]) if _row_has_key(row, "info") else ""
+    info_raw = decode(row["info"]) if _row_has_key(row, "info") else ""
     format_raw = row["format"] if _row_has_key(row, "format") else ""
     sample_raw = row["sample"] if _row_has_key(row, "sample") else ""
     payload: dict[str, Any] = {

@@ -1,6 +1,7 @@
 """VCF annotation fidelity across storage, queries and schema transitions."""
 
 import json
+import sqlite3
 import zlib
 
 import pytest
@@ -16,18 +17,43 @@ from genomi.active_genome_index.active_genome_index import (
     query_region,
     query_rsid,
 )
-from genomi.active_genome_index.agi_info import pack_agi_info, unpack_agi_info
+from genomi.active_genome_index.agi_info import InfoReader, pack_info
 from genomi.active_genome_index.export import export_variants
 
 
-def test_info_roundtrip_boundaries():
-    cache = {}
-    for text in (".", "NOTE=" + "é" * 512, "A" * (1024 * 1024), "λ" * 600_000):
-        assert unpack_agi_info(pack_agi_info(text, cache)) == text
+@pytest.fixture
+def blocks():
+    db = sqlite3.connect(":memory:")
+    db.execute("create table info_blocks(id integer primary key, payload blob not null)")
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def test_info_roundtrip_boundaries(blocks):
+    values = [".", "000123", "NOTE=" + "é" * 512, "A" * (1024 * 1024), "λ" * 600_000,
+              "x" * 40 + "\0" + "y" * 40, "N" * 24] + ["T" * 24] * 1200
+    packed = pack_info(blocks, values)
+    decode = InfoReader(blocks)
+    assert list(map(decode, reversed(packed))) == values[::-1]
+    assert blocks.execute("select sum(length(payload)) from info_blocks").fetchone()[0] < 10000
+
+
+def test_invalid_blocks_fail_closed(blocks):
+    ref, = pack_info(blocks, ["NOTE=" + "abc" * 512])
     stream = zlib.compress(b"A" * 500)
-    for malformed in (stream[:-1], stream + b"extra", zlib.compress(b"A" * 1_048_577)):
+    for malformed in (stream[:-1], stream + b"extra", stream[:-1] + b"x",
+                      zlib.compress(b"A" * 1_048_577), zlib.compress(b"x\0" * 1024)):
+        blocks.execute("update info_blocks set payload=?", (malformed,))
         with pytest.raises(ValueError, match="Invalid compressed"):
-            unpack_agi_info(malformed)
+            InfoReader(blocks)(ref)
+    blocks.execute("update info_blocks set payload=?", (stream,))
+    with pytest.raises(ValueError, match="slot"):
+        InfoReader(blocks)(ref + 1)
+    blocks.execute("delete from info_blocks")
+    with pytest.raises(ValueError, match="Missing"):
+        InfoReader(blocks)(ref)
 
 
 def test_exact_agi_info_survives_intake_removal(tmp_path):
@@ -44,8 +70,8 @@ def test_exact_agi_info_survives_intake_removal(tmp_path):
     create_active_genome_index(source, index, parallel_workers=1)
     source.unlink()
     with connect_existing(index) as db:
-        stored = db.execute("select info from records where pos=100").fetchone()[0]
-        assert isinstance(stored, bytes) and len(stored) < len(info)
+        size = db.execute("select sum(length(payload)) from info_blocks").fetchone()[0]
+        assert 0 < size < len(info)
     records = query_rsid(index, "rs1")
     assert [record["info_raw"] for record in records] == [info, info]
     assert records[0]["info"]["FLAG"] is True
@@ -105,3 +131,28 @@ def test_schema_mismatch_blocks_export_append_and_downgrade(tmp_path):
     for reuse in (True, False):
         with pytest.raises(ActiveGenomeIndexSchemaTooNew):
             create_active_genome_index(source, index, reuse_existing=reuse)
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+def test_info_block_references_survive_merging_and_reference_append(tmp_path, deferred):
+    source = tmp_path / "mixed.vcf"
+    index = tmp_path / "mixed.sqlite"
+    export = tmp_path / "mixed-export.vcf"
+    lines = []
+    for pos in range(1, 1401):
+        alt, gt = ("C,G", "1|2") if pos % 2 else ("<NON_REF>", "0/0")
+        annotation = f"POS_TAG={pos};NOTE=" + "xy" * 100 if pos % 7 else "001234"
+        lines.append(f"1\t{pos}\t.\tA\t{alt}\t.\tPASS\t{annotation}\tGT:DP:GQ\t{gt}:20:90")
+    source.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "\n".join(lines) + "\n"
+    )
+    result = create_active_genome_index(
+        source, index, defer_reference=deferred, parallel_workers=3, commit_every=59
+    )
+    assert result["parallel_workers"] > 1
+    if deferred:
+        append_reference_pass(index, parallel_workers=3)
+    source.unlink()
+    export_variants(index, export, variants_only=False)
+    assert [s for s in export.read_text().splitlines() if not s.startswith("#")] == lines

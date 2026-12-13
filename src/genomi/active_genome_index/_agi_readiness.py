@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .agi_info import unpack_agi_info
+from .agi_info import InfoReader
 from .observations import vcf_call
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .vcf import iter_records
@@ -296,6 +296,7 @@ def _fail_example_rows(connection: sqlite3.Connection, limit: int, *, variants_o
         """,
         (limit,),
     ).fetchall()
+    decode = InfoReader(connection)
     examples = []
     for row in rows:
         alt = None if row["alt"] in (None, "", ".") else row["alt"]
@@ -316,7 +317,7 @@ def _fail_example_rows(connection: sqlite3.Connection, limit: int, *, variants_o
                 "genotype": row["genotype"],
                 "depth": row["depth"],
                 "genotype_quality": row["genotype_quality"],
-                "info_raw": unpack_agi_info(row["info"]),
+                "info_raw": decode(row["info"]),
                 "format_raw": row["format"],
                 "sample_raw": row["sample"],
             }

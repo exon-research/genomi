@@ -10,7 +10,7 @@ from ..runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, run_output_path
 from ..runtime.sqlite_support import DEFAULT_BUSY_TIMEOUT_SECONDS
 from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
 from .intervals import SPAN_INDEX_SQL
-from .agi_info import pack_agi_info
+from .agi_info import merge_info_blocks, pack_info
 from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
 from .vcf import VcfHeader
 from .vcf import VcfRecord
@@ -30,8 +30,8 @@ import sqlite3
 import time
 
 
-# Spanning records use a partial expression index on their closed interval.
-SCHEMA_VERSION = 11
+# Annotations share independently compressed blocks in the same snapshot.
+SCHEMA_VERSION = 12
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -50,6 +50,7 @@ REQUIRED_QUERY_OBJECTS = {
     ("table", "metadata"),
     ("table", "stats"),
     ("table", "records"),
+    ("table", "info_blocks"),
     ("table", "source_header_lines"),
     ("index", "records_rsid_idx"),
     ("index", "records_region_idx"),
@@ -187,6 +188,7 @@ def _reset_schema(connection: sqlite3.Connection) -> None:
         drop table if exists stats;
         drop table if exists spans;
         drop table if exists records;
+        drop table if exists info_blocks;
         drop table if exists source_header_lines;
 
         create table metadata (
@@ -199,6 +201,8 @@ def _reset_schema(connection: sqlite3.Connection) -> None:
             value text not null
         );
 
+        create table info_blocks (id integer primary key, payload blob not null);
+
         create table records (
             chrom text not null,
             chrom_sort integer not null,
@@ -208,7 +212,7 @@ def _reset_schema(connection: sqlite3.Connection) -> None:
             sample_index integer not null default 0,
             sample_name text,
             info_genes text,
-            info text,
+            info, -- exact text or integer block reference
             ref text not null,
             alt text not null,
             qual text,
@@ -251,7 +255,7 @@ def _create_query_indexes(connection: sqlite3.Connection) -> None:
         create index records_region_idx on records(chrom, pos, end);
         create index records_export_idx on records(is_variant, filter, chrom_sort, pos) where is_variant = 1;
         create index records_offset_sample_idx on records(offset, sample_index);
-        create index records_record_kind_idx on records(record_kind);
+        create index records_record_kind_idx on records(record_kind) where record_kind != 'variant_call';
         """
     )
     connection.execute(SPAN_INDEX_SQL)
@@ -548,25 +552,34 @@ def _unique_gene_values(values: list[str]) -> list[str]:
         output.append(value)
     return output
 
+_RECORD_COLUMNS = (
+    "chrom", "chrom_sort", "pos", "end", "rsid", "sample_index", "sample_name", "info_genes", "info",
+    "ref", "alt", "qual", "filter", "is_variant", "format", "sample", "genotype", "depth", "genotype_quality",
+    "offset", "line_length", "record_kind", "observed_alleles",
+)
+_INSERT_RECORDS = f"insert into records({', '.join(_RECORD_COLUMNS)})"
+
+
 def _insert_record_batch(connection: sqlite3.Connection, batch: Iterable[tuple[Any, ...]]) -> None:
     rows = list(batch)
-    cache: dict[str, str | bytes] = {}
-    for i, row in enumerate(rows):
-        info = row[_ROW_INFO]
-        packed = pack_agi_info(info, cache)
-        if isinstance(packed, bytes):
-            rows[i] = (*row[:_ROW_INFO], packed, *row[_ROW_INFO + 1:])
-    connection.executemany(
-        """
-        insert into records(
-            chrom, chrom_sort, pos, end, rsid, sample_index, sample_name, info_genes, info, ref, alt, qual, filter,
-            is_variant, format, sample, genotype, depth, genotype_quality, offset, line_length,
-            record_kind, observed_alleles
-        )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        rows,
-    )
+    annotations = pack_info(connection, [row[_ROW_INFO] for row in rows])
+    for i, info in enumerate(annotations):
+        if isinstance(info, int):
+            row = rows[i]
+            rows[i] = (*row[:_ROW_INFO], info, *row[_ROW_INFO + 1:])
+    marks = ", ".join("?" for _ in _RECORD_COLUMNS)
+    connection.executemany(f"{_INSERT_RECORDS} values ({marks})", rows)
+
+
+def _merge_records(connection: sqlite3.Connection, alias: str) -> None:
+    delta = merge_info_blocks(connection, alias)
+    if not delta:
+        connection.execute(f"insert into records select * from {alias}.records")
+        return
+    columns = list(_RECORD_COLUMNS)
+    columns[_ROW_INFO] = "case when typeof(info) = 'integer' then info + ? else info end"
+    connection.execute(f"{_INSERT_RECORDS} select {', '.join(columns)} from {alias}.records", (delta,))
+
 
 def _insert_stat_rows(connection: sqlite3.Connection, stats: ActiveGenomeIndexStats) -> None:
     connection.executemany(

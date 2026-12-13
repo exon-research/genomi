@@ -58,7 +58,8 @@ def callset_scope(connection: sqlite3.Connection) -> str:
         placeholders = ", ".join("?" for _kind in record_kinds)
         return (
             connection.execute(
-                f"select 1 from records where record_kind in ({placeholders}) limit 1", record_kinds
+                f"select 1 from records where record_kind != 'variant_call' and record_kind in ({placeholders}) limit 1",
+                record_kinds,
             ).fetchone()
             is not None
         )
