@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.revisions import (
     ActiveGenomeIndexArtifactIntegrityError,
     materialize_immutable_agi_revision,
@@ -151,6 +152,12 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
         expected_artifact_sha256=expected_digest,
         expected_snapshot_id=snapshot_id,
     )
+    # An assignment can supply new metadata, but cannot move the existing
+    # observations to another assembly. Check even for a previously seen ID.
+    actual = verified.get("genome_build")
+    if actual and actual != "auto" and actual != run.get("genome_build"):
+        run["genome_build"] = require_agi_build(run.get("genome_build"), actual)
+        revision["genome_build"] = actual
     if isinstance(existing, dict):
         return
     revision["agi_artifact_sha256"] = verified["agi_artifact_sha256"]

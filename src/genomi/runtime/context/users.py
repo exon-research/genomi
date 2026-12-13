@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..paths import vcf_content_hash
 from .normalize import (
     JsonObject,
     _assert_unique_user_nickname,
@@ -153,6 +154,12 @@ def _assign_user_genome_locked(
         ):
             run = existing
         else:
+            # Managed intake detects format from the contents, including
+            # archive members and renamed files. Preserve it on reassignment
+            # only while the supplied bytes still identify that source.
+            if not agi_source_format and existing and existing.get("source_content_sha256"):
+                if vcf_content_hash(source) == existing["source_content_sha256"]:
+                    agi_source_format = existing.get("agi_source_format")
             run = infer_agi_record(
                 source,
                 agi_source_format=agi_source_format,
@@ -194,8 +201,8 @@ def _assign_user_genome_locked(
                 run["created_at"] = existing.get("created_at") or run["created_at"]
                 run["updated_at"] = _now()
             run = _normalize_agi_record(run)
-        registry.setdefault("agis", {})[str(run["agi_id"])] = _normalize_agi_record(run)
         _register_agi_revision(registry, run)
+        registry.setdefault("agis", {})[str(run["agi_id"])] = _normalize_agi_record(run)
     else:
         raise ValueError("agi_id or source is required")
     target_agi_id = str(run.get("agi_id") or "")

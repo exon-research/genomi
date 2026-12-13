@@ -13,7 +13,8 @@ import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
-from .._agi_schema import _active_genome_index_build_lock, connect_existing, default_agi_path
+from .._agi_readiness import ActiveGenomeIndexSchemaTooNew
+from .._agi_schema import SCHEMA_VERSION, _active_genome_index_build_lock, connect_existing, default_agi_path
 from .._agi_build import _guard_agi_rebuild
 from ..identity import read_agi_snapshot_identity
 from ..revisions import immutable_agi_revision_path, verify_immutable_agi_revision
@@ -46,15 +47,25 @@ def published_cache(
         return None
     revision = context.require_registered_agi_revision(run, root=root)
     snapshot_id = revision["agi_snapshot_id"]
+    version = int(revision.get("agi_schema_version") or 0)
+    if version > SCHEMA_VERSION:
+        raise ActiveGenomeIndexSchemaTooNew("Upgrade Genomi before rebuilding a newer registered index.")
     path = immutable_agi_revision_path(build, snapshot_id)
     if str(path) != revision["agi_path"] or not path.is_file():
         return None
-    _guard_agi_rebuild(path)
     if force:
+        # Rebuild at the work path, leaving the corrupt historical file
+        # untouched. Never downgrade a readable index or an unknown pin.
+        try:
+            _guard_agi_rebuild(path)
+        except sqlite3.DatabaseError:
+            if not version:
+                raise
         return None
     verify_immutable_agi_revision(
         path, expected_artifact_sha256=revision["agi_artifact_sha256"], expected_snapshot_id=snapshot_id
     )
+    _guard_agi_rebuild(path)
     return path
 
 

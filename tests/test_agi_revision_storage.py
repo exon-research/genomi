@@ -145,12 +145,16 @@ def test_registration_failure_retains_reusable_work(managed_vcf):
     assert recovered["steps"][0]["result"]["stats"]["total_records"] == 200
 
 
-def test_registered_vcf_checks_bytes_before_returning_a_cache_hit(managed_vcf):
+@pytest.mark.parametrize("damage", ["row", "header"])
+def test_registered_vcf_checks_bytes_before_returning_a_cache_hit(managed_vcf, damage):
     first = managed_vcf()
     path = Path(first["outputs"]["agi_path"])
     path.chmod(0o600)
-    with connect_existing(path) as connection:
-        connection.execute("update records set depth=1 where pos=5")
+    if damage == "header":
+        path.write_bytes(b"interrupted-copy")
+    else:
+        with connect_existing(path) as connection:
+            connection.execute("update records set depth=1 where pos=5")
     with pytest.raises(OperationError, match="integrity") as error:
         managed_vcf()
     assert error.value.code == "active_genome_index_artifact_integrity_failed"
@@ -159,16 +163,55 @@ def test_registered_vcf_checks_bytes_before_returning_a_cache_hit(managed_vcf):
     assert path.exists()
 
 
-def test_assign_source_with_explicit_build_preserves_published_revision(managed_vcf):
+@pytest.mark.parametrize("compressed", [False, True])
+def test_assign_source_with_explicit_build_preserves_published_revision(managed_vcf, compressed, tmp_path):
     from genomi.operations import call_operation
 
-    managed_vcf()
+    if compressed:
+        import bz2
+
+        source = tmp_path / "calls.vcf"
+        archive = tmp_path / "renamed.data.bz2"
+        archive.write_bytes(bz2.compress(source.read_bytes()))
+        managed_vcf(source=str(archive))
+    else:
+        managed_vcf()
     run = runtime_context.active_agi_record()
-    for extra in ({"genome_build": "GRCh38"}, {"agi_path": run["agi_build_path"]}):
+    for extra in ({"genome_build": "GRCh38"}, {"genome_build": "auto"}, {"agi_path": run["agi_build_path"]}):
         call_operation("active_genome_index.assign_user_genome", {
             "nickname": "New profile", "source": run["agi_intake_source_path"], **extra
         })
         updated = runtime_context.active_agi_record()
         assert updated["agi_snapshot_id"] == run["agi_snapshot_id"]
         assert updated["agi_path"] == run["agi_path"]
+        assert updated["genome_build"] == "GRCh38"
         assert runtime_context.require_registered_agi_revision(updated)["agi_artifact_sha256"] == run["agi_artifact_sha256"]
+
+
+def test_reassigning_a_pinned_snapshot_cannot_change_its_assembly(managed_vcf):
+    from genomi.operations import call_operation
+
+    managed_vcf()
+    before = runtime_context.active_agi_record()
+    with pytest.raises(OperationError, match="genome build differs"):
+        call_operation("active_genome_index.assign_user_genome", {
+            "nickname": "Other profile",
+            "source": before["agi_intake_source_path"],
+            "genome_build": "GRCh37",
+        })
+    after = runtime_context.active_agi_record()
+    assert (after["agi_snapshot_id"], after["genome_build"]) == (before["agi_snapshot_id"], "GRCh38")
+
+
+def test_registered_newer_schema_blocks_force_even_if_work_is_gone(managed_vcf):
+    from genomi.active_genome_index.active_genome_index import SCHEMA_VERSION
+
+    first = managed_vcf()
+    registry = runtime_context.load_registry()
+    snapshot = first["active_genome_index"]["agi_snapshot_id"]
+    registry["agi_revisions"][snapshot]["agi_schema_version"] = SCHEMA_VERSION + 1
+    runtime_context.save_registry(registry)
+    with pytest.raises(OperationError) as error:
+        managed_vcf(force=True)
+    assert error.value.code == "active_genome_index_schema_too_new"
+    assert runtime_context.active_agi_record()["agi_snapshot_id"] == snapshot
