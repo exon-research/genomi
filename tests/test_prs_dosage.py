@@ -13,6 +13,25 @@ from tests.support.capabilities.prs_contract import (
 
 
 class PrsDosageContractTests(unittest.TestCase):
+    def test_sparse_panel_seeks_only_requested_point_calls(self):
+        connection = memory_prs_index()
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            create index records_region_idx on records(chrom, pos, end);
+            create index records_offset_sample_idx on records(offset, sample_index);
+            with recursive ids(p) as (values(1) union all select p+1 from ids where p<100000)
+            insert into records(chrom,chrom_sort,pos,end,ref,alt,filter,format,genotype,
+                                record_kind,observed_alleles,offset,sample_index)
+            select '1',1,p,p,'A','G','PASS','GT','0/1','variant_call','["A","G"]',p,0 from ids;
+        """)
+        # Count SQLite virtual machine instructions instead of wall-clock time.
+        ticks = []
+        connection.set_progress_handler(lambda: ticks.append(1), 100)
+        panel = [score_variant(pos=i * 101, effect_allele="G", other_allele="A") for i in range(1, 101)]
+        rows = agi_dosage.dosage_for_variants(connection, panel)
+        self.assertEqual([r["contribution"] for r in rows], [1.0] * 100)
+        self.assertLess(len(ticks) * 100, 100_000)
+
     def test_dosage_requires_concordant_counts_and_ploidy(self) -> None:
         for first, second in (("0/0", "1/1"), ("1/1", "0/0"), ("0/1", "1"), ("0/1", "1|0")):
             with self.subTest(first=first, second=second):

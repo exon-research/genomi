@@ -6,7 +6,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
-from .filtering import is_passing_filter
+from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
 from .vcf import parse_sample
 from .record_kinds import (
@@ -130,14 +130,16 @@ def _bulk_fetch_records(
         records_by_key: dict[tuple[str, int], list[JsonObject]] = {}
         seen_keys: set[tuple[str, int, int, int]] = set()
 
+        # Drive exact seeks from the panel. SQLite otherwise scans the whole
+        # callset to probe the temporary index even for a handful of sites.
         point_rows = connection.execute(
             f"""
             select {_MINIMAL_COLUMNS}
             from _agi_dosage_sites s
-            inner join records r on r.chrom = s.chrom and r.pos = s.pos
+            cross join records r on r.chrom = s.chrom and r.pos = s.pos
             order by r.chrom_sort, r.pos, r.offset, r.sample_index
             """
-        ).fetchall()
+        )
         for row in point_rows:
             chrom = str(row["chrom"])
             pos = int(row["pos"])
@@ -160,7 +162,7 @@ def _bulk_fetch_records(
               and r.offset = sp.offset and r.sample_index = sp.sample_index
             order by sp.pos desc
             """,
-        ).fetchall()
+        )
         for row in span_rows:
             query_chrom = str(row["query_chrom"])
             query_pos = int(row["query_pos"])
@@ -187,7 +189,7 @@ def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
         "alt": alt,
         "alts": alt.split(",") if alt else [],
         "filter": row["filter"],
-        "genotype_filter": parse_sample(row["format"], row["filtered_sample"]).get("FT") if row["filtered_sample"] else None,
+        "sample": parse_sample(row["format"], row["filtered_sample"]) if row["filtered_sample"] else None,
         "format": row["format"],
         "genotype": row["genotype"],
         "record_kind": row["record_kind"],
@@ -202,7 +204,7 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     if is_array_genotype_record(record):
         if record.get("record_kind") == RECORD_KIND_ARRAY_NO_CALL:
             return _missing(variant, "no_call", record=record)
-        if str(record.get("filter") or "") not in {"PASS", "."}:
+        if not is_passing_filter(record.get("filter")):
             return _excluded(variant, "filter_fail", record=record)
         effect = str(variant["effect_allele"]).upper()
         other = str(variant.get("other_allele") or "").upper()
@@ -226,9 +228,9 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
             record=record,
             match_type="consumer_array_letter_count",
         )
-    if str(record.get("filter") or "") not in {"PASS", "."}:
+    if not is_passing_filter(record.get("filter")):
         return _excluded(variant, "filter_fail", record=record)
-    if record.get("genotype_filter") and not is_passing_filter(record["genotype_filter"]):
+    if not is_passing_call(record["filter"], record["sample"]):
         return _excluded(variant, "genotype_filter_fail", record=record)
     if not genotype or "." in genotype:
         return _missing(variant, "missing_genotype", record=record)
