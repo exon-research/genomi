@@ -225,8 +225,16 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
             + "19\t45411941\t.\tT\tC\t50\tPASS\t.\tGT:DP:GQ\t0/0:20:60\t1/1:50:80\n"
         )
         self.tool("genomi.parse_source", source="multiple.vcf", genome_build="GRCh37")
-        for operation in ("health_markers.scan_markers", "health_markers.review_genome"):
-            result = self.tool(operation, error=True)
+        for operation, params in (
+            ("health_markers.scan_markers", {}),
+            ("health_markers.review_genome", {}),
+            ("active_genome_index.classify_genotype_support",
+             {"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}),
+            ("active_genome_index.classify_region_callability", {"region": "19:45411941-45411941"}),
+            ("ancestry.check_sample_overlap", {}),
+            ("pharmacogenomics.preflight_pharmcat", {}),
+        ):
+            result = self.tool(operation, error=True, **params)
             self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
             self.assertEqual(result["agi_sample_count"], 2)
             self.assertEqual(result["evidence_envelope"]["next_actions"][0]["action"], "request_single_sample_source")

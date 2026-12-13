@@ -6,7 +6,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, Ac
 from ...capabilities.evidence_updates import operations as evidence_update_operations
 from ...capabilities.evidence_updates import snapshot_store
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import open_agi, require_personal_reading, resolve_agi_record
+from .agi_access import open_agi, require_uncapped_callset, resolve_agi_record
 from .coerce import _int, _optional_str, _path, _str, _with_context
 from .errors import JsonObject, OperationError
 
@@ -55,7 +55,7 @@ def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple
     """
 
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action=action, params=params)
-    require_personal_reading(reader, complete_callset=True)
+    require_uncapped_callset(reader)
     agi_record = resolve_agi_record(params, require_approved=True) or {}
     agi_work_dir = agi_record.get("work_dir")
     if not agi_work_dir:

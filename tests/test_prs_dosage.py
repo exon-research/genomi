@@ -13,6 +13,22 @@ from tests.support.capabilities.prs_contract import (
 
 
 class PrsDosageContractTests(unittest.TestCase):
+    def test_dosage_requires_concordant_counts_and_ploidy(self) -> None:
+        for first, second in (("0/0", "1/1"), ("1/1", "0/0"), ("0/1", "1"), ("0/1", "1|0")):
+            with self.subTest(first=first, second=second):
+                connection = memory_prs_index()
+                self.addCleanup(connection.close)
+                insert_prs_record(connection, pos=100, ref="A", alt="G", genotype=first)
+                connection.execute("update records set offset=99")
+                insert_prs_record(connection, pos=100, ref="A", alt="G", genotype=second)
+                variant = score_variant(pos=100, effect_allele="G", other_allele="A")
+                result = agi_dosage.dosage_for_variant(connection, variant)
+                if second == "1|0":
+                    self.assertEqual(result["contribution"], 1.0)
+                else:
+                    self.assertEqual((result["status"], result["reason"]),
+                                     ("excluded", "conflicting_genotype_calls"))
+
     def test_harmonization_does_not_count_third_allele_as_reference_homozygous(self) -> None:
         connection = memory_prs_index()
         insert_prs_record(connection, pos=100, ref="A", alt="G", genotype="0/1")

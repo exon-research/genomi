@@ -80,8 +80,17 @@ def dosage_for_variants(
         for record in candidate_records:
             resolved = _dosage_from_record(record, variant)
             if resolved["status"] == "matched":
-                match = resolved
-                break
+                # Compare every usable call. Either a different ploidy or a
+                # different effect count changes the scoring denominator.
+                if match is not None and (
+                    match["ploidy"] != resolved["ploidy"]
+                    or match["effect_allele_dosage"] != resolved["effect_allele_dosage"]
+                ):
+                    match = _excluded(variant, "conflicting_genotype_calls")
+                    break
+                if match is None:
+                    match = resolved
+                continue
             if exclusion is None and resolved["status"] == "excluded":
                 exclusion = resolved
             elif first_missing is None and resolved["status"] == "missing":

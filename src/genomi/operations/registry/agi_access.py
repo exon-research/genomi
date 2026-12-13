@@ -78,13 +78,14 @@ def _open_registered_reader(
 ) -> ActiveGenomeIndexReader:
     revision = _registered_revision(run)
     try:
-        return open_reader(
+        reader = open_reader(
             Path(str(revision["agi_path"])),
             need=need,
             genome_build=genome_build,
             expected_artifact_sha256=str(revision["agi_artifact_sha256"]),
             expected_snapshot_id=str(revision["agi_snapshot_id"]),
         )
+        return _single_sample(reader)
     except ActiveGenomeIndexArtifactIntegrityError as exc:
         raise OperationError(
             "active_genome_index_artifact_integrity_failed",
@@ -201,7 +202,7 @@ def open_agi(
                 "operation_execution_context_need_mismatch",
                 "The execution context's Active Genome Index reader does not satisfy this operation.",
             )
-        return read_lease.reader
+        return _single_sample(read_lease.reader)
     explicit_path = params.get("agi_path")
     if explicit_path not in (None, "") and not agi_id and not params.get("agi_id"):
         run = _registered_run_for_agi_path(explicit_path)
@@ -268,9 +269,8 @@ def open_agi(
     )
 
 
-def require_personal_reading(reader: ActiveGenomeIndexReader, *, complete_callset: bool) -> None:
-    """One sample per personal claim. Only uncapped parses can support inventories."""
-    reader.ensure_ready()
+def _single_sample(reader: ActiveGenomeIndexReader) -> ActiveGenomeIndexReader:
+    """Reject cohorts before any handler can choose or pool their genotypes."""
     if reader.readiness.get("agi_sample_count", 1) > 1:
         raise OperationError(
             "out_of_scope_for_input", "Personal findings require a single sample.",
@@ -280,7 +280,12 @@ def require_personal_reading(reader: ActiveGenomeIndexReader, *, complete_callse
                 "next_actions": [{"action": "request_single_sample_source", "operation": "genomi.parse_source"}],
             },
         )
-    if complete_callset and reader.readiness.get("agi_record_limit") is not None:
+    return reader
+
+
+def require_uncapped_callset(reader: ActiveGenomeIndexReader) -> None:
+    reader.ensure_ready()
+    if reader.readiness.get("agi_record_limit") is not None:
         raise OperationError(
             "active_genome_index_incomplete", "A personal inventory requires an uncapped parse.",
             details={
