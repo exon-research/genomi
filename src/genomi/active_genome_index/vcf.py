@@ -102,12 +102,20 @@ class VcfRecord:
     @property
     def end(self) -> int:
         info = parse_info(self.info)
-        if "END" in info:
-            try:
-                return int(str(info["END"]))
-            except ValueError:
-                pass
-        return self.pos + max(len(self.ref), 1) - 1
+        end = _optional_int(str(info.get("END", "")))
+        return self.sample_end(end if end is not None else self.pos + max(len(self.ref), 1) - 1)
+
+    def sample_end(self, fallback: int) -> int:
+        """VCF 4.5 §5.5 gives a sample's reference LEN precedence over INFO/END."""
+        if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
+            return fallback
+        length = parse_sample(self.format, self.sample).get("LEN")
+        if length in (None, "", "."):
+            return fallback
+        count = _optional_int(length)
+        if count is None or count <= 0:
+            raise ValueError("A reference block requires a positive FORMAT/LEN")
+        return self.pos + count - 1
 
     @property
     def is_variant(self) -> bool:
@@ -306,7 +314,7 @@ def sample_metrics(
     if not format_field or not sample_field:
         return None, None, None
     genotype = depth = genotype_quality = None
-    allele_depths = phred_likelihoods = None
+    allele_depths = phred_likelihoods = minimum_depth = None
     keys = format_field.split(":")
     values = sample_field.split(":")
     for index, key in enumerate(keys):
@@ -317,6 +325,8 @@ def sample_metrics(
             genotype = value
         elif key == "DP":
             depth = _optional_int(value)
+        elif key == "MIN_DP":
+            minimum_depth = _optional_int(value)
         elif key == "GQ":
             genotype_quality = _optional_int(value)
         elif key == "AD":
@@ -325,7 +335,14 @@ def sample_metrics(
             phred_likelihoods = value
     if depth is None:
         depth = _depth_from_allele_depths(allele_depths, allele_count)
-    if depth is None:
+    # GATK MIN_DP is the minimum at any position within the block. For
+    # reference calls, never substitute INFO/DP (depth across samples).
+    if genotype and not genotype.strip("0/|"):
+        if minimum_depth is not None:
+            depth = minimum_depth if depth is None else min(depth, minimum_depth)
+        elif "MIN_DP" in keys:
+            depth = None
+    elif depth is None:
         depth = _depth_from_info(info_field)
     if genotype_quality is None:
         genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
@@ -511,8 +528,8 @@ def iter_sample_records_bgzf(bgzf_path: str | Path, limit: int | None = None) ->
 
 def sample_count_from_parts(parts: list[str], sample_names: list[str] | None) -> int:
     observed = max(0, len(parts) - 9)
-    if sample_names:
-        return min(len(sample_names), observed)
+    if sample_names is not None and len(sample_names) != observed:
+        raise ValueError("VCF sample count differs from the #CHROM header")
     return observed or 1
 
 
@@ -651,6 +668,9 @@ def open_vcf_binary(path: str | Path) -> BinaryIO:
 def _validate_columns(columns: list[str]) -> None:
     if columns[: len(VCF_COLUMNS)] != VCF_COLUMNS:
         raise ValueError(f"Unsupported VCF columns: expected {VCF_COLUMNS}, got {columns[:len(VCF_COLUMNS)]}")
+    samples = columns[len(VCF_COLUMNS):]
+    if any(not name.strip() for name in samples) or len(set(samples)) != len(samples):
+        raise ValueError("VCF sample names must be nonempty and unique")
 
 
 def _optional_int(value: str | None) -> int | None:

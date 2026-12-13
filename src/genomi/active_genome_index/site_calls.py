@@ -14,11 +14,14 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .filtering import is_passing_filter
+from .reference_coverage import reference_issue
+from .vcf import parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_CALL,
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
     RECORD_KIND_REFERENCE_BLOCK,
+    RECORD_KIND_VARIANT_CALL,
     _is_no_call_genotype,
 )
 
@@ -38,7 +41,11 @@ SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS = "variant_sites_and_reference_blocks"
 CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS)
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
-_COLUMNS = "r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality"
+_COLUMNS = """
+    r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality,
+    case when instr(r.format, 'FT') then r.format end as format,
+    case when instr(r.format, 'FT') then r.sample end as sample
+"""
 
 
 def callset_scope(connection: sqlite3.Connection) -> str:
@@ -70,14 +77,15 @@ def classify_site_calls(
     """Return one ``{"state", "record_kind"}`` per site, in the order given.
 
     Prefer a direct variant or array call, then a no-call, then reference
-    coverage. A reference span must never mask a no-call. Within each
-    group, return the best available state:
+    coverage. A reference span must never mask a no-call or a weak
+    reference block. Among direct calls, return the best available state:
     ``called`` (a passing genotype at or above the depth and genotype-quality
     floors, or a passing array genotype), ``low_quality_call``, ``no_call``,
     or ``no_record`` when nothing in the index covers the position.
     """
 
     best: dict[int, tuple[str, str]] = {}
+    spanning_variants: set[int] = set()
     if sites:
         connection.execute("drop table if exists _agi_site_call_sites")
         connection.execute(
@@ -95,24 +103,26 @@ def classify_site_calls(
             connection.execute("create index _agi_site_call_sites_idx on _agi_site_call_sites(chrom, pos)")
             for query in (
                 f"""
-                select s.site_index, {_COLUMNS}
+                select s.site_index, 0 as interior, {_COLUMNS}
                 from _agi_site_call_sites s
                 inner join records r on r.chrom = s.chrom and r.pos = s.pos
                 """,
                 # Visit spans once and range-seek the indexed panel. Limiting
                 # by start proximity loses long blocks behind short deletions.
                 f"""
-                select s.site_index, {_COLUMNS}
+                select s.site_index, 1 as interior, {_COLUMNS}
                 from spans sp
                 cross join _agi_site_call_sites s
                 cross join records r
                 where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
                   and r.offset = sp.offset and r.sample_index = sp.sample_index
-                  and r.record_kind in ('{RECORD_KIND_REFERENCE_BLOCK}', '{RECORD_KIND_NO_CALL}')
                 """,
             ):
                 for row in connection.execute(query):
                     site_index = int(row["site_index"])
+                    if row["interior"] and row["record_kind"] == RECORD_KIND_VARIANT_CALL:
+                        spanning_variants.add(site_index)
+                        continue
                     state = _record_call_state(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
                     current = best.get(site_index)
                     candidate = (state, str(row["record_kind"]))
@@ -120,6 +130,11 @@ def classify_site_calls(
                         best[site_index] = candidate
         finally:
             connection.execute("drop table if exists _agi_site_call_sites")
+    # A spanning deletion cannot produce an interior call or support
+    # reference inference from an overlapping block.
+    for index in spanning_variants:
+        if index in best and best[index][1] == RECORD_KIND_REFERENCE_BLOCK:
+            del best[index]
     return [
         {"state": best[site_index][0], "record_kind": best[site_index][1]}
         if site_index in best
@@ -129,13 +144,20 @@ def classify_site_calls(
 
 
 def _priority(state: str, kind: str) -> tuple[bool, int]:
-    return kind == RECORD_KIND_REFERENCE_BLOCK, _STATE_RANK[state]
+    if kind == RECORD_KIND_REFERENCE_BLOCK:
+        return True, -_STATE_RANK[state]
+    return False, _STATE_RANK[state]
 
 
 def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality: int) -> str:
     record_kind = str(row["record_kind"])
     if record_kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
         return SITE_NO_CALL
+    if record_kind == RECORD_KIND_REFERENCE_BLOCK:
+        record = dict(row)
+        record["sample"] = parse_sample(row["format"], row["sample"]) if row["format"] else {}
+        issue = reference_issue(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+        return SITE_LOW_QUALITY_CALL if issue else SITE_CALLED
     if not is_passing_filter(row["filter"]):
         return SITE_LOW_QUALITY_CALL
     if record_kind == RECORD_KIND_ARRAY_CALL:

@@ -14,7 +14,7 @@ from .vcf import VcfHeader
 from .vcf import VcfRecord
 from .observations import vcf_call
 from .identity import mint_agi_snapshot_identity
-from .record_kinds import RECORD_KIND_VARIANT_CALL
+from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,8 +28,8 @@ import sqlite3
 import time
 
 
-# Record kinds and observed alleles require a complete, resolvable genotype.
-SCHEMA_VERSION = 8
+# Block spans and quality boundaries are materialized at intake.
+SCHEMA_VERSION = 9
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -383,6 +383,8 @@ _ROW_IS_VARIANT = 13
 
 _ROW_FILTER = 12
 
+_ROW_FORMAT = 14
+
 _ROW_GENOTYPE = 16
 
 _ROW_DEPTH = 17
@@ -391,24 +393,12 @@ _ROW_GQ = 18
 
 _ROW_RECORD_KIND = 21
 
-def _reference_gq_tier(gq: Any) -> str:
-    """Coarse GQ band so a low-confidence position is never merged into a
-    high-confidence reference run (callability must keep that distinction)."""
-    if gq is None:
-        return "na"
-    try:
-        return "hi" if int(gq) >= 20 else "lo"
-    except (TypeError, ValueError):
-        return "na"
 
 class _ReferenceRunCoalescer:
-    """Merge consecutive, contiguous reference-block rows into one stored row.
+    """Merge adjacent anonymous blocks only when every QC threshold agrees.
 
-    A run extends only while chrom, sample_index, FILTER, genotype and GQ tier
-    match and the next block starts exactly one base after the current end
-    (no gap, no overlap). The merged row keeps the first block's identity
-    (ref/genotype/offset/rsid/...), spans the full pos..end, and reports the
-    minimum DP and GQ across the run so callability stays conservative.
+    A min across heterogeneous blocks loses the location of weak calls and
+    can vary with parallel shard boundaries. Missing metrics stay missing.
     """
 
     def __init__(self) -> None:
@@ -421,13 +411,14 @@ class _ReferenceRunCoalescer:
             row[_ROW_SAMPLE_INDEX],
             row[_ROW_FILTER],
             row[_ROW_GENOTYPE],
-            _reference_gq_tier(row[_ROW_GQ]),
+            row[_ROW_DEPTH],
+            row[_ROW_GQ],
         )
 
     def add(self, row: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         # A named site or an explicit alternate is independently queryable,
         # even if this sample carries only reference copies.
-        if row[_ROW_RSID] or not alt_is_reference_only(row[_ROW_ALT]):
+        if row[_ROW_RSID] or "FT" in row[_ROW_FORMAT] or not alt_is_reference_only(row[_ROW_ALT]):
             return [*self.flush(), row]
         key = self._row_key(row)
         if (
@@ -436,8 +427,6 @@ class _ReferenceRunCoalescer:
             and int(row[_ROW_POS]) == int(self._pending[_ROW_END]) + 1
         ):
             self._pending[_ROW_END] = row[_ROW_END]
-            self._pending[_ROW_DEPTH] = _min_optional(self._pending[_ROW_DEPTH], row[_ROW_DEPTH])
-            self._pending[_ROW_GQ] = _min_optional(self._pending[_ROW_GQ], row[_ROW_GQ])
             return []
         emitted = self.flush()
         self._pending = list(row)
@@ -452,20 +441,16 @@ class _ReferenceRunCoalescer:
         self._key = None
         return emitted
 
-def _min_optional(current: Any, candidate: Any) -> Any:
-    if current is None:
-        return candidate
-    if candidate is None:
-        return current
-    try:
-        return current if int(current) <= int(candidate) else candidate
-    except (TypeError, ValueError):
-        return current
-
 def _record_row(record: VcfRecord) -> tuple[Any, ...]:
     genotype, depth, genotype_quality = record.metrics
     end, info_genes = _info_end_and_genes(record.info, record.pos, record.ref)
     record_kind, observed_alleles = vcf_call(record.ref, record.alt, genotype)
+    # An uncarried structural ALT can supply a long INFO/END. That is the
+    # event span, not independent reference evidence across its interior.
+    if record_kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(record.alt):
+        end = record.pos
+    else:
+        end = record.sample_end(end)
     is_variant = record_kind == RECORD_KIND_VARIANT_CALL
     # Reference blocks — the bulk of a WGS gVCF — carry no genes, so skip the
     # json.dumps round-trip for the empty list with a shared literal.

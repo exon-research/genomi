@@ -735,7 +735,7 @@ def _populate_records(
             fail_count += 1
         if not include_reference and not is_variant:
             continue
-        # Coalesce contiguous reference blocks of the same FILTER + GQ tier
+        # Coalesce contiguous reference blocks with the same FILTER, DP and GQ
         # into a single stored row. Fine-grained gVCFs emit short (sometimes
         # near-per-base) reference blocks; storing each as its own row is what
         # blows the index up to tens of GB. A merged row spans pos..end exactly

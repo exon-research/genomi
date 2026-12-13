@@ -185,6 +185,25 @@ class VcfParsingTests(unittest.TestCase):
 
 
 class IndexTests(unittest.TestCase):
+    def test_index_requires_declared_unambiguous_sample_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "callset.vcf"
+            for labels, values, reason in (
+                ("", "\t0/0\t1/1", "sample count"),
+                ("\tA", "\t0/0\t1/1", "sample count"),
+                ("\tA\tB", "\t0/0", "sample count"),
+                ("\tA\tA", "\t0/0\t1/1", "sample names"),
+                ("\t", "\t1/1", "sample names"),
+            ):
+                with self.subTest(labels=labels, values=values):
+                    path.write_text(
+                        "##fileformat=VCFv4.2\n"
+                        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT{labels}\n"
+                        f"1\t100\t.\tA\tC\t.\tPASS\t.\tGT{values}\n"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        create_active_genome_index(path, Path(tmp) / "agi.sqlite", reuse_existing=False)
+
     def test_index_and_queries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             agi_path = Path(tmp) / "tiny.sqlite"

@@ -691,7 +691,7 @@ class ActiveGenomeIndexDownstreamContractTests(
                     self.assertEqual(support["support_status"], "unknown")
                     self.assertEqual(observation["observed"], True)
                 else:
-                    self.assertEqual(support["support_status"], "not_observed")
+                    self.assertEqual(support["support_status"], "not_observed" if contract.is_consumer_array else "unknown")
                     self.assertEqual(observation["observed"], False)
                 if contract.is_consumer_array:
                     self.assertEqual(observation["record_type"], "consumer_array")
@@ -704,7 +704,7 @@ class ActiveGenomeIndexDownstreamContractTests(
                 else:
                     self.assertEqual(observation["record_type"], "reference_block")
                     self.assertEqual(observation["matched_by"], "reference_block")
-                    self.assertTrue(observation["reference_call_supported"])
+                    self.assertFalse(observation["reference_call_supported"])
 
         support = self._genotype_support(
             chrom=UNREPRESENTED_LOCUS.chrom,

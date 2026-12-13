@@ -9,9 +9,8 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
-from .filtering import is_passing_filter, passing_filter_sql
+from .filtering import passing_filter_sql
 from .observations import normalize_allele
-from .record_kinds import is_reference_block_record
 from .reference_coverage import reference_segments
 from .vcf import parse_info, parse_sample
 
@@ -182,15 +181,7 @@ def coverage_query(
     limit: int = 200,
 ) -> dict[str, Any]:
     records = query_region(agi_path, chrom, start, end, variants_only=False, limit=limit)
-    covered_segments: list[tuple[int, int]] = []
-    for record in records:
-        if not is_passing_filter(record.get("filter")) or not is_reference_block_record(record):
-            continue
-        segment_start = max(start, int(record["pos"]))
-        segment_end = min(end, int(record["end"]))
-        if segment_start <= segment_end:
-            covered_segments.append((segment_start, segment_end))
-    merged = reference_segments(covered_segments, records)
+    merged, _ = reference_segments(records, start, end)
     covered_bases = sum(segment_end - segment_start + 1 for segment_start, segment_end in merged)
     requested_bases = end - start + 1
     result: dict[str, Any] = {

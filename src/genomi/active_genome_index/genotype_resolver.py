@@ -16,6 +16,7 @@ from .array_genotypes import (
 )
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
+from .reference_coverage import reference_issue
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,12 @@ def resolve_locus_genotype_from_records(
         and int(record.get("pos") or 0) <= int(pos) <= int(record.get("end") or 0)
     ]
     if reference_blocks:
-        record = _best_record(reference_blocks)
+        # A passing block cannot fill a filtered, weak or unknown reference call.
+        weak_blocks = [
+            row for row in reference_blocks
+            if reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+        ]
+        record = _best_record(weak_blocks or reference_blocks)
         return _classify_reference_record(
             record,
             target_chrom=chrom,
@@ -520,10 +526,8 @@ def _classify_reference_record(
     if reference_base != target_ref:
         return _reference_mismatch(record, records, reference_base)
     allele_bases = [reference_base] * len(called_indices(genotype, []))
-    reference_supported = (
-        target_alt not in allele_bases
-        and _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
-    )
+    issue = reference_issue(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+    reference_supported = target_alt not in allele_bases and issue is None
     site_observation = _site_observation(
         record,
         matched_by="reference_block",
@@ -536,6 +540,12 @@ def _classify_reference_record(
     )
     site_observation["reference_base"] = reference_base
     site_observation["reference_base_source"] = "reference_fasta" if reference_fasta is not None else "record_ref"
+    if issue in {"missing_depth", "missing_genotype_quality"}:
+        return _support_payload(
+            "unknown", "genotype_support_unknown", issue,
+            record=record, alt_allele_count=0, matched_records=records,
+            site_observation=site_observation,
+        )
     if not reference_supported:
         return _support_payload(
             "weak",
@@ -549,7 +559,7 @@ def _classify_reference_record(
     return _support_payload(
         "not_observed",
         "genotype_support_not_observed",
-        "A PASS reference block covers this locus and supports a reference observation for the target site.",
+        "An unfiltered reference block covers this locus and supports a reference observation for the target site.",
         record=record,
         alt_allele_count=0,
         matched_records=records,

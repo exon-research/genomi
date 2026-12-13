@@ -1,24 +1,62 @@
-"""Reference coverage on closed intervals, excluding overlapping no-calls."""
+"""Conservative reference evidence across closed genomic intervals."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from .record_kinds import RECORD_KIND_NO_CALL
+from .filtering import is_passing_filter
+from .record_kinds import is_reference_block_record
+
+
+def reference_issue(
+    record: dict[str, Any], *, min_depth: int | None, min_genotype_quality: int | None
+) -> str | None:
+    """Use the same reference criteria for point, interval and panel reads."""
+    if not is_passing_filter(record.get("filter")):
+        return "filtered"
+    genotype_filter = (record.get("sample") or {}).get("FT")
+    if genotype_filter and not is_passing_filter(genotype_filter):
+        return "filtered"
+    if min_depth is not None:
+        if record.get("depth") is None:
+            return "missing_depth"
+        if record["depth"] < min_depth:
+            return "low_depth"
+    if min_genotype_quality is not None:
+        if record.get("genotype_quality") is None:
+            return "missing_genotype_quality"
+        if record["genotype_quality"] < min_genotype_quality:
+            return "low_genotype_quality"
+    return None
 
 
 def reference_segments(
-    segments: list[tuple[int, int]],
     records: list[dict[str, Any]],
-) -> list[tuple[int, int]]:
-    gaps = _merge_segments(
-        [
-            (int(row["pos"]), int(row["end"]))
-            for row in records
-            if row.get("record_kind") == RECORD_KIND_NO_CALL
-        ]
-    )
-    return _subtract_gaps(_merge_segments(segments), gaps)
+    start: int,
+    end: int,
+    *,
+    min_depth: int | None = None,
+    min_genotype_quality: int | None = None,
+) -> tuple[list[tuple[int, int]], set[str]]:
+    """Mask overlaps with no-calls, variants and unusable reference records.
+
+    Without thresholds this yields raw unfiltered reference coverage only.
+    """
+    segments = []
+    gaps = []
+    issues = set()
+    for row in records:
+        span = max(start, int(row["pos"])), min(end, int(row["end"]))
+        if span[0] > span[1]:
+            continue
+        issue = reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+        if issue is not None:
+            issues.add(issue)
+        if is_reference_block_record(row) and issue is None:
+            segments.append(span)
+        else:
+            gaps.append(span)
+    return _subtract_gaps(_merge_segments(segments), _merge_segments(gaps)), issues
 
 
 def _subtract_gaps(

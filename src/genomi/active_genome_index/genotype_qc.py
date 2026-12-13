@@ -18,8 +18,9 @@ from .active_genome_index import (
     read_header_from_active_genome_index,
 )
 from .active_genome_index import connect_existing as connect_active_genome_index_existing
-from .record_kinds import RECORD_KIND_NO_CALL, array_no_call_sql, is_reference_block_record, reference_block_sql
+from .record_kinds import RECORD_KIND_NO_CALL, array_no_call_sql, reference_block_sql
 from .reference_coverage import reference_segments
+from .site_calls import SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS, callset_scope
 from .vcf import parse_region
 
 DEFAULT_MIN_DEPTH = 10
@@ -77,7 +78,6 @@ def assess_sample_qc_from_agi(
     has_reference_blocks = counts["reference_records"] > 0
     has_depth = counts["depth_present_records"] > 0
     has_genotype_quality = counts["genotype_quality_present_records"] > 0
-    absence_allowed = has_reference_blocks and has_depth
     sample_id = header.samples[0] if header.samples else (sample_id_fallback or agi_path.stem)
     summary = {
         "total_records": counts["total_records"],
@@ -106,14 +106,14 @@ def assess_sample_qc_from_agi(
         "has_reference_blocks": has_reference_blocks,
         "has_depth": has_depth,
         "has_genotype_quality": has_genotype_quality,
-        "absence_claims_allowed_by_default": absence_allowed,
+        "absence_claims_allowed_by_default": False,
         "quality_thresholds": {
             "min_depth_for_supported_genotype": DEFAULT_MIN_DEPTH,
             "min_genotype_quality_for_supported_genotype": DEFAULT_MIN_GENOTYPE_QUALITY,
             "min_callable_fraction_for_region": DEFAULT_CALLABLE_FRACTION,
         },
         "summary": summary,
-        "evidence_boundaries": _sample_qc_evidence_boundaries(input_type, absence_allowed),
+        "evidence_boundaries": _sample_qc_evidence_boundaries(input_type),
         "evidence_context": evidence_context(
             "research",
             reason="Sample QC is available; intent research must use it to decide whether observed or absent alleles can support report claims.",
@@ -281,17 +281,22 @@ def assess_region_callability_from_agi(
     agi_path = Path(agi_path)
     effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
     chrom, start, end = parse_region(region)
-    records = query_region(agi_path, chrom, start, end, variants_only=False, pass_only=False, limit=limit)
-    counts = _active_genome_index_counts(agi_path)
+    if limit < 1 or not 0 < min_covered_fraction <= 1 or min_depth < 0 or min_genotype_quality < 0:
+        raise ValueError("Expected positive limit, nonnegative thresholds and coverage fraction in (0, 1]")
+    records = query_region(agi_path, chrom, start, end, variants_only=False, pass_only=False, limit=limit + 1)
+    # A regional read needs only the indexed presence of reference blocks.
+    # Full-table genotype and filter histograms belong to whole-callset QC.
+    with connect_active_genome_index_existing(agi_path) as connection:
+        has_reference_blocks = callset_scope(connection) == SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS
     callability = _classify_callability(
         records,
         start,
         end,
-        has_reference_blocks=counts["reference_records"] > 0,
+        has_reference_blocks=has_reference_blocks,
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
-        truncated=len(records) >= limit,
+        truncated=len(records) > limit,
     )
     payload = {
         "workflow_area": "static",
@@ -316,7 +321,7 @@ def assess_region_callability_from_agi(
             "min_genotype_quality": min_genotype_quality,
             "min_covered_fraction": min_covered_fraction,
         },
-        "matched_records": records[:20],
+        "matched_records": records[:min(20, limit)],
         "evidence_boundaries": _callability_evidence_boundaries(callability),
         "evidence_context": evidence_context(
             "research",
@@ -481,30 +486,16 @@ def _classify_callability(
         segments = []
         covered_bases = 0
     else:
-        raw_segments: list[tuple[int, int]] = []
-        depth_missing = False
-        for record in records:
-            if str(record.get("filter") or "") not in {"PASS", "."}:
-                continue
-            depth = _optional_int(record.get("depth"))
-            if depth is None:
-                depth_missing = True
-                continue
-            if not is_reference_block_record(record):
-                continue
-            quality = _optional_int(record.get("genotype_quality"))
-            if depth < min_depth or (quality is not None and quality < min_genotype_quality):
-                continue
-            segment_start = max(start, int(record["pos"]))
-            segment_end = min(end, int(record["end"]))
-            if segment_start <= segment_end:
-                raw_segments.append((segment_start, segment_end))
-        merged = reference_segments(raw_segments, records)
+        merged, issues = reference_segments(
+            records, start, end, min_depth=min_depth, min_genotype_quality=min_genotype_quality
+        )
         segments = [{"start": left, "end": right} for left, right in merged]
         covered_bases = sum(right - left + 1 for left, right in merged)
         covered_fraction = covered_bases / requested_bases if requested_bases else 0.0
-        if depth_missing and covered_fraction < min_covered_fraction:
+        if "missing_depth" in issues and covered_fraction < min_covered_fraction:
             status = "unknown_missing_depth"
+        elif "missing_genotype_quality" in issues and covered_fraction < min_covered_fraction:
+            status = "unknown_missing_genotype_quality"
         elif covered_fraction >= min_covered_fraction:
             status = "callable"
         elif covered_fraction > 0:
@@ -512,7 +503,8 @@ def _classify_callability(
         else:
             status = "not_callable"
     covered_fraction = covered_bases / requested_bases if requested_bases else 0.0
-    can_support = status == "callable"
+    # Passing a fractional QC target cannot resolve a specific uncovered locus.
+    can_support = status == "callable" and covered_bases == requested_bases
     return {
         "callability_status": status,
         "requested_bases": requested_bases,
@@ -525,16 +517,12 @@ def _classify_callability(
     }
 
 
-def _sample_qc_evidence_boundaries(input_type: str, absence_allowed: bool) -> dict[str, Any]:
-    absence_rule = (
-        "Reference or absence claims need callable status for the exact locus."
-        if absence_allowed
-        else "Reference or absence claims need gVCF, BAM/CRAM, coverage report, array manifest, or other callability evidence."
-    )
+def _sample_qc_evidence_boundaries(input_type: str) -> dict[str, Any]:
+    # Aggregate metrics cannot establish callability at a particular locus.
     return {
         "component": "sample_qc",
         "input_type": input_type,
-        "absence_claims_allowed_by_default": absence_allowed,
+        "absence_claims_allowed_by_default": False,
         "available_operations": [
             "active_genome_index.classify_genotype_support",
             "active_genome_index.classify_region_callability",
@@ -543,7 +531,7 @@ def _sample_qc_evidence_boundaries(input_type: str, absence_allowed: bool) -> di
             "Treat a missing variant-only VCF row as unknown genotype context.",
             "Carry weak, unknown, no-call, or not-observed support as limitation or follow-up evidence context.",
             "Use static QC as technical context for research and reporting.",
-            absence_rule,
+            "Reference or absence claims need callability evidence for the exact locus.",
             "If a result depends on combinations of alleles, phase, phenotype, family history, or user medication context, store the conclusion privately.",
         ],
     }
@@ -690,12 +678,3 @@ def _private_agi_path(payload: dict[str, Any]) -> str:
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _optional_int(value: Any) -> int | None:
-    if value in (None, "", "."):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None

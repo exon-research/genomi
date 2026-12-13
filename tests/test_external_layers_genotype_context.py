@@ -35,7 +35,7 @@ class ExternalGenotypeContextTests(EvidenceImportTestBase):
             self.assertEqual(result["agi_intake_source_path"], str(TINY_VCF))
             self.assertEqual(result["input_type"], "callset_with_reference_blocks")
             self.assertTrue(result["has_reference_blocks"])
-            self.assertTrue(result["absence_claims_allowed_by_default"])
+            self.assertFalse(result["absence_claims_allowed_by_default"])
             self.assertIn("evidence_boundaries", result["evidence_boundaries"])
             self.assertEqual(summary["tables"]["sample_qc"], 1)
             self.assertTrue(output.exists())
