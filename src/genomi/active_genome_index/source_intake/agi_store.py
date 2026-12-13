@@ -38,6 +38,11 @@ from .detection import SourceDetection
 JsonObject = dict[str, Any]
 
 
+# Invalidate only consumer-array work files on explicit reimport. Earlier
+# parsers could drop empty trailing fields or treat partial pairs as called.
+_ARRAY_ROW_VERSION = 2
+
+
 def _array_record_row(
     row: JsonObject,
     *,
@@ -112,6 +117,8 @@ def _insert_source_active_genome_index_metadata(
         "variants_complete": False,
         "reference_complete": None,
     }
+    if detection.source_kind == "consumer_genotype_array":
+        values["array_row_version"] = _ARRAY_ROW_VERSION
     connection.executemany(
         "insert into metadata(key, value) values(?, ?)",
         [(key, json.dumps(value, sort_keys=True)) for key, value in values.items()],
@@ -195,6 +202,8 @@ def _cached_array_active_genome_index_if_usable(
             f"schema_version={SCHEMA_VERSION}. Upgrade Genomi before reading "
             "this Active Genome Index."
         )
+    if detection.source_kind == "consumer_genotype_array" and metadata.get("array_row_version") != _ARRAY_ROW_VERSION:
+        return None
     if metadata.get("source") != str(source_path):
         return None
     if metadata.get("source_format") != source_format:

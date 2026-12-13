@@ -57,7 +57,7 @@ def _array_record_stats(*, total: int, called: int, no_call: int, rsid_count: in
 
 def _iter_23andme_rows(handle: TextIO) -> Iterator[JsonObject]:
     for line in handle:
-        text = line.strip()
+        text = line.rstrip("\r\n")
         if not text or text.startswith("#"):
             continue
         columns = text.split("\t")
@@ -80,7 +80,7 @@ def _iter_23andme_rows(handle: TextIO) -> Iterator[JsonObject]:
 
 def _iter_ancestrydna_rows(handle: TextIO) -> Iterator[JsonObject]:
     for line in handle:
-        text = line.strip()
+        text = line.rstrip("\r\n")
         if not text or text.startswith("#"):
             continue
         columns = text.split("\t")
@@ -93,7 +93,9 @@ def _iter_ancestrydna_rows(handle: TextIO) -> Iterator[JsonObject]:
             pos = int(pos_text)
         except ValueError:
             continue
-        genotype = f"{allele1.strip()}{allele2.strip()}".upper()
+        # Keep the missing allele's slot. Dropping it can turn a partial
+        # diploid observation into an apparently callable single allele.
+        genotype = ((allele1.strip() or "-") + (allele2.strip() or "-")).upper()
         yield {
             "rsid": rsid.strip(),
             "chrom": _clean_array_chrom(chrom),
@@ -142,7 +144,7 @@ def _iter_myheritage_rows(handle: TextIO) -> Iterator[JsonObject]:
 
 def _iter_livingdna_rows(handle: TextIO) -> Iterator[JsonObject]:
     for line in handle:
-        text = line.strip()
+        text = line.rstrip("\r\n")
         if not text or text.startswith("#"):
             continue
         columns = text.split("\t")
@@ -344,7 +346,8 @@ def _populate_consumer_array_records(
                 rsid_count += 1
             normalized_genotype = str(genotype or "").strip().upper()
             is_called = (
-                normalized_genotype not in ARRAY_NO_CALLS
+                len(normalized_genotype) in (1, 2)
+                and normalized_genotype not in ARRAY_NO_CALLS
                 and "0" not in normalized_genotype
                 and "-" not in normalized_genotype
                 and all(base in SUPPORTED_ARRAY_BASES for base in normalized_genotype)
