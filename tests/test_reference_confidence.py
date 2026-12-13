@@ -132,3 +132,20 @@ def test_sample_filter_qualifies_each_genotype_independently_of_the_site(tmp_pat
         observation = result["sample_observation"]
         assert observation["alt_allele_count"] == count
         assert observation["source_record"]["genotype_filter"] == ft
+
+
+def test_block_without_positive_minimum_depth_cannot_supply_panel_dosage(tmp_path):
+    reader = build(
+        tmp_path,
+        "1 100 . A <NON_REF> . PASS END=110 GT:DP:GQ:MIN_DP 0/0:20:1:0",
+        "1 111 . C <NON_REF> . PASS END=120 GT:DP:GQ:MIN_DP 0/0:20:40:18",
+    )
+    panel = [
+        dict(variant_index=i, chrom="1", pos=pos, reference_allele=ref,
+             effect_allele=ref, other_allele="T", effect_weight=1)
+        for i, (pos, ref) in enumerate(((100, "A"), (103, "G"), (115, "G")))
+    ]
+    anchor, interior, supported = reader.dosage_for_variants(panel)
+    for gap in (anchor, interior):
+        assert (gap["status"], gap["reason"]) == ("missing", "zero_depth_reference_block")
+    assert supported["effect_allele_dosage"] == 2

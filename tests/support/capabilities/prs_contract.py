@@ -173,6 +173,7 @@ def memory_prs_index() -> sqlite3.Connection:
             format text,
             sample text,
             genotype text not null,
+            depth integer,
             record_kind text not null,
             observed_alleles text,
             offset integer not null,

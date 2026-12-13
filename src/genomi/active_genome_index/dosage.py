@@ -18,7 +18,7 @@ from .record_kinds import (
 JsonObject = dict[str, Any]
 
 _MINIMAL_COLUMNS = (
-    "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, "
+    "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, r.depth, "
     "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort, "
     "case when instr(r.format, 'FT') then r.sample end as filtered_sample"
 )
@@ -192,6 +192,7 @@ def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
         "sample": parse_sample(row["format"], row["filtered_sample"]) if row["filtered_sample"] else None,
         "format": row["format"],
         "genotype": row["genotype"],
+        "depth": row["depth"],
         "record_kind": row["record_kind"],
         "observed_alleles": _json_list(row["observed_alleles"]),
         "offset": int(row["offset"]),
@@ -251,6 +252,9 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
         return _missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
     if record_is_reference_block and not any(indices):
+        # A block minimum of zero leaves the particular uncovered base unknown.
+        if record["depth"] == 0:
+            return _missing(variant, "zero_depth_reference_block", record=record)
         if ref in {effect, other}:
             return _matched(
                 variant,
