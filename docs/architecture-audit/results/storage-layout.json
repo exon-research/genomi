@@ -1,0 +1,43 @@
+{
+  "AGI 11": {
+    "digest": "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c",
+    "home": 4142691901,
+    "objects": {
+      "metadata": 16384,
+      "records": 1733836800,
+      "records_export_idx": 84492288,
+      "records_multiple_ids_idx": 16384,
+      "records_offset_sample_idx": 64847872,
+      "records_record_kind_idx": 85164032,
+      "records_region_idx": 94322688,
+      "records_rsid_idx": 16384,
+      "records_span_idx": 8421376,
+      "source_header_lines": 49152,
+      "sqlite_autoindex_metadata_1": 16384,
+      "sqlite_autoindex_stats_1": 16384,
+      "sqlite_schema": 16384,
+      "stats": 16384
+    }
+  },
+  "AGI 12 before reclamation": {
+    "digest": "adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c",
+    "home": 2094495269,
+    "objects": {
+      "info_blocks": 189317120,
+      "metadata": 16384,
+      "records": 605585408,
+      "records_export_idx": 84492288,
+      "records_multiple_ids_idx": 16384,
+      "records_offset_sample_idx": 64847872,
+      "records_record_kind_idx": 16384,
+      "records_region_idx": 94322688,
+      "records_rsid_idx": 16384,
+      "records_span_idx": 8421376,
+      "source_header_lines": 49152,
+      "sqlite_autoindex_metadata_1": 16384,
+      "sqlite_autoindex_stats_1": 16384,
+      "sqlite_schema": 16384,
+      "stats": 16384
+    }
+  }
+}

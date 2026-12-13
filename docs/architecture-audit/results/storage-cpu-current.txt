@@ -1,0 +1,15 @@
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+schema 12 bytes 1047166976
+{"stage": "anchors", "median_cpu_ms": 56.0395, "result_sha256": "3563fc0734e5fc86e69fff579f9c9c2ca161d49639de2b5739c0e3b902e43657"}
+{"stage": "windows", "median_cpu_ms": 7.4768, "result_sha256": "c4894389061b8bbcc24bf28381fd260b0f1fbe618bb6a16144c969fc9ca244d0"}
+{"stage": "site_calls", "median_cpu_ms": 17.4266, "result_sha256": "1938c54c7d5384d2c7a5631d121aff47b2c01293c85a8c076e0d84532cf25d93"}
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+schema 12 bytes 1047166976
+{"stage": "anchors", "median_cpu_ms": 75.4734, "result_sha256": "3563fc0734e5fc86e69fff579f9c9c2ca161d49639de2b5739c0e3b902e43657"}
+{"stage": "windows", "median_cpu_ms": 8.5701, "result_sha256": "c4894389061b8bbcc24bf28381fd260b0f1fbe618bb6a16144c969fc9ca244d0"}
+{"stage": "site_calls", "median_cpu_ms": 19.8867, "result_sha256": "1938c54c7d5384d2c7a5631d121aff47b2c01293c85a8c076e0d84532cf25d93"}
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+schema 12 bytes 1047166976
+{"stage": "anchors", "median_cpu_ms": 56.2631, "result_sha256": "3563fc0734e5fc86e69fff579f9c9c2ca161d49639de2b5739c0e3b902e43657"}
+{"stage": "windows", "median_cpu_ms": 8.2079, "result_sha256": "c4894389061b8bbcc24bf28381fd260b0f1fbe618bb6a16144c969fc9ca244d0"}
+{"stage": "site_calls", "median_cpu_ms": 17.5497, "result_sha256": "1938c54c7d5384d2c7a5631d121aff47b2c01293c85a8c076e0d84532cf25d93"}

@@ -1,0 +1,8 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "register", "first_ms": 2214.484, "median_repeat_ms": null, "peak_kib": 115880}
+{"stage": "verify", "first_ms": 15.528, "median_repeat_ms": 15.0925, "peak_kib": 115880}
+{"sqlite_bytes": 12156928, "objects": {"info_blocks": 1687552, "metadata": 16384, "records": 6078464, "records_export_idx": 1130496, "records_multiple_ids_idx": 16384, "records_offset_sample_idx": 851968, "records_record_kind_idx": 16384, "records_region_idx": 1130496, "records_rsid_idx": 983040, "records_span_idx": 131072, "source_header_lines": 49152, "sqlite_autoindex_metadata_1": 16384, "sqlite_autoindex_stats_1": 16384, "sqlite_schema": 16384, "stats": 16384}}
+{"data_rows": 54175, "packed": 54175, "data_sha256": "7f611b42b1f609b5ba6e7af5cf9092d34ac57b9fdcc891e51489cd8681bf24c5"}
+{"stage": "exact_data_lines", "first_ms": 321.502, "median_repeat_ms": null, "peak_kib": 115880}
+{"stage": "same_source", "first_ms": 124.722, "median_repeat_ms": null, "peak_kib": 115880}
+{"home_after_repeat": 12285943, "snapshot_reused": true}

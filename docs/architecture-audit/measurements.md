@@ -251,7 +251,7 @@ Always seeking lost on dense panels. The [planner](../../src/genomi/active_genom
 ### Independent challenges and recovery
 
 * **Scientific support.** Reviewers tested intervals against direct overlap and bcftools queries, including endpoints and aliases. The [durable oracle](../../tests/test_interval_access.py) compares both immediate and deferred builds across level boundaries, a 600 Mb event, gaps, truncation and duplicate targets. A truncated query that saw only the 90-base reference block would miss a deletion and overstate coverage. Returning unknown until a larger read gives 79 covered bases prevents that error. [Passing queries](../../tests/test_passing_call_queries.py) apply sample filters before pagination. A reviewer reran 12 synthetic screens on `f335c9e`. A different allele with good quality could previously rescue a match with missing GQ. Reversing agreeing duplicate rows also changed the result. [Both cases](../../tests/test_rare_variants.py) now check the matched call as well as site support before counting findings. Contradictions remain inspectable.
-* **Storage.** A separate reviewer alternated old and new registration order for 32 pairs on the same 13,369,344-byte synthetic artifact and checked unchanged snapshot identity. Median repeat registration fell from 42.13 to 25.14 ms. Matching metadata now requires one digest at registration instead of two. An independent open still verifies bytes. Removing the mutable working copy defeated same-source reuse and created another revision. Keep it until a replacement supports that lifecycle. [Snapshot tests](../../tests/test_agi_revision_storage.py) cover committed WAL content and sidecar-free publication.
+* **Storage.** A separate reviewer alternated old and new registration order for 32 pairs on the same 13,369,344-byte synthetic artifact and checked unchanged snapshot identity. Median repeat registration fell from 42.13 to 25.14 ms. Matching metadata now requires one digest at registration instead of two. An independent open still verifies bytes. Removing the mutable working copy defeated same-source reuse and created another revision. AGI 11 therefore retained this file. [AGI 12](#agi-12-storage-and-reuse) replaces it for completed managed VCFs. [Snapshot tests](../../tests/test_agi_revision_storage.py) cover committed WAL content and sidecar-free publication.
 * **Scope and provenance.** An independent review used separate synthetic sessions, selection changes and revocation. A private row could land in shared storage. [Boundary tests](../../tests/test_agi_revision_integrity.py) cover routing, private GRCh37 variant write and retrieval, conflicting destinations and shared-store reads of historical data. Explicit standalone storage retains its own assembly behavior. A batch pins the registered genome, while evidence rows can still change. Existing private rows in a shared file remain on disk. No live journal was inspected or repaired.
 
 ### Native file lifetime changes the decision
@@ -281,3 +281,85 @@ For HG002 the open-handle comparison saves 13.35 ms per panel with matching excl
 ### Integrated checks
 
 The final application and tests at `f335c9e` passed **1,762 tests and 3,819 subtests** in a clean detached checkout on Python 3.13.5. Warnings were errors, with no skips. The run used an isolated home, disk-backed SQLite and temporary directories, public liftover resources, PharmCAT and loopback access. The locked dependency check, Ruff 0.16.2 and generated skill parameters passed. Regenerating the contract manifests and LLM documentation produced no changes. The subsequent `9958b3d` change touched only the development harness. Both public inputs passed its full replay including the open native panel comparison. The previous reader was also replayed with that harness on HG00096, omitting only the new grouped method. No user installation or private genome was exercised.
+
+## AGI 12 storage and reuse
+
+**Decision.** Keep the structured reader for approved evidence work. Compress INFO in bounded blocks and use the verified published revision as the repeat-import cache for a completed managed VCF. For raw extraction from a prepared VCF the smaller native option below remains compelling.
+
+### Where the bytes went
+
+Logical bytes after registration in a fresh Genomi home, excluding the supplied source, its index and transient build space. The final column compares whole homes. Each AGI 11 home retained both a working database and its immutable revision. The two AGI 12 homes below each retained one revision. Small metadata lengths can vary by path.
+
+| Public input | AGI 11 database | AGI 12 database | AGI 11 home | AGI 12 home after repeat | Saved |
+|---|---:|---:|---:|---:|---:|
+| [HG002](results/openpanel-giab.txt) GRCh38 | 2,071,265,280 | 1,047,166,976 | 4,142,691,805 | [1,047,295,987](results/storage-checked-giab.txt) | 74.72% |
+| [HG00096](results/openpanel-kg.txt) chr22 GRCh37 | 18,317,312 | 12,156,928 | 36,795,873 | [12,285,943](results/storage-checked-kg.txt) | 66.61% |
+
+[Page accounting](results/storage-layout.json) explains the **49.44% reduction per HG002 database**. Records occupied 1,733,836,800 bytes before and 605,585,408 bytes plus 189,317,120 in annotation blocks after. Restricting the record-kind index to non-variant rows cut it from 85,164,032 to 16,384 bytes. The new layout with two copies still occupied 2,094,495,269 bytes in the home. Releasing the completed working copy yielded the remaining savings.
+
+An early 32 KiB design allowed 1,024 fields per block and kept the full kind index and both copies. It used [2,212,722,429 bytes](results/storage-first-giab.txt) and [26,801,921 bytes](results/storage-first-kg.txt). Scattered reads could inflate a large block for one field. We chose [16 KiB and 32 fields](research.md#compressing-annotations-while-retaining-evidence), with exceptions for individual long fields. Several things changed together, so the difference between those trials does not isolate block size.
+
+These figures describe new imports. Historical revisions remain intact. A forced rebuild can increase disk use. Temporary space is still needed for canonicalization, worker shards, publication and verification. See the [upgrade boundary](README.md) before reparsing. Interrupted builds, busy files and deferred reference passes can retain a working copy. The cache policy only releases the matching new build after durable registration. Standalone and derived-source workflows keep their work files.
+
+**Import space.** A separate HG002 trial sampled the isolated home and temporary directory together with GNU `du -sb` at roughly 100 ms intervals. The largest observed tree fell from [4,142,692,573 bytes](results/storage-peak-agi11.txt) to [2,094,486,528 bytes](results/storage-peak-agi12.txt), about twice the new retained footprint. These are lower bounds on the peak of visible logical file lengths. Sampling can miss brief allocations or open files already unlinked. Input files and pre-existing revisions were outside the sampled directory. Budget extra space for them and for larger or differently structured imports.
+
+### Fidelity, verification and latency
+
+The [storage replay](../../scripts/audit/storage.py) compared all ten tab-separated fields of each data line in row order against the single-sample BGZF input using the registered database and its INFO decoder. Both runs matched **4,102,517 of 4,102,517** rows. HG002 packed 4,022,526 of 4,048,342 annotations and kept the others as text. HG00096 packed all 54,175. This comparison excludes headers and line endings. This establishes storage fidelity on these inputs. The accuracy of the original calls is a separate question.
+
+| Two independent builds per input | Register, s | Warm verification, ms | Same-source import, s | Peak parent RSS, KiB |
+|---|---:|---:|---:|---:|
+| HG002 [first](results/storage-exact-giab.txt) / [repeat trial](results/storage-checked-giab.txt) | 82.17 / 75.80 | 1,383 / 1,186 | 8.35 / 4.73 | 389,856 / 389,964 |
+| HG00096 [first](results/storage-exact-kg.txt) / [repeat trial](results/storage-checked-kg.txt) | 2.21 / 2.77 | 15.09 / 15.40 | 0.125 / 0.121 | 115,880 / 115,720 |
+
+Each repeat reconstructed the input and reused the same verified snapshot ID and path. Prefer a ready authorized reader for repeated analysis. Importing again still costs seconds on the larger file. Wall runs overlapped other work and exclude child RSS from the reported parent peak.
+
+We timed warm process CPU separately on AGI 11 (`0b11612`) and the new layout (`b5cc216` for HG002). The HG002 run used the order A B B A A B on retained databases. The table reports the median of nine calls after one warm-up, then the median across three processes for each version. The chromosome 22 comparison uses one process per version. Each pair had identical SHA-256 values for the serialized results of all three operations.
+
+| Ready reader, CPU ms | 256 scattered anchors | 16 grouped 101 bp windows | 256 site assessments |
+|---|---:|---:|---:|
+| [HG002 AGI 11](results/storage-cpu-baseline.txt) | 36.67 | 6.67 | 22.80 |
+| [HG002 AGI 12](results/storage-cpu-current.txt) | 56.26 | 8.21 | 17.55 |
+| [HG00096 AGI 11](results/storage-cpu11-kg.txt) | 27.92 | 5.70 | 10.78 |
+| [HG00096 AGI 12](results/storage-cpu12-kg.txt) | 40.67 | 7.57 | 10.29 |
+
+**Scattered full records cost 53% more CPU on HG002.** Site assessment avoids inflating annotations. The [HG002](results/storage-managed-giab.txt) and [HG00096](results/storage-managed-kg.txt) end-to-end checks retained all 213 panel terms on HG002 and 213 of 214 on HG00096 with the same overlap exclusion. The latter still reported 255 low-quality sites and one conflict. These results justify a storage tradeoff. They do not establish a general speedup.
+
+
+### How much smaller could the raw store be?
+
+The [native prototype](../../scripts/audit/indexed_vcf.py) copies a prepared sorted BGZF file, builds tabix and a SQLite mapping of individual identifiers to BGZF virtual offsets, then hashes all three files. The hashes stay in memory. The table reports wall times and logical file sizes. Setup includes copying, indexing and initial hashing. Warm lookups keep handles open.
+
+| Input | Bytes | Setup, s | Verify, ms | 256 raw anchors, ms | 16 windows, ms | ID entries |
+|---|---:|---:|---:|---:|---:|---:|
+| [HG002](results/storage-native-giab.txt) | 157,910,559 | 13.47 | 148.44 | 40.65 | 2.34 | 0 |
+| [HG00096](results/storage-native-kg.txt) | 3,032,755 | 0.49 | 3.14 | 78.79 | 3.87 | 54,636 |
+
+All 256 sampled data lines per file appeared at the requested positions. Windows contained 21 and 27 events with matching positions, REF and ordered ALT against a second htslib access path. This is a consistency check using a shared implementation. The 256 identifier lookups on HG00096 included their expected lines and took 66.15 ms together. HG002 provides no identifier workload.
+
+The new HG002 database is still **6.63 times** the size of those files. Raw extraction alone cannot justify the extra space. The prototype lacks the approved reader's session and revision handling, sample filters, reference readiness and call classification. It starts from an already suitable file. Test those additional costs and the same missing-evidence cases before considering a replacement. The raw wall times and reader CPU figures measure different work.
+
+### Independent checks and reproduction
+
+Separate detached checkouts exercised the following boundaries on synthetic inputs.
+
+* Four combinations of immediate and deferred ingestion with one and three workers preserved all 1,537 input lines after removing the source and canonical copy. Replay covered 971 passing intervals, 140 anchors and 14 matches each through direct and identity-lifted ClinVar paths. A three-sample file exercised 1,536 rows, phasing, numeric and UTF-8 annotations, and fields around the 1 MiB limit. A separate run checked 10,011 fields across 313 blocks and rejected 21 malformed cases. See the [codec tests](../../tests/test_agi_info.py).
+* Four simultaneous managed imports converged on one verified revision. A forced import made a different revision. Repeating a deferred gVCF kept its working database. Compressed input reassignment retained the pin, a conflicting assembly was rejected, and a damaged cache required explicit recovery. See the [publication tests](../../tests/test_agi_revision_storage.py).
+
+Use the [public fixture preparation](#reproduction) above and an isolated, disk-backed `TMPDIR` and `SQLITE_TMPDIR`. Run from the repository root with the project Python environment. The scripts check the input digests before use and create fresh temporary homes. The earlier runtime can replay the CPU probes without importing the new codec. Repeat the two runtime invocations in alternating order for timing comparisons. Rebuilding each time also measures registration and can change cache warmth. For the separate peak-space run, point `HOME`, `TMPDIR` and `SQLITE_TMPDIR` at one fresh empty directory per invocation, redirect the log elsewhere and sample the directory while the `--costs-only` process runs.
+
+```bash
+python -m scripts.audit.storage "$public/hg002.vcf.gz" GRCh38
+python -m scripts.audit.storage "$public/hg00096.vcf.gz" GRCh37
+python -m scripts.audit.indexed_vcf "$public/hg002.vcf.gz" GRCh38
+python -m scripts.audit.indexed_vcf "$public/hg00096.vcf.gz" GRCh37
+
+old="$(mktemp -d)"
+git archive 0b11612 src skills SKILL.md pyproject.toml | tar -x -C "$old"
+PYTHONPATH="$old/src:$PWD" python -m scripts.audit.storage "$public/hg002.vcf.gz" GRCh38 --costs-only
+PYTHONPATH="$old/src:$PWD" python -m scripts.audit.storage "$public/hg00096.vcf.gz" GRCh37 --costs-only
+```
+
+### Release checks
+
+At `69b7f87`, pytest collected 1,773 tests in 168 modules. Four disjoint groups of 42 modules ran in separate homes with warnings treated as errors on Python 3.13.5. **1,773 tests and 3,819 subtests passed with no skips**, including actual Java PharmCAT execution, native sequencing tools, public liftover resources and loopback dashboard tests. The first full run caught a PharmCAT assertion that assumed parse output still named a separate working file. The revised test verifies the runner receives the same live published path and snapshot identity as the parse result and that the work file is absent. The locked dependency check, Ruff and generated skill parameters passed. Regenerating the LLM documents produced no changes. All profiling used public or synthetic fixtures and disk-backed scratch space.

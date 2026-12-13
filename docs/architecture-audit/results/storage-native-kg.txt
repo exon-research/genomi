@@ -1,0 +1,8 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "copy_index_pin", "first_ms": 488.234, "median_repeat_ms": null, "peak_kib": 32404}
+{"stage": "verify", "first_ms": 3.202, "median_repeat_ms": 3.1449999999999996, "peak_kib": 32404}
+{"bytes": 3032755, "files": {"calls.vcf.gz": 1702534, "calls.vcf.gz.tbi": 19501, "ids.sqlite": 1310720}}
+{"stage": "raw_anchors", "first_ms": 52.945, "median_repeat_ms": 78.792, "peak_kib": 33196}
+{"stage": "raw_windows_101", "first_ms": 3.863, "median_repeat_ms": 3.866, "peak_kib": 33196}
+{"stage": "identifier_groups", "first_ms": 67.251, "median_repeat_ms": 66.1455, "peak_kib": 35044}
+{"rows": 54175, "anchors": 256, "window_events": 27, "identifier_entries": 54636, "identifier_probes": 256}

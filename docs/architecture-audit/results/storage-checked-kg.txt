@@ -1,0 +1,11 @@
+5625b1c6beab22c0ba800e35dd72d2470bb75dbf4f07581f98ec10b73e174d34 GRCh37
+{"stage": "register", "first_ms": 2768.123, "median_repeat_ms": null, "peak_kib": 115720}
+{"stage": "verify", "first_ms": 19.489, "median_repeat_ms": 15.401499999999999, "peak_kib": 115720}
+{"sqlite_bytes": 12156928, "objects": {"info_blocks": 1687552, "metadata": 16384, "records": 6078464, "records_export_idx": 1130496, "records_multiple_ids_idx": 16384, "records_offset_sample_idx": 851968, "records_record_kind_idx": 16384, "records_region_idx": 1130496, "records_rsid_idx": 983040, "records_span_idx": 131072, "source_header_lines": 49152, "sqlite_autoindex_metadata_1": 16384, "sqlite_autoindex_stats_1": 16384, "sqlite_schema": 16384, "stats": 16384}}
+{"stage": "anchors", "median_cpu_ms": 42.7571, "result_sha256": "aef4f40ce9edd74f2387c8cf78d032db5449d6046484fd2ecf94f456ed640503"}
+{"stage": "windows", "median_cpu_ms": 5.7107, "result_sha256": "69c5214bed14acc9970b84f722215c4e80242bb8d6a8818b59680186c08b03d0"}
+{"stage": "site_calls", "median_cpu_ms": 10.3993, "result_sha256": "35c7b63a0c17edaedf922102e4a82920bf496d64d10241f10a9799e29c2f770f"}
+{"data_rows": 54175, "packed": 54175, "data_sha256": "7f611b42b1f609b5ba6e7af5cf9092d34ac57b9fdcc891e51489cd8681bf24c5"}
+{"stage": "exact_data_lines", "first_ms": 404.303, "median_repeat_ms": null, "peak_kib": 115720}
+{"stage": "same_source", "first_ms": 121.221, "median_repeat_ms": null, "peak_kib": 115720}
+{"home_after_repeat": 12285943, "snapshot_reused": true}
