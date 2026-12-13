@@ -1,0 +1,43 @@
+id	kind	freshness	declared_size	transform	manual	linux_x64_only	purpose
+1000g-30x-phased-genotypes	online	live	online	none	0	0	serves reference-sample genotypes at chosen GRCh38 positions by byte range, so a polygenic score can be compared with reference samples scored on the same variants
+ancestry-1000g-30x-grch37	derived	derived	~3 MB	none	0	0	enables local PCA projection and reference-neighbor context for samples on the GRCh37/hg19 build; produced locally by lifting the GRCh38 panel via UCSC chain files
+ancestry-1000g-30x-grch38	offline	pinned_sha	~3 MB	tar_extract	0	0	enables local PCA projection and reference-neighbor context against public 1000 Genomes GRCh38 reference samples without external genotype upload
+biogrid-orcs	online	live	online	none	0	0	fetches public BioGRID ORCS perturbation screen and score records for functional genomics grounding
+bwa-mem2-binary	offline	pinned_sha	~50 MB	tar_extract	0	1	aligns short-read FASTQ to BAM so a personal genome can be derived from raw reads
+cellmarker-human	offline	http_validators	~10 MB	xlsx_to_tsv	0	0	retrieves human cell-type marker genes from CellMarker
+chembl	online	live	online	none	0	0	fetches molecule, mechanism, and target records for analytical drug-target grounding
+clinpgx	online	live	online	none	0	0	fetches public guideline, clinical annotation, and label pharmacogenomic records from the ClinPGx REST API
+clinvar-grch37	offline	http_validators	~180 MB	none	0	0	enables exact ClinVar allele matching and candidate variant triage against the Active Genome Index
+clinvar-grch38	offline	http_validators	~180 MB	none	0	0	enables exact ClinVar allele matching and candidate variant triage against the Active Genome Index
+depmap	online	live	online	none	0	0	describes public DepMap CRISPR gene effect release tables used for functional genomics grounding
+encode-ccre-grch38	offline	http_validators	~30 MB	none	0	0	annotates GRCh38 regions with candidate regulatory elements
+ensembl-variation	online	live	online	none	0	0	resolves an rsID to its GRCh38 chromosome, position, and alleles from the Ensembl REST API
+ensembl-variation-grch37	online	live	online	none	0	0	resolves an rsID to its GRCh37 chromosome, position, and alleles from the Ensembl GRCh37 REST API
+ensembl-vep	online	live	online	none	0	0	annotates a variant with its transcript consequence, AlphaMissense missense score, and LOFTEE loss-of-function call on GRCh38
+ensembl-vep-grch37	online	live	online	none	0	0	annotates a variant with its transcript consequence, AlphaMissense missense score, and LOFTEE loss-of-function call on GRCh37
+fda-pgx	online	live	online	none	0	0	reads the FDA pharmacogenomic biomarker and pharmacogenetic-association tables from fda.gov
+gencc	offline	http_validators	~25 MB	none	0	0	checks curated gene-disease validity when a question asks which genes plausibly explain a disease or phenotype
+gencode-grch37	offline	http_validators	~100 MB	none	0	0	annotates genomic regions with transcript and gene features on GRCh37
+gencode-grch38	offline	http_validators	~100 MB	none	0	0	annotates genomic regions with transcript and gene features on GRCh38
+gnomad	online	live	online	none	0	0	fetches public population allele frequencies for a specific variant and loss-of-function constraint metrics for a gene from the gnomAD GraphQL API
+gnomad-gene-constraint	offline	http_validators	~95 MB	none	0	0	shows how strongly each gene is depleted of loss-of-function and missense variation in the general population, which is evidence for whether a rare variant in that gene is likely to matter
+gwas-catalog	online	live	online	none	0	0	fetches GWAS Catalog trait association records and source gene fields for public variant and gene evidence
+hpa	online	live	online	none	0	0	fetches HPA tissue and single-cell RNA specificity records for analytical grounding
+hpo	offline	http_validators	~100 MB	none	0	0	maps HPO phenotype terms to genes and diseases for phenotype-driven interpretation
+kegg	online	live	online	none	0	0	fetches KEGG pathway, compound, enzyme, and human gene links for analytical grounding
+liftover-chains	offline	http_validators	~3 MB	none	0	0	translates coordinates between GRCh37 and GRCh38 for any capability that has to align personal-genome and public-resource positions across builds
+minimap2-binary	offline	pinned_sha	~5 MB	tar_extract	0	1	aligns long-read FASTQ to BAM so a personal genome can be derived from raw reads
+msigdb-hallmark	manual	manual	user-supplied	none	1	0	retrieves Hallmark pathway member genes from a user-supplied official MSigDB export
+ncbi-geo	online	live	online	none	0	0	discovers public GEO perturbation studies and bounded table downloads for functional genomics grounding
+opentargets	online	live	online	none	0	0	fetches Open Targets trait-gene and disease drug-target records for public candidate-gene evidence
+panglaodb-markers	offline	http_validators	~5 MB	none	0	0	retrieves canonical cell-type marker genes from PanglaoDB
+pgs-catalog	online	live	online	none	0	0	fetches polygenic score metadata and scoring-file references from the PGS Catalog REST API
+pgs-catalog-score-metadata	offline	http_validators	~25 MB	none	0	0	supports polygenic score search over published PGS Catalog score metadata without hidden capability-local downloads
+pgxdb	online	live	online	none	0	0	fetches gene-drug and variant pharmacogenomic records from the PGxDB REST API
+pharmcat	offline	github_release_tag	~30 MB	none	0	0	enables broad PGx star-allele calling, diplotype phenotype assignment, and CPIC/DPWG recommendation export against the Active Genome Index
+prs-reference-genotypes	parameterized	manual	per score	none	0	0	keeps 1000 Genomes reference genotypes at one imported score's variants, so that score gets an ancestry-adjusted z-score and percentile instead of a raw number
+prs-scoring-file	parameterized	manual	per score	none	0	0	imports one PGS Catalog or user-supplied scoring file into a local per-score cache for approved Active Genome Index scoring
+quickgo	online	live	online	none	0	0	fetches GO term metadata and gene annotations for controlled analytical grounding
+reactome	online	live	online	none	0	0	fetches Reactome pathway records and participant genes for analytical grounding
+reference-grch37	offline	http_validators	~3.1 GB	gunzip_faidx	0	0	supports normalization, genotype support checks, BAM-derived calls, and callability review
+reference-grch38	offline	http_validators	~3.2 GB	gunzip_faidx	0	0	supports normalization, genotype support checks, BAM-derived calls, and callability review

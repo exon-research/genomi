@@ -1,0 +1,96 @@
+# What Genomi should own
+
+Engineering decision record · 13 December 2026 · baseline `ad80204` · runtime candidate `277bf64`
+
+**Keep a narrow, local research engine.** Give agents reliable access to approved samples, allele-aware evidence with explicit gaps, reproducible quantitative checks and changes across releases. Let the agent choose hypotheses, sources, comparisons, quality policy and conclusions. Use ordinary scientific software directly wherever those protections add little. Treat MCP as one transport. A general scientific agent already has a programming environment.
+
+[Results and reproduction](measurements.md) · [Decisions for all capabilities](inventory.md) · [Research and competing designs](research.md) · [Operation manifest](operations.tsv) · [Library manifest](libraries.tsv) · [Replay scripts](../../scripts/audit/)
+
+## Why change the boundary
+
+Five ordinary product feedback images pointed to a failure of coverage and communication. People appreciated clear explanations but had to ask again to discover what the first search omitted. Common susceptibility, conflicting assertions, phase assumptions and inheritance can get lost when only one source or a short list of findings is emphasized. Those reports motivated questions about the product. They are neither verified scientific claims nor validation labels. We excluded competitive evaluation materials. All analyses here used public human data or synthetic examples in isolated local stores.
+
+A useful review must be able to distinguish at least four independently testable statements.
+
+1. The input supports this observation for this person on this assembly.
+2. The named source has this assertion for this allele and condition in this release.
+3. The analysis can or cannot use this observation under its assumptions.
+4. Other evidence was outside the search, missing, filtered, truncated or contradictory.
+
+Consider a phased public call with two alternate copies at an SNV inside a homozygous deletion. Both records exist. Counting the SNV directly in an ancestry panel gives a confident number. The new reader returns the records for inspection, withholds the dosage and supplies the covering position. That changes the evidence used downstream. Returning more description of the SNV alone would not fix it.
+
+The existing broad review already separates curated markers and ClinVar groups. On a synthetic 151-match case, one 19,818-byte review represented pathogenic, conflicting and association evidence, retained the uncovered marker and exposed the haplotype assumption. The two separate scans used 44,529 bytes and provided more detail. Polygenic scoring remained outside the review. Missing ClinVar produced a partial review and a library request. [Behavioral tests](../../tests/test_personal_research.py) also check effect-allele direction and contradictions. Keep this as an optional bounded view. Showing an inferred diplotype alongside an unobserved site still risks overinterpretation. A copy count conditional on a haplotype assumption cannot establish phase or a measured second genotype. Prefer separate observations, hypotheses and alternatives in a future revision. No preset ordering of diseases can make the review exhaustive.
+
+## Findings that changed the implementation
+
+| Decision | Falsifiable evidence and scope |
+|---|---|
+| Enforce one complete personal callset at reader and operation boundaries | Multiple samples, sampled inputs and partial reference passes are different states. A convenient first row cannot identify a person. [Downstream matrix](../../tests/test_active_genome_index_downstream_contract.py) and [genotype cases](../../tests/test_genotype_integrity.py) exercise the supported paths. |
+| Preserve the evidence at the actual base | Merging different depth or quality bands changed downstream callability. Schema 9 preserves boundaries, honors sample length, filters and minimum depth and masks overlapping evidence. [Reference regressions](../../tests/test_reference_confidence.py) cover immediate and deferred ingestion. The space cost is substantial. |
+| Keep raw observations distinct from inferred dosage | [GIAB and 1000 Genomes cases](../../tests/test_public_vcf_contract.py) check multi-ALT order and dosage, mismatched reference, a deletion interior and contradictory phased calls. Withhold discordant calls, filtered records and zero-minimum-depth reference blocks. Default bcftools normalization stops on REF disagreement. |
+| Bind a score to the consumed coordinates and all terms | A harmonized public example maps a term to a different base. Truncated, conflicting or mislabeled imports and caches now fail. Skipped terms remain in the denominator. [Build cases](../../tests/test_prs_score_builds.py) and [accounting](../../tests/test_prs_accounting.py) demonstrate changes in eligibility. |
+| Withhold unjustified population placement | Even 23/24 observed markers can span just one of two required directions. The reference percentile disappears while the raw calculation survives. Disjoint sample identifiers also block comparative inference. [Reference tests](../../tests/test_prs_reference_distribution.py). |
+| Amortize only within an approved computation | Six whole-autosome evidence calls spent most time repeatedly checking the same large artifact. Local composition shares an unchanged attestation and checks each authorization. A snapshot change, revocation or altered bytes blocks affected calls. [Integrity tests](../../tests/test_agi_revision_integrity.py). |
+| Reduce cost at its source | Sparse point seeks, regional QC without a callset histogram, deferred numeric imports, background completion polling and narrower named discovery all have [measured effects](measurements.md). None changes the default catalog count. |
+
+## How to use the local boundary
+
+A trusted local Python process can use the installed package in the **same approved host session**. Example for the public HG002 GRCh38 fixture after ingestion and approval, with no install or selection side effects requested by the example.
+
+```python
+from genomi.analysis import analyze
+
+loci = [(44000047, "A", "G"), (44161039, "GTT", "GT")]
+calls = [
+    ("active_genome_index.classify_genotype_support",
+     dict(chrom="19", pos=pos, ref=ref, alt=alt))
+    for pos, ref, alt in loci
+]
+calls.append(("active_genome_index.classify_region_callability",
+              dict(region="19:44000033-44000047")))
+rows = analyze(calls)
+for (name, _), row in zip(calls, rows):
+    print(name, row.get("agi_snapshot_id"), row.get("support_status"),
+          row.get("callability_status"), row.get("evidence_envelope"))
+```
+
+Read the full result locally before inferring anything. Keep machine observations, defaults, scope and unresolved cases with the analysis. A variant-only input cannot establish normal sequence between anchors. Avoid sending unnecessary sample details into model context.
+
+[analyze](../../src/genomi/analysis.py) accepts an ordered iterable of name and parameter pairs. All names and schemas are validated before execution. Invalid requests raise `OperationError`. During execution domain errors return presented entries in place, and unexpected exceptions can interrupt later calls. Results stay in order. One invocation is synchronous and non-atomic. The current 69 evidence operations include 16 marked mutating and 24 declaring external I/O, with possible overlap. Inspect [the manifest](operations.tsv) and obtain any necessary authorization first. There is no sandbox or network consent implicit in importing Python. Administrative actions, approvals, installing resources and Lab orchestration stay outside the function. For long jobs use the resumable host interface.
+
+The [scope](../../src/genomi/active_genome_index/read_scope.py) reuses verification only for unchanged registered artifacts within one synchronous computation. The file identity, size, mtime, ctime, digest and snapshot checks complement the existing immutable revision mechanism. Reads still pass through the reader and session gate. Multiple **registered genome** revisions cannot contribute successful reads in one batch. This guarantee excludes live sources, other local state and journal writes. It assumes honest local filesystem metadata and a trusted process. No global time-to-live approval cache. [Anonymous session tests](../../tests/test_anonymous_sessions.py) exercise process isolation and child-worker continuity. Hosts must supply distinct explicit session identities for distinct chats and avoid reusing context overrides. Multiplexing users in one process requires additional isolation. Remote Lab access remains separate.
+
+## Target architecture and migration order
+
+**Now, implemented.** Keep one validated dispatch path with two clients, MCP for interactive and resumable work and Python for local composition. Route registered reads through one scoped reader. Keep the source registry, consent checks and evidence contract common to both. Preserve typed errors across the boundary. No agent-written program executes on a remote Genomi server.
+
+**Upgrade boundary.** Before adopting this branch, review the scope of the supported update. The current updater can refresh libraries, rebuild retrieval indexes and schedule a background reparse for **every registered stale index with an available intake source**, even for a targeted library selection. A missing source is reported as skipped. The scheduling loop does not establish fresh chat approval for each source. Run an update only where that maintenance scope is authorized. After update, restart the server and host. AGI 8 requires a reparse from the approved source to build 9. Never patch the version number in place. Verify completion including the reference pass before negative inference. If the original input is unavailable or no longer approved, leave the result blocked. Check available space first. Reimport rejected score files with verified builds and counts and re-evaluate dependent reference panels and saved interpretations. Reopen only the desired session context. No existing user's installation, library set, index or journal was migrated for this audit.
+
+**Next, in priority order**
+
+1. **Reduce storage and verification costs.** Prototype reader-owned access to an immutable canonical BGZF plus tabix/CSI with sparse sidecars for identifier lookup, intervals and reference confidence. An ordinary tabix file alone lacks the semantic checks. Compare with SQLite and packed alleles on the same public calls, adversarial spans, multiallelic joins, arrays and deferred builds. Require exact observations and gap reasons, bounded RSS, no cross-session reuse and lower end-to-end cold and repeated costs before replacement. Test content-addressed, individually verified chunks for large artifacts. The present whole-file digest still dominates small investigations.
+2. **Separate measurement quality from model policy.** Offer explicit hard-call versus quality-qualified dosage with method-specific thresholds, declared defaults and per-term exclusions. Evaluate against PLINK and pgsc_calc with matched missingness, ploidy, score normalization and ancestry assumptions. Check independent held-out calibration by cohort. Preserve raw values if adjustment is undefined. Full-rank but unstable projections, linked markers, low positive depth, unknown phase, copy number and ambiguous cross-build mappings remain open. No general statistical or clinical validation follows from these fixtures.
+3. **Make evidence dependencies queryable.** Start with indexed relational tables. Identify observations by approved snapshot, sequence digest, normalized interval and allele, sample scope and raw record pointer. Store source assertions separately by source, release digest, record, condition and review basis. Store computation edges to exact input versions, transforms, method revision, parameters, defaults and assumptions. Let the agent link hypotheses, contrary evidence and conclusions. Keep protected edges in the same authorization scope. An rsID alone cannot be a join key.
+4. **Make follow-up proportional to change.** Persist a release-specific reverse index of affected identities. On a new library, genome or phenotype, compute inserted, changed and removed keys and invalidate descendants. Recompute only authorized stale nodes, keep previous outputs addressable and explain the dependency path. Retain a full rebuild for changed normalization or incomplete manifests. Compare the delta result with a full recomputation including deletions, aliases, conflicting releases and retractions. Require equality and measure the change fraction where the full rebuild wins. Current ClinVar comparison is a useful correctness oracle and still scans broadly.
+5. **Shrink the distribution and interface.** Move Lab and cloud dependencies into explicitly installed extras, collapse trivial verbs and generate schema, help and Python bindings from one contract. Require reproducible minimal installation, operation parity for retained tools, and paired same-agent outcome tests on unseen public investigations before changing defaults. Preserve migration through `genomi update` with no legacy dispatch branches. Treat separate graph infrastructure, a new column store for one person and a new agent planner as unproven costs.
+
+### Owner decisions
+
+[Design principles](../../AGENTS.md) remain intact. Keep the reader boundary (23), central manager (31), source-specific priors (4), session approval (9) and explicit defaults (20). Two changes warrant owner review before changing the product contract.
+
+* Under 6, 17 and 18, test an opt-in Lab category with a small default directory and direct entry to approved tools. Lab consumes over half of measured default tokens. Retain full category expansion and validate time to the first correct tool, missed capabilities and authorization behavior before rollout.
+* Under 5, 14 and 15, test a host-negotiated projection retaining the envelope, assumptions, blockers and an authorized immutable trace handle. Current responses retain full evidence. A projection could lose dissenting records or expire mid-investigation. Reject it if agents miss more contradictions or cannot replay the same evidence. The Python client can already reduce local output without changing the server shape.
+
+## Independent challenge
+
+Three reviewers worked in separate Git worktrees and examined functionality beyond the patches. Counts overlap and should not be added to the full suite.
+
+| Review | Challenge and resolution |
+|---|---|
+| Genome architecture and performance | The reviewer tested immediate and deferred ingestion, confidence, filters and overlap. The broad run passed 253 tests and 1,120 subtests. A follow-up passed 78 and 23. We accepted larger heterogeneous reference storage after showing that coarse merging changes which bases pass a threshold. We rejected a general speed claim after timing tabix. |
+| Scientific validity and provenance | The reviewer checked 142 tests and 35 subtests on the integrated candidate and separately ran 89 score tests and 30 ancestry and public VCF tests after follow-ups. The review changed score denominators, build checks, rank handling and the attribution of covering records. A second probe led to the zero-depth exclusion. A general policy for weak hard calls remains open. |
+| Host interface, privacy and maintenance | The reviewer tested discovery, job behavior, session boundaries and the cost of general wrappers. The integrated check covered 180 tests and 329 subtests, with all catalog definitions checked. The review prompted session isolation and a cross-snapshot rejection test. A [same-agent trial](measurements.md#same-agent-comparison) found little advantage on simple work. Keep one shared contract and avoid porting more trivial computations. |
+
+The integrated branch also ran the complete suite after all runtime changes. The independent checks were scoped and took place at intermediate revisions. There was no blinded scientific adjudication.
+
+**Stopping rule.** The demonstrated advantages are narrower than the product ambition. The evidence justifies the integrity checks, scoped composition and a small set of reusable joins. It does not justify a universal research interface, immediate wholesale storage replacement, or an agent-independent scientific ranking. The remaining questions require representative repeated use, independent cohorts and outcome studies. Adding workflows around the current examples would not resolve them.

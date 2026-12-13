@@ -1,0 +1,9 @@
+Bio.Seq first_ms 0.1184 median_ms 0.01 bytes 6
+sequence.translate first_ms 0.6947 median_ms 0.124 bytes 848
+BED first_ms 2.8145 median_ms 2.8515 bytes 1
+region.retrieve_features first_ms 14.2968 median_ms 13.0003 bytes 2108
+ElementTree first_ms 0.2244 median_ms 0.0386 bytes 38
+research.inspect_publications first_ms 1.7343 median_ms 0.3482 bytes 1110
+MCP request bytes 143
+inline first_ms 69.0464 median_ms 1.3049 bytes 13979
+worker first_ms 306.348 median_ms 307.6398 bytes 13979

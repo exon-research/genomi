@@ -1,0 +1,18 @@
+adb4d4a50048aa13353a06b84fcfcbca09a5d17525efaa4cea44f8822e81175c GRCh38
+{"stage": "tabix_build", "first_ms": 4532.518, "median_repeat_ms": null, "peak_kib": 31372}
+{'indexer_peak_kib': 31372}
+{'total': 4048342}
+{"stage": "pysam_indexed", "first_ms": 94.418, "median_repeat_ms": 76.8575, "peak_kib": 48072}
+{"stage": "bcftools_targets", "first_ms": 78.913, "median_repeat_ms": 80.62049999999999, "peak_kib": 48072}
+{"stage": "parse_register", "first_ms": 68399.64, "median_repeat_ms": null, "peak_kib": 572680}
+{'source_bytes': 156252944, 'index_bytes': 1649423, 'home_bytes': 7329084366}
+{"stage": "authorize_verify", "first_ms": 2830.164, "median_repeat_ms": 2829.7084999999997, "peak_kib": 572680}
+{"stage": "reader_anchors", "first_ms": 33.084, "median_repeat_ms": 32.5715, "peak_kib": 572680}
+{'anchors': 256, 'records': 256, 'mismatched': 0}
+{"stage": "pysam_panel", "first_ms": 75.489, "median_repeat_ms": 72.70949999999999, "peak_kib": 572680}
+{"stage": "reader_panel", "first_ms": 80.189, "median_repeat_ms": 85.47800000000001, "peak_kib": 572680}
+{'panel': 213, 'matched': 213, 'sum_matched': 0.0, 'gaps': []}
+{"stage": "schema_setup", "first_ms": 1077.351, "median_repeat_ms": null, "peak_kib": 572680}
+{"stage": "six_separate", "first_ms": 17524.951, "median_repeat_ms": 16975.009, "peak_kib": 572680}
+{"stage": "six_batched", "first_ms": 2915.708, "median_repeat_ms": 2916.468, "peak_kib": 572680}
+['supported', 'supported', 'supported', 'supported', 'supported', 'supported']

@@ -1,0 +1,13 @@
+registry_ms 385.85 peak_kib 52396 modules 631
+registry_ms 380.36 peak_kib 52376 modules 631
+registry_ms 362.92 peak_kib 52304 modules 631
+registry_ms 394.89 peak_kib 52240 modules 631
+registry_ms 419.77 peak_kib 52444 modules 631
+registry_ms 584.37 peak_kib 52052 modules 631
+tools/list 38 (69173, 15421)
+lab (37874, 8565)
+exact 125 median [16955, 3790]
+variant.resolve (18275, 4070)
+prs.calculate_score (20047, 4534)
+active_genome_index.classify_genotype_support (24872, 5808)
+all exact [1958252, 448060]

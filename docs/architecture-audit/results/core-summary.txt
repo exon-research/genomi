@@ -1,0 +1,9 @@
+40ms completion first_ms 52.38 median_all_ms 51.94
+small history first_ms 332.7 median_all_ms 333.01
+history file bytes 23196
+active search first_ms 349.56 median_all_ms 7.87
+large history first_ms 340.64 median_all_ms 330.73
+20037632 first 9.863 warm median 5.02 cpu ms 4.99
+same 0.269 262144 1 2.788
+mixed 0.433 4767744 20 5.643
+missing 0.303 425984 1 3.841

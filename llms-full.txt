@@ -1687,6 +1687,11 @@ genomics responsibly: local-first, evidence-grounded, and honest about
 limitations. Use it to explore, explain, remember, and report on DNA questions
 without uploading the raw genome file.
 
+For trusted local Python sessions, [compose evidence calls](docs/architecture-audit/README.md#how-to-use-the-local-boundary)
+with `genomi.analysis.analyze`. Each operation retains its own access and I/O
+requirements. See the [architecture audit](docs/architecture-audit/README.md)
+for public-data comparisons, limitations and index migration requirements.
+
 ## Status
 
 > [!WARNING]

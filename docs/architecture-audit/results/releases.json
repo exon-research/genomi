@@ -1,0 +1,25 @@
+{
+  "change_counts": {
+    "newly_matched": 1,
+    "no_longer_matched": 1,
+    "reclassified": 2,
+    "review_status_changed": 1,
+    "context_changed": 0,
+    "unchanged": 2
+  },
+  "same_release_different_contents": "release_content_mismatch",
+  "genomi_ms": {
+    "parse": 99.79171,
+    "record": 28.007263,
+    "first_compare": 28.748223,
+    "median_10_repeats": 14.0110465
+  },
+  "python_ms": {
+    "parse": 0.10163,
+    "record": 0.09446,
+    "first_compare": 0.0974,
+    "median_10_repeats": 0.0585145
+  },
+  "genomi_report_bytes": 5551,
+  "counts_only_bytes": 118
+}
