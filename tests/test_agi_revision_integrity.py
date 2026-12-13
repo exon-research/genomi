@@ -16,6 +16,7 @@ from genomi.active_genome_index.identity import read_agi_snapshot_identity
 from genomi.active_genome_index.revisions import compute_agi_artifact_sha256
 from genomi.active_genome_index import reader as agi_reader_module
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
+from genomi.analysis import analyze
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
 from genomi.runtime import context as runtime_context
@@ -90,6 +91,49 @@ class ActiveGenomeIndexRevisionIntegrityTests(GenomiRuntimeTestCase):
             reader.ensure_ready()
 
         assert verify.call_count == 1
+
+    def test_evidence_batch_reuses_only_an_unchanged_verified_revision(self):
+        runtime_context.approve_agi_access(agi_id=self.agi_id)
+        calls = [
+            ("active_genome_index.classify_genotype_support",
+             {"chrom": "1", "pos": 100, "ref": "A", "alt": "G"}),
+            ("variant.resolve", {"rsid": "rs900000001"}),
+        ]
+        with mock.patch.object(agi_reader_module, "verify_immutable_agi_revision",
+                               wraps=agi_reader_module.verify_immutable_agi_revision) as verify:
+            support, lookup = analyze(calls)
+            assert support["support_status"] == "supported"
+            assert support["defaults_applied"] and lookup["evidence_envelope"]
+            assert verify.call_count == 1
+            analyze(calls)
+            assert verify.call_count == 2
+
+    def test_evidence_batch_rechecks_access_and_revision_between_items(self):
+        calls = [("variant.resolve", {"rsid": "rs900000001", "include_active_genome_index": True})] * 2
+        for change, code in (
+            (runtime_context.revoke_agi_access, "active_genome_index_approval_required"),
+            (self._tamper_variant_row, "active_genome_index_artifact_integrity_failed"),
+        ):
+            runtime_context.approve_agi_access(agi_id=self.agi_id)
+
+            def change_after_first(*args):
+                result = call_operation(*args)
+                change()
+                return result
+
+            with mock.patch("genomi.analysis.call_operation", side_effect=change_after_first):
+                first, second = analyze(calls)
+            assert first["evidence_envelope"]
+            assert second["error"] == code
+            assert second["evidence_envelope"]
+
+    def test_evidence_batch_validates_all_contracts_before_dispatch(self):
+        with mock.patch("genomi.analysis.call_operation") as run:
+            for bad in (("genomi.install", {}), ("variant.resolve", {"unsupported_argument": 1})):
+                with pytest.raises(OperationError) as error:
+                    analyze([("variant.resolve", {"rsid": "rs900000001"}), bad])
+                assert error.value.code == "invalid_params"
+            assert run.call_count == 0
 
     def test_session_read_rejects_row_tamper_with_identity_unchanged(self) -> None:
         runtime_context.approve_agi_access(agi_id=self.agi_id)

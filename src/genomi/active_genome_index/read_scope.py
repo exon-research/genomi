@@ -1,4 +1,4 @@
-"""Reuse completed immutable index attestations inside one operation only."""
+"""Reuse completed immutable index attestations inside one synchronous operation or evidence batch."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
