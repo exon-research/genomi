@@ -1108,12 +1108,27 @@ def _star_call_summaries(calls: list[object]) -> list[JsonObject]:
     return summaries
 
 
+def _leading_phase_call(key: object, value: object) -> bool:
+    # VCF 4.5 permits a leading "/" in GT. Scope this exception to exact
+    # genotype fields and their complete grammar, never arbitrary text.
+    if not isinstance(value, str) or not value.startswith("/"):
+        return False
+    if key in ("GT", "genotype"):
+        return bool(re.fullmatch(r"/(?:[0-9]{1,10}|[.])(?:[/|](?:[0-9]{1,10}|[.]))*", value))
+    if key == "observed_genotype":
+        return bool(re.fullmatch(r"/[ACGTN*-]+(?:[/|][ACGTN*-]+)*", value))
+    return False
+
+
 def _compact_generic_value(value: object, *, depth: int = 0) -> object:
     # A record's nested objects are part of the record and are delivered with it,
     # however deep the operation placed them.
     if isinstance(value, dict):
         compact: JsonObject = {}
         for key, item in value.items():
+            if _leading_phase_call(key, item):
+                compact[str(key)] = item
+                continue
             if _omit_key(str(key)) or _is_local_path_value(item):
                 continue
             compact[str(key)] = _compact_generic_value(item, depth=depth + 1)
@@ -1155,11 +1170,13 @@ def _is_shallow_scalar_dict(value: object) -> bool:
 def _compact_shallow_scalar_dict(value: object) -> JsonObject:
     if not isinstance(value, dict):
         return {}
-    return {
-        str(key): _compact_scalar_value(item)
-        for key, item in value.items()
-        if not _omit_key(str(key)) and not _is_local_path_value(item)
-    }
+    compact: JsonObject = {}
+    for key, item in value.items():
+        if _leading_phase_call(key, item):
+            compact[str(key)] = item
+        elif not _omit_key(str(key)) and not _is_local_path_value(item):
+            compact[str(key)] = _compact_scalar_value(item)
+    return compact
 
 
 def _compact_active_index(value: object) -> JsonObject | None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .record_kinds import _is_no_call_genotype
+from .observations import vcf_call
+from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .vcf import iter_records
 from .vcf import read_header
 from collections import Counter
@@ -154,10 +155,10 @@ def preflight(vcf_path: str | Path, *, scan_records: int = 1000) -> dict[str, An
     examples: list[dict[str, Any]] = []
     for record in iter_records(path, limit=scan_records):
         stats["scanned_records"] += 1
-        stats["variant_records"] += int(record.is_variant)
-        is_no_call = _is_no_call_genotype(record.genotype)
-        stats["no_call_records"] += int(is_no_call)
-        stats["reference_records"] += int(not record.is_variant and not is_no_call)
+        kind, _ = vcf_call(record.ref, record.alt, record.genotype)
+        stats["variant_records"] += int(kind == RECORD_KIND_VARIANT_CALL)
+        stats["no_call_records"] += int(kind == RECORD_KIND_NO_CALL)
+        stats["reference_records"] += int(kind == RECORD_KIND_REFERENCE_BLOCK)
         stats[f"filter:{record.filter}"] += 1
         genotype = record.genotype
         if genotype:

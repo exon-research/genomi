@@ -73,6 +73,8 @@ def _agi_qc(params: JsonObject) -> JsonObject:
 
 
 def _agi_genotype_support(params: JsonObject) -> JsonObject:
+    if _str(params, "ref").upper() == _str(params, "alt").upper():
+        raise OperationError("invalid_params", "A target allele requires distinct REF and ALT values")
     reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reading Active Genome Index artifacts", params=params)
     reader.ensure_ready()
     resolved = _with_context(params, db=True, reference_fasta=True, genome_build=True, allow_shared_db_without_vcf=False)

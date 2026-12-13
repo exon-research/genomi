@@ -9,18 +9,12 @@ from ..runtime.external import utc_now
 from ..runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, run_output_path
 from ..runtime.sqlite_support import DEFAULT_BUSY_TIMEOUT_SECONDS
 from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
-from .vcf import SIMPLE_GENE_KEYS
+from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
 from .vcf import VcfHeader
 from .vcf import VcfRecord
-from .vcf import _is_symbolic_non_ref_alt
-from .observations import observed_alleles_from_vcf_genotype
+from .observations import vcf_call
 from .identity import mint_agi_snapshot_identity
-from .record_kinds import (
-    RECORD_KIND_NO_CALL,
-    RECORD_KIND_REFERENCE_BLOCK,
-    RECORD_KIND_VARIANT_CALL,
-    _is_no_call_genotype,
-)
+from .record_kinds import RECORD_KIND_VARIANT_CALL
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,8 +28,8 @@ import sqlite3
 import time
 
 
-# Stored sample depth requires a complete allele-depth vector when inferred.
-SCHEMA_VERSION = 7
+# Record kinds and observed alleles require a complete, resolvable genotype.
+SCHEMA_VERSION = 8
 
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
@@ -379,7 +373,11 @@ _ROW_POS = 2
 
 _ROW_END = 3
 
+_ROW_RSID = 4
+
 _ROW_SAMPLE_INDEX = 5
+
+_ROW_ALT = 10
 
 _ROW_IS_VARIANT = 13
 
@@ -390,6 +388,8 @@ _ROW_GENOTYPE = 16
 _ROW_DEPTH = 17
 
 _ROW_GQ = 18
+
+_ROW_RECORD_KIND = 21
 
 def _reference_gq_tier(gq: Any) -> str:
     """Coarse GQ band so a low-confidence position is never merged into a
@@ -425,6 +425,10 @@ class _ReferenceRunCoalescer:
         )
 
     def add(self, row: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+        # A named site or an explicit alternate is independently queryable,
+        # even if this sample carries only reference copies.
+        if row[_ROW_RSID] or not alt_is_reference_only(row[_ROW_ALT]):
+            return [*self.flush(), row]
         key = self._row_key(row)
         if (
             self._pending is not None
@@ -461,16 +465,8 @@ def _min_optional(current: Any, candidate: Any) -> Any:
 def _record_row(record: VcfRecord) -> tuple[Any, ...]:
     genotype, depth, genotype_quality = record.metrics
     end, info_genes = _info_end_and_genes(record.info, record.pos, record.ref)
-    alts = [] if record.alt in ("", ".") else record.alt.split(",")
-    no_call = _is_no_call_genotype(genotype)
-    has_variant_allele = _record_is_variant(record.alt, alts, genotype)
-    record_kind = (
-        RECORD_KIND_NO_CALL
-        if no_call
-        else (RECORD_KIND_VARIANT_CALL if has_variant_allele else RECORD_KIND_REFERENCE_BLOCK)
-    )
+    record_kind, observed_alleles = vcf_call(record.ref, record.alt, genotype)
     is_variant = record_kind == RECORD_KIND_VARIANT_CALL
-    observed_alleles = observed_alleles_from_vcf_genotype(record.ref, record.alt, genotype)
     # Reference blocks — the bulk of a WGS gVCF — carry no genes, so skip the
     # json.dumps round-trip for the empty list with a shared literal.
     info_genes_json = _EMPTY_INFO_GENES_JSON if not info_genes else json.dumps(info_genes)
@@ -497,7 +493,7 @@ def _record_row(record: VcfRecord) -> tuple[Any, ...]:
         record.offset,
         record.line_length,
         record_kind,
-        json.dumps(observed_alleles, sort_keys=True) if observed_alleles is not None else None,
+        json.dumps(observed_alleles),
     )
 
 
@@ -559,22 +555,6 @@ def _unique_gene_values(values: list[str]) -> list[str]:
         seen.add(key)
         output.append(value)
     return output
-
-def _record_is_variant(alt: str, alts: list[str], genotype: str | None) -> bool:
-    if alt in ("", "."):
-        return False
-    if genotype:
-        for token in genotype.replace("|", "/").split("/"):
-            if token in {"", ".", "0"}:
-                continue
-            try:
-                allele = alts[int(token) - 1]
-            except (IndexError, ValueError):
-                continue
-            if not _is_symbolic_non_ref_alt(allele):
-                return True
-        return False
-    return any(not _is_symbolic_non_ref_alt(allele) for allele in alts)
 
 def _insert_record_batch(connection: sqlite3.Connection, batch: Iterable[tuple[Any, ...]]) -> None:
     rows = list(batch)

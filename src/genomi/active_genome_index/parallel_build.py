@@ -117,7 +117,9 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
         _reset_schema,
         connect,
     )
-    from .record_kinds import _is_no_call_genotype
+    from ._agi_schema import _ROW_RECORD_KIND
+    from .observations import vcf_call
+    from .record_kinds import RECORD_KIND_NO_CALL
     from .vcf import alt_is_reference_only, parse_record_fields, parse_sample, sample_count_from_parts
 
     store_variants = mode in ("all", "variants")
@@ -166,7 +168,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                 # Cheap pre-classify: a reference-only ALT is never a variant,
                 # so the variant pass can count it and move on without building
                 # a row. The reference pass still needs the row, so it parses.
-                reference_only = alt_is_reference_only(parts[4]) if len(parts) > 4 else True
+                reference_only = len(parts) >= 8 and alt_is_reference_only(parts[4])
                 if reference_only and not store_reference:
                     if count_stats:
                         filt = parts[6] if len(parts) > 6 else "."
@@ -174,7 +176,8 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                         for sample_index in range(sample_count):
                             sample_field = parts[9 + sample_index] if len(parts) > 9 + sample_index else ""
                             total += 1
-                            if _is_no_call_genotype(parse_sample(format_field, sample_field).get("GT")):
+                            kind, _ = vcf_call(parts[3], parts[4], parse_sample(format_field, sample_field).get("GT"))
+                            if kind == RECORD_KIND_NO_CALL:
                                 no_call += 1
                             else:
                                 reference += 1
@@ -195,7 +198,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                     )
                     row = _record_row(record)
                     is_variant = bool(row[13])
-                    is_no_call = _is_no_call_genotype(row[16])
+                    is_no_call = row[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL
                     if count_stats:
                         if is_variant:
                             variant += 1

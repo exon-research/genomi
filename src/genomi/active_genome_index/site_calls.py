@@ -39,7 +39,6 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
 _COLUMNS = "r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality"
-_NEAREST_BLOCKS = 4
 
 
 def callset_scope(connection: sqlite3.Connection) -> str:
@@ -70,7 +69,9 @@ def classify_site_calls(
 ) -> list[JsonObject]:
     """Return one ``{"state", "record_kind"}`` per site, in the order given.
 
-    The state is the best call any record gives over the position:
+    Prefer a direct variant or array call, then a no-call, then reference
+    coverage. A reference span must never mask a no-call. Within each
+    group, return the best available state:
     ``called`` (a passing genotype at or above the depth and genotype-quality
     floors, or a passing array genotype), ``low_quality_call``, ``no_call``,
     or ``no_record`` when nothing in the index covers the position.
@@ -98,20 +99,15 @@ def classify_site_calls(
                 from _agi_site_call_sites s
                 inner join records r on r.chrom = s.chrom and r.pos = s.pos
                 """,
-                # A covering block is one of the few blocks that start nearest
-                # before the position; reading only those keeps each site an
-                # index seek instead of a scan from the chromosome start.
+                # Visit spans once and range-seek the indexed panel. Limiting
+                # by start proximity loses long blocks behind short deletions.
                 f"""
                 select s.site_index, {_COLUMNS}
-                from _agi_site_call_sites s
-                inner join spans sp on sp.rowid in (
-                    select nearest.rowid from spans nearest
-                    where nearest.chrom = s.chrom and nearest.pos < s.pos
-                    order by nearest.pos desc
-                    limit {_NEAREST_BLOCKS}
-                )
-                inner join records r on r.offset = sp.offset and r.sample_index = sp.sample_index
-                where sp.end >= s.pos
+                from spans sp
+                cross join _agi_site_call_sites s
+                cross join records r
+                where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
+                  and r.offset = sp.offset and r.sample_index = sp.sample_index
                   and r.record_kind in ('{RECORD_KIND_REFERENCE_BLOCK}', '{RECORD_KIND_NO_CALL}')
                 """,
             ):
@@ -119,8 +115,9 @@ def classify_site_calls(
                     site_index = int(row["site_index"])
                     state = _record_call_state(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
                     current = best.get(site_index)
-                    if current is None or _STATE_RANK[state] < _STATE_RANK[current[0]]:
-                        best[site_index] = (state, str(row["record_kind"]))
+                    candidate = (state, str(row["record_kind"]))
+                    if current is None or _priority(*candidate) < _priority(*current):
+                        best[site_index] = candidate
         finally:
             connection.execute("drop table if exists _agi_site_call_sites")
     return [
@@ -129,6 +126,10 @@ def classify_site_calls(
         else {"state": SITE_NO_RECORD}
         for site_index in range(len(sites))
     ]
+
+
+def _priority(state: str, kind: str) -> tuple[bool, int]:
+    return kind == RECORD_KIND_REFERENCE_BLOCK, _STATE_RANK[state]
 
 
 def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality: int) -> str:

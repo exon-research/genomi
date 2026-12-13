@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from .allele_depths import depth_vector
+from .observations import called_indices, is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
+from .record_kinds import RECORD_KIND_VARIANT_CALL
 
 VCF_COLUMNS = [
     "#CHROM",
@@ -109,22 +111,9 @@ class VcfRecord:
 
     @property
     def is_variant(self) -> bool:
-        if self.alt in ("", "."):
-            return False
-        alts = self.alts
-        genotype = self.genotype
-        if genotype:
-            for token in genotype.replace("|", "/").split("/"):
-                if token in {"", ".", "0"}:
-                    continue
-                try:
-                    alt = alts[int(token) - 1]
-                except (IndexError, ValueError):
-                    continue
-                if not _is_symbolic_non_ref_alt(alt):
-                    return True
-            return False
-        return any(not _is_symbolic_non_ref_alt(alt) for alt in alts)
+        if not self.format and not self.sample:
+            return not alt_is_reference_only(self.alt)
+        return vcf_call(self.ref, self.alt, self.genotype)[0] == RECORD_KIND_VARIANT_CALL
 
     @property
     def genotype(self) -> str | None:
@@ -339,7 +328,7 @@ def sample_metrics(
     if depth is None:
         depth = _depth_from_info(info_field)
     if genotype_quality is None:
-        genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods)
+        genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
     return genotype, depth, genotype_quality
 
 
@@ -563,8 +552,8 @@ def parse_record_fields(
         chrom=chrom,
         pos=pos,
         record_id=record_id,
-        ref=ref,
-        alt=alt,
+        ref=normalize_allele(ref),
+        alt=normalize_alt(alt),
         qual=qual,
         filter=filt,
         info=info,
@@ -693,46 +682,30 @@ def _depth_from_info(value: str | dict[str, str | bool] | None) -> int | None:
     return _depth_from_allele_depths(dp4, 4)
 
 
-def _genotype_quality_from_likelihoods(genotype: str | None, value: str | None) -> int | None:
-    called_index = _genotype_likelihood_index(genotype)
-    if called_index is None or value in (None, "", "."):
+def _genotype_quality_from_likelihoods(
+    genotype: str | None, value: str | None, allele_count: int | None
+) -> int | None:
+    if not value or value == ".":
         return None
-    likelihoods: list[int] = []
-    for token in str(value).split(","):
-        likelihood = _optional_int(token)
-        if likelihood is None:
-            return None
-        likelihoods.append(likelihood)
-    if called_index >= len(likelihoods) or len(likelihoods) < 2:
+    alleles = called_indices(genotype or "", None)
+    if not alleles or (allele_count is not None and max(alleles) >= allele_count):
         return None
-    called = likelihoods[called_index]
-    next_best = min(
-        likelihood
-        for index, likelihood in enumerate(likelihoods)
-        if index != called_index
-    )
-    return max(0, next_best - called)
-
-
-def _genotype_likelihood_index(genotype: str | None) -> int | None:
-    if not genotype:
-        return None
-    alleles: list[int] = []
-    for token in genotype.replace("|", "/").split("/"):
-        value = _optional_int(token)
-        if value is None:
-            return None
-        alleles.append(value)
     if len(alleles) == 1:
-        return alleles[0]
-    if len(alleles) == 2:
+        called = alleles[0]
+        expected = allele_count
+    elif len(alleles) == 2:
         first, second = sorted(alleles)
-        return second * (second + 1) // 2 + first
-    return None
-
-
-def _is_symbolic_non_ref_alt(value: str) -> bool:
-    return value.strip().upper() in {"<NON_REF>", "<*>"}
+        called = second * (second + 1) // 2 + first
+        expected = None if allele_count is None else allele_count * (allele_count + 1) // 2
+    else:
+        return None
+    likelihoods = value.split(",")
+    if (expected is not None and len(likelihoods) != expected) or len(likelihoods) < 2 or called >= len(likelihoods):
+        return None
+    if any(not token.isascii() or not token.isdecimal() or len(token) > 10 for token in likelihoods):
+        return None
+    next_best = min(int(token) for i, token in enumerate(likelihoods) if i != called)
+    return max(0, next_best - int(likelihoods[called]))
 
 
 def alt_is_reference_only(alt: str) -> bool:
@@ -749,4 +722,4 @@ def alt_is_reference_only(alt: str) -> bool:
     alt = alt.strip()
     if alt in ("", "."):
         return True
-    return all(_is_symbolic_non_ref_alt(token) for token in alt.split(","))
+    return all(is_non_ref_placeholder(token) for token in alt.split(","))

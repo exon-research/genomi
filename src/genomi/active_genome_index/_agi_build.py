@@ -13,9 +13,9 @@ import json
 import os
 import sqlite3
 from ._agi_readiness import ActiveGenomeIndexSchemaTooNew, _active_genome_index_readiness_from_connection
-from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_GENOTYPE, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
+from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
 from .identity import agi_snapshot_identity_from_metadata, mint_agi_snapshot_identity, source_content_sha256 as _source_content_sha256
-from .record_kinds import _is_no_call_genotype
+from .record_kinds import RECORD_KIND_NO_CALL
 from .revisions import require_mutable_agi_build_path
 from ..runtime.sqlite_support import enable_wal
 
@@ -602,7 +602,7 @@ def _populate_records_from_byte_range(
                 )
                 row = _record_row(record)
                 is_variant = bool(row[_ROW_IS_VARIANT])
-                is_no_call = _is_no_call_genotype(row[_ROW_GENOTYPE])
+                is_no_call = row[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL
                 if count_stats:
                     if is_variant:
                         variant += 1
@@ -722,7 +722,7 @@ def _populate_records(
         total += 1
         row = _record_row(record)
         is_variant = bool(row[_ROW_IS_VARIANT])
-        is_no_call = _is_no_call_genotype(row[_ROW_GENOTYPE])
+        is_no_call = row[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL
         if is_variant:
             variant += 1
         elif is_no_call:

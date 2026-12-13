@@ -1,11 +1,17 @@
 # Unreleased
 
+- Reparse earlier Active Genome Indexes from the approved source for schema 8.
+  Genomi now checks every genotype copy against the ordered ALT list before
+  indexing a call. Unresolved copies withhold dosage and reference support.
+  Phased calls retain their separators, haploid calls retain their ploidy,
+  and adjacent named reference sites stay individually searchable.
+  See [genotype integrity checks](evals/genotype_integrity.md).
+
 - Use `prs.check_score_overlap` for [paged score evidence](evals/score_sensitivity.md),
   including observed contributions, exclusion reasons and absolute weight
   coverage. `prs.calculate_score` reports bounds for unresolved autosomal
   terms. Custom loss simulations now belong in the researcher's analysis.
-  Reimport scoring files cached before additive weight validation. Earlier
-  genome indexes require reparsing for schema 7, which validates inferred depth.
+  Reimport scoring files cached before additive weight validation.
 
 - Added a host-owned GenomiLab developer preview. Claude Code, Codex, or another
   compatible MCP host keeps its native conversation, planning, subagents,

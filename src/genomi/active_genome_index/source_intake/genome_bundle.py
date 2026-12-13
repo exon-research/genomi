@@ -24,12 +24,11 @@ from ...runtime.paths import (
 from .._agi_schema import SCHEMA_VERSION, _insert_record_batch
 from ..active_genome_index import _chrom_sort
 from ..active_genome_index import connect as connect_active_genome_index
-from ..observations import observed_alleles_from_vcf_genotype
+from ..observations import normalize_allele, normalize_alt, vcf_call
 from ..record_kinds import (
     RECORD_KIND_NO_CALL,
     RECORD_KIND_REFERENCE_BLOCK,
     RECORD_KIND_VARIANT_CALL,
-    _is_no_call_genotype,
 )
 from ..revisions import require_mutable_agi_build_path
 from ..vcf_info import format_vcf_info
@@ -270,23 +269,16 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
     chrom, pos, ref, alt, rsid, gt, phased, dp, gq, gene_symbol, variant_id = row
     chrom = str(chrom or "")
     pos = int(pos)
-    ref = str(ref or ".")
-    alt = str(alt or ".")
+    ref = normalize_allele(str(ref or "."))
+    alt = normalize_alt(str(alt or "."))
     genotype = _genotype_string(gt, phased=bool(phased))
-    no_call = _is_no_call_genotype(genotype)
-    is_reference = not no_call and _is_reference_genotype(genotype)
-    if no_call:
-        record_kind = RECORD_KIND_NO_CALL
-    elif is_reference:
-        record_kind = RECORD_KIND_REFERENCE_BLOCK
-    else:
-        record_kind = RECORD_KIND_VARIANT_CALL
+    record_kind, observed = vcf_call(ref, alt, genotype)
+    no_call = record_kind == RECORD_KIND_NO_CALL
     info_genes = [str(gene_symbol)] if gene_symbol else []
     info = format_vcf_info({"variant_id": variant_id}) if variant_id else "."
     sample = genotype
     if dp is not None or gq is not None:
         sample = f"{genotype}:{'.' if dp is None else int(dp)}:{'.' if gq is None else int(gq)}"
-    observed = None if no_call else observed_alleles_from_vcf_genotype(ref, alt, genotype)
     return (
         chrom,
         _chrom_sort(chrom),
@@ -301,7 +293,7 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
         alt,
         None,
         "PASS" if not no_call else ".",
-        0 if no_call or is_reference else 1,
+        int(record_kind == RECORD_KIND_VARIANT_CALL),
         "GT:DP:GQ" if dp is not None or gq is not None else "GT",
         sample,
         genotype,
@@ -310,7 +302,7 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
         row_index,
         0,
         record_kind,
-        json.dumps(observed, sort_keys=True) if observed is not None else None,
+        json.dumps(observed),
     )
 
 
@@ -319,11 +311,6 @@ def _genotype_string(gt: Any, *, phased: bool) -> str:
         return "."
     separator = "|" if phased else "/"
     return separator.join("." if item is None else str(int(item)) for item in gt)
-
-
-def _is_reference_genotype(genotype: str) -> bool:
-    alleles = genotype.replace("|", "/").split("/")
-    return bool(alleles) and all(allele == "0" for allele in alleles)
 
 
 def _materialize_genome_bundle(source_path: Path, *, detection: SourceDetection, work_dir: Path, force: bool) -> Path:

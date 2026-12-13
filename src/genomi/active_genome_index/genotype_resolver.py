@@ -14,6 +14,7 @@ from .array_genotypes import (
     count_array_allele,
     is_array_genotype_record,
 )
+from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
 
 
@@ -66,6 +67,9 @@ def resolve_locus_genotype_from_records(
 ) -> dict[str, Any]:
     """Resolve one target allele from already-fetched Active Genome Index records."""
 
+    ref, alt = normalize_allele(ref), normalize_allele(alt)
+    if not ref or not alt or ref == alt:
+        raise ValueError("A target allele requires distinct REF and ALT values")
     records = [_normalize_record(record) for record in records]
     if len(records) > 1:
         conflict = _discordant_calls(records, pos, ref, alt)
@@ -263,7 +267,16 @@ def _discordant_calls(records: list[dict[str, Any]], pos: int, ref: str, alt: st
 def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
     payload = dict(record)
     if "alts" not in payload:
-        payload["alts"] = [alt for alt in str(payload.get("alt") or "").split(",") if alt and alt != "."]
+        alt = str(payload.get("alt") or "")
+        payload["alts"] = alt.split(",") if alt and alt != "." else []
+    if not is_array_genotype_record(payload):
+        payload.setdefault("end", payload.get("pos"))
+        payload["alts"] = [normalize_allele(alt) for alt in payload["alts"] or []]
+        if payload.get("ref"):
+            payload["ref"] = normalize_allele(payload["ref"])
+        indices = called_indices(str(payload.get("genotype") or ""), payload["alts"])
+        if not indices or (is_reference_block_record(payload) and any(indices)):
+            payload.update(record_kind=RECORD_KIND_NO_CALL, is_variant=False)
     return payload
 
 
@@ -301,8 +314,8 @@ def _classify_variant_record(
     weak_reason = _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     genotype = str(record.get("genotype") or "")
     alts = [str(alt) for alt in (record.get("alts") or [])]
-    alt_allele_count = _target_alt_count(genotype, alts, target_alt)
     allele_bases = _genotype_allele_bases(genotype, str(record.get("ref") or ""), alts)
+    alt_allele_count = allele_bases.count(target_alt)
     site_observation = _site_observation(
         record,
         matched_by=matched_by,
@@ -318,16 +331,6 @@ def _classify_variant_record(
         status="variant",
         limitation=limitation,
     )
-    if alt_allele_count is None:
-        return _support_payload(
-            "no_call",
-            "genotype_support_no_call",
-            "The record exists but the genotype is missing or no-called.",
-            record=record,
-            alt_allele_count=None,
-            matched_records=records,
-            site_observation=site_observation,
-        )
     if weak_reason is not None:
         return _support_payload(
             "weak",
@@ -403,16 +406,6 @@ def _classify_projected_variant_record(
         limitation=None,
         record_type="complex_projection",
     )
-    if _genotype_is_no_call(genotype):
-        return _support_payload(
-            "no_call",
-            "genotype_support_no_call",
-            "An overlapping complex variant record covers this locus, but the genotype is missing or no-called.",
-            record=record,
-            alt_allele_count=None,
-            matched_records=records,
-            site_observation=site_observation,
-        )
     if len(target_ref) != 1 or len(target_alt) != 1 or not allele_bases:
         return _unresolved_complex_projection(record, records, site_observation)
     allowed = {target_ref, target_alt}
@@ -526,7 +519,7 @@ def _classify_reference_record(
         )
     if reference_base != target_ref:
         return _reference_mismatch(record, records, reference_base)
-    allele_bases = _reference_allele_bases(genotype, reference_base)
+    allele_bases = [reference_base] * len(called_indices(genotype, []))
     reference_supported = (
         target_alt not in allele_bases
         and _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
@@ -537,21 +530,12 @@ def _classify_reference_record(
         allele_bases=allele_bases,
         alt_allele_count=0,
         reference_call_supported=reference_supported,
-        status="homozygous_reference" if reference_supported else "reference_block_weak",
+        status=("haploid_reference" if len(allele_bases) == 1 else "homozygous_reference")
+        if reference_supported else "reference_block_weak",
         limitation=None,
     )
     site_observation["reference_base"] = reference_base
     site_observation["reference_base_source"] = "reference_fasta" if reference_fasta is not None else "record_ref"
-    if _genotype_is_no_call(genotype):
-        return _support_payload(
-            "no_call",
-            "genotype_support_no_call",
-            "A reference/nonvariant record covers this locus, but the genotype is no-called.",
-            record=record,
-            alt_allele_count=None,
-            matched_records=records,
-            site_observation=site_observation,
-        )
     if not reference_supported:
         return _support_payload(
             "weak",
@@ -565,7 +549,7 @@ def _classify_reference_record(
     return _support_payload(
         "not_observed",
         "genotype_support_not_observed",
-        "A PASS reference block covers this locus and supports a homozygous-reference observation for the target site.",
+        "A PASS reference block covers this locus and supports a reference observation for the target site.",
         record=record,
         alt_allele_count=0,
         matched_records=records,
@@ -706,7 +690,7 @@ def _site_observation(
         "record_type": record_type or record.get("record_kind") or ("variant" if record.get("is_variant") else "reference_block"),
         "matched_by": matched_by,
         "allele_bases": allele_bases,
-        "observed_genotype": "/".join(allele_bases) if allele_bases else None,
+        "observed_genotype": format_observed_genotype(str(record.get("genotype") or ""), allele_bases),
         "alt_allele_count": alt_allele_count,
         "reference_call_supported": reference_call_supported,
         "source_record": _compact_record(record),
@@ -810,15 +794,6 @@ def _classify_array_record(
     )
 
 
-def _target_alt_count(genotype: str, alts: list[str], target_alt: str) -> int | None:
-    if _genotype_is_no_call(genotype):
-        return None
-    target_index = alts.index(target_alt) + 1 if target_alt in alts else None
-    if target_index is None:
-        return 0
-    return sum(1 for token in _genotype_tokens(genotype) if token == str(target_index))
-
-
 def _record_has_complex_allele(record: dict[str, Any]) -> bool:
     ref = str(record.get("ref") or "")
     alts = [str(alt) for alt in record.get("alts") or []]
@@ -833,21 +808,11 @@ def _project_genotype_bases_at_locus(
     record_pos: int,
     target_pos: int,
 ) -> list[str]:
-    if _genotype_is_no_call(genotype):
-        return []
     offset = target_pos - record_pos
     if offset < 0:
         return []
     allele_bases: list[str] = []
-    alleles = [ref, *alts]
-    for token in _genotype_tokens(genotype):
-        try:
-            allele_index = int(token)
-        except ValueError:
-            return []
-        if not 0 <= allele_index < len(alleles):
-            return []
-        allele = alleles[allele_index]
+    for allele in _genotype_allele_bases(genotype, ref, alts):
         if offset >= len(allele):
             allele_bases.append("-")
             continue
@@ -859,37 +824,8 @@ def _project_genotype_bases_at_locus(
 
 
 def _genotype_allele_bases(genotype: str, ref: str, alts: list[str]) -> list[str]:
-    if _genotype_is_no_call(genotype):
-        return []
-    allele_bases: list[str] = []
-    for token in _genotype_tokens(genotype):
-        if token == "0":
-            allele_bases.append(ref)
-            continue
-        try:
-            allele_index = int(token) - 1
-        except ValueError:
-            continue
-        if 0 <= allele_index < len(alts):
-            allele_bases.append(alts[allele_index])
-    return allele_bases
-
-
-def _reference_allele_bases(genotype: str, reference_base: str) -> list[str]:
-    if _genotype_is_no_call(genotype):
-        return []
-    ploidy = len(_genotype_tokens(genotype)) or 2
-    return [reference_base] * ploidy
-
-
-def _genotype_tokens(genotype: str) -> list[str]:
-    return [token for token in genotype.replace("|", "/").split("/") if token not in {"", "."}]
-
-
-def _genotype_is_no_call(genotype: str) -> bool:
-    if not genotype or genotype == ".":
-        return True
-    return any(token == "." for token in genotype.replace("|", "/").split("/"))
+    alleles = [ref, *alts]
+    return [alleles[i] for i in called_indices(genotype, alts)]
 
 
 def _weak_call_reason(record: dict[str, Any], *, min_depth: int, min_genotype_quality: int) -> str | None:
@@ -909,6 +845,8 @@ def _zygosity(genotype: Any, alt_allele_count: int | None) -> str:
         return "unknown"
     alleles = called_genotype_tokens(genotype)
     ploidy = len(alleles)
+    if ploidy == 1:
+        return "haploid_alternate" if alt_allele_count else "haploid_reference_or_other_alternate"
     if alt_allele_count == 0:
         return "reference_or_other_alternate"
     if ploidy and alt_allele_count >= ploidy:

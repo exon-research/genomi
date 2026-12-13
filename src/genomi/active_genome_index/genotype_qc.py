@@ -18,7 +18,8 @@ from .active_genome_index import (
     read_header_from_active_genome_index,
 )
 from .active_genome_index import connect_existing as connect_active_genome_index_existing
-from .record_kinds import array_no_call_sql, is_reference_block_record, reference_block_sql
+from .record_kinds import RECORD_KIND_NO_CALL, array_no_call_sql, is_reference_block_record, reference_block_sql
+from .reference_coverage import reference_segments
 from .vcf import parse_region
 
 DEFAULT_MIN_DEPTH = 10
@@ -357,8 +358,7 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
               sum(case when genotype_quality is not null and genotype_quality < ? then 1 else 0 end)
                 as low_genotype_quality_records,
               sum(case when {array_no_call_predicate}
-                    or genotype is null or genotype in ('./.', '.|.', '.') or genotype like './%' or genotype like '%/.'
-                    or genotype like '.|%' or genotype like '%|.' then 1 else 0 end) as no_call_records,
+                    or record_kind = '{RECORD_KIND_NO_CALL}' then 1 else 0 end) as no_call_records,
               sum(case when record_kind = 'array_call' then 1 else 0 end) as array_call_records,
               sum(case when {array_no_call_predicate} then 1 else 0 end) as array_no_call_records
             from records
@@ -499,7 +499,7 @@ def _classify_callability(
             segment_end = min(end, int(record["end"]))
             if segment_start <= segment_end:
                 raw_segments.append((segment_start, segment_end))
-        merged = _merge_segments(raw_segments)
+        merged = reference_segments(raw_segments, records)
         segments = [{"start": left, "end": right} for left, right in merged]
         covered_bases = sum(right - left + 1 for left, right in merged)
         covered_fraction = covered_bases / requested_bases if requested_bases else 0.0
@@ -523,20 +523,6 @@ def _classify_callability(
         "evidence_class": "callability_supported" if can_support else "callability_not_supported",
         "accepted_report_evidence_classes": ["reference_inference_or_assay_completeness"] if can_support else [],
     }
-
-
-def _merge_segments(segments: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    if not segments:
-        return []
-    ordered = sorted(segments)
-    merged = [ordered[0]]
-    for left, right in ordered[1:]:
-        last_left, last_right = merged[-1]
-        if left <= last_right + 1:
-            merged[-1] = (last_left, max(last_right, right))
-        else:
-            merged.append((left, right))
-    return merged
 
 
 def _sample_qc_evidence_boundaries(input_type: str, absence_allowed: bool) -> dict[str, Any]:

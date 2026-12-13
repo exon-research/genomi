@@ -10,7 +10,9 @@ from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
 from .filtering import is_passing_filter, passing_filter_sql
+from .observations import normalize_allele
 from .record_kinds import is_reference_block_record
+from .reference_coverage import reference_segments
 from .vcf import parse_info, parse_sample
 
 
@@ -128,7 +130,7 @@ def query_variant(
     # Match a complete ALT token, retaining the original allele order for GT.
     if not alt or "," in alt:
         return []
-    params: list[Any] = [*chrom_values, pos, ref, alt]
+    params: list[Any] = [*chrom_values, pos, normalize_allele(ref), normalize_allele(alt)]
     if pass_only:
         sql += f" and {passing_filter_sql()}"
     sql += " order by chrom_sort, pos limit ?"
@@ -188,7 +190,7 @@ def coverage_query(
         segment_end = min(end, int(record["end"]))
         if segment_start <= segment_end:
             covered_segments.append((segment_start, segment_end))
-    merged = _merge_segments(covered_segments)
+    merged = reference_segments(covered_segments, records)
     covered_bases = sum(segment_end - segment_start + 1 for segment_start, segment_end in merged)
     requested_bases = end - start + 1
     result: dict[str, Any] = {
@@ -423,7 +425,7 @@ def _index_record_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "rsid": row["rsid"],
         "ref": ref,
         "alt": alt,
-        "alts": [value for value in str(alt or "").split(",") if value],
+        "alts": alt.split(",") if alt else [],
         "qual": None if row["qual"] == "." else row["qual"],
         "filter": row["filter"],
         "is_variant": bool(row["is_variant"]),
@@ -467,16 +469,3 @@ def _row_sample_index(row: sqlite3.Row) -> int:
         return int(row["sample_index"] or 0)
     except (IndexError, KeyError, TypeError, ValueError):
         return 0
-
-def _merge_segments(segments: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    if not segments:
-        return []
-    segments = sorted(segments)
-    merged = [segments[0]]
-    for start, end in segments[1:]:
-        prev_start, prev_end = merged[-1]
-        if start <= prev_end + 1:
-            merged[-1] = (prev_start, max(prev_end, end))
-        else:
-            merged.append((start, end))
-    return merged

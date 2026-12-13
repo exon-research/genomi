@@ -45,7 +45,6 @@ from ._agi_schema import (
     _info_end_and_genes as _info_end_and_genes,
     _split_gene_values as _split_gene_values,
     _unique_gene_values as _unique_gene_values,
-    _record_is_variant as _record_is_variant,
     _insert_record_batch as _insert_record_batch,
     _insert_stat_rows as _insert_stat_rows,
     _rows_as_dicts as _rows_as_dicts,
@@ -89,7 +88,6 @@ from ._agi_query import (
     _row_has_key as _row_has_key,
     _json_list as _json_list,
     _row_sample_index as _row_sample_index,
-    _merge_segments as _merge_segments,
 )
 from .reader import (
     ActiveGenomeIndexNeed as ActiveGenomeIndexNeed,

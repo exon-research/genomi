@@ -99,6 +99,10 @@ def _resolve_targets(
             )
 
     targets = _dedupe_targets(targets)
+    valid = [t for t in targets if t["target_type"] != "allele" or t["ref"] != t["alt"]]
+    if len(valid) != len(targets):
+        warnings.append("identical_reference_and_alternate:provide_distinct_alleles")
+        targets = valid
     if not targets:
         warnings.append("no_variant_target_resolved:provide_rsid_allele_locus_or_region")
     return targets

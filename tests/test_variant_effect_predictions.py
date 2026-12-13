@@ -827,3 +827,19 @@ class VariantResolvePredictionActionTests(GenomiRuntimeTestCase):
                 }
             ],
         )
+
+    def test_position_followups_select_carried_alleles_by_chromosome(self):
+        source = Path("panel.vcf")
+        source.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
+            "1\t100\t.\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t0/2:30:99\n"
+            "2\t100\t.\tT\tA\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:99\n"
+            "3\t100\t.\tC\tG\t.\tPASS\t.\tGT:DP:GQ\t1/3:30:99\n",
+            encoding="utf-8",
+        )
+        call_operation("genomi.parse_source", {"source": str(source)})
+        self._install_clinvar_library()
+        result = call_operation("variant.resolve", {"query": "chr1:100 chr2:100 chr3:100"})
+        actions = self._prediction_actions(result)
+        self.assertEqual([a["params"]["variants"] for a in actions], [[dict(chrom="1", pos=100, ref="A", alt="G")]])

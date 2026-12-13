@@ -6,6 +6,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
+from .observations import called_indices
 from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
@@ -70,6 +71,9 @@ def dosage_for_variants(
         if not candidate_records:
             results[i] = _missing(variant, "no_record_at_locus")
             continue
+        if any(r["record_kind"] == RECORD_KIND_NO_CALL for r in candidate_records):
+            # A reference span cannot fill a sample no-call.
+            candidate_records = [r for r in candidate_records if r["record_kind"] != RECORD_KIND_REFERENCE_BLOCK]
         match: JsonObject | None = None
         exclusion: JsonObject | None = None
         first_missing: JsonObject | None = None
@@ -139,18 +143,20 @@ def _bulk_fetch_records(
             seen_keys.add(dedupe_key)
             records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row))
 
-        # Only reference blocks describe unanchored positions. A deletion's
-        # ALT belongs at its anchor and is not a call at every deleted base.
+        # Seek the panel by interval. A deletion belongs at its anchor,
+        # while a no-call span can mask a reference inference.
         span_rows = connection.execute(
             f"""
             select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
-            from _agi_dosage_sites s
-            inner join spans sp on sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
-            inner join records r on r.offset = sp.offset and r.sample_index = sp.sample_index
-            where r.record_kind = ?
+            from spans sp
+            cross join _agi_dosage_sites s
+            cross join records r
+            where sp.chrom = s.chrom and sp.pos < s.pos and sp.end >= s.pos
+              and r.offset = sp.offset and r.sample_index = sp.sample_index
+              and r.record_kind in (?, ?)
             order by sp.pos desc
             """,
-            (RECORD_KIND_REFERENCE_BLOCK,),
+            (RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_NO_CALL),
         ).fetchall()
         for row in span_rows:
             query_chrom = str(row["query_chrom"])
@@ -176,7 +182,7 @@ def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
         "end": int(row["end"]),
         "ref": row["ref"],
         "alt": alt,
-        "alts": [value for value in alt.split(",") if value],
+        "alts": alt.split(",") if alt else [],
         "filter": row["filter"],
         "format": row["format"],
         "genotype": row["genotype"],
@@ -234,33 +240,18 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     elif variant_ref and variant_ref != ref:
         return _missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
-    genotype_tokens = genotype.replace("|", "/").split("/")
-    allele_bases: list[str] = []
-    for token in genotype_tokens:
-        if not token.isascii() or not token.isdecimal() or len(token) > 10:
-            return _missing(variant, "unparseable_genotype", record=record)
-        index = int(token)
-        if index > len(alts):
-            return _missing(variant, "unparseable_genotype", record=record)
-        allele_bases.append(ref if index == 0 else alts[index - 1])
-    if not allele_bases:
-        return _missing(variant, "empty_genotype", record=record)
-    if _is_homozygous_reference_block(record, genotype_tokens):
-        if effect == ref:
+    indices = called_indices(genotype, alts)
+    if not indices:
+        return _missing(variant, "unparseable_genotype", record=record)
+    allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
+    if record_is_reference_block and not any(indices):
+        if ref in {effect, other}:
             return _matched(
                 variant,
-                effect_allele_dosage=float(len(allele_bases)),
-                ploidy=len(allele_bases),
+                effect_allele_dosage=float(len(indices) if effect == ref else 0),
+                ploidy=len(indices),
                 record=record,
-                match_type="reference_homozygous_inferred",
-            )
-        if other == ref:
-            return _matched(
-                variant,
-                effect_allele_dosage=0.0,
-                ploidy=len(allele_bases),
-                record=record,
-                match_type="reference_homozygous_inferred",
+                match_type="reference_haploid_inferred" if len(indices) == 1 else "reference_homozygous_inferred",
             )
     effect_in_record = effect in {ref, *alts}
     other_in_record = other and other in {ref, *alts}
@@ -273,13 +264,12 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     elif not effect_in_record:
         return _missing(variant, "effect_allele_not_in_record", record=record)
     dosage = float(sum(1 for allele in allele_bases if allele == effect))
-    match_type = "direct_allele_count" if effect_in_record else "reference_homozygous_inferred"
     return _matched(
         variant,
         effect_allele_dosage=dosage,
         ploidy=len(allele_bases),
         record=record,
-        match_type=match_type,
+        match_type="direct_allele_count",
     )
 
 
@@ -315,12 +305,6 @@ def _matched(
         },
         "match_type": match_type,
     }
-
-
-def _is_homozygous_reference_block(record: JsonObject, genotype_tokens: list[str]) -> bool:
-    if record.get("record_kind") != RECORD_KIND_REFERENCE_BLOCK:
-        return False
-    return all(int(token) == 0 for token in genotype_tokens)
 
 
 def _missing(variant: JsonObject, reason: str, *, record: JsonObject | None = None) -> JsonObject:

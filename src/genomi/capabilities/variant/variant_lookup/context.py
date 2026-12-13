@@ -9,6 +9,8 @@ from ....active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
     open_reader,
 )
+from ....active_genome_index.observations import observed_alleles_from_record
+from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
 from ....evidence.store.clinvar_release import installed_release, stored_release
 from ..effect_evidence import effect_evidence_actions
@@ -367,17 +369,17 @@ def _alleles_to_explain(target: JsonObject, sample_context: JsonObject) -> list[
     if target["target_type"] != "locus":
         return [{}]
     carried: list[JsonObject] = []
+    aliases = _chrom_aliases(target["chrom"])
     for match in (sample_context or {}).get("matches") or []:
-        ref, alt = str(match.get("ref") or ""), str(match.get("alt") or "")
-        allele = {"ref": ref, "alt": alt}
-        if (
-            match.get("pos") == target["pos"]
-            and _NUCLEOTIDES_RE.fullmatch(ref)
-            and _NUCLEOTIDES_RE.fullmatch(alt)
-            and ref != alt
-            and allele not in carried
-        ):
-            carried.append(allele)
+        if match.get("chrom") not in aliases or match.get("pos") != target["pos"]:
+            continue
+        ref = str(match.get("ref") or "")
+        if not _NUCLEOTIDES_RE.fullmatch(ref):
+            continue
+        for alt in observed_alleles_from_record(match):
+            allele = {"ref": ref, "alt": alt}
+            if alt != ref and _NUCLEOTIDES_RE.fullmatch(alt) and allele not in carried:
+                carried.append(allele)
     return carried or [{}]
 
 
@@ -390,7 +392,8 @@ def _clinvar_record_found(
         found = any(record.get("rsid") == target["rsid"] for record in public_context.get("clinvar_by_rsid") or [])
     else:
         found = bool(allele) and any(
-            (record.get("pos"), record.get("ref"), record.get("alt")) == (target["pos"], allele["ref"], allele["alt"])
+            record.get("chrom") in _chrom_aliases(target["chrom"])
+            and (record.get("pos"), record.get("ref"), record.get("alt")) == (target["pos"], allele["ref"], allele["alt"])
             for key in ("clinvar_by_allele", "clinvar_by_locus")
             for record in public_context.get(key) or []
         )
@@ -457,16 +460,39 @@ def _build_variant_envelope(
                 if action not in next_actions:
                     next_actions.append(action)
     support_rows = support_context.get("genotype_support") or []
+    sample_rows = sample_context.get("matches") or []
+    unresolved = [
+        row for row in support_rows
+        if row.get("support_status") == "no_call"
+        or (row.get("site_observation") or {}).get("site_status") == "conflicting_genotypes"
+    ]
+    unusable_sample = bool(sample_rows) and all(
+        row.get("record_kind") in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} for row in sample_rows
+    )
+    only_unresolved = (
+        len(unresolved) == len(support_rows)
+        and (unusable_sample or (bool(unresolved) and all(t["target_type"] == "allele" for t in targets)))
+    )
+    guidance = []
+    if unresolved or unusable_sample:
+        guidance.append("genotype_support_insufficient:withhold_personal_allele_claim")
+        if only_unresolved and not has_public:
+            return _env.not_assessed(
+                operation="variant.resolve", reason="genotype_support_insufficient",
+                query_scope=query_scope, personal_context=personal_context,
+                coverage=coverage, observations=observations, guidance=guidance,
+            )
     mismatches = sum((row.get("site_observation") or {}).get("site_status") == "reference_mismatch"
                      for row in support_rows)
     if mismatches:
+        guidance.append("reference_mismatch:verify_assembly_and_reference_before_interpreting")
         observations["reference_mismatch_count"] = mismatches
         if mismatches == len(support_rows) and not has_public:
             return _env.not_assessed(
                 operation="variant.resolve", reason="reference_mismatch",
                 query_scope=query_scope, personal_context=personal_context,
                 coverage=coverage, observations=observations,
-                guidance=["reference_mismatch:verify_assembly_and_reference_before_interpreting"],
+                guidance=guidance,
             )
     if not targets:
         return _env.not_assessed(
@@ -501,7 +527,7 @@ def _build_variant_envelope(
             coverage=coverage,
             observations=observations,
             answer_readiness=_env.SCOPED_ANSWER_ONLY,
-            guidance=["reference_mismatch:verify_assembly_and_reference_before_interpreting"] if mismatches else [],
+            guidance=guidance,
             next_actions=next_actions,
         )
     return _env.empty_consulted_scope(

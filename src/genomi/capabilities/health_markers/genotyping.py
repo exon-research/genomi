@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ...active_genome_index.observations import called_indices, format_observed_genotype
 
 JsonObject = dict[str, Any]
 
@@ -80,7 +81,10 @@ def observe_marker(
             return {"call_source": call_source, "call_state": NO_CALL}
         return {"call_state": NOT_COVERED}
 
-    observation: JsonObject = {"call_source": call_source, "observed_genotype": "/".join(allele_bases)}
+    observation: JsonObject = {
+        "call_source": call_source,
+        "observed_genotype": format_observed_genotype(str(source_record.get("genotype") or ""), allele_bases),
+    }
     # Only a block's first base is encoded in REF. For an interior site
     # compare the reader's resolved base, never the start of the block.
     observed_reference = site.get("reference_base")
@@ -128,10 +132,7 @@ def markers_read_from_source_records(
 
 
 def _reference_block_bases(genotype: str, reference_base: str) -> list[str]:
-    tokens = genotype.replace("|", "/").split("/")
-    if not genotype or any(token != "0" for token in tokens):
-        return []
-    return [reference_base] * len(tokens)
+    return [reference_base] * len(called_indices(genotype, []))
 
 
 def _has_multi_base_allele(source_record: JsonObject) -> bool:
