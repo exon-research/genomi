@@ -13,6 +13,7 @@ from genomi.active_genome_index.active_genome_index import (
     connect_existing,
     create_active_genome_index,
     failure_summary,
+    query_region,
     query_rsid,
 )
 from genomi.active_genome_index.agi_info import pack_agi_info, unpack_agi_info
@@ -58,6 +59,31 @@ def test_exact_agi_info_survives_intake_removal(tmp_path):
     lines = [line.split("\t") for line in export.read_text().splitlines() if not line.startswith("#")]
     assert [line[7] for line in lines] == [info, "."]
     assert lines[0][9:] == ["1|2", "0/1"]
+
+
+def test_gvcf_reference_runs_retain_annotations_and_export_actual_span(tmp_path):
+    source = tmp_path / "input.g.vcf"
+    index = tmp_path / "agi.sqlite"
+    output = tmp_path / "export.vcf"
+    note = "X" * 512
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "1\t100\t.\tA\t<NON_REF>\t.\tPASS\tEND=109\tGT\t0/0\n"
+        "1\t110\t.\tC\t<NON_REF>\t.\tPASS\tEND=119\tGT\t0/0\n"
+        f"1\t120\t.\tG\t<NON_REF>\t.\tPASS\tEND=129;NOTE={note}\tGT\t0/0\n"
+        "1\t130\t.\tT\t<NON_REF>\t.\tPASS\tEND=139;NOTE=Y\tGT\t0/0\n"
+        "1\t140\t.\tC\t<NON_REF>\t.\tPASS\tEND=149\tGT:LEN\t0/0:10\n"
+        "1\t150\t.\tG\t<NON_REF>\t.\tPASS\tEND=159\tGT:LEN\t0/0:10\n"
+    )
+    create_active_genome_index(source, index, parallel_workers=1)
+    rows = query_region(index, "1", 100, 159, variants_only=False)
+    expected = ["END=119", f"END=129;NOTE={note}", "END=139;NOTE=Y", "END=149", "END=159"]
+    assert [r["info_raw"] for r in rows] == expected
+    assert [r["end"] for r in rows] == [119, 129, 139, 149, 159]
+    export_variants(index, output, variants_only=False)
+    assert [s.split("\t")[7] for s in output.read_text().splitlines() if not s.startswith("#")] == expected
 
 
 def test_schema_mismatch_blocks_export_append_and_downgrade(tmp_path):

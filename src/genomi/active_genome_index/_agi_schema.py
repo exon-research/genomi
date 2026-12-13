@@ -382,11 +382,15 @@ _ROW_INFO = 8
 
 _ROW_ALT = 10
 
+_ROW_QUAL = 11
+
 _ROW_IS_VARIANT = 13
 
 _ROW_FILTER = 12
 
 _ROW_FORMAT = 14
+
+_ROW_SAMPLE = 15
 
 _ROW_GENOTYPE = 16
 
@@ -413,15 +417,25 @@ class _ReferenceRunCoalescer:
             row[_ROW_CHROM],
             row[_ROW_SAMPLE_INDEX],
             row[_ROW_FILTER],
+            row[_ROW_ALT],
+            row[_ROW_QUAL],
+            row[_ROW_FORMAT],
+            row[_ROW_SAMPLE],
             row[_ROW_GENOTYPE],
             row[_ROW_DEPTH],
             row[_ROW_GQ],
         )
 
     def add(self, row: tuple[Any, ...]) -> list[tuple[Any, ...]]:
-        # A named site or an explicit alternate is independently queryable,
-        # even if this sample carries only reference copies.
-        if row[_ROW_RSID] or "FT" in row[_ROW_FORMAT] or not alt_is_reference_only(row[_ROW_ALT]):
+        # Only anonymous END-only spans are interchangeable. Keep individual
+        # annotations and sample-specific lengths at their original positions.
+        if (
+            row[_ROW_RSID]
+            or "FT" in row[_ROW_FORMAT]
+            or "LEN" in row[_ROW_FORMAT]
+            or row[_ROW_INFO] != f"END={row[_ROW_END]}"
+            or not alt_is_reference_only(row[_ROW_ALT])
+        ):
             return [*self.flush(), row]
         key = self._row_key(row)
         if (
@@ -430,6 +444,7 @@ class _ReferenceRunCoalescer:
             and int(row[_ROW_POS]) == int(self._pending[_ROW_END]) + 1
         ):
             self._pending[_ROW_END] = row[_ROW_END]
+            self._pending[_ROW_INFO] = row[_ROW_INFO]
             return []
         emitted = self.flush()
         self._pending = list(row)
