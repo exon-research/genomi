@@ -266,6 +266,10 @@ def _ancestry_missing_detail(marker_result: JsonObject) -> list[JsonObject]:
     detail: JsonObject = {
         "reason": _ancestry_missing_reason(str(marker_result.get("reason") or "unusable_marker")),
     }
+    # A covering deletion carries its own anchor alleles. They are not
+    # genotypes of the interior marker whose dosage was withheld.
+    if record.get("pos") is not None and record["pos"] != marker_result.get("pos"):
+        return [{**detail, "basis": "covering_span", "pos": record["pos"]}]
     basis = _record_basis(record)
     if basis:
         detail["basis"] = basis
