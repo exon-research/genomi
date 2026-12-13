@@ -190,6 +190,59 @@ def run(path, build):
     ]
     assert observed_info == expected_info
     print(dict(exact_info=sum(map(len, expected_info))), flush=True)
+    # Same point and 101-base overlap questions in htslib and Genomi.
+    # Include the starts and the interior of long events in each window.
+    windows = targets[::16]
+
+    def native_windows(width):
+        with pysam.VariantFile(path) as vcf:
+            return [
+                sorted((r.pos, r.ref, r.alts) for r in vcf.fetch(c, p - 1, p + width))
+                for c, p in windows
+            ]
+
+    def reader_windows(width):
+        return [
+            sorted(
+                (r["pos"], r["ref"], tuple(r["alts"]))
+                for r in reader.query_region(c, p, p + width, limit=10000)
+            )
+            for c, p in windows
+        ]
+
+    for width in (0, 100):
+        wanted = measure(f"pysam_windows_{width + 1}", lambda: native_windows(width))
+        observed = measure(f"reader_windows_{width + 1}", lambda: reader_windows(width))
+        print(
+            dict(
+                width=width + 1,
+                windows=len(windows),
+                events=sum(map(len, wanted)),
+                mismatches=sum(a != b for a, b in zip(wanted, observed, strict=True)),
+            ),
+            flush=True,
+        )
+        assert observed == wanted
+        grouped = measure(
+            f"reader_grouped_{width + 1}",
+            lambda: reader.query_regions(
+                [(c, p, p + width) for c, p in windows], limit=10000
+            ),
+        )
+        assert [
+            sorted((r["pos"], r["ref"], tuple(r["alts"])) for r in rows)
+            for rows in grouped
+        ] == wanted
+    states = measure("site_calls", lambda: reader.classify_site_calls(targets))
+    print(
+        dict(
+            site_count=len(states),
+            state_digest=hashlib.sha256(
+                json.dumps(states, sort_keys=True).encode()
+            ).hexdigest(),
+        ),
+        flush=True,
+    )
     # A deterministic additive panel, independent of disease annotations.
     panel = []
     for (c, p), rows in zip(targets, expected, strict=True):
