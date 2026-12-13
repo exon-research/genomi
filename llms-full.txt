@@ -921,17 +921,21 @@ comes from tool results.
 ## Call tools
 
 Call default tools directly via MCP. Load `skills/genomilab/SKILL.md` before
-any GenomiLab operation. For every other capability, read the matching focused
-skill, use its **Params** line and dispatch the qualified operation.
-A `session` parameter can use approved context when omitted.
+GenomiLab work. For focused tools, read the matching skill and use its
+**Params** line. Omit `session` parameters when approved context supplies them.
+
+For discovery, `tools/list` includes a `capability_index` with skill paths and
+entry operations. Tool-only hosts can call `genomi.list_resources` with
+`{"tools":{}}` for the index or `{"tools":{"operation":"variant.resolve"}}`
+for a definition and its skill. Use `capability` for a whole category.
+Dispatch focused calls with `genomi.invoke`.
 
 ```json
 {"tool":"health_markers.review_genome","params":{}}
 ```
 
-Pass that object to `genomi.invoke`. If a connected server is missing from the
-current host tool list, start a new host session. Namespace filters are for
-audits. Tool definitions expose `dependencyContract` and `parameterDefaults`.
+If the server is missing from the host tool list, start a new host session.
+Use namespace filters for audits. Inspect `dependencyContract` and `parameterDefaults`.
 
 Use arguments grounded in this chat, selected context, prior results or an
 explicit override. For searches supply the original wording as
@@ -1033,6 +1037,7 @@ public-tools-only and cannot create or replace the private GenomiLab runtime.
 Public research:
 
 - `research.build_target_packet`
+- `research.inspect_publications`
 - `research.list_sources`
 - `research.query`
 - `research.record`
@@ -3173,6 +3178,7 @@ description: |
   Journal sub-skill for focused public/source evidence review and reviewed
   finding write-back before interpretation or answer synthesis.
 tools:
+  - research.inspect_publications
   - research.list_sources
   - research.build_target_packet
   - gnomad.fetch_population_frequency
@@ -3184,46 +3190,33 @@ tools:
 mutating: true
 ---
 
-# Journal Source Research
+# Source research
 
-Use this Journal sub-skill when a claim needs source context beyond local static
-rows: current ClinVar assertion, gene mechanism, inheritance, penetrance,
-guideline evidence, population tension, or literature/source conflict.
+Review public evidence about an identified target. Distinguish source
+records, reviewed findings and personal interpretation.
 
-## Goal
+## Privacy and storage
 
-Review focused public targets and write reviewed findings back into the local
-evidence DB before using them in final interpretation. In capability discovery,
-these tools are part of `journal` because they create reusable investigation
-memory rather than a separate evidence category.
+Send external services only selected public identifiers, drugs, conditions
+or topics. Keep genome files, candidate inventories, and personal medical
+and family history local. Use the approved Active Genome Index evidence
+database or an explicit private database for personal interpretation.
+Use shared storage only for reusable public findings.
 
-Works with Active Genome Index context and public-only context. If Active Genome
-Index context exists, use its evidence DB for user-specific context. With
-public-only context, use the shared evidence DB and frame the answer as
-public-target source review.
+## Evidence review
 
-> **Convention:** See `skills/conventions/evidence-quality.md`.
-> **Convention:** See `skills/_output-rules.md`.
+When source choice is uncertain, use `research.list_sources`. Check
+`query_mode`, `public_target_inputs` and `genomi_operations`. Use an
+implemented adapter or review the original publication or official source.
+Check `dependencyContract` for local and network requirements. A source
+failure leaves an evidence gap. Consult independent sources when needed.
+Keep gene function, disease association and clinical validity separate.
 
-## Contract
-
-Contract:
-
-- External research uses selected public targets only.
-- API-backed sources are marked in tool `dependencyContract.externalNetwork`;
-  local source files are marked in `dependencyContract.localResources`. If an
-  API source is unavailable, the tool returns `source_unavailable`.
-- Reviewed source findings are written back before final interpretation.
-- Shared evidence is reusable public-target knowledge.
-- Private evidence is reserved for user-specific combinations and context.
-- Public-only answers describe public-target evidence.
-
-## Cross-Capability Synthesis
-
-A scope-limited result from this capability is not a final user-facing answer
-when other Genomi capabilities can contribute orthogonal evidence to the same
-question. Returning "cannot answer" while applicable capabilities remain
-unexamined is a host-agent failure mode.
+Record reviewed findings before using them in an answer. Follow the
+catalog's `storage_contract` for the target, title, URL, access date and
+specific finding. Use `research.record` with a reviewed payload or a
+file such as `{"input":"finding.json","scope":"shared"}`. A public-only
+call can omit `db`. Choose `private` explicitly for personal findings.
 
 ## Tools
 
@@ -3250,6 +3243,18 @@ Build a target-centric evidence packet after the agent identifies the user's tar
 **Why necessary**: A target packet keeps gene, drug, condition, topic, and allele context grouped before synthesis.
 
 **Result semantics**: Returns context and source candidates for agent synthesis.
+
+### research.inspect_publications
+
+Inspect citations, linked notices and optional abstracts in a supplied PubMed XML or Europe PMC JSON export (up to 16 MiB).
+
+**Params**: `export` (path, required); `pmids` (array of string); `include_abstracts` (boolean, default false); `offset` (integer, default 0, at least 0); `limit` (integer, default 5, at least 1, at most 20).
+
+**Use when**: Check study types, citation identity or notice links in a saved PubMed article set or Europe PMC search response. Use `pmids` for exact MED identifiers and `include_abstracts` for source sections.
+
+**Why necessary**: A correction, the corrected article and a paper citing it can have different identifiers.
+
+**Result semantics**: Record numbers are one-based within the file. Page with `next_offset` over matching records in file order. A missing field or ID only describes the supplied export. The file hash identifies the input. It does not verify its origin or freshness. Check linked notices and the original paper before making claims.
 
 ### research.list_sources
 
@@ -3295,55 +3300,10 @@ Token-search reviewed research findings stored in local evidence storage.
 
 **Why necessary**: Token search recovers stored findings when exact target fields are unknown.
 
-## Privacy Boundary
+## Related guidance
 
-External research may use selected public targets: gene, rsID, normalized
-allele, drug, condition, topic, or guideline question. Intake files, broad
-candidate inventories, and private phenotype/medication/family context stay
-local unless the user explicitly chooses broader sharing.
-
-## Record Before Use
-
-For source-backed interpretation, store a reviewed finding JSON file or an
-inline payload returned by a Genomi source tool:
-
-- `research.record` with `{"input":"finding.json","scope":"shared"}`
-- `research.record` with `{"payload":{"target":{"type":"drug","drug":"clopidogrel"},"source":{"title":"CPIC","url":"https://cpicpgx.org/guidelines/"},"finding":{"type":"pgx_guideline","text":"short reviewed finding"}},"scope":"shared"}`
-
-With public-only context, `db` can be omitted and Genomi will use the shared
-evidence DB.
-
-Use `shared` for reusable public-target knowledge. Use `private` for
-user-specific combinations, phenotype, medications, family history, or personal
-interpretation. Private scope uses the selected Active Genome Index evidence DB
-or an explicit private `db`.
-
-## Source Selection
-
-Use `research.list_sources` before focused review when the source choice is uncertain.
-Each source returns:
-
-- `query_mode`: implemented operation or focused source review.
-- `public_target_inputs`: the fields safe to use for external review.
-- `genomi_operations`: Genomi tools that support the source.
-
-The result's `storage_contract` states the fields to store with `research.record`.
-
-For GeneCards- or MalaCards-style context, use `phenotype.plan_risk_investigation` to keep gene
-function, disease association, and clinical-validity cross-checks separated.
-
-For implemented sources, call the listed adapter first. For focused-review
-sources, review the official source or primary literature for the selected
-public target, extract the narrow finding needed for the user's question, and
-write it back as reviewed evidence.
-
-## Operating Checks
-
-- Send selected public targets to external research.
-- Use cited source findings as final evidence.
-- Store reusable public-target knowledge as shared evidence.
-- Store user-specific interpretation as private evidence.
-- Write reviewed findings back before using a source in an answer.
+> **Convention:** See `skills/conventions/evidence-quality.md`.
+> **Convention:** See `skills/_output-rules.md`.
 
 ---
 
