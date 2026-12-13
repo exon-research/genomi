@@ -364,6 +364,36 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         )
         self.assertEqual(result["next_actions"][0], {"action": "use_genotype_source_with_reference_calls"})
 
+    def test_high_overlap_that_loses_a_component_blocks_projection_and_adjustment(self) -> None:
+        # Only the final marker distinguishes groups 1 and 2. Omitting it
+        # leaves 23/24 markers yet only one independent loading direction.
+        self.world.marker_genotypes[:-1] = (self.world.group_index == 0) * 2
+        self.world.marker_genotypes[-1] = (self.world.group_index == 1) * 2
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("partial.vcf", ancestry_marker_count=23)
+
+        qc = call_operation("ancestry.check_sample_overlap", {})["sample_qc"]
+        self.assertAlmostEqual(qc["overlap_fraction"], 23 / 24)
+        self.assertEqual(qc["marker_overlap_quality"], "high")
+        self.assertFalse(qc["projection_allowed"])
+        self.assertEqual(qc["projection_rank"], 1)
+        for operation in ("ancestry.project_pca", "ancestry.estimate_population_context"):
+            result = call_operation(operation, {})
+            self.assertEqual(result["status"], "insufficient_component_rank")
+            self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+
+        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "ancestry_placement_unavailable")
+        self.assertEqual(reference["ancestry_placement"]["status"], "insufficient_component_rank")
+        self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
+
+        self._use_person("full.vcf")
+        full = call_operation("ancestry.project_pca", {})
+        self.assertEqual(full["status"], "completed")
+        self.assertEqual(len(full["pca_projection"]["component_scores"]), 2)
+
     def test_too_few_ancestry_markers_block_the_adjustment(self) -> None:
         self.world.install_ancestry_panel()
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})

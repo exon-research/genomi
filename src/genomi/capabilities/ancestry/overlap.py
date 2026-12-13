@@ -6,7 +6,7 @@ from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
-from . import policy, reference_panels, source_context
+from . import policy, projection, reference_panels, source_context
 
 JsonObject = dict[str, Any]
 # Overlap is graded purely as a fraction of the loaded panel. The
@@ -166,6 +166,11 @@ def collect_sample_genotypes(
             missing_marker_ids.append(marker_id)
             missing_marker_reasons["nonfinite_dosage"] = missing_marker_reasons.get("nonfinite_dosage", 0) + 1
             continue
+        scale = float(marker.get("scale", 1.0))
+        if not math.isfinite(scale) or scale <= 0:
+            missing_marker_ids.append(marker_id)
+            missing_marker_reasons["invalid_marker_scale"] = missing_marker_reasons.get("invalid_marker_scale", 0) + 1
+            continue
         dosages[marker_id] = float(dosage)
 
     usable_marker_ids = [str(marker["marker_id"]) for marker in markers if str(marker["marker_id"]) in dosages]
@@ -183,7 +188,18 @@ def collect_sample_genotypes(
         missing_marker_reasons=missing_marker_reasons,
         missing_marker_examples=missing_marker_examples,
     )
+    scores = None
+    if sample_qc["projection_allowed"] and "loadings" in panel_payload:
+        scores, rank = projection.fit_components(panel_payload, dosages)
+        if scores is None:
+            sample_qc.pop("note")
+            sample_qc.update(
+                projection_allowed=False,
+                projection_rank=rank,
+                projection_blocker="insufficient_component_rank",
+            )
     return {
+        "component_scores": scores,
         "sample_qc": sample_qc,
         "dosages": dosages,
         "usable_marker_ids": usable_marker_ids,
@@ -328,8 +344,8 @@ def _overlap_next_actions(sample_qc: JsonObject) -> list[JsonObject]:
         ]
     if status == "active_genome_index_incomplete":
         return [{"action": "parse_source", "operation": "genomi.parse_source"}]
-    if status == "insufficient_overlap":
-        return [{"action": "use_higher_overlap_index", "reason": sample_qc.get("note")}]
+    if not sample_qc.get("projection_allowed"):
+        return [{"action": "use_higher_overlap_index", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note")}]
     return [{"action": "project_pca", "operation": "ancestry.project_pca"}]
 
 
