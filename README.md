@@ -411,6 +411,8 @@ See the [personal research evaluations](evals/personal_research.md),
 [tooling evaluations](evals/tooling.md) for synthetic examples, evidence
 checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
 compares Genomi with independent readings of five public callsets on two assemblies.
+The [partial-score study](evals/score_sensitivity.md) checks how much the observed
+sum can change when a fixed number of matched calls becomes unavailable.
 
 - Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
   sleep, exercise, and similar personal questions.

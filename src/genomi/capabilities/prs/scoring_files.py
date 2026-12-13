@@ -4,6 +4,7 @@ import csv
 import gzip
 import hashlib
 import json
+import math
 import shutil
 import sqlite3
 import tempfile
@@ -24,6 +25,8 @@ VARIANTS_DB_NAME = "variants.sqlite"
 SOURCE_FILE_NAME = "scoring_file.txt.gz"
 USER_AGENT = "Genomi PRS scoring-file importer/0.1"
 SUPPORTED_GENOME_BUILDS = ("GRCh37", "GRCh38")
+_MODEL_FLAGS = {"is_haplotype", "is_diplotype", "is_interaction", "is_dominant", "is_recessive"}
+_DOSAGE_WEIGHTS = {"dosage_0_weight", "dosage_1_weight", "dosage_2_weight"}
 
 
 def import_scoring_file(
@@ -313,6 +316,8 @@ def validate_score_cache(
             "manifest_variant_count": manifest_variant_count,
             "db_variant_count": db_variant_count,
         }
+    if manifest.get("weight_model") != "additive_per_copy":
+        return {"valid": False, "reason": "unverified_weight_model", "manifest": manifest}
     return {
         "valid": True,
         "reason": "valid",
@@ -556,11 +561,20 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
         if header is None:
             delimiter = "\t" if "\t" in line else " "
             header = _split_line(line, delimiter)
+            model_columns = {
+                i: name.strip().lower() for i, name in enumerate(header)
+                if name.strip().lower() in _MODEL_FLAGS | _DOSAGE_WEIGHTS
+            }
             continue
         row_values = _split_line(line, delimiter)
         if not header or len(row_values) < len(header):
             skipped["malformed_row"] = skipped.get("malformed_row", 0) + 1
             continue
+        for i, name in model_columns.items():
+            value = row_values[i].strip().lower()
+            if value in {"", ".", "na", "nr"} or (name in _MODEL_FLAGS and value in {"false", "0"}):
+                continue
+            raise ValueError(f"Unsupported non-additive score field {name} on line {line_number}")
         row = dict(zip(header, row_values, strict=False))
         parsed = _variant_from_row(row, line_number=line_number)
         if parsed.get("status") != "usable":
@@ -752,6 +766,8 @@ def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
         parsed_weight = float(str(weight))
     except ValueError:
         return {"status": "skipped", "reason": "invalid_position_or_weight"}
+    if not math.isfinite(parsed_weight):
+        raise ValueError(f"Non-finite effect weight on line {line_number}")
     effect = _clean_allele(effect_allele)
     other = _clean_allele(other_allele)
     if not _is_supported_allele(effect) or (other and not _is_supported_allele(other)):
@@ -798,6 +814,7 @@ def _manifest(
         "source_choice": source_choice,
         "imported_at": datetime.now(timezone.utc).isoformat(),
         "variant_count": parsed["variant_count"],
+        "weight_model": "additive_per_copy",
         "skipped": parsed["skipped"],
         "harmonized": bool(parsed["harmonized"]),
         "scoring_file_metadata": parsed["metadata"],

@@ -326,6 +326,38 @@
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
+          "call_loss": {
+            "type": "object",
+            "properties": {
+              "lost_counts": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true
+              },
+              "thresholds": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "lost_counts",
+              "thresholds"
+            ],
+            "additionalProperties": false
+          },
           "skip_ambiguous_palindromic": {
             "type": "boolean",
             "default": true
@@ -343,6 +375,8 @@
       ],
       "produces": [
         "raw_polygenic_score",
+        "autosomal_dosage_sensitivity",
+        "call_loss_distribution",
         "reference_distribution_z_score_and_percentile",
         "development_population_distance",
         "prs_variant_overlap",

@@ -237,13 +237,12 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     genotype_tokens = genotype.replace("|", "/").split("/")
     allele_bases: list[str] = []
     for token in genotype_tokens:
-        if token == "0":
-            allele_bases.append(ref)
-            continue
-        try:
-            allele_bases.append(alts[int(token) - 1])
-        except (IndexError, ValueError):
+        if not token.isascii() or not token.isdecimal() or len(token) > 10:
             return _missing(variant, "unparseable_genotype", record=record)
+        index = int(token)
+        if index > len(alts):
+            return _missing(variant, "unparseable_genotype", record=record)
+        allele_bases.append(ref if index == 0 else alts[index - 1])
     if not allele_bases:
         return _missing(variant, "empty_genotype", record=record)
     if _is_homozygous_reference_block(record, genotype_tokens):
@@ -321,7 +320,7 @@ def _matched(
 def _is_homozygous_reference_block(record: JsonObject, genotype_tokens: list[str]) -> bool:
     if record.get("record_kind") != RECORD_KIND_REFERENCE_BLOCK:
         return False
-    return all(token == "0" for token in genotype_tokens)
+    return all(int(token) == 0 for token in genotype_tokens)
 
 
 def _missing(variant: JsonObject, reason: str, *, record: JsonObject | None = None) -> JsonObject:

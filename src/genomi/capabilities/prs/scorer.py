@@ -8,6 +8,8 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
 from . import harmonize, reference_distribution, scoring_files, source_context
+from .call_loss import call_loss_distribution
+from .sensitivity import dosage_sensitivity
 
 JsonObject = dict[str, Any]
 
@@ -66,6 +68,7 @@ def calculate_score(
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
+    call_loss: JsonObject | None = None,
 ) -> JsonObject:
     collected = collect_score_context(
         agi_reader,
@@ -103,6 +106,9 @@ def calculate_score(
         min_compared_variants=MIN_SCORE_VARIANTS,
     )
     score_result = _score_result(collected["matched_variants"], reference)
+    score_result["dosage_sensitivity"] = dosage_sensitivity(collected)
+    if call_loss is not None:
+        score_result["call_loss"] = call_loss_distribution(collected["matched_variants"], call_loss)
     result = {
         "status": "completed",
         "personal_context": {"uses_personal_dna": True},

@@ -7,6 +7,7 @@ from ...capabilities.ancestry import policy as ancestry_policy
 from ...capabilities.ancestry import reference_panels as ancestry_reference_panels
 from ...capabilities.ancestry import source_context as ancestry_source_context
 from ...capabilities.nutrigenomics import operations as nutrigenomics_operations
+from ...capabilities.prs.call_loss import valid_request as valid_call_loss
 from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
 from ...capabilities.prs import reference_genotypes as prs_reference_genotypes
 from ...capabilities.prs import scorer as prs_scorer
@@ -22,7 +23,7 @@ from .coerce import (
     _optional_str,
     _str,
 )
-from .errors import JsonObject
+from .errors import JsonObject, OperationError
 
 
 def _private_build(agi_reader: ActiveGenomeIndexReader, params: JsonObject) -> str:
@@ -281,9 +282,12 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
 
 
 def _prs_calculate_score(params: JsonObject) -> JsonObject:
+    if "call_loss" in params and not valid_call_loss(params["call_loss"]):
+        raise OperationError("invalid_params", "Invalid call_loss lost_counts or thresholds.")
     agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="calculating a polygenic score from local Active Genome Index artifacts", params=params)
     return prs_scorer.calculate_score(
         agi_reader,
+        call_loss=params.get("call_loss"),
         pgs_id=_optional_str(params, "pgs_id"),
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),

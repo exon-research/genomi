@@ -1,5 +1,10 @@
 # Unreleased
 
+- Added [score sensitivity](evals/score_sensitivity.md) for unresolved
+  autosomal terms and exact fixed-size call loss on matched loci. Reimport
+  scoring files cached before additive weight validation. Earlier genome
+  indexes require reparsing for schema 7, which validates inferred depth.
+
 - Added a host-owned GenomiLab developer preview. Claude Code, Codex, or another
   compatible MCP host keeps its native conversation, planning, subagents,
   streaming, follow-ups, and task controls while direct `genomilab.*`

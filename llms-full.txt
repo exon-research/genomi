@@ -4654,6 +4654,22 @@ published scoring file to their genome.
 7. Use `prs.build_source_context` when the user asks what PRS can or cannot
    tell them.
 
+## Score sensitivity
+
+For a partial score, `score_result.dosage_sensitivity` separates observed
+contributions by autosome from the minimum and maximum additional weights
+if each unresolved dosage ranges independently from zero to two. These
+mathematical extremes do not predict likely genotypes.
+
+For a fixed number of lost calls, supply `call_loss` to `prs.calculate_score`,
+for example `{"lost_counts":[2,5],"thresholds":[0.05,0.1]}`. Thresholds
+are in raw score units. Each matched locus is equally likely to be lost,
+without replacement. For each scenario, divide the counts strictly below
+the negative threshold and above the positive threshold by `subsets`.
+The remaining fraction stays inside the inclusive band. Report this as a
+sensitivity scenario. Real assays can lose correlated or nonrandom loci.
+A scoped refusal leaves the raw score and overlap evidence available.
+
 ## Reading the reference distribution
 
 `score_result.reference_distribution` carries everything the percentile
@@ -4764,7 +4780,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
 
-**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
+**Params**: `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `call_loss` (object); `skip_ambiguous_palindromic` (boolean, default true).
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
