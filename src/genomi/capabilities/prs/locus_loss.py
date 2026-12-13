@@ -34,6 +34,33 @@ def can_factor(effects: list[tuple[int, bool]], largest: int, span: int) -> bool
     return True
 
 
+Shift = tuple[tuple[int, ...], int, int]
+
+
+def _shifts(group: range, offsets: list[int], effects: list[tuple[int, bool]], largest: int) -> list[Shift]:
+    shifts = []
+    for d in range(1, min(len(group), largest) + 1):
+        for mask in combinations(group, d):
+            gaps = sum(effects[i][0] for i in mask) - sum(b == a + 1 and effects[b][1] for a, b in zip(mask, mask[1:]))
+            shifts.append((mask, gaps, sum(offsets[i] for i in mask)))
+    return shifts
+
+
+def _divide(hist: list[np.ndarray], shifts: list[Shift], degree: int) -> list[np.ndarray]:
+    """The empty mask has coefficient one. Subtract nonempty masks by ascending loss count."""
+    outside = []
+    for k in range(degree + 1):
+        row = hist[k].copy()
+        for mask, gaps, offset in shifts:
+            d = len(mask)
+            if d > k:
+                break
+            prev = outside[k - d]
+            row[d + gaps : d + gaps + len(prev), offset : offset + prev.shape[1]] -= prev
+        outside.append(row)
+    return outside
+
+
 def attributed_rows(
     hist: list[np.ndarray],
     changes: list[int],
@@ -49,26 +76,11 @@ def attributed_rows(
     Only the requested final gap slice needs to be reassembled.
     """
     minimum = min(changes)
+    offsets = [v - minimum for v in changes]
     largest = max(counts)
     for group in blocks(effects):
-        shifts = []
-        for d in range(1, min(len(group), largest) + 1):
-            for mask in combinations(group, d):
-                gaps = sum(effects[i][0] for i in mask) - sum(b == a + 1 for a, b in zip(mask, mask[1:]))
-                offset = sum(changes[i] - minimum for i in mask)
-                shifts.append((mask, gaps, offset))
-
-        outside = []
-        for k in range(largest):
-            row = hist[k].copy()
-            for mask, gaps, offset in shifts:
-                d = len(mask)
-                if d > k:
-                    break
-                prev = outside[k - d]
-                row[d + gaps : d + gaps + len(prev), offset : offset + prev.shape[1]] -= prev
-            outside.append(row)
-
+        shifts = _shifts(group, offsets, effects, largest)
+        outside = _divide(hist, shifts, largest - 1)
         for k in counts:
             rows = {i: np.zeros(hist[k].shape[1], dtype=np.int64) for i in group}
             for mask, gaps, offset in shifts:

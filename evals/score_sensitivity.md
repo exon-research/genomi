@@ -123,3 +123,28 @@ outside-band counts for HG001 and HG002 through the MCP interface.
 The largest scenario had 31,829,002,273 eligible subsets in HG001.
 The validation concerns these conditional counts only. It does not
 validate any probability model for actual platform failures.
+
+## Joint loss and coverage fragmentation
+
+An overlapping window can represent several nearby targets that become
+unavailable together. For example, to condition on losing a window of
+three matched targets as part of eight, nine or ten losses, with two
+additional unresolved regions across the genome, use
+
+```json
+{"tool":"prs.calculate_score","params":{"pgs_id":"PGS000004","call_loss":{"lost_counts":[8,9,10],"thresholds":[0.05,0.1,0.15],"gap_condition":{"max_distance_bp":1000000,"count_change":2},"by_locus":true,"window_size":3}}}
+```
+
+Order the matched targets on each chromosome. An entry keyed by the first
+position lists all required positions. Previously unresolved targets do
+not count toward window size. They still affect the number of gaps. The
+distance cutoff applies to gaps only. These are windows in assay order,
+with no assumption about linkage disequilibrium or physical span.
+
+The calculation removes the distributions of all blocks touching the
+window. It then includes each required site and allows all possible
+combinations of additional losses in the flanks. Each row has its own
+denominator. Some loss patterns contain multiple windows and others
+contain none. Summing across overlapping windows therefore cannot
+recover the unconditional probability. The tests compare every window
+against explicit masks across multiple chromosomes and net gap changes.

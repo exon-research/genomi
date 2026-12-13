@@ -88,6 +88,14 @@ each `by_locus["chrom:pos"]` gives its own denominator and tails among
 losses containing that locus. Zero eligible subsets means the conditional
 fraction is undefined.
 
+For a joint loss, add `"window_size":3` alongside `by_locus` and
+`gap_condition`. Each key is the start of an overlapping window of
+three consecutive matched score targets on one chromosome. `positions`
+lists the required targets. The denominator counts losses containing
+all three. Windows can span unresolved anchors and long distances.
+The gap calculation still uses every score position. Changing
+`count_change` compares different degrees of fragmentation.
+
 ## Reading the reference distribution
 
 `score_result.reference_distribution` carries everything the percentile

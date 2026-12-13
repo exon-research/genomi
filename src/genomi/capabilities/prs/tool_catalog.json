@@ -329,6 +329,12 @@
           "call_loss": {
             "type": "object",
             "properties": {
+              "window_size": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 32,
+                "description": "With by_locus and gap_condition, condition on losing this many consecutive matched loci from each start within a chromosome."
+              },
               "by_locus": {
                 "type": "boolean",
                 "default": false

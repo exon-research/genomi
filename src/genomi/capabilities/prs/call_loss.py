@@ -10,12 +10,20 @@ import numpy as np
 
 from .coverage_gaps import conditional_histograms, gap_layout
 from .locus_loss import attributed_rows, can_factor
+from .window_loss import window_rows, window_plan
 
 
 def valid_request(value: Any) -> bool:
-    if type(value) is not dict or set(value) - {"gap_condition", "by_locus"} != {"lost_counts", "thresholds"}:
+    if type(value) is not dict or set(value) - {"gap_condition", "by_locus", "window_size"} != {"lost_counts", "thresholds"}:
         return False
     if "by_locus" in value and type(value["by_locus"]) is not bool:
+        return False
+    if "window_size" in value and (
+        type(value["window_size"]) is not int
+        or not 2 <= value["window_size"] <= 32
+        or not value.get("by_locus")
+        or "gap_condition" not in value
+    ):
         return False
     if "gap_condition" in value:
         gap = value["gap_condition"]
@@ -53,6 +61,9 @@ def call_loss_distribution(
         return _outside("invalid_call_loss_parameters")
     n = len(matched)
     largest = max(request["lost_counts"])
+    width = request.get("window_size", 1)
+    if width > min(request["lost_counts"]):
+        return _outside("window_exceeds_loss_count")
     if largest > n:
         return _outside("loss_count_exceeds_matched_loci")
     # All intermediate coefficients are bounded by their row totals. Keep counts
@@ -101,7 +112,14 @@ def call_loss_distribution(
     else:
         hist = _uniform_histograms(changes, largest, span, minimum)
     factor = False
-    if request.get("by_locus"):
+    if width > 1:
+        plan = window_plan([site["chrom"] for site in matched], layout.effects, width, largest, span)
+        if plan is None or len(plan) * len(request["lost_counts"]) * len(request["thresholds"]) > 2000:
+            return _outside("window_distribution_size_limit")
+        if not plan:
+            return _outside("no_complete_chromosome_window")
+        evidence["window_size"] = width
+    elif request.get("by_locus"):
         factor = bool(condition) and can_factor(layout.effects, largest, span)
         work = sum((2 * k + 1 if condition else 1) * (k * span + 1) for k in range(largest))
         if (
@@ -117,7 +135,16 @@ def call_loss_distribution(
             raise ArithmeticError("Inconsistent subset count")
         row = _select(hist, k, change)
         scenarios.append({"lost_count": k, **_summarize(row, k * minimum, scale, request["thresholds"])})
-    if request.get("by_locus"):
+    if width > 1:
+        by_count = {s["lost_count"]: s for s in scenarios}
+        for start, k, row in window_rows(hist, changes, layout.effects, change, request["lost_counts"], plan):
+            site = matched[start]
+            key = f"{site['chrom']}:{site['pos']}"
+            by_count[k].setdefault("by_locus", {})[key] = {
+                "positions": [t["pos"] for t in matched[start:start + width]],
+                **_summarize(row, k * minimum, scale, request["thresholds"]),
+            }
+    elif request.get("by_locus"):
         if factor:
             by_count = {s["lost_count"]: s for s in scenarios}
             for i, k, row in attributed_rows(hist, changes, layout.effects, change, request["lost_counts"]):

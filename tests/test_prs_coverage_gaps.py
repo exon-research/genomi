@@ -185,3 +185,42 @@ class GapScenarios(PolygenicScoreTestBase):
                         for m in range(k) if m + forced > limit
                     )
                     self.assertEqual((t["below"], t["above"]), (expected, 0))
+
+    def test_joint_windows_include_intervening_unresolved_targets(self):
+        sites = [("1", 1, None), ("1", 5, 2), ("1", 9, -1), ("1", 15, None), ("1", 19, 2),
+                 ("1", 20, 0), ("1", 40, -3), ("2", 1, 2), ("2", 2, 1), ("2", 3, -3)]
+        matched, unresolved = _terms(sites)
+        indices = [i for i, (_, _, v) in enumerate(sites) if v is not None]
+        for change in [-1, 0, 1, 2, 3]:
+            request = {"by_locus": True, "window_size": 3, "lost_counts": [5, 3, 4],
+                       "thresholds": [0.02], "gap_condition": _condition(change)}
+            result = call_loss_distribution(matched, request, unresolved=unresolved)
+            for scenario in result["scenarios"]:
+                windows = scenario["by_locus"]
+                self.assertEqual(set(windows), {"1:5", "1:9", "1:19", "2:1"})
+                for start in [0, 1, 2, 5]:
+                    window = indices[start:start+3]
+                    c, p, _ = sites[window[0]]
+                    row = windows[f"{c}:{p}"]
+                    self.assertEqual(row["positions"], [sites[i][1] for i in window])
+                    shifts = [-sum(sites[i][2] for i in mask)
+                              for mask in combinations(indices, scenario["lost_count"])
+                              if set(window).issubset(mask) and _gaps(sites, mask, 10) - _gaps(sites, (), 10) == change]
+                    self.assertEqual(row["subsets"], len(shifts))
+                    if shifts:
+                        self.assertEqual(row["tails"][0]["below"], sum(x < -2 for x in shifts))
+                        self.assertEqual(row["tails"][0]["above"], sum(x > 2 for x in shifts))
+                    else:
+                        self.assertEqual(row["status"], "no_eligible_subsets")
+
+    def test_window_scope_and_maximum_width(self):
+        matched, _ = _terms([("1", i, 0) for i in range(1, 41)])
+        request = {"by_locus": True, "window_size": 32, "lost_counts": [32],
+                   "thresholds": [0], "gap_condition": _condition(1)}
+        rows = call_loss_distribution(matched, request, unresolved=[])["scenarios"][0]["by_locus"]
+        self.assertEqual([r["subsets"] for r in rows.values()], [1] * 9)
+        self.assertEqual(rows["1:9"]["positions"], list(range(9, 41)))
+        for param in [{"by_locus": False}, {"window_size": True}, {"window_size": 1}]:
+            self.assertFalse(valid_request(request | param))
+        invalid = call_loss_distribution(matched, dict(request, lost_counts=[3]), unresolved=[])
+        self.assertEqual(invalid["reason"], "window_exceeds_loss_count")

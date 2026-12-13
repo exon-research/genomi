@@ -283,7 +283,7 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
 
 def _prs_calculate_score(params: JsonObject) -> JsonObject:
     if "call_loss" in params and not valid_call_loss(params["call_loss"]):
-        raise OperationError("invalid_params", "Invalid call_loss lost_counts or thresholds.")
+        raise OperationError("invalid_params", "Invalid call_loss parameters.")
     agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="calculating a polygenic score from local Active Genome Index artifacts", params=params)
     return prs_scorer.calculate_score(
         agi_reader,
