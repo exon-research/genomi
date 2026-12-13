@@ -114,6 +114,13 @@ from .handlers_ancestry_prs import (
     _prs_search_scores,
 )
 from .handlers_clinvar import _clinvar_match, _clinvar_scan
+from .handlers_research import (
+    _evidence_packet,
+    _evidence_record_research,
+    _evidence_query_research,
+    _evidence_search_research,
+    _inspect_publications,
+)
 from .handlers_evidence_phenotype import (
     _cell_type_retrieve_canonical_markers,
     _disease_compare_phenotype_evidence,
@@ -121,10 +128,6 @@ from .handlers_evidence_phenotype import (
     _drug_compare_target_evidence,
     _evidence_gather_allele,
     _evidence_gather_gene,
-    _evidence_packet,
-    _evidence_query_research,
-    _evidence_record_research,
-    _evidence_search_research,
     _gene_retrieve_primary_disease_associations,
     _gwas_compare_trait_gene_evidence,
     _pathway_retrieve_member_genes,
@@ -309,6 +312,7 @@ OPERATIONS: list[Operation] = [
     Operation('sequence.find_restriction_sites', _sequence_restriction_sites),
     Operation('sequence.classify_kozak', _sequence_kozak_context),
     Operation('sequence.check_primers', _sequence_check_primers),
+    Operation('research.inspect_publications', _inspect_publications),
     Operation('research.record', _evidence_record_research),
     Operation('research.query', _evidence_query_research),
     Operation('research.search', _evidence_search_research),

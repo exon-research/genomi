@@ -501,7 +501,15 @@ def _present_risk_investigation(result: JsonObject) -> JsonObject:
 
 
 def _present_generic(operation: str, result: JsonObject) -> JsonObject:
-    body = _compact_generic_value(project_evidence(operation, result))
+    projected = project_evidence(operation, result)
+    # Publication paging already bounds these records. Preserve every notice
+    # and abstract section, even when the source links many related papers.
+    if operation == "research.inspect_publications" and "publications" in projected:
+        records = projected.pop("publications")
+        body = _compact_generic_value(projected)
+        body["publications"] = [_compact_generic_value(record) for record in records]
+    else:
+        body = _compact_generic_value(projected)
     if not isinstance(body, dict):
         return {"result": body}
     envelope = _compact_envelope(result.get("evidence_envelope")) if isinstance(result, dict) else None

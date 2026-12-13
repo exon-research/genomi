@@ -203,6 +203,13 @@ from .handlers_ancestry_prs import (
     _prs_list_imported_scores,
     _prs_search_scores,
 )
+from .handlers_research import (
+    _evidence_packet,
+    _evidence_record_research,
+    _evidence_query_research,
+    _evidence_search_research,
+    _inspect_publications,
+)
 from .handlers_evidence_phenotype import (
     _cell_type_retrieve_canonical_markers,
     _disease_compare_phenotype_evidence,
@@ -210,10 +217,6 @@ from .handlers_evidence_phenotype import (
     _drug_compare_target_evidence,
     _evidence_gather_allele,
     _evidence_gather_gene,
-    _evidence_packet,
-    _evidence_query_research,
-    _evidence_record_research,
-    _evidence_search_research,
     _first_semantic_entity_text,
     _gene_retrieve_primary_disease_associations,
     _gwas_compare_trait_gene_evidence,

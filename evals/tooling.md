@@ -56,10 +56,12 @@ returned `background_job_context_changed`.
 
 ## Coverage and limits
 
-* Discovery and invalid-argument checks cover all 124 registered operations.
+* Discovery and invalid-argument checks cover all 125 registered operations.
   The tests verify the category membership, full tool definitions, focused
   documents and corrective errors before worker startup.
-* The 22 deterministic public cases exercise the presented MCP contract.
+* The 23 deterministic public cases exercise the presented MCP contract.
+  A separate [publication check](publication_exports.md) compares source
+  records across two indexes of the same papers.
   Additional cases cover mismatched genome builds, planning without evidence,
   incomplete reads, refused inputs, mixed measurement batches, filtering
   before limiting and source fields absent from a table.

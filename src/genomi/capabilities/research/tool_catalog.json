@@ -1,6 +1,40 @@
 {
   "capabilities": {},
   "operations": {
+    "research.inspect_publications": {
+      "capability": "journal",
+      "namespace": "research",
+      "description": "Inspect citations, linked notices and optional abstracts in a supplied PubMed XML or Europe PMC JSON export (up to 16 MiB).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "export": {"$ref": "#/schema_fragments/properties/local_path"},
+          "pmids": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^[1-9][0-9]{0,9}(?![\\s\\S])"},
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "include_abstracts": {"type": "boolean", "default": false},
+          "offset": {"type": "integer", "minimum": 0, "default": 0},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5}
+        },
+        "required": ["export"],
+        "additionalProperties": false
+      },
+      "skill": "skills/source-research/SKILL.md",
+      "area": "research",
+      "requires": ["publication_export"],
+      "produces": ["publications", "coverage_state"],
+      "context_optional": [],
+      "privacy_scope": "local",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": ["local_publication_export"],
+      "data_access": ["supplied_publication_export"],
+      "discovery_role": "focused_tool"
+    },
     "research.list_sources": {
       "capability": "journal",
       "namespace": "research",

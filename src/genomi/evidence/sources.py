@@ -359,8 +359,8 @@ PUBLIC_EVIDENCE_SOURCES: list[dict[str, Any]] = [
         "target_types": ["variant", "gene", "drug", "condition", "topic"],
         "evidence_types": ["primary_literature", "review_literature", "source_tension"],
         "adapter_status": "record_via_research",
-        "genomi_operations": ["research.record", "research.query"],
-        "best_for": "Filling focused evidence gaps after local structured sources are insufficient.",
+        "genomi_operations": ["research.inspect_publications", "research.record", "research.query"],
+        "best_for": "Inspecting supplied publication records and reviewing evidence beyond local structured sources.",
         "limitations": ["agent must summarize narrowly and store source dates and exact finding excerpts"],
     },
 ]

@@ -20,6 +20,7 @@
         "journal.summarize",
         "research.build_target_packet",
         "research.list_sources",
+        "research.inspect_publications",
         "research.query",
         "research.record",
         "research.search"

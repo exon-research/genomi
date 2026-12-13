@@ -238,6 +238,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "research.build_target_packet": "Using Genomi to build a target evidence packet",
     "variant.gather_allele_context": "Using Genomi to gather allele context",
     "variant.gather_gene_context": "Using Genomi to gather gene context",
+    "research.inspect_publications": "Using Genomi to inspect supplied publication records",
     "research.record": "Using Genomi to record reviewed research",
     "research.query": "Using Genomi to query reviewed research",
     "research.search": "Using Genomi to search reviewed research",

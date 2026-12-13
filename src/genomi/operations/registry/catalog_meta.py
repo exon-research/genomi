@@ -102,6 +102,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "research.build_target_packet",
         "variant.gather_allele_context",
         "variant.gather_gene_context",
+        "research.inspect_publications",
         "research.query",
         "research.search",
         "research.record",
@@ -188,6 +189,7 @@ def _data_access(privacy_scope: str) -> tuple[str, ...]:
 
 LOCAL_SOURCE_DEPENDENCIES = frozenset(
     {
+        "local_publication_export",
         "local_gencode_gtf",
         "local_encode_ccre_bed",
         "msigdb_hallmark_gmt",

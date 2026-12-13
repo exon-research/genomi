@@ -149,6 +149,7 @@ public-tools-only and cannot create or replace the private GenomiLab runtime.
 Public research:
 
 - `research.build_target_packet`
+- `research.inspect_publications`
 - `research.list_sources`
 - `research.query`
 - `research.record`

@@ -261,6 +261,18 @@ def _region_params(ctx: MatrixCaseContext) -> JsonObject:
     }
 
 
+def _publication_params(ctx: MatrixCaseContext) -> JsonObject:
+    return {"export": ctx.write_text(
+        "citations.json",
+        '{"hitCount":1,"resultList":{"result":[{"source":"MED","id":"123","title":"Field survey"}]}}',
+    )}
+
+
+def _assert_publications(result: JsonObject, _ctx: MatrixCaseContext) -> None:
+    assert result["coverage_state"] == "data_returned"
+    assert result["publications"][0]["pmid"] == "123"
+
+
 def _screen_import_params(ctx: MatrixCaseContext) -> JsonObject:
     return {
         "table": ctx.write_text(
@@ -561,6 +573,7 @@ def _assert_translate(result: JsonObject, _ctx: MatrixCaseContext) -> None:
 PUBLIC_DETERMINISTIC_OPERATION_CASES = (
     OperationCase("pathway.retrieve_members", "public_deterministic", _pathway_params, _assert_pathway),
     OperationCase("cell_type.retrieve_markers", "public_deterministic", _cell_marker_params, _assert_cell_markers),
+    OperationCase("research.inspect_publications", "public_deterministic", _publication_params, _assert_publications),
     OperationCase("region.retrieve_features", "public_deterministic", _region_params, _assert_region),
     OperationCase("functional_genomics.import_perturbation_table", "public_deterministic", _screen_import_params, _assert_screen_import),
     OperationCase("functional_genomics.compare_gene_perturbation", "public_deterministic", _screen_compare_params, _assert_screen_compare),
