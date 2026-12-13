@@ -95,3 +95,31 @@ coordinates and one term per locus. When the scoring file has harmonized
 coordinate columns, both must be populated on each usable row. Reimport
 older score caches with `prs.import_scoring_file` so the coordinate basis
 can be verified. This change does not require parsing the genome again.
+
+## Multi-threshold sensitivity by locus
+
+To compare the loss of each measured call under several levels of missingness,
+send one request with an array of loss sizes and an array of tolerances.
+
+```json
+{"tool":"prs.calculate_score","params":{"pgs_id":"PGS000004","call_loss":{"lost_counts":[8,9,10],"thresholds":[0.05,0.1,0.15],"gap_condition":{"max_distance_bp":1000000,"count_change":0},"by_locus":true}}}
+```
+
+The scenarios share a single distribution of loss counts, gap changes and
+signed score changes. A block consists of adjacent matched targets joined by
+the distance rule. Original unresolved anchors are fixed. Losses of two
+neighbours within a block have a joint effect on the gap count. Across
+blocks these effects add. To recover the distribution outside each block,
+subtract all its nonempty loss patterns in order of increasing loss count.
+The empty pattern contributes exactly once. Reinsert only the patterns
+containing each locus to obtain its conditional counts. The computation
+uses bounds on both the number of patterns and histogram work. Long
+linked runs can instead use direct conditioning within its work bound.
+
+For every signed tail and denominator, summing over loci must recover
+exactly k times the whole-panel count. An independent prefix/suffix
+calculation in GenomiBench verified every denominator and all 2,628
+outside-band counts for HG001 and HG002 through the MCP interface.
+The largest scenario had 31,829,002,273 eligible subsets in HG001.
+The validation concerns these conditional counts only. It does not
+validate any probability model for actual platform failures.

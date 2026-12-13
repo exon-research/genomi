@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from .coverage_gaps import conditional_histograms, gap_layout
+from .locus_loss import attributed_rows, can_factor
 
 
 def valid_request(value: Any) -> bool:
@@ -99,9 +100,14 @@ def call_loss_distribution(
         hist = conditional_histograms(changes, largest, layout.effects)
     else:
         hist = _uniform_histograms(changes, largest, span, minimum)
+    factor = False
     if request.get("by_locus"):
+        factor = bool(condition) and can_factor(layout.effects, largest, span)
         work = sum((2 * k + 1 if condition else 1) * (k * span + 1) for k in range(largest))
-        if n * n * work > 14_000_000_000 or n * len(request["lost_counts"]) * len(request["thresholds"]) > 2000:
+        if (
+            (not factor and n * n * work > 14_000_000_000)
+            or n * len(request["lost_counts"]) * len(request["thresholds"]) > 2000
+        ):
             return _outside("locus_distribution_size_limit")
 
     scenarios = []
@@ -112,7 +118,16 @@ def call_loss_distribution(
         row = _select(hist, k, change)
         scenarios.append({"lost_count": k, **_summarize(row, k * minimum, scale, request["thresholds"])})
     if request.get("by_locus"):
-        _attribute_losses(scenarios, matched, unresolved, changes, request, scale, evidence)
+        if factor:
+            by_count = {s["lost_count"]: s for s in scenarios}
+            for i, k, row in attributed_rows(hist, changes, layout.effects, change, request["lost_counts"]):
+                site = matched[i]
+                key = f"{site['chrom']}:{site['pos']}"
+                by_count[k].setdefault("by_locus", {})[key] = _summarize(row, k * minimum, scale, request["thresholds"])
+        else:
+            _attribute_losses(scenarios, matched, unresolved, changes, request, scale, evidence)
+        for scenario in scenarios:
+            _check_attribution(scenario)
     return {
         "status": "completed",
         "method": "uniform_loss_without_replacement",
@@ -188,6 +203,14 @@ def _attribute_losses(
             result = _summarize(row, changes[i] + k * minimum, scale, request["thresholds"])
             key = f"{site['chrom']}:{site['pos']}"
             scenario.setdefault("by_locus", {})[key] = result
-    for scenario in scenarios:
-        if sum(r["subsets"] for r in scenario["by_locus"].values()) != scenario["subsets"] * scenario["lost_count"]:
-            raise ArithmeticError("Inconsistent attributed subset count")
+
+
+def _check_attribution(scenario: dict[str, Any]) -> None:
+    k = scenario["lost_count"]
+    rows = scenario["by_locus"].values()
+    if sum(r["subsets"] for r in rows) != scenario["subsets"] * k:
+        raise ArithmeticError("Inconsistent attributed subset count")
+    for index, tail in enumerate(scenario.get("tails", [])):
+        for side in ("below", "above"):
+            if sum(r["tails"][index][side] for r in rows if r["subsets"]) != tail[side] * k:
+                raise ArithmeticError("Inconsistent attributed tail count")

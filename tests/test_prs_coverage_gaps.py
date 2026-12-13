@@ -151,3 +151,37 @@ class GapScenarios(PolygenicScoreTestBase):
         self.assertFalse(valid_request(dict(request, by_locus=1)))
         request.update(lost_counts=[1, 2], thresholds=list(range(11)))
         self.assertEqual(call_loss_distribution(matched, request)["reason"], "locus_distribution_size_limit")
+
+    def test_dense_chain_has_one_window_per_start(self):
+        matched, _ = _terms([("3", p, 1) for p in range(1, 19)])
+        request = {"by_locus": True, "lost_counts": [9], "thresholds": [0.08, 0.09], "gap_condition": _condition(1)}
+        result = call_loss_distribution(matched, request, unresolved=[])
+        row = result["scenarios"][0]
+        self.assertEqual(row["subsets"], 10)
+        for i in range(1, 19):
+            locus = row["by_locus"][f"3:{i}"]
+            windows = sum(start <= i < start + 9 for start in range(1, 11))
+            self.assertEqual(locus["subsets"], windows)
+            self.assertEqual([t["below"] for t in locus["tails"]], [windows, 0])
+
+    def test_large_profile_at_each_genomic_position(self):
+        # One missing neighbour per matched locus. Losing any subset extends
+        # existing gaps, so fixing a site reduces the remaining population by one.
+        sites = [("1", 100 * j + offset, weight) for j in range(140)
+                 for offset, weight in [(1, None), (10, (j % 2) * 5001)]]
+        matched, unresolved = _terms(sites)
+        request = {"by_locus": True, "lost_counts": [8, 9, 10], "thresholds": [0, 50.01, 100.02], "gap_condition": _condition(0)}
+        result = call_loss_distribution(matched, request, unresolved=unresolved)
+        for s in result["scenarios"]:
+            k = s["lost_count"]
+            self.assertEqual(s["subsets"], comb(140, k))
+            for j in range(140):
+                r = s["by_locus"][f"1:{100 * j + 10}"]
+                self.assertEqual(r["subsets"], comb(139, k - 1))
+                forced = j % 2
+                for limit, t in enumerate(r["tails"]):
+                    expected = sum(
+                        comb(70 - forced, m) * comb(69 + forced, k - 1 - m)
+                        for m in range(k) if m + forced > limit
+                    )
+                    self.assertEqual((t["below"], t["above"]), (expected, 0))
