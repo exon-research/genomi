@@ -14,10 +14,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from .intervals import panel_span_join
-from .filtering import is_passing_call
+from .intervals import covering_sql, panel_span_join
 from .reference_quality import mark_reference_quality, uses_sequencing_blocks
-from .reference_coverage import reference_issue
+from .reference_coverage import LIMITED_REFERENCE, reference_issue
 from .vcf import parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_CALL,
@@ -35,7 +34,9 @@ SITE_LOW_QUALITY_CALL = "low_quality_call"
 SITE_NO_CALL = "no_call"
 SITE_NO_RECORD = "no_record"
 SITE_CONFLICT = "conflicting_calls"
-SITE_CALL_STATES = (SITE_CALLED, SITE_LOW_QUALITY_CALL, SITE_NO_CALL, SITE_NO_RECORD, SITE_CONFLICT)
+SITE_INCOMPLETE = "incomplete_reference_interval"
+SITE_OVERLAP = "overlapping_variant"
+SITE_CALL_STATES = (SITE_INCOMPLETE, SITE_OVERLAP, SITE_CALLED, SITE_LOW_QUALITY_CALL, SITE_NO_CALL, SITE_NO_RECORD, SITE_CONFLICT)
 
 # An array reads a fixed set of positions. A callset that lists only variant
 # sites does not say whether an unlisted position was read as reference.
@@ -47,8 +48,8 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
 _COLUMNS = """
     r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
-    case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) then r.format end as format,
-    case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) then r.sample end as sample
+    case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.format end as format,
+    case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.sample end as sample
 """
 
 
@@ -79,7 +80,7 @@ def classify_site_calls(
     min_depth: int,
     min_genotype_quality: int,
 ) -> list[JsonObject]:
-    """Return one ``{"state", "record_kind"}`` per site, in the order given.
+    """Report state, record kind and any quality issue in input order.
 
     A covering deletion or discordant observed alleles block assessment.
     Genotypes must satisfy the requested quality floors. Arrays report
@@ -88,7 +89,7 @@ def classify_site_calls(
 
     calls: dict[int, str] = {}
     conflicts: set[int] = set()
-    best: dict[int, tuple[str, str]] = {}
+    best: dict[int, JsonObject] = {}
     spanning_variants: set[int] = set()
     if sites:
         connection.execute("drop table if exists _agi_site_call_sites")
@@ -121,62 +122,111 @@ def classify_site_calls(
                     if row["interior"] and row["record_kind"] == RECORD_KIND_VARIANT_CALL:
                         spanning_variants.add(site_index)
                         continue
-                    state = _record_call_state(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+                    candidate = classify_record(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+                    state = candidate["state"]
                     if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
                         alleles = row["observed_alleles"]
                         previous = calls.setdefault(site_index, alleles)
                         if previous != alleles and sorted(json.loads(previous)) != sorted(json.loads(alleles)):
                             conflicts.add(site_index)
                     current = best.get(site_index)
-                    candidate = (state, str(row["record_kind"]))
-                    if current is None or _priority(*candidate) < _priority(*current):
+                    if current is None or _priority(candidate) < _priority(current):
                         best[site_index] = candidate
         finally:
             connection.execute("drop table if exists _agi_site_call_sites")
     # A spanning deletion cannot produce an interior call or support
     # reference inference from an overlapping block.
     for index in spanning_variants:
-        if index in best:
-            if best[index][1] == RECORD_KIND_REFERENCE_BLOCK:
-                del best[index]
-            elif best[index][0] != SITE_NO_CALL:
-                conflicts.add(index)
+        existing = best.get(index)
+        if not existing or existing["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
+            best[index] = {"state": SITE_OVERLAP}
+        elif existing["state"] != SITE_NO_CALL:
+            conflicts.add(index)
     return [
-        {"state": SITE_CONFLICT}
-        if site_index in conflicts
-        else {"state": best[site_index][0], "record_kind": best[site_index][1]}
-        if site_index in best
-        else {"state": SITE_NO_RECORD}
-        for site_index in range(len(sites))
+        {"state": SITE_CONFLICT} if i in conflicts else best.get(i, {"state": SITE_NO_RECORD})
+        for i in range(len(sites))
     ]
 
 
-def _priority(state: str, kind: str) -> tuple[bool, int]:
-    if kind == RECORD_KIND_REFERENCE_BLOCK:
-        return True, -_STATE_RANK[state]
-    return False, _STATE_RANK[state]
+def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:
+    block = call["record_kind"] == RECORD_KIND_REFERENCE_BLOCK
+    rank = _STATE_RANK[call["state"]]
+    issue = call.get("issue", "")
+    # Any failing block masks a passing one. Never hide a stronger blocker
+    # behind a block whose only limitation is its minimum depth.
+    return block, -rank if block else rank, issue == LIMITED_REFERENCE, issue
 
 
-def _record_call_state(row: sqlite3.Row, sequencing_blocks: bool, *, min_depth: int, min_genotype_quality: int) -> str:
-    record_kind = str(row["record_kind"])
-    if record_kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
-        return SITE_NO_CALL
-    sample = parse_sample(row["format"], row["sample"]) if row["format"] else None
-    if record_kind == RECORD_KIND_REFERENCE_BLOCK:
-        record = dict(row)
-        record["sample"] = sample
-        if sequencing_blocks:
-            mark_reference_quality(record)
-        issue = reference_issue(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
-        return SITE_LOW_QUALITY_CALL if issue else SITE_CALLED
-    if not is_passing_call(row["filter"], sample):
-        return SITE_LOW_QUALITY_CALL
-    if record_kind == RECORD_KIND_ARRAY_CALL:
-        return SITE_CALLED
-    depth = row["depth"]
-    genotype_quality = row["genotype_quality"]
-    if (min_depth > 0 and (depth is None or depth < min_depth)) or (
-        min_genotype_quality > 0 and (genotype_quality is None or genotype_quality < min_genotype_quality)
-    ):
-        return SITE_LOW_QUALITY_CALL
-    return SITE_CALLED
+def classify_record(
+    row: sqlite3.Row, sequencing_blocks: bool, *, min_depth: int, min_genotype_quality: int
+) -> JsonObject:
+    kind = row["record_kind"]
+    if kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
+        return {"state": SITE_NO_CALL, "record_kind": kind}
+    record = dict(row)
+    record["sample"] = parse_sample(row["format"], row["sample"]) if row["format"] else {}
+    if sequencing_blocks:
+        mark_reference_quality(record)
+    if kind == RECORD_KIND_ARRAY_CALL:
+        issue = reference_issue(record, min_depth=None, min_genotype_quality=None)
+    else:
+        block = kind == RECORD_KIND_REFERENCE_BLOCK
+        issue = reference_issue(
+            record, min_depth=min_depth if block or min_depth > 0 else None,
+            min_genotype_quality=min_genotype_quality if block or min_genotype_quality > 0 else None,
+        )
+    if issue:
+        return {"state": SITE_LOW_QUALITY_CALL, "record_kind": kind, "issue": issue}
+    return {"state": SITE_CALLED, "record_kind": kind}
+
+
+def classify_reference_intervals(
+    connection: sqlite3.Connection,
+    intervals: Sequence[tuple[str, int, int]],
+    *,
+    min_depth: int,
+    min_genotype_quality: int,
+) -> list[JsonObject]:
+    """Require uninterrupted reference evidence, including interior blockers.
+
+    Seek covering spans and then anchors in genomic order. Do not expand to
+    individual bases or truncate a dense interval at a display limit.
+    """
+    blocks = uses_sequencing_blocks(connection)
+    results = []
+    for chrom, start, end in intervals:
+        if start < 1 or end < start:
+            raise ValueError("Expected a closed, one-based reference interval")
+        aliases = {f"chrom{i}": name for i, name in enumerate(chromosome_aliases(chrom))}
+        marks = ", ".join(f":{key}" for key in aliases)
+        query = f"""
+            select r.pos, r.end, {_COLUMNS} from records r indexed by records_span_idx
+            where r.chrom in ({marks}) and {covering_sql(":start")}
+            union all
+            select r.pos, r.end, {_COLUMNS} from records r indexed by records_region_idx
+            where r.chrom in ({marks}) and r.pos between :start and :end
+            order by pos
+        """
+        rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks))
+        through = start - 1
+        gap = overlap = False
+        worst = {"state": SITE_CALLED, "record_kind": RECORD_KIND_REFERENCE_BLOCK}
+        for row in rows:
+            call = classify_record(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+            if call["state"] == SITE_NO_CALL:
+                worst = call
+                break
+            if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
+                overlap = True
+                continue
+            gap |= row["pos"] > through + 1
+            through = max(through, row["end"])
+            if _priority(call) < _priority(worst):
+                worst = call
+        if worst["state"] != SITE_NO_CALL:
+            if overlap:
+                worst = {"state": SITE_OVERLAP}
+            elif gap or through < end:
+                worst = {"state": SITE_INCOMPLETE}
+        results.append(worst)
+    return results

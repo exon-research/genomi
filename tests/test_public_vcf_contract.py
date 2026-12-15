@@ -70,7 +70,7 @@ class PublicCallTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(interior["status"], "missing")
         self.assertEqual(
             [r["state"] for r in self.reader.classify_site_calls(sites)],
-            ["called", "no_record"],
+            ["called", "overlapping_variant"],
         )
 
     def test_panel_requires_the_declared_reference(self):

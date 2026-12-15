@@ -46,7 +46,7 @@ def test_region_and_panel_boundaries(tmp_path, deferred):
         "called",
         "called",
         "no_record",
-        "no_record",
+        "overlapping_variant",
     ]
     dosage = reader.dosage_for_variants(
         [

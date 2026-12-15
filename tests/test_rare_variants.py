@@ -412,8 +412,8 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         cases = [
             ("conflict", "43045712 . C T . PASS . GT:DP:GQ 0/0:30:80", "1/1:30:80", "conflicting_calls_at_position"),
             ("overlap", "43045710 . ACCAA A . PASS . GT:DP:GQ 0/1:30:80", "0/1:30:80", "conflicting_calls_at_position"),
-            ("depth", "", "1/1:0:1", "low_quality_call_at_position"),
-            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "low_quality_call_at_position"),
+            ("depth", "", "1/1:0:1", "low_depth"),
+            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "missing_genotype_quality"),
         ]
         for name, extra, sample, reason in cases:
             with self.subTest(name=name):
@@ -450,7 +450,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         result = self._screen()
         gene = next(row for row in result["genes"] if row["gene"] == "BRCA1")
         self.assertEqual(gene["assessed_variant_count"], 1)
-        self.assertEqual(gene["not_assessed_reasons"], {"low_quality_call_at_position": 1})
+        self.assertEqual(gene["not_assessed_reasons"], {"low_genotype_quality": 1})
         self.assertEqual(result["findings"], [])
 
     def test_reference_blocks_make_listed_variants_assessable_per_gene(self) -> None:
@@ -483,7 +483,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         # One BRCA2 site sits in a confident reference block, the other in a low-quality one.
         self.assertEqual(genes["BRCA2"]["screen_state"], "none_observed_some_listed_variants_not_assessed")
         self.assertEqual(genes["BRCA2"]["assessed_variant_count"], 1)
-        self.assertEqual(genes["BRCA2"]["not_assessed_reasons"], {"low_quality_call_at_position": 1})
+        self.assertEqual(genes["BRCA2"]["not_assessed_reasons"], {"low_depth": 1})
         # TTN lists only its truncating variant; nothing covers it here.
         self.assertEqual(genes["TTN"]["listed_clinvar_variant_count"], 1)
         self.assertEqual(genes["TTN"]["screen_state"], "not_assessed")
@@ -520,7 +520,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
             envelope["guidance"],
             [
                 "listed_variants_not_assessed:do_not_report_as_variant_absent",
-                "variant_sites_only_genome_source:parse_gvcf_or_alignment_to_assess_absence",
+                "variant_sites_only_genome_source:use_callset_with_reference_blocks_for_reference_evidence",
             ],
         )
 

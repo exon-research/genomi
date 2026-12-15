@@ -94,8 +94,14 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
-  assessed only where the genome source holds a confident call at its
-  position. `coverage.genome_source_scope` says what the source can speak for:
+  assessed from a confident direct match or sufficient evidence across the
+  full reference span. A gap, overlapping variant or no-call blocks reference
+  inference. The screen uses depth ≥10 and genotype quality ≥20 where
+  applicable. `limited_reference_block_depth` means otherwise qualifying
+  reference blocks have a minimum of 8–9. This is an unassessed subset.
+  The minimum does not measure depth at each target. Other reasons distinguish
+  failed filters, missing metrics, lower block minima, depth and genotype quality.
+  `coverage.genome_source_scope` says what the source can speak for:
   an array reads only its own positions, and a variant-sites-only callset
   records no reference calls, so most listed variants are not assessed.
 - "None observed" is true only for the assessed variants of that gene. Report

@@ -109,7 +109,7 @@ def test_structural_event_span_does_not_supply_reference_calls(tmp_path):
     ]
     states = reader.classify_site_calls([("1", pos) for pos in (100, 110, 210, 225, 231)])
     assert [row["state"] for row in states] == [
-        "called", "no_record", "called", "no_record", "called"
+        "called", "no_record", "called", "overlapping_variant", "called"
     ]
 
 

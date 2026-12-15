@@ -8,6 +8,9 @@ from .filtering import is_passing_call
 from .reference_quality import SEQUENCING_MIN_DP
 from .record_kinds import is_reference_block_record
 
+LIMITED_REFERENCE = "limited_reference_block_depth"
+LIMITED_MINIMUM = 8
+
 
 def reference_issue(
     record: dict[str, Any], *, min_depth: int | None, min_genotype_quality: int | None
@@ -15,19 +18,26 @@ def reference_issue(
     """Use the same reference criteria for point, interval and panel reads."""
     if not is_passing_call(record.get("filter"), record.get("sample")):
         return "filtered"
+    limited = False
     if min_depth is not None:
-        if record.get("depth") is None:
+        depth = record.get("depth")
+        if depth is None:
             return "missing_depth"
-        if record["depth"] < min_depth:
-            return "low_depth"
-    if record.get("reference_quality_basis") == SEQUENCING_MIN_DP:
-        return None
-    if min_genotype_quality is not None:
+        if depth < min_depth:
+            minimum = (record.get("sample") or {}).get("MIN_DP", "")
+            if not is_reference_block_record(record) or not minimum.isdecimal() or int(minimum) != depth:
+                return "low_depth"
+            # A block minimum is a bound, not a measurement at each site.
+            # Report limited evidence only if all other quality checks pass.
+            if not LIMITED_MINIMUM <= depth < 10:
+                return "low_block_minimum_depth"
+            limited = True
+    if min_genotype_quality is not None and record.get("reference_quality_basis") != SEQUENCING_MIN_DP:
         if record.get("genotype_quality") is None:
             return "missing_genotype_quality"
         if record["genotype_quality"] < min_genotype_quality:
             return "low_genotype_quality"
-    return None
+    return LIMITED_REFERENCE if limited else None
 
 
 def reference_segments(
@@ -49,10 +59,13 @@ def reference_segments(
         span = max(start, int(row["pos"])), min(end, int(row["end"]))
         if span[0] > span[1]:
             continue
+        if not is_reference_block_record(row):
+            gaps.append(span)
+            continue
         issue = reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
         if issue is not None:
             issues.add(issue)
-        if is_reference_block_record(row) and issue is None:
+        if issue is None:
             segments.append(span)
         else:
             gaps.append(span)

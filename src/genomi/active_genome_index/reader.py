@@ -39,6 +39,7 @@ from ._agi_schema import connect_existing_readonly, read_header_from_active_geno
 from .filtering import passing_call_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
+from .site_calls import classify_reference_intervals as _classify_reference_intervals
 from .site_calls import callset_scope as _callset_scope
 from .site_calls import classify_site_calls as _classify_site_calls
 from . import read_scope
@@ -394,6 +395,19 @@ class ActiveGenomeIndexReader:
                 sites,
                 min_depth=min_depth,
                 min_genotype_quality=min_genotype_quality,
+            )
+
+    def classify_reference_intervals(
+        self,
+        intervals: Sequence[tuple[str, int, int]],
+        *,
+        min_depth: int = 10,
+        min_genotype_quality: int = 20,
+    ) -> list[JsonObject]:
+        """Assess whole closed spans for reference inference in input order."""
+        with self.connect() as connection:
+            return _classify_reference_intervals(
+                connection, intervals, min_depth=min_depth, min_genotype_quality=min_genotype_quality
             )
 
     def callset_scope(self) -> str:

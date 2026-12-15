@@ -553,7 +553,7 @@ def _classify_reference_record(
         reference_call_supported=reference_supported,
         status=("haploid_reference" if len(allele_bases) == 1 else "homozygous_reference")
         if reference_supported else "reference_block_weak",
-        limitation=None,
+        limitation=issue,
     )
     site_observation["reference_base"] = reference_base
     site_observation["reference_base_source"] = "reference_fasta" if reference_fasta is not None else "record_ref"

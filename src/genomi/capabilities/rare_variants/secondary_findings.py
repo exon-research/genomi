@@ -15,12 +15,12 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...evidence.store import clinvar_records
-from ...runtime import liftover
+from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
+from .assessability import allele_reasons
 from . import acmg_secondary_findings as acmg
 from . import observed_variants as observed
 
 JsonObject = dict[str, Any]
-Site = tuple[str, int]
 
 CAPABILITY_ID = "rare-variants"
 SCREEN_OPERATION = "rare_variants.screen_secondary_findings"
@@ -38,24 +38,6 @@ GENE_NONE_OBSERVED_PARTLY_ASSESSED = "none_observed_some_listed_variants_not_ass
 GENE_NOT_ASSESSED = "not_assessed"
 GENE_NO_LISTED_VARIANTS = "no_listed_variants_in_installed_clinvar"
 
-NOT_ASSESSED_NOT_ON_ARRAY = "position_not_on_array"
-NOT_ASSESSED_REFERENCE_NOT_RECORDED = "reference_calls_not_recorded_by_genome_source"
-NOT_ASSESSED_NOT_COVERED = "position_not_covered_by_genome_source"
-NOT_ASSESSED_NO_CALL = "no_call_at_position"
-NOT_ASSESSED_LOW_QUALITY = "low_quality_call_at_position"
-NOT_ASSESSED_ARRAY_ALLELE = "array_does_not_assay_this_allele"
-NOT_ASSESSED_COORDINATES = "position_not_convertible_to_genome_build"
-
-_NO_RECORD_REASON_BY_SCOPE = {
-    "array_positions": NOT_ASSESSED_NOT_ON_ARRAY,
-    "variant_sites_only": NOT_ASSESSED_REFERENCE_NOT_RECORDED,
-    "variant_sites_and_reference_blocks": NOT_ASSESSED_NOT_COVERED,
-}
-_SITE_STATE_REASONS = {
-    "no_call": NOT_ASSESSED_NO_CALL,
-    "low_quality_call": NOT_ASSESSED_LOW_QUALITY,
-    "conflicting_calls": "conflicting_calls_at_position",
-}
 _TWO_COPY_RULES = {acmg.TWO_COPIES, acmg.HFE_C282Y_TWO_COPIES}
 
 
@@ -98,12 +80,7 @@ def screen_secondary_findings(
     best = observed.best_matches_by_allele(matches, info_by_allele)
 
     callset_scope = reader.callset_scope()
-    sites = sorted({(allele[0], allele[1]) for allele in listed_alleles})
-    agi_sites = _sites_in_agi_build(sites, clinvar_build, genome_build)
-    convertible = [site for site in sites if agi_sites[site] is not None]
-    calls = dict(
-        zip(convertible, reader.classify_site_calls([agi_sites[site] for site in convertible]), strict=True)
-    )
+    reasons = allele_reasons(reader, listed_alleles, best, callset_scope, clinvar_build, genome_build)
 
     findings: list[JsonObject] = []
     unresolved: list[JsonObject] = []
@@ -115,12 +92,10 @@ def screen_secondary_findings(
         for allele in sorted(listed.get(gene, ())):
             # An allele join alone cannot settle contradictory or weak calls.
             # Apply the site assessment before counting either copy of a pair.
-            reason = _not_assessed_reason(allele, calls.get(allele[:2]), callset_scope)
+            reason = reasons[allele]
             if allele in best:
                 finding = _finding(best[allele], info_by_allele.get(allele, {}), definition)
                 genotype = finding["genotype"]
-                if genotype["call_confidence"] in {observed.LOW_QUALITY_CALL, observed.QUALITY_NOT_REPORTED} and not reason:
-                    reason = NOT_ASSESSED_LOW_QUALITY
                 if reason:
                     genotype["call_confidence"] = "unresolved"
                     unresolved.append({**finding, "reason": reason})
@@ -169,6 +144,9 @@ def screen_secondary_findings(
     coverage.update(
         {
             "genome_source_scope": callset_scope,
+            "min_depth": observed.MIN_DEPTH,
+            "min_genotype_quality": observed.MIN_GENOTYPE_QUALITY,
+            "limited_reference_min_depth": LIMITED_MINIMUM,
             "listed_clinvar_variant_count": listed_total,
             "assessed_variant_count": assessed_total,
             "not_assessed_variant_count": not_assessed_total,
@@ -191,10 +169,12 @@ def screen_secondary_findings(
     }
     guidance = []
     next_actions: list[JsonObject] = []
+    if coverage["not_assessed_reasons"].get(LIMITED_REFERENCE):
+        guidance.append("limited_reference_block_depth:do_not_infer_site_depth_or_variant_absence")
     if not_assessed_total:
         guidance.append("listed_variants_not_assessed:do_not_report_as_variant_absent")
     if callset_scope == "variant_sites_only" and not_assessed_total:
-        guidance.append("variant_sites_only_genome_source:parse_gvcf_or_alignment_to_assess_absence")
+        guidance.append("variant_sites_only_genome_source:use_callset_with_reference_blocks_for_reference_evidence")
         next_actions.append({"action": "parse_genome_source_with_reference_calls", "operation": "genomi.parse_source"})
     envelope_fields["next_actions"] = next_actions
     if any(finding["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for finding in findings):
@@ -268,34 +248,6 @@ def _listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[obs
                     (str(record["chrom"]), int(record["pos"]), str(record["ref"]), str(record["alt"]))
                 )
     return listed
-
-
-def _sites_in_agi_build(sites: list[Site], clinvar_build: str, agi_build: str) -> dict[Site, Site | None]:
-    if liftover.normalize_build(clinvar_build) == liftover.normalize_build(agi_build):
-        return {site: site for site in sites}
-    try:
-        lifter = liftover.get_liftover(clinvar_build, agi_build)
-    except liftover.LiftoverConfigurationError:
-        return dict.fromkeys(sites)
-    converted: dict[Site, Site | None] = {}
-    for site in sites:
-        lifted = lifter.lift_position_full(*site)
-        converted[site] = (lifted[0], lifted[1]) if lifted is not None and lifted[2] == "+" else None
-    return converted
-
-
-def _not_assessed_reason(allele: observed.Allele, call: JsonObject | None, callset_scope: str) -> str | None:
-    """Why this genome source cannot show whether it carries ``allele``; ``None`` when it can."""
-
-    if call is None:
-        return NOT_ASSESSED_COORDINATES
-    if call["state"] == "no_record":
-        return _NO_RECORD_REASON_BY_SCOPE[callset_scope]
-    if call["state"] != "called":
-        return _SITE_STATE_REASONS[call["state"]]
-    if call["record_kind"] == "array_call" and not (len(allele[2]) == 1 and len(allele[3]) == 1):
-        return NOT_ASSESSED_ARRAY_ALLELE
-    return None
 
 
 def _finding(match: JsonObject, info: JsonObject, definition: JsonObject) -> JsonObject:

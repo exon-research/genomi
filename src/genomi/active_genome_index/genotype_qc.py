@@ -310,14 +310,7 @@ def assess_region_callability_from_agi(
         "chrom": chrom,
         "start": start,
         "end": end,
-        "callability_status": callability["callability_status"],
-        "covered_bases": callability["covered_bases"],
-        "requested_bases": callability["requested_bases"],
-        "covered_fraction": callability["covered_fraction"],
-        "segments": callability["segments"],
-        "can_support_negative_or_reference_claim": callability["can_support_negative_or_reference_claim"],
-        "evidence_class": callability["evidence_class"],
-        "accepted_report_evidence_classes": callability["accepted_report_evidence_classes"],
+        **callability,
         "quality_thresholds": {
             "min_depth": min_depth,
             "min_genotype_quality": min_genotype_quality,
@@ -481,6 +474,7 @@ def _classify_callability(
     truncated: bool,
 ) -> dict[str, Any]:
     requested_bases = end - start + 1
+    issues: set[str] = set()
     if not has_reference_blocks:
         status = "unknown_no_reference_blocks"
         segments: list[dict[str, int]] = []
@@ -511,6 +505,7 @@ def _classify_callability(
     can_support = status == "callable" and covered_bases == requested_bases
     return {
         "callability_status": status,
+        **({"quality_issues": sorted(issues)} if issues else {}),
         "requested_bases": requested_bases,
         "covered_bases": covered_bases,
         "covered_fraction": covered_fraction,
