@@ -391,11 +391,22 @@ def _effective_operation(operation: str, params: JsonObject) -> tuple[str, JsonO
 
 
 def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> bool:
+    if operation == "genomi.parse_source":
+        source = params.get("source")
+        return isinstance(source, dict) and bool(source.get("base_agi_snapshot_id"))
     if params.get("matches") or params.get("db"):
         return True
     if operation in {
         "variant.gather_gene_context",
         "variant.gather_allele_context",
+        "active_genome_index.move_originals",
+        "active_genome_index.migrate",
+        "active_genome_index.archive_originals",
+        "active_genome_index.extract_originals",
+        "active_genome_index.verify_integrity",
+        "active_genome_index.export_backup",
+        "active_genome_index.inspect_reads",
+        "active_genome_index.reanalyze",
         "active_genome_index.summarize",
         "clinvar.match_variants",
         "clinvar.scan_candidates",
@@ -430,6 +441,12 @@ def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> 
 def _target_agi_record(params: JsonObject) -> JsonObject | None:
     from . import context as runtime_context
 
+    source = params.get("source")
+    snapshot = params.get("agi_snapshot_id") or (source.get("base_agi_snapshot_id") if isinstance(source, dict) else None)
+    if snapshot:
+        # Publication may advance the selection. Keep the job bound to the
+        # approved input revision through final delivery, including revocation.
+        return runtime_context.load_registry().get("agi_revisions", {}).get(str(snapshot))
     agi_path = params.get("agi_path")
     if agi_path not in (None, ""):
         target = str(Path(str(agi_path)).expanduser().resolve(strict=False))

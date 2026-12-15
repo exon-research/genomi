@@ -532,7 +532,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
                 "materialize-variants-from-bam",
                 [step["name"] for step in parsed["steps"]],
             )
-            self.assertTrue(Path(parsed["outputs"]["derived_vcf"]).exists())
+            checked = call_operation("active_genome_index.verify_integrity", {
+                "agi_snapshot_id": parsed["active_genome_index"]["agi_snapshot_id"],
+            })
+            self.assertGreater(checked["alignment_depth_runs"], 0)
             self._assert_variant_support(pos=pos, ref=ref, alt=alt, source_format="bam")
             self._assert_native_downstream_contract(root=root, pos=pos, ref=ref, alt=alt, source_format="bam")
 
@@ -559,7 +562,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
             self.assertEqual(parsed["aligner"], "minimap2")
             self.assertIn("align-fastq-to-bam", [step["name"] for step in parsed["steps"]])
             self.assertIn("digitize-derived-bam", [step["name"] for step in parsed["steps"]])
-            self.assertTrue(Path(parsed["outputs"]["aligned_bam"]).exists())
+            checked = call_operation("active_genome_index.verify_integrity", {
+                "agi_snapshot_id": parsed["active_genome_index"]["agi_snapshot_id"],
+            })
+            self.assertGreater(checked["alignment_depth_runs"], 0)
             self._assert_variant_support(pos=pos, ref=ref, alt=alt, source_format="fastq")
             self._assert_native_downstream_contract(root=root, pos=pos, ref=ref, alt=alt, source_format="fastq")
 

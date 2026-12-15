@@ -47,21 +47,13 @@ def describe_agi_record(run: JsonObject | None) -> JsonObject | None:
     payload = {**run, "availability": availability, "digitized": digitized}
     if active_genome_index_state is not None:
         payload["active_genome_index_readiness"] = active_genome_index_state
-    agi_intake_source_path = payload.pop("agi_intake_source_path", None)
-    payload["availability"] = {
-        key: value
-        for key, value in availability.items()
-        if key != "agi_intake_source_path"
-    }
-    if agi_intake_source_path:
-        payload["intake_source"] = {
-            "role": "ingestion_source_for_digitization",
-            "hidden_after_digitization": True,
-            "available_for_rebuild": bool(
-                agi_intake_source_path
-                and Path(str(agi_intake_source_path)).exists()
-            ),
-        }
+    from .agi_originals import placement_status
+    payload["storage_mode"] = "complete" if run.get("agi_archive_sha256") else "compact"
+    for name in ("agi_archive_sha256", "agi_mate_digest", "agi_intake_source_path", "agi_member_digests"):
+        payload.pop(name, None)
+    payload["availability"].pop("agi_intake_source_path", None)
+    if run.get("agi_intake_source_path") or run.get("agi_snapshot_id"):
+        payload["intake_source"] = placement_status(run)
     return payload
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import re
 import sqlite3
@@ -33,6 +34,29 @@ def uses_sequencing_blocks(connection: sqlite3.Connection) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class BlockPolicy:
+    primary: bool
+    alternate_ranges: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def enabled(self):
+        return self.primary or bool(self.alternate_ranges)
+
+    def applies(self, offset):
+        if offset >= 0:
+            return self.primary
+        return self.primary != any(lo <= -offset <= hi for lo, hi in self.alternate_ranges)
+
+
+def block_policy(connection: sqlite3.Connection) -> BlockPolicy:
+    # A projected supplemental observation has offset = -agi_supplement.rowid.
+    # Only ranges whose policy differs from the primary need to be retained.
+    row = connection.execute("select value from metadata where key='agi_alternate_block_ranges'").fetchone()
+    ranges = tuple((lo, hi) for lo, hi in json.loads(row[0])) if row else ()
+    return BlockPolicy(uses_sequencing_blocks(connection), ranges)
+
+
 def mark_reference_quality(record: dict[str, Any]) -> None:
     """Sequencing.com snp-indel.genome.vcf uses zero as a block GQ placeholder.
 
@@ -61,12 +85,13 @@ def _has_block_minimum(alt: str | None, site_filter: str, sample: dict[str, str]
 
 def block_minimum_count_sql(connection: sqlite3.Connection) -> str:
     """Count raw zeroes with independent quality evidence in the existing QC scan."""
-    if not uses_sequencing_blocks(connection):
+    policy = block_policy(connection)
+    if not policy.enabled:
         return "0"
 
-    def has_minimum(alt: str, site_filter: str, fmt: str, sample: str, depth: int | None) -> bool:
-        return _has_block_minimum(alt, site_filter, parse_sample(fmt, sample), depth)
+    def has_minimum(alt: str, site_filter: str, fmt: str, sample: str, depth: int | None, offset: int) -> bool:
+        return policy.applies(offset) and _has_block_minimum(alt, site_filter, parse_sample(fmt, sample), depth)
 
-    connection.create_function("agi_block_minimum", 5, has_minimum, deterministic=True)
+    connection.create_function("agi_block_minimum", 6, has_minimum, deterministic=True)
     return f"""sum(case when record_kind = '{RECORD_KIND_REFERENCE_BLOCK}' and genotype_quality = 0
-        then agi_block_minimum(alt, filter, format, sample, depth) else 0 end)"""
+        then agi_block_minimum(alt, filter, format, sample, depth, offset) else 0 end)"""

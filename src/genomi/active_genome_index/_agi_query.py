@@ -14,7 +14,7 @@ from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .intervals import covering_sql
 from .observations import normalize_allele
-from .reference_quality import mark_reference_quality, uses_sequencing_blocks
+from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
 from .reference_coverage import reference_segments
 from .vcf import parse_info, parse_sample
 
@@ -56,7 +56,7 @@ def read_anchors(
             for label in set(value.split(";")).intersection(identifiers):
                 identifiers[label].append(value)
     decode = InfoReader(connection)
-    sequencing_blocks = uses_sequencing_blocks(connection)
+    sequencing_blocks = block_policy(connection)
     output = []
     for target in targets:
         if isinstance(target, str):
@@ -164,7 +164,7 @@ def query_region(
     with connect_existing_readonly(agi_path) as connection:
         return read_region(
             connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only,
-            limit=limit, sequencing_blocks=uses_sequencing_blocks(connection),
+            limit=limit, sequencing_blocks=block_policy(connection),
         )
 
 
@@ -177,7 +177,7 @@ def read_region(
     variants_only: bool,
     pass_only: bool,
     limit: int,
-    sequencing_blocks: bool,
+    sequencing_blocks: BlockPolicy,
 ) -> list[dict[str, Any]]:
     """Return distinct source rows, retaining every sample and alternate."""
     if limit < 1 or start > end:
@@ -244,7 +244,7 @@ def coverage_query(
     # so there is a single source of truth.
     return result
 
-def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader, sequencing_blocks: bool = False) -> dict[str, Any]:
+def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader, sequencing_blocks: BlockPolicy | None = None) -> dict[str, Any]:
     ref = None if row["ref"] == "." else row["ref"]
     alt = None if row["alt"] == "." else row["alt"]
     info_genes = _json_list(row["info_genes"]) if _row_has_key(row, "info_genes") else []
@@ -281,7 +281,7 @@ def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader, sequencing_block
         "offset": int(row["offset"]),
         "line_length": int(row["line_length"]),
     }
-    if sequencing_blocks:
+    if sequencing_blocks and sequencing_blocks.applies(row["offset"]):
         mark_reference_quality(payload)
     return payload
 

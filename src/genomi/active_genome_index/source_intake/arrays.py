@@ -189,6 +189,7 @@ SUPPORTED_CONSUMER_ARRAY_FORMATS = frozenset(_CONSUMER_ARRAY_SPECS)
 def parse_consumer_array_source(
     source: str | Path,
     *,
+    managed: bool = False,
     detection: SourceDetection | None = None,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -223,7 +224,11 @@ def parse_consumer_array_source(
         source_evidence_db=source_evidence_db,
         shared_evidence_db=shared_db,
     )
-    agi_result = _build_consumer_array_active_genome_index(
+    from .published import cached_single_build
+    cache = cached_single_build(
+        source_path, detection, work_dir, build=effective_build, limit=max_records, force=force,
+    ) if managed else None
+    agi_result = cache or _build_consumer_array_active_genome_index(
         source_path,
         agi_path,
         source_format=fmt,
@@ -256,7 +261,7 @@ def parse_consumer_array_source(
         "work_dir": str(work_dir),
         "evidence_dir": str(evidence_dir),
         "reference_dir": str(reference_dir),
-        "outputs": {"agi_path": str(agi_path)},
+        "outputs": {"agi_path": agi_result["agi_path"]},
         "steps": steps,
     }
 

@@ -11,15 +11,19 @@ import sqlite3
 import tempfile
 
 from ...runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, genomi_data_root, shared_evidence_db_path
+from .._agi_build import _guard_agi_rebuild
+from .._agi_readiness import active_genome_index_readiness
 from .._agi_schema import SCHEMA_VERSION, _active_genome_index_build_lock, _upsert_metadata
 from ..identity import mint_agi_snapshot_identity, source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, open_reader
-from ..revisions import compute_agi_artifact_sha256
+from ..revisions import compute_agi_artifact_sha256, immutable_agi_revision_path
 from .agi_store import _init_source_evidence_db
+from .extension import approved_base
 from .multi_alignment import AlignmentDependencyError
-from .multi_parts import partitions, copy_partition
+from .multi_parts import partitions, copy_partition, needs_reference
 from .multi_plan import plan, manifest_digest
 from .multi_records import write_tracks
+from .published import publish_staged_group, published_cache
 
 
 def _private_json(path, data):
@@ -30,30 +34,51 @@ def _private_json(path, data):
     os.replace(out.name, path)
 
 
-def _cached(target, stamp, digest, confirmed):
-    if target.is_file() and stamp.is_file():
-        saved = json.loads(stamp.read_text())
-        if saved["artifact"] != compute_agi_artifact_sha256(target):
+def _cached(target, stamp, digest, confirmed, *, managed, force, slug):
+    published = published_cache(
+        target, digest, agi_id=slug, agi_format="multi", force=force,
+    ) if managed else None
+    if force:
+        _guard_agi_rebuild(target)
+        return None
+    # A failed registry write can leave a verified newer snapshot next to
+    # the previous pin. Resume it after checking the pin, even after force.
+    saved = json.loads(stamp.read_text()) if stamp.is_file() else {}
+    pending = saved.get("agi_snapshot_id")
+    if pending and not managed:
+        return None
+    path = immutable_agi_revision_path(target, pending) if pending else target
+    if not saved or not path.is_file():
+        if not published:
+            return None
+        path = published
+    if path.is_symlink():
+        raise ValueError("combined_artifact_changed")
+    if path != published:
+        if saved["artifact"] != compute_agi_artifact_sha256(path):
             raise ValueError("combined_artifact_changed")
-        reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE)
-        if reader.complete:
-            data = reader.summary()["metadata"]
-            if data.get("source_content_sha256") == digest and data.get("schema_version") == SCHEMA_VERSION:
-                check = data["identity_check"]
-                if check.get("confirmation_required_pair_count") and not confirmed:
-                    raise ValueError("sample_identity_confirmation_required")
-                return data["members"], check
-    return None
+        _guard_agi_rebuild(path)
+    if not active_genome_index_readiness(path).get("complete"):
+        return None
+    data = open_reader(path, need=ActiveGenomeIndexNeed.REFERENCE).summary()["metadata"]
+    if path != target and path != immutable_agi_revision_path(target, data["agi_snapshot_id"]):
+        raise ValueError("combined_artifact_changed")
+    if data.get("source_content_sha256") != digest or data.get("schema_version") != SCHEMA_VERSION:
+        return None
+    check = data["identity_check"]
+    if check.get("confirmation_required_pair_count") and not confirmed:
+        raise ValueError("sample_identity_confirmation_required")
+    return data["members"], check, path, data["agi_snapshot_id"]
 
 
-def _compose(target, parts, items, checks, build, digest, manifest):
+def _compose(target, parts, items, checks, build, digest, manifest, *, managed, base, ref_digest):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         staged = Path(tmp) / target.name
-        copy_partition(parts[0].reader, staged)
+        copy_partition(base.reader if base else parts[0].reader, staged)
         with closing(sqlite3.connect(staged)) as db:
             db.row_factory = sqlite3.Row
             db.execute("pragma journal_mode=delete")
-            members = write_tracks(db, items, parts)
+            members = write_tracks(db, items, parts, base=base)
             identity = mint_agi_snapshot_identity(
                 source_content_sha256=digest, genome_build=build, schema_version=SCHEMA_VERSION
             )
@@ -62,7 +87,18 @@ def _compose(target, parts, items, checks, build, digest, manifest):
                                "identity_check": checks, "source_kind": "multi_file",
                                "max_records": None}.items():
                 _upsert_metadata(db, key, value)
-            db.execute("delete from metadata where key in ('vcf_path','source_metadata','source_member')")
+            if base:
+                _upsert_metadata(db, "agi_parent_snapshot_id", base.snapshot)
+            if ref_digest:
+                _upsert_metadata(db, "reference_content_sha256", ref_digest)
+            signatures = dict(base.read_signatures) if base else {}
+            signatures.update({str(m.ordinal): m.read_signature for m in items if m.read_signature})
+            if signatures:
+                _upsert_metadata(db, "agi_read_signatures", signatures)
+            db.execute("""delete from metadata where key in (
+                'vcf_path','source_metadata','source_member','agi_origin_snapshot_id','agi_origin_artifact_sha256',
+                'agi_alignment_sample','agi_alignment_contigs','agi_member_digests','agi_mate_digest','agi_archive_sha256','agi_source_format','agi_source_kind',
+                'agi_source_provider')""")
             db.commit()
         reader = open_reader(staged, need=ActiveGenomeIndexNeed.REFERENCE)
         if not reader.complete:
@@ -70,18 +106,42 @@ def _compose(target, parts, items, checks, build, digest, manifest):
         for m in items:
             if source_content_sha256(m.path) != m.digest:
                 raise ValueError("member_changed_during_import")
-        os.replace(staged, target)
-        return members
+        snapshot_id = identity["agi_snapshot_id"]
+        if managed and not target.exists():
+            path = publish_staged_group(staged, target, snapshot_id)
+        else:
+            os.replace(staged, target)
+            path = target
+        return members, path, snapshot_id
 
 
 def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, reference_fasta,
                 auto_reference_fasta, genome_build, force, max_records, parallel_workers, publication_scope):
     if max_records is not None:
         raise ValueError("combined_import_requires_uncapped_sources")
-    items, build = plan(source, genome_build)
+    snapshot = source.get("base_agi_snapshot_id")
+    base = None
+    if "base_agi_snapshot_id" in source:
+        if publication_scope is None:
+            raise ValueError("approved_active_snapshot_required")
+        base = approved_base(snapshot)
+    items, build = plan(source, genome_build, prior_build=base.build if base else None)
+    if base:
+        if set(base.digests).intersection(m.digest for m in items):
+            raise ValueError("member_already_indexed")
+        base.validate(items)
+        offset = 1 + max(m.ordinal for m in base.members)
+        for item in items:
+            item.ordinal += offset
+    if publication_scope is not None:
+        from .originals import hold_originals
+
+        publication_scope.enter_context(hold_originals(m.path for m in items))
+        if any(not m.path.exists() for m in items):
+            raise ValueError("original_unavailable")
     confirmed = source.get("confirm_same_sample", False)
     reference = Path(reference_fasta).resolve(strict=True) if reference_fasta else None
-    if any(m.role in {"alignment", "reads_1"} for m in items) and not reference:
+    if not reference and needs_reference(items, base):
         if not auto_reference_fasta:
             raise ValueError("local_reference_required")
         from .reference import installed_reference_fasta
@@ -90,7 +150,9 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
             return dependency
         reference = Path(dependency["reference_fasta"])
     ref_digest = source_content_sha256(reference) if reference else None
-    digest = manifest_digest(items, build, ref_digest)
+    if base and ref_digest and base.reference_digest and ref_digest != base.reference_digest:
+        raise ValueError("reference_digest_mismatch")
+    digest = manifest_digest(items, build, ref_digest, base_snapshot=snapshot)
     slug = "multi-sha256-" + digest
     project = genomi_data_root() / slug
     work = project / "work"
@@ -101,25 +163,33 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
     work.mkdir(mode=0o700, exist_ok=True)
     with ExitStack() as local:
         (publication_scope or local).enter_context(_active_genome_index_build_lock(target.with_suffix(".intake")))
-        cached = None if force else _cached(target, stamp, digest, confirmed)
+        managed = publication_scope is not None
+        cached = _cached(target, stamp, digest, confirmed, managed=managed, force=force, slug=slug)
         if cached:
-            members, checks = cached
+            members, checks, path, snapshot_id = cached
         else:
             checkpoints = work / "partitions"
             checkpoints.mkdir(mode=0o700, exist_ok=True)
             try:
-                parts, checks = partitions(items, checkpoints, build, reference, parallel_workers, confirmed, force)
+                parts, checks = partitions(items, checkpoints, build, reference, parallel_workers, confirmed, force, base=base)
             except AlignmentDependencyError as exc:
                 return {k: v for k, v in exc.result.items() if k in {
                     "status", "missing_library", "missing_libraries", "library", "ask_user", "install_command"
                 }}
-            members = _compose(target, parts, items, checks, build, digest, manifest)
-            _private_json(stamp, {"artifact": compute_agi_artifact_sha256(target)})
+            members, path, snapshot_id = _compose(
+                target, parts, items, checks, build, digest, manifest, managed=managed, base=base, ref_digest=ref_digest,
+            )
+            recovery = {"artifact": compute_agi_artifact_sha256(path)}
+            if path != target:
+                recovery["agi_snapshot_id"] = snapshot_id
+            _private_json(stamp, recovery)
             shutil.rmtree(checkpoints)
         if reference and source_content_sha256(reference) != ref_digest:
             raise ValueError("reference_changed_during_import")
+        lineage = {"base_agi_snapshot_id": snapshot} if base else {}
         _private_json(manifest, {
-            "source": {"members": [m.descriptor() for m in items], "confirm_same_sample": confirmed},
+            "source": {"members": [m.descriptor() for m in items], "confirm_same_sample": confirmed, **lineage},
+            **({"inherited_digests": base.digests} if base else {}),
             "build": build, "reference_digest": ref_digest,
             "digests": [m.digest for m in items],
         })
@@ -128,13 +198,20 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
         shared = Path(shared_evidence_db) if shared_evidence_db else shared_evidence_db_path()
         _init_source_evidence_db(db, manifest, source_format="multi",
                                  source_evidence_db=source_evidence_db, shared_evidence_db=shared)
+        storage = {"agi_snapshot_bytes": path.stat().st_size}
+        if all(m.path.is_file() for m in items):
+            storage["added_file_bytes" if base else "original_file_bytes"] = sum(m.path.stat().st_size for m in items)
         return {
-            "status": "completed", "workflow_area": "active-genome-index",
+            "status": "completed", "workflow_area": "active-genome-index", "storage": storage,
+            **({"agi_parent_snapshot_id": snapshot, "inherited_member_count": len(base.members)} if base else {}),
             "source": str(manifest), "source_format": "multi", "source_kind": "multi_file",
             "genome_build": build, "sample_slug": slug, "project_dir": str(project), "work_dir": str(work),
             "reference_dir": str(project / "reference"), "evidence_dir": str(db.parent),
             "reference_fasta": str(reference) if reference else None,
             "evidence_db": str(db), "shared_evidence_db": str(shared),
-            "members": members, "identity_check": checks, "outputs": {"agi_path": str(target)},
-            "steps": [{"step": "combine_genome_files", "result": {"status": "cached" if cached else "completed"}}],
+            "members": members, "identity_check": checks, "outputs": {"agi_path": str(path)},
+            "steps": [{"step": "combine_genome_files", "result": {
+                "status": "cached" if cached else "completed",
+                "agi_snapshot_id": snapshot_id, "active_genome_index_complete": True,
+            }}],
         }

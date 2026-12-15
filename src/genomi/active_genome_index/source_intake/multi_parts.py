@@ -52,7 +52,7 @@ def _approved_member(item, build):
     pin = context.require_registered_agi_revision(run)
     reader = open_reader(pin["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build,
                          expected_snapshot_id=pin["agi_snapshot_id"], expected_artifact_sha256=pin["agi_artifact_sha256"])
-    return reader if reader.complete else None
+    return reader if reader.complete and reader.readiness.get("agi_record_limit") is None else None
 
 
 def _build_partition(item, items, folder, build, reference, workers, force):
@@ -127,45 +127,86 @@ def _build_partition(item, items, folder, build, reference, workers, force):
     return Partition(item, reader, bam, fasta)
 
 
-def partitions(items: list[Member], folder, build, reference, workers, confirmed, force):
-    from .multi_alignment import validate_fastq_pair, verify_read_origin
+def _compare_reads(m, items, folder, signatures, parts=()):
+    from .read_identity import same_reads, validate_fastq_pair, verify_read_origin
     from .sequencing import _resolve_fastq_pair
 
+    if m.detection.member_name:
+        pair = _resolve_fastq_pair(m.path, detection=m.detection, work_dir=folder / m.digest, force=True)
+    else:
+        pair = m.path, next(r.path for r in items if r.role == "reads_2" and r.pair == m.pair)
+    reads = validate_fastq_pair(*pair)
+    m.read_signature = reads.signature()
+    for i, signature in signatures.items():
+        if same_reads(m.read_signature, signature):
+            m.read_comparison = {"relationship": "same_reads", "member": int(i),
+                                 "compared_read_count": reads.count}
+            return
+    if parts:
+        m.read_comparison = verify_read_origin(pair, reads, parts, folder)
+
+
+def needs_reference(items, base):
+    if any(m.role == "alignment" for m in items):
+        return True
+    pairs = [m for m in items if m.role == "reads_1"]
+    if pairs and base and base.read_signatures:
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as temp:
+            for m in pairs:
+                _compare_reads(m, items, Path(temp), base.read_signatures)
+    return any(not m.read_comparison for m in pairs)
+
+
+def partitions(items: list[Member], folder, build, reference, workers, confirmed, force, *, base=None):
+    from .read_identity import alignment_signature
+
     # Reject contradictory labels before e.g. aligning an entire lane.
-    labels = [SampleEvidence(m.sample, m.role) for m in items if m.sample]
-    if len(labels) > 1 and any(m.role == "small_calls" for m in items):
-        validate_samples(labels, confirmed=True)
+    prior = base.evidence() if base else []
+    labels = prior + [SampleEvidence(m.sample, m.role) for m in items if m.sample]
+    if len(labels) > len(prior) and len(labels) > 1 and any(m.role == "small_calls" for m in labels):
+        validate_samples(labels, confirmed=True, prior_count=len(prior))
     parts = []
-    evidence = []
+    evidence = list(prior)
     aligned = any(m.role == "alignment" for m in items)
+    signatures = dict(base.read_signatures) if base else {}
     for m in items:
         if m.role in {"structural", "copy_number"}:
             evidence.append(SampleEvidence(m.sample, m.role))
         elif m.role == "reads_2":
             continue
-        elif m.role == "reads_1" and aligned:
-            if m.detection.member_name:
-                pair = _resolve_fastq_pair(m.path, detection=m.detection, work_dir=folder / m.digest, force=True)
-            else:
-                pair = m.path, next(r.path for r in items if r.role == "reads_2" and r.pair == m.pair)
-            probes = validate_fastq_pair(*pair)
-            verify_read_origin(probes, [p.alignment for p in parts if p.alignment])
-            # Do not count the same reads twice. No calls or depth are
-            # attributed to the unaligned pair. Require explicit association.
-            evidence.append(SampleEvidence(None, m.role))
-        else:
-            parts.append(_build_partition(m, items, folder / m.digest, build, reference, workers, force))
-    if not parts:
+        elif m.role == "reads_1" and (aligned or signatures):
+            if not m.read_signature:
+                _compare_reads(m, items, folder, signatures, parts if aligned else ())
+            if m.read_comparison:
+                evidence.append(SampleEvidence(None, m.role))
+                continue
+        if m.role in {"structural", "copy_number"}:
+            continue
+        part = _build_partition(m, items, folder / m.digest, build, reference, workers, force)
+        if part.alignment:
+            m.read_signature = alignment_signature(part.alignment)
+            for prior_id, signature in signatures.items():
+                if signature.get("alignment") == m.read_signature["alignment"]:
+                    m.shared_depth_member = int(prior_id)
+                    break
+            signatures[str(m.ordinal)] = m.read_signature
+        parts.append(part)
+    if not parts and not base:
         raise ValueError("a_genotype_source_is_required")
+    if base:
+        base.validate(items)
     for part in parts:
         m = part.member
         # Structural-only supplements contain no SNPs to compare.
-        fingerprint = fingerprint_from_agi(part.reader) if len(parts) > 1 else {}
-        evidence.append(SampleEvidence(m.sample, m.role, fingerprint))
-    if len(evidence) == 1 and len(items) == 2 and items[0].role == "reads_1":
-        checks = {"sample_count": 1, "paired_reads_validated": True}
+        m.fingerprint = fingerprint_from_agi(part.reader)
+        evidence.append(SampleEvidence(m.sample, m.role, m.fingerprint))
+    if len(evidence) == 1:
+        checks = {"sample_count": 1}
+        if evidence[0].role == "reads_1":
+            checks["paired_reads_validated"] = True
     else:
-        checks = validate_samples(evidence, confirmed=confirmed)
+        checks = validate_samples(evidence, confirmed=confirmed, prior_count=len(prior))
     priority = {"small_calls": 0, "genome": 1, "alignment": 2, "reads_1": 2, "array": 3}
     parts.sort(key=lambda p: (priority[p.member.role], p.reader.callset_scope() != "variant_sites_and_reference_blocks",
                               -p.reader.agi_path.stat().st_size))

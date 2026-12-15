@@ -1,0 +1,100 @@
+"""Bind a self-contained AGI revision to a local owner and this session only."""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+import os
+from pathlib import Path
+import tempfile
+
+from ...active_genome_index import archive, portable
+from ...active_genome_index.portable.container import digest, require
+from .. import paths
+from ..private_storage import ensure_private_directory
+from .agi_access import active_accessible_agi_record
+from .agi_originals import original_digests
+from .agi_detached import DetachedSnapshot, register_detached
+from .agi_registry import require_registered_agi_revision
+from .normalize import (
+    _attach_agi_to_user,
+    _ensure_user_record,
+    _grant_agi_access,
+)
+from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
+
+
+def export_backup(snapshot: str, destination: str) -> dict:
+    target = paths.expand_user_path(destination)
+    require(target.suffix == ".agi", "agi_file_required")
+    require(not os.path.lexists(target), "destination_exists")
+    with context_authority_lock():
+        selected = active_accessible_agi_record()
+        require(selected and selected.get("agi_snapshot_id") == snapshot, "approved_active_snapshot_required")
+        run = require_registered_agi_revision(selected)
+        require(selected.get("agi_archive_sha256") == run.get("agi_archive_sha256"), "archive_membership_mismatch")
+        run["agi_member_digests"] = sorted(set(original_digests(run)))
+    lease = archive.ensure_lease() if run.get("agi_archive_sha256") else nullcontext()
+    with lease, tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
+        return portable.export(run, target, Path(staging))
+
+
+def verify_backup(backup: str, sha256: str | None) -> dict:
+    with tempfile.TemporaryDirectory() as staging:
+        return portable.verify(paths.expand_user_path(backup), sha256, Path(staging)).result()
+
+
+def _owner(registry: dict, verified: portable.Backup, nickname: str) -> dict:
+    """Check every related input before importing any objects or assigning a user."""
+    data = verified.metadata
+    user = _ensure_user_record(registry, nickname=nickname)
+    require(user["nickname"].casefold() == nickname.casefold(), "member_owner_mismatch")
+    members = set(data["agi_member_digests"])
+    related = set()
+    for key, other in registry["agis"].items():
+        if (members.intersection(original_digests(other))
+                or other.get("agi_snapshot_id") in (data["agi_snapshot_id"], data["agi_origin_snapshot_id"])):
+            related.add(key)
+    for other in registry["users"].values():
+        if other["user_id"] != user["user_id"]:
+            require(not related.intersection(other.get("agi_ids", [])), "member_owner_mismatch")
+    return user
+
+
+def restore_backup(backup: str, sha256: str, nickname: str) -> dict:
+    digest(sha256)
+    home = ensure_private_directory(paths.genomi_data_root())
+    with tempfile.TemporaryDirectory(dir=home) as staging:
+        verified = portable.verify(paths.expand_user_path(backup), sha256, Path(staging))
+        lease = archive.ensure_lease() if verified.metadata.get("agi_archive_sha256") else nullcontext()
+        with lease:
+            return _publish(verified, nickname, home)
+
+
+def _publish(verified: portable.Backup, nickname: str, home: Path) -> dict:
+    # Importing all archived blocks may take minutes. Recheck ownership
+    # under the authority lock after the content-addressed import.
+    with context_authority_lock():
+        _owner(load_registry(), verified, nickname)
+    verified.import_archive()
+    with context_authority_lock():
+        registry = load_registry()
+        context = load_context()
+        user = _owner(registry, verified, nickname)
+        previously_registered = set(registry["agis"])
+        staged = DetachedSnapshot(verified.metadata, verified.agi_path, verified.contents.agi_artifact_sha256, "portable")
+        run = register_detached(registry, staged, home)
+        agi_id = run["agi_id"]
+        _attach_agi_to_user(user, agi_id, make_active=True)
+        context["active_user_id"] = user["user_id"]
+        context["active_agi_id"] = agi_id
+        context.setdefault("agis", {})[agi_id] = run
+        context["shared_evidence_db"] = run["shared_evidence_db"]
+        _grant_agi_access(context, agi_id, reason="User restored this AGI backup in this session.")
+        try:
+            save_context_and_registry(context, registry)
+        except BaseException:
+            from .storage import discard_unpublished_project
+            if agi_id not in previously_registered:
+                discard_unpublished_project(agi_id, home)
+            raise
+    return {**verified.result(), "agi_id": agi_id}

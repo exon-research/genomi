@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     install_parser = subparsers.add_parser(
         "install",
-        help="Install or refresh runtime code (git pull when not a packaged distro), all reference libraries, and reparse genomes whose schema changed.",
+        help="Install or refresh runtime code (git pull when not a packaged distro), all reference libraries, and migrate approved genome indexes from retained evidence.",
     )
     install_parser.add_argument(
         "--libraries",
@@ -155,7 +155,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
 
 def _cmd_install(args: argparse.Namespace) -> dict[str, Any]:
     # The operation always updates everything it can (runtime + libraries +
-    # reindex + reparse-stale) — there are no skip flags to pass. The CLI just
+    # reindex + AGI migration) — there are no skip flags to pass. The CLI just
     # forwards the library selection (default everything) and force.
     params: dict[str, Any] = {
         "libraries": args.libraries,

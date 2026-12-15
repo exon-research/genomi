@@ -6,7 +6,6 @@ from pathlib import Path
 from ...runtime.paths import (
     run_evidence_db_path_for_source,
     run_evidence_dir_for_source,
-    run_output_path_for_source,
     run_project_dir_for_source,
     run_reference_dir_for_source,
     run_work_dir_for_source,
@@ -34,6 +33,7 @@ from .vcf import _parse_vcf_active_genome_index
 def parse_bam_source(
     source: str | Path,
     *,
+    archive_workspace: Path | None = None,
     detection: SourceDetection | None = None,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -60,7 +60,7 @@ def parse_bam_source(
     work_dir.mkdir(parents=True, exist_ok=True)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
-    bam_path = _materialize_bam_intake_if_needed(source_path, detection=detection, work_dir=work_dir, force=force)
+    bam_path = _materialize_bam_intake_if_needed(source_path, detection=detection, work_dir=archive_workspace or work_dir, force=force)
     if fmt == "cram":
         import pysam
 
@@ -135,11 +135,18 @@ def parse_bam_source(
     if resolved_reference_fasta is None:
         raise ValueError("Alignment source parsing requires reference_fasta or auto_reference_fasta=true.")
 
+    if archive_workspace and not agi_source_format:
+        from .published import cached_single_build
+        cached = cached_single_build(source_path, detection, work_dir, build=effective_build, limit=max_records,
+                                     force=force, reference=resolved_reference_fasta)
+        if cached:
+            return _cached_sequencing(source_path, detection, cached, resolved_reference_fasta,
+                                      db_path, shared_db, steps)
     if fmt == "cram":
-        bam_path = decode_cram(bam_path, resolved_reference_fasta, work_dir, force=force)
+        bam_path = decode_cram(bam_path, resolved_reference_fasta, archive_workspace or work_dir, force=force)
         steps.append({"name": "decode-cram", "result": {"status": "completed", "output": str(bam_path)}})
 
-    derived_vcf = run_output_path_for_source(source_path, "derived.variants.vcf", source_format=fmt)
+    derived_vcf = (archive_workspace or work_dir) / "derived.variants.vcf"
     materialized = materialize_bam_variant_vcf(
         bam_path,
         resolved_reference_fasta,
@@ -184,7 +191,7 @@ def parse_bam_source(
         reference_fasta=resolved_reference_fasta,
         auto_reference_fasta=False,
         genome_build=effective_build,
-        force=force,
+        force=force or archive_workspace is not None,
         max_records=max_records,
         parallel_workers=parallel_workers,
         agi_source_format=effective_agi_source_format,
@@ -197,8 +204,12 @@ def parse_bam_source(
         }
     )
     outputs = dict(agi_result.get("outputs") or {})
-    outputs["derived_vcf"] = str(derived_vcf)
-    outputs["bam_variant_call_manifest"] = materialized.get("manifest_path")
+    if archive_workspace:
+        from .alignment_tracks import add_alignment_tracks
+        add_alignment_tracks(Path(outputs["agi_path"]), bam_path, resolved_reference_fasta)
+    else:
+        outputs["derived_vcf"] = str(derived_vcf)
+        outputs["bam_variant_call_manifest"] = materialized.get("manifest_path")
 
     return {
         "workflow_area": "active-genome-index",
@@ -215,7 +226,7 @@ def parse_bam_source(
         "work_dir": str(work_dir),
         "evidence_dir": str(evidence_dir),
         "reference_dir": str(reference_dir),
-        "derived_vcf": str(derived_vcf),
+        **({"derived_vcf": str(derived_vcf)} if not archive_workspace else {}),
         "reference_fasta": str(resolved_reference_fasta),
         "outputs": outputs,
         "steps": steps,
@@ -322,6 +333,7 @@ def _decompressed_fastq_name(member_name: str) -> str:
 def parse_fastq_source(
     source: str | Path,
     *,
+    archive_workspace: Path | None = None,
     detection: SourceDetection | None = None,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -359,7 +371,8 @@ def parse_fastq_source(
     work_dir.mkdir(parents=True, exist_ok=True)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
-    r1_path, r2_path = _resolve_fastq_pair(source_path, detection=detection, work_dir=work_dir, force=force)
+    from .read_identity import validate_fastq_pair
+    r1_path, r2_path = _resolve_fastq_pair(source_path, detection=detection, work_dir=archive_workspace or work_dir, force=force)
 
     _init_source_evidence_db(
         db_path,
@@ -416,7 +429,23 @@ def parse_fastq_source(
             "FASTQ source parsing requires reference_fasta or auto_reference_fasta=true."
         )
 
-    derived_bam = run_output_path_for_source(source_path, "derived.aligned.bam", source_format="fastq")
+    if archive_workspace:
+        from ..identity import source_content_sha256
+        from .published import cached_single_build
+
+        # Standalone mates are two original members, as in a grouped import.
+        # A renamed duplicate cannot also serve as the opposite mate.
+        if not detection.member_name and source_content_sha256(r1_path) == source_content_sha256(r2_path):
+            raise ValueError("duplicate_member_role_mismatch")
+        cached = cached_single_build(source_path, detection, work_dir, build=effective_build, limit=max_records,
+                                     force=force, reference=resolved_reference_fasta,
+                                     mate=None if detection.member_name else r2_path)
+        if cached:
+            return {**_cached_sequencing(source_path, detection, cached, resolved_reference_fasta,
+                                         db_path, shared_db, steps),
+                    "fastq": {"r1": str(r1_path), "r2": str(r2_path)}}
+    validate_fastq_pair(r1_path, r2_path)
+    derived_bam = (archive_workspace or work_dir) / "derived.aligned.bam"
     alignment_result = align_fastq_to_bam(
         r1_path,
         r2_path,
@@ -458,6 +487,7 @@ def parse_fastq_source(
     # user-uploaded BAM.
     bam_parse = parse_bam_source(
         derived_bam,
+        archive_workspace=archive_workspace,
         detection=SourceDetection(
             source_format="bam",
             source_kind="alignment_reads",
@@ -482,9 +512,12 @@ def parse_fastq_source(
         }
     )
 
+    if bam_parse.get("status") != "completed":
+        return {**bam_parse, "source": str(source_path), "source_format": "fastq", "steps": steps}
     outputs = dict(bam_parse.get("outputs") or {})
-    outputs["aligned_bam"] = str(derived_bam)
-    outputs["fastq_alignment_manifest"] = alignment_result.get("manifest_path")
+    if not archive_workspace:
+        outputs["aligned_bam"] = str(derived_bam)
+        outputs["fastq_alignment_manifest"] = alignment_result.get("manifest_path")
 
     return {
         "workflow_area": "active-genome-index",
@@ -492,6 +525,7 @@ def parse_fastq_source(
         "source": str(source_path),
         "source_format": "fastq",
         "source_kind": detection.source_kind,
+        "source_member": detection.member_name,
         "sample_slug": sample_slug_from_source(source_path, source_format="fastq"),
         "genome_build": effective_build,
         "aligner": alignment_result.get("aligner"),
@@ -503,7 +537,7 @@ def parse_fastq_source(
         "evidence_dir": str(evidence_dir),
         "reference_dir": str(reference_dir),
         "fastq": {"r1": str(r1_path), "r2": str(r2_path)},
-        "derived_vcf": bam_parse.get("derived_vcf"),
+        **({"derived_vcf": bam_parse.get("derived_vcf")} if not archive_workspace else {}),
         "reference_fasta": str(resolved_reference_fasta),
         "outputs": outputs,
         "steps": steps,
@@ -550,3 +584,16 @@ def _missing_reference_result(
     if extra:
         payload.update(extra)
     return payload
+
+
+def _cached_sequencing(source, detection, cached, reference, db, shared_db, steps):
+    fmt = detection.source_format
+    return {
+        "workflow_area": "active-genome-index", "status": "completed",
+        "source": str(source), "source_member": detection.member_name,
+        "source_format": fmt, "source_kind": detection.source_kind, "genome_build": cached["genome_build"],
+        "sample_slug": sample_slug_from_source(source, source_format=fmt),
+        "reference_fasta": str(reference), "evidence_db": str(db), "shared_evidence_db": str(shared_db),
+        "outputs": {"agi_path": cached["agi_path"]},
+        "steps": [*steps, {"name": "reuse-active-genome-index", "result": cached}],
+    }

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
+from genomi.active_genome_index import source_intake
 from genomi.active_genome_index.active_genome_index import SCHEMA_VERSION, active_genome_index_readiness
 from genomi.active_genome_index.export import export_variants
 from genomi.runtime.sqlite_support import connect_sqlite
@@ -201,7 +202,9 @@ class GenomiRuntimeArrayIntakeTests(ActiveGenomeIndexContractFixtureMixin, Genom
                 )
 
                 self.approve_access()
-                parsed = call_operation("genomi.parse_source", {"source": str(raw)})
+                # Leave an unregistered working database as an interrupted
+                # local builder would. Published snapshots are read-only.
+                parsed = source_intake.parse_source(raw)
                 agi_path = Path(parsed["outputs"]["agi_path"])
                 with connect_sqlite(agi_path) as connection:
                     connection.execute("drop table source_header_lines")
@@ -214,7 +217,7 @@ class GenomiRuntimeArrayIntakeTests(ActiveGenomeIndexContractFixtureMixin, Genom
                 rebuilt = call_operation("genomi.parse_source", {"source": str(raw)})
                 step_result = rebuilt["steps"][0]["result"]
                 self.assertEqual(step_result["status"], "completed")
-                repaired = active_genome_index_readiness(agi_path)
+                repaired = active_genome_index_readiness(rebuilt["outputs"]["agi_path"])
                 self.assertTrue(repaired["complete"])
                 self.assertEqual(repaired["missing_objects"], [])
             finally:
@@ -234,7 +237,9 @@ class GenomiRuntimeArrayIntakeTests(ActiveGenomeIndexContractFixtureMixin, Genom
                 )
 
                 self.approve_access()
-                parsed = call_operation("genomi.parse_source", {"source": str(raw)})
+                # Leave an unregistered working database as an interrupted
+                # local builder would. Published snapshots are read-only.
+                parsed = source_intake.parse_source(raw)
                 agi_path = Path(parsed["outputs"]["agi_path"])
                 with connect_sqlite(agi_path) as connection:
                     connection.execute(

@@ -15,7 +15,6 @@ from ..paths import (
     expand_user_path,
     run_evidence_db_path_for_source,
     run_evidence_dir_for_source,
-    run_output_path_for_source,
     run_project_dir_for_source,
     run_reference_dir_for_source,
     run_work_dir_for_source,
@@ -53,21 +52,12 @@ def infer_agi_record(
         or sample_slug_from_source(agi_intake_path, source_format=effective_format)
     )
     is_vcf = effective_format in {"vcf", "gvcf"}
-    default_agi = (
-        default_agi_path(agi_intake_path, root=root)
-        if is_vcf
-        else run_output_path_for_source(
-            agi_intake_path,
-            ACTIVE_GENOME_INDEX_DB_NAME,
-            source_format=effective_format,
-            root=root,
-        )
-    )
     # Downstream personal artifacts belong to the run across every intake
     # format, independently of the immutable index revision directory.
     work_dir = Path(result.get("work_dir") or run_work_dir_for_source(
         agi_intake_path, source_format=effective_format, root=root
     ))
+    default_agi = default_agi_path(agi_intake_path, root=root) if is_vcf else work_dir / ACTIVE_GENOME_INDEX_DB_NAME
     default_matches = work_dir / CLINVAR_MATCHES_NAME
     default_candidate_inventory = work_dir / CLINVAR_CANDIDATES_NAME
     resolved_agi_path = Path(agi_path or outputs.get("agi_path") or default_agi)
@@ -75,7 +65,7 @@ def infer_agi_record(
         digest = vcf_content_hash(agi_intake_path)
         if digest:
             resolved_agi_path = published_cache(
-                default_agi, digest, agi_id=sample_slug, root=root
+                default_agi, digest, agi_id=sample_slug, agi_format=effective_format, root=root
             ) or resolved_agi_path
     try:
         snapshot_identity = read_agi_snapshot_identity(resolved_agi_path) if resolved_agi_path.is_file() else {}
@@ -87,7 +77,7 @@ def infer_agi_record(
         revision = materialize_immutable_agi_revision(resolved_agi_path)
         agi_revision_path = Path(str(revision["agi_revision_path"]))
         agi_artifact_sha256 = str(revision["agi_artifact_sha256"])
-    if effective_format == "vcf" and agi_revision_path and agi_revision_path == immutable_agi_revision_path(
+    if agi_revision_path and agi_revision_path == immutable_agi_revision_path(
         default_agi, snapshot_identity["agi_snapshot_id"]
     ):
         # A managed cache hit supplies the immutable path directly. Retain

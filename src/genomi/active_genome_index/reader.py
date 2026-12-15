@@ -27,7 +27,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
-from .reference_quality import uses_sequencing_blocks
+from .reference_quality import block_policy
 from ._agi_query import coverage_query, query_variant, read_anchors, read_interval_variants, read_region
 from ._agi_readiness import (
     REFERENCE_PENDING_NOTE,
@@ -139,6 +139,47 @@ class ActiveGenomeIndexReader:
         self.ensure_ready()
         return active_genome_index_summary(self.agi_path)
 
+    def agi_member_sources(self) -> list[JsonObject]:
+        """Return the private, ordered input identities for an authorized group."""
+        with self.connect() as db:
+            if not db.execute("select 1 from sqlite_master where type='table' and name='agi_members'").fetchone():
+                return []
+            has_identity = db.execute(
+                "select 1 from sqlite_master where type='table' and name='agi_member_identity'"
+            ).fetchone()
+            pairs = dict(db.execute("select member,pair_key from agi_member_identity")) if has_identity else {}
+            return [{"member": i, "role": role, "format": fmt, "digest": digest, "pair": pairs.get(i)}
+                    for i, role, fmt, digest in db.execute(
+                        "select member,role,format,digest from agi_members order by member"
+                    )]
+
+    def retained_evidence(self) -> JsonObject:
+        """Cheap inventory for a completed import. Do not scan all WGS records."""
+        with self.connect() as db:
+            tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+            stats = {key: int(n) for key, n in db.execute("select key,value from stats")}
+            ref = db.execute("select value from metadata where key='include_reference'").fetchone()
+            calls = bool(stats.get("total_records"))
+            includes_reference = not ref or json.loads(ref[0]) is not False
+            return {
+                "call_records": calls if includes_reference else bool(stats.get("variant_records")),
+                "reference_blocks": includes_reference and bool(stats.get("reference_records")),
+                "no_calls": includes_reference and bool(stats.get("no_call_records")),
+                **{name: table in tables and bool(db.execute(f"select 1 from {table} limit 1").fetchone())
+                   for name, table in (("structural_observations", "agi_events"),
+                                       ("fragment_depth", "agi_depth_blocks"),
+                                       ("supplemental_calls", "agi_supplement"))},
+            }
+
+    def verify_integrity(self, agi_member_digests: Sequence[str]) -> JsonObject:
+        """Verify the immutable file and its internal record and member counts."""
+        from .integrity import verify_evidence
+        if not self.verified_artifact_sha256 or not self.verified_snapshot_id:
+            raise ValueError("registered_snapshot_required")
+        with self.connect() as db:
+            data = verify_evidence(db, agi_member_digests)
+        return {**data, "agi_snapshot_bytes": self.agi_path.stat().st_size}
+
     def multi_evidence(self, chrom=None, start=None, end=None, *, limit=100) -> JsonObject:
         """Read member provenance, structural observations and measured depth."""
         from .multi_evidence import tracks
@@ -198,7 +239,7 @@ class ActiveGenomeIndexReader:
     ) -> list[list[JsonObject]]:
         """Read one group per closed interval in input order, with independent limits."""
         with self.connect() as connection:
-            sequencing_blocks = uses_sequencing_blocks(connection)
+            sequencing_blocks = block_policy(connection)
             return [
                 read_region(
                     connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only,

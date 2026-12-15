@@ -40,10 +40,10 @@ lives at.
 
 Genomi is an open-source AI agent runtime that turns your AI agent into a personal DNA expert.
 Works with Claude Code, Codex, OpenClaw, Hermes, and any MCP-capable host. It gives the agent a private
-workspace: your variants in a local Active Genome Index, public genetics evidence ready to
-query, memory of what you explored, and report tools that turn DNA questions
-into evidence-backed answers. Your genome stays on your machine. The agent
-does the work.
+workspace: your variants in a local [Active Genome Index (AGI)](#what-is-agi),
+public genetics evidence ready to query, memory of what you explored, and
+report tools that turn DNA questions into evidence-backed answers. Your
+genome stays on your machine. The agent does the work.
 
 ## Launch video
 
@@ -341,17 +341,38 @@ evidence sources that keep the answer honest.
 
 | Layer | What you get |
 | --- | --- |
-| Active Genome Index | A local, queryable ledger of alleles, zygosity, quality, depth, filters, and callability context from your genome source. |
+| Active Genome Index (AGI) | A local database of genotypes, read depth, quality scores, and filters you can query by site or region. |
 | Evidence Library | Focused tools for variants, ClinVar, GWAS, HPO, pharmacogenomics, ancestry context, PRS, and sequence utilities. |
 | Journal | A running log of what you explored, what mattered, and which evidence supported it. |
 | Skills | Agent instructions for routing questions, asking for approval, preserving source priors, and answering clearly. |
 
+### What is AGI?
+
+The **Active Genome Index (AGI)** is a local database Genomi builds from
+your DNA files. It lets your agent query genotypes, coverage, and quality
+at a specific site without reopening those files.
+
+**“My VCF doesn’t list this variant. Did the test get a clear result at that site?”**
+A high-quality reference block in a gVCF can show
+that the site matched the reference sequence. A missing entry in a
+variant-only VCF leaves that question open.
+
+- **`compact` (default)** keeps the extracted evidence without
+  storing a second copy of the raw reads. With the originals offline, you
+  can still review calls against updated ClinVar records, add files, and
+  export a backup.
+- **`complete`** also archives the original files for byte-exact
+  recovery or reanalysis from the supplied reads. Allow extra disk space
+  and keep [archives and backups](docs/agi-storage.md) on protected storage.
+  Both are unencrypted.
+
 ### Bringing your own genome
 
-Genomi reads your DNA from wherever it already lives. Point it at any VCF or
-gVCF you have on disk — clinical exports, research callsets, anything that
-follows the spec — and the rest of the pipeline reuses the same Active
-Genome Index regardless of where the file came from.
+Point Genomi at a local VCF or gVCF, or [combine files for one sample](docs/multi-file-agi.md).
+For example, start with small-variant, CNV, and SV files, then add paired
+FASTQs or a BAM/CRAM alignment later. Genomi checks for sample mismatches
+and keeps the previous snapshot available for comparison. Originals stay
+in place unless you approve a move on the same filesystem.
 
 Direct-to-consumer providers are supported natively too. Hand Genomi the
 deliverable straight from your account export and it figures out the rest:

@@ -49,40 +49,16 @@ def create_active_genome_index(
     agi_path.parent.mkdir(parents=True, exist_ok=True)
     _guard_agi_rebuild(agi_path)
     effective_source_format = source_format or ("gvcf" if include_reference else "vcf")
-    # Schema v3 contract: the Active Genome Index must always carry a
-    # canonical bgzip source so capability tools never reopen the intake.
-    # Skip the canonical step ONLY when the caller passed us a bgzf-indexed
-    # file that already lives under the Active Genome Index work dir (i.e. parse_source
-    # routed through `<work_dir>/source/canonical.vcf.gz`, or a prior
-    # create_active_genome_index materialized a per-Active-Genome-Index canonical here). Any external
-    # bgzip — even with a .gzi sibling — must be re-materialized into the
-    # Active Genome Index directory so it owns the bytes it
-    # serves.
-    from .canonical import (
-        build_canonical_bgzip,
-        canonical_paths_for_active_genome_index,
-        canonical_vcf_path,
-    )
+    # Only private work names may be reclaimed. Compare names without
+    # following links, since a native BGZF keeps its bytes at the input.
+    from .canonical import build_canonical_bgzip, canonical_paths_for_active_genome_index, canonical_vcf_path
 
     per_active_genome_index_canonical, per_active_genome_index_gzi = canonical_paths_for_active_genome_index(agi_path)
-    # The only paths the Active Genome Index considers "already canonical"
-    # are the two it would itself materialize: parse_source's standard
-    # `<work_dir>/source/canonical.vcf.gz`, or the per-Active-Genome-Index variant from
-    # `canonical_paths_for_active_genome_index`. Anything else — including an external
-    # bgzip with a .gzi sibling that happens to share a parent directory —
-    # is re-materialized so the Active Genome Index owns the bytes it serves.
     owned_canonicals = {
-        Path(canonical_vcf_path(agi_path.parent)).resolve(),
-        per_active_genome_index_canonical.resolve(),
+        canonical_vcf_path(agi_path.parent).absolute(),
+        per_active_genome_index_canonical.absolute(),
     }
-    try:
-        resolved_input = Path(vcf_path).resolve()
-    except OSError:
-        resolved_input = Path(vcf_path)
-    already_canonical = (
-        Path(str(vcf_path) + ".gzi").exists()
-        and resolved_input in owned_canonicals
-    )
+    already_canonical = Path(str(vcf_path) + ".gzi").exists() and vcf_path.absolute() in owned_canonicals
     if not already_canonical:
         # Per-Active-Genome-Index canonical so two Active Genome Index files that share a parent dir
         # (e.g. test_genotype_support_classifies_supported_and_weak_calls)
@@ -427,6 +403,13 @@ def append_reference_pass(
     # is ours to reclaim once the reference tail lands.
     owns_canonical = vcf_path is None
     vcf_path = Path(vcf_path) if vcf_path is not None else _canonical_source_for_index(agi_path)
+    if owns_canonical:
+        from .canonical import canonical_paths_for_active_genome_index, canonical_vcf_path
+        if vcf_path.absolute() not in {
+            canonical_vcf_path(agi_path.parent).absolute(),
+            canonical_paths_for_active_genome_index(agi_path)[0].absolute(),
+        }:
+            raise ValueError("invalid_reference_work_path")
     workers = _resolved_parallel_workers(vcf_path, parallel_workers=parallel_workers, max_records=None)
     with _active_genome_index_build_lock(agi_path):
         ensure_active_genome_index_complete(agi_path)
@@ -438,6 +421,9 @@ def append_reference_pass(
                 "agi_path": str(agi_path),
                 "reference_pending": False,
             }
+        expected = readiness["metadata"].get("source_content_sha256") if vcf_path.is_symlink() else None
+        if expected and _source_content_sha256(vcf_path) != expected:
+            raise ValueError("reference_input_changed")
         connection = connect_existing(agi_path)
         shard_paths: list[Path] = []
         try:
@@ -455,6 +441,8 @@ def append_reference_pass(
             context = _multiprocessing_context()
             with context.Pool(processes=len(tasks)) as pool:
                 shard_results = pool.map(shard_worker, tasks)
+            if expected and _source_content_sha256(vcf_path) != expected:
+                raise ValueError("reference_input_changed")
             _merge_active_genome_index_shards(connection, shard_results)
             _rotate_agi_snapshot_identity(connection)
             _mark_active_genome_index_build_completed(connection)

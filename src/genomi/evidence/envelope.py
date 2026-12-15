@@ -854,7 +854,7 @@ def derive_default_envelope(operation: str, result: dict[str, Any]) -> dict[str,
     if coverage_state == "out_of_scope_for_input":
         status = coverage_state
     if status in {"out_of_scope_for_input", "active_genome_index_incomplete", "active_genome_index_needs_reparse",
-                  "active_genome_index_schema_too_new", "unverified_source_records_only"} or status.endswith(("_failed", "approval_required")) or status.startswith(("invalid", "unknown", "missing", "wrong", "blocked", "needs", "requires", "not_")):
+                  "active_genome_index_needs_migration", "active_genome_index_schema_too_new", "unverified_source_records_only"} or status.endswith(("_failed", "approval_required")) or status.startswith(("invalid", "unknown", "missing", "wrong", "blocked", "needs", "requires", "not_")):
         return not_assessed(
             operation=operation,
             reason=f"Operation reported status={status!r}.",
@@ -964,6 +964,8 @@ def _status_guidance(status: str) -> list[str]:
         return ["background_job_context_changed:verify_session_and_genome_before_retry"]
     if status == "out_of_scope_for_input":
         return ["out_of_scope_for_input:verify_input_against_source_scope"]
+    if status == "active_genome_index_needs_migration":
+        return ["active_genome_index_needs_migration:migrate_snapshot_before_interpretation"]
     if status in {"active_genome_index_incomplete", "active_genome_index_needs_reparse"}:
         return ["active_genome_index_incomplete:resume_index_before_interpretation"]
     if status == "unverified_source_records_only":

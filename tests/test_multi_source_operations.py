@@ -103,35 +103,22 @@ class MultiSourceOperationTests(GenomiRuntimeTestCase):
         self.assertEqual(reused["check"]["params"], {"job_id": pending["job_id"]})
         launch.assert_called_once()
 
-    def test_stale_rebuild_uses_registered_group_and_original_owner(self):
-        folder = Path(self._home_tmp.name)
-        manifest = folder / "private.json"
-        manifest.touch()
-        index = folder / "agi.sqlite"
-        index.touch()
-        record = {
-            "agi_intake_source_path": str(manifest), "agi_path": str(index), "agi_source_format": "multi",
-            "genome_build": "GRCh38",
-        }
-        registry = {
-            "agis": {"agi1": record},
-            "users": {"U": {"nickname": "Synthetic", "agi_ids": ["agi1"]}},
-        }
+    def test_update_repairs_group_offline_and_blocks_ambiguous_ownership(self):
+        from tests.support.active_genome_index.migration_fixtures import registered_group
+
+        run = registered_group(Path(self._home_tmp.name))
         with (
-            mock.patch.object(context, "load_registry", return_value=registry),
-            mock.patch.object(handlers_admin, "_stored_agi_schema", return_value=1),
-            mock.patch.object(handlers_admin, "_effective_runtime_schema", return_value=2),
-            mock.patch.object(source_intake, "load_multi_source", return_value=self.group) as load,
+            mock.patch.object(handlers_admin, "_effective_runtime_schema", return_value=12),
             mock.patch.object(background_jobs, "start_operation_job", return_value={"job_id": "job1"}) as start,
         ):
-            outcome = handlers_admin._reparse_stale_genomes()
+            outcome = handlers_admin._migrate_stale_genomes()
             self.assertEqual(outcome["launched"][0]["job_id"], "job1")
-            registry["users"]["V"] = {"nickname": "Other", "agi_ids": ["agi1"]}
-            self.assertEqual(handlers_admin._reparse_stale_genomes()["skipped"][0]["reason"], "multi_source_owner_unresolved")
-        load.assert_called_once_with(manifest)
-        start.assert_called_once_with("genomi.parse_source", {
-            "source": self.group, "user_nickname": "Synthetic", "genome_build": "GRCh38", "force": True,
-        })
+            registry = context.load_registry()
+            registry["users"]["V"] = {"user_id": "V", "nickname": "Other", "agi_ids": [run["agi_id"]]}
+            context.save_registry(registry)
+            skipped = handlers_admin._migrate_stale_genomes()["skipped"]
+            self.assertEqual(skipped[0]["reason"], "agi_owner_unresolved")
+        start.assert_called_once_with("active_genome_index.migrate", {"agi_snapshot_id": run["agi_snapshot_id"]})
 
     def test_background_vcfs_publish_one_private_index_and_scoped_access(self):
         members = []

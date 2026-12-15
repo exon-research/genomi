@@ -75,6 +75,11 @@ def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: b
 def _type(schema: dict[str, Any]) -> str:
     if schema.get("description") == "Local filesystem path.":
         return "path"
+    if any("const" in branch for branch in schema.get("oneOf", ())):
+        return " or ".join(
+            _literal(item["const"]) if "const" in item else _type(item)
+            for item in schema["oneOf"]
+        )
     if isinstance(schema.get("type"), list):
         return " or ".join(schema["type"])
     kind = str(schema.get("type") or "any")

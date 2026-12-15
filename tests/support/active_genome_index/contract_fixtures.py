@@ -142,9 +142,9 @@ class ActiveGenomeIndexContractFixtureMixin:
         path.write_bytes(lzma.compress(content.encode("utf-8")))
         return path
 
-    def _fastq_record_bytes(self) -> bytes:
-        sequence = "ACGT" * 40
-        return f"@contract\n{sequence}\n+\n{'I' * len(sequence)}\n".encode("utf-8")
+    def _fastq_record_bytes(self, mate: int) -> bytes:
+        sequence = ("ACGT" if mate == 1 else "TGCA") * 40
+        return f"@contract/{mate}\n{sequence}\n+\n{'I' * len(sequence)}\n".encode("utf-8")
 
     def _write_reference_fasta(self, path: Path) -> Path:
         path.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
@@ -177,54 +177,46 @@ class ActiveGenomeIndexContractFixtureMixin:
         return self._write_tar_member(stem.with_suffix(".tar.gz"), "reads/synthetic.cram", cram.read_bytes())
 
     def _write_bam_source(self, path: Path) -> Path:
-        path.write_bytes(b"BAM\x01")
+        import pysam
+        header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "1", "LN": 1000}]}
+        with pysam.AlignmentFile(str(path), "wb", header=header):
+            pass
         return path
 
     def _write_bam_zip_source(self, stem: Path) -> Path:
         path = stem.with_name("Nebula_Genomics_BAM_format.zip")
-        return self._write_zip_member(path, "reads/Nebula_Genomics_BAM_format.bam", b"BAM\x01")
+        return self._write_zip_member(path, "reads/Nebula_Genomics_BAM_format.bam",
+                                      self._write_bam_source(stem.with_suffix(".bam")).read_bytes())
 
     def _write_bam_tar_source(self, stem: Path) -> Path:
         path = stem.with_name("Nebula_Genomics_BAM_format.tar.gz")
-        return self._write_tar_member(path, "reads/Nebula_Genomics_BAM_format.bam", b"BAM\x01")
+        return self._write_tar_member(path, "reads/Nebula_Genomics_BAM_format.bam",
+                                      self._write_bam_source(stem.with_suffix(".bam")).read_bytes())
 
     def _write_fastq_sources(self, r1_path: Path) -> Path:
         r2_path = r1_path.with_name(r1_path.name.replace("_R1_", "_R2_"))
-        record = self._fastq_record_bytes()
-        with gzip.open(r1_path, "wb") as handle:
-            handle.write(record)
-        with gzip.open(r2_path, "wb") as handle:
-            handle.write(record)
+        for mate, path in enumerate((r1_path, r2_path), 1):
+            with gzip.open(path, "wb") as handle:
+                handle.write(self._fastq_record_bytes(mate))
         return r1_path
 
     def _write_fastq_pair_sources(self, r1_path: Path) -> Path:
         r2_path = r1_path.with_name(r1_path.name.replace("_R1_", "_R2_"))
-        record = self._fastq_record_bytes()
-        r1_path.write_bytes(record)
-        r2_path.write_bytes(record)
+        r1_path.write_bytes(self._fastq_record_bytes(1))
+        r2_path.write_bytes(self._fastq_record_bytes(2))
         return r1_path
 
+    def _compressed_mates(self):
+        return [
+            (f"reads/PGP_PUBLIC_SA_L001_R{mate}_001.fastq.gz", gzip.compress(self._fastq_record_bytes(mate)))
+            for mate in (1, 2)
+        ]
+
     def _write_fastq_zip_sources(self, stem: Path) -> Path:
-        path = stem.with_name("GENOS_fastq_pair.zip")
-        record = self._fastq_record_bytes()
-        return self._write_zip_members(
-            path,
-            [
-                ("reads/PGP_PUBLIC_SA_L001_R1_001.fastq.gz", gzip.compress(record)),
-                ("reads/PGP_PUBLIC_SA_L001_R2_001.fastq.gz", gzip.compress(record)),
-            ],
-        )
+        return self._write_zip_members(stem.with_name("GENOS_fastq_pair.zip"), self._compressed_mates())
 
     def _write_fastq_tar_sources(self, stem: Path) -> Path:
-        path = stem.with_name("GENOS_fastq_pair.tar.gz")
-        record = self._fastq_record_bytes()
-        return self._write_tar_members(
-            path,
-            [
-                ("reads/PGP_PUBLIC_SA_L001_R1_001.fastq.gz", gzip.compress(record)),
-                ("reads/PGP_PUBLIC_SA_L001_R2_001.fastq.gz", gzip.compress(record)),
-            ],
-        )
+        return self._write_tar_members(stem.with_name("GENOS_fastq_pair.tar.gz"), self._compressed_mates())
 
     @contextmanager
     def _mock_derived_vcf_materialization(self):
@@ -249,7 +241,7 @@ class ActiveGenomeIndexContractFixtureMixin:
         force: bool = False,
     ) -> dict[str, object]:
         del r1, r2, reference_fasta, aligner, threads, force
-        Path(output_bam).write_bytes(b"BAM\x01")
+        self._write_bam_source(Path(output_bam))
         return {
             "status": "completed",
             "aligner": "bwa-mem2",

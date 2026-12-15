@@ -39,6 +39,8 @@ def active_agi_record(context: JsonObject | None = None, root: str | Path | None
         agi = state.get("agis", {}).get(str(active_id))
         if isinstance(agi, dict):
             return agi
+    if state.get("active_user_id") in registry.get("users", {}):
+        return None
     return _default_selected_agi(registry=registry)
 
 
@@ -58,6 +60,7 @@ def set_active_agi_from_source(
     genotype_reference_fasta: str | Path | None = None,
     genome_build: str | None = None,
     grant_access: bool = False,
+    archive_seal=None,
     root: str | Path | None = None,
 ) -> JsonObject:
     run = infer_agi_record(
@@ -74,12 +77,24 @@ def set_active_agi_from_source(
         genome_build=genome_build,
         root=root,
     )
+    reads = (operation_result or {}).get("fastq") or {}
+    if (run.get("agi_source_format") == "fastq" and not run.get("agi_source_member")
+            and reads.get("r2") and status == "parsed"):
+        from ...active_genome_index.identity import source_content_sha256
+        run["agi_mate_digest"] = source_content_sha256(reads["r2"])
     with context_authority_lock(root):
         context = load_context(root)
         registry = load_registry(root)
         agi_id = str(run["agi_id"])
         if run.get("agi_source_format") == "multi":
-            user_nickname = _combined_owner(registry, run, user_nickname)
+            run["agi_parent_snapshot_id"] = (operation_result or {}).get("agi_parent_snapshot_id")
+            user_nickname = _combined_owner(registry, run, user_nickname, root)
+        elif status == "parsed":
+            from .agi_originals import original_digests
+            run["agi_member_digests"] = sorted(original_digests(run))
+            user_nickname = _existing_owner(registry, run, user_nickname)
+        if archive_seal:
+            archive_seal.bind(run)
         previous = context.get("agis", {}).get(agi_id) or registry.get(
             "agis", {}
         ).get(agi_id)
@@ -205,23 +220,44 @@ def _auto_selected_agi_record(root: str | Path | None) -> JsonObject | None:
     return _default_selected_agi(root)
 
 
-def _combined_owner(registry, run, nickname):
+def _combined_owner(registry, run, nickname, root):
     """Do not silently move one member, or a group, to another person's profile."""
     import json
     manifest = json.loads(Path(run["agi_intake_source_path"]).read_text())
+    from .agi_originals import original_digests
+    from .agi_access import active_accessible_agi_record
     digests = set(manifest["digests"])
+    base_snapshot = run.get("agi_parent_snapshot_id")
+    if manifest["source"].get("base_agi_snapshot_id") != base_snapshot:
+        raise ValueError("manifest_changed")
+    if base_snapshot:
+        parent = active_accessible_agi_record(root=root)
+        if not parent or parent.get("agi_snapshot_id") != base_snapshot:
+            raise ValueError("approved_active_snapshot_required")
+        inherited = original_digests(parent)
+        if (sorted(inherited) != sorted(manifest.get("inherited_digests", []))
+                or digests.intersection(inherited)):
+            raise ValueError("base_membership_mismatch")
+        digests.update(inherited)
     run["agi_member_digests"] = sorted(digests)
+    return _existing_owner(registry, run, nickname, require_explicit=True)
+
+
+def _existing_owner(registry, run, nickname, *, require_explicit=False):
+    from .agi_originals import original_digests
+
     related = {run["agi_id"]}
+    digests = set(original_digests(run))
     for key, other in registry.get("agis", {}).items():
-        if other.get("source_content_sha256") in digests:
-            related.add(key)
-        if digests.intersection(other.get("agi_member_digests") or []):
+        # Read imports can derive identical sparse VCFs for different
+        # samples. Only the original input identities establish ownership.
+        if digests.intersection(original_digests(other)):
             related.add(key)
     owners = [user for user in registry.get("users", {}).values() if related.intersection(user.get("agi_ids", []))]
     if len(owners) > 1 or (owners and nickname and nickname.casefold() != owners[0]["nickname"].casefold()):
         raise ValueError("member_owner_mismatch")
     if owners:
         return owners[0]["nickname"]
-    if registry.get("users") and not nickname:
+    if require_explicit and registry.get("users") and not nickname:
         raise ValueError("explicit_genome_owner_required")
     return nickname

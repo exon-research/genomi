@@ -7,14 +7,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ...active_genome_index import source_intake
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, resources, skill_assets
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import registry as library_registry
 from ...runtime.libraries.manager import inventory as library_inventory
 from ...runtime.libraries.manager import status as library_status
-from ...runtime.paths import expand_user_path, genomi_data_root
+from ...runtime.paths import genomi_data_root
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
@@ -55,7 +54,7 @@ def _genomi_set_response_profile(params: JsonObject) -> JsonObject:
 def _genomi_install(params: JsonObject) -> JsonObject:
     # `genomi install` always updates everything that can be
     # updated: runtime code, host-agent skill links, reference libraries,
-    # retrieval indexes, and a background reparse of every stale genome. There
+    # retrieval indexes, and migration of approved stale genome indexes. There
     # are deliberately no per-step skip flags — exposing them only invited a
     # host agent to rationalize a do-nothing "setup-only" call as a valid
     # update. The single real gate is the env var GENOMI_SKIP_RUNTIME_GIT_PULL,
@@ -65,7 +64,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
     # names a targeted subset (e.g. clinvar-grch38) for the on-demand
     # "install this missing library" prompts surfaced across the capabilities.
     # It is not a skip lever: install always runs, reindex always follows, and
-    # the runtime/reparse steps are unconditional.
+    # the runtime and migration checks are unconditional.
     libraries = _str(params, "libraries", "everything").strip()
     if not libraries:
         raise OperationError("invalid_params", "libraries is required. Use everything (the default) or a specific library selection such as common-questions or clinvar-grch38.")
@@ -114,15 +113,11 @@ def _genomi_install(params: JsonObject) -> JsonObject:
             "errors": errors,
         }
 
-    # After the runtime may have changed (git pull), reparse genomes whose stored
-    # index schema is older than the on-disk schema. Each reparse runs as a
-    # background job (fresh subprocess at the new schema), so install returns
-    # immediately with job ids to poll rather than blocking on full rebuilds.
-    reparse_result = _reparse_stale_genomes()
     registry_result = runtime_context.reconcile_current_agi_registry()
+    migration = _migrate_stale_genomes()
 
     return {
-        "status": "partial" if install_result.get("status") == "partial" else "completed",
+        "status": "partial" if install_result.get("status") == "partial" or migration["skipped"] else "completed",
         "genomi_home": str(genomi_data_root()),
         "libraries_requested": libraries,
         "install_scope": _genomi_install_scope(),
@@ -130,7 +125,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
         "host_skill_links": host_skill_links,
         "install": install_result,
         "reindex": reindex_result,
-        "reparse": reparse_result,
+        "agi_migration": migration,
         "registry": registry_result,
         "active_response_profile": active_profile,
         "library_inventory": library_inventory(),
@@ -216,7 +211,7 @@ def _genomi_install_scope() -> JsonObject:
             "host_skill_links",
             "public_reference_libraries",
             "retrieval_indexes",
-            "stale_genome_reparse",
+            "stale_genome_migration",
             "response_profile",
         ],
         "does_not_update": [
@@ -445,7 +440,7 @@ def _effective_runtime_schema() -> int:
 
     Probed in a fresh subprocess so a git pull performed earlier in this same
     call is reflected, even though the running process still holds the old
-    constant. The reparse jobs are themselves fresh subprocesses, so they build
+    constant. The migration jobs are themselves fresh subprocesses, so they build
     at this schema. Falls back to the in-process constant if the probe fails."""
     from ...active_genome_index._agi_schema import SCHEMA_VERSION
 
@@ -465,88 +460,19 @@ def _effective_runtime_schema() -> int:
     return SCHEMA_VERSION
 
 
-def _stored_agi_schema(agi_path: str) -> int | None:
-    from ...active_genome_index.active_genome_index import stored_schema_version
+def _agi_migrate(params: JsonObject) -> JsonObject:
+    from ...runtime.context.agi_migration import migrate_agi
 
-    return stored_schema_version(agi_path)
+    snapshot = params.get("agi_snapshot_id")
+    if not isinstance(snapshot, str) or not snapshot.strip():
+        raise OperationError("invalid_params", "agi_snapshot_id is required")
+    return migrate_agi(snapshot)
 
 
-def _reparse_stale_genomes() -> JsonObject:
-    """Launch a background reparse for every registered genome whose stored
-    index schema is older than the on-disk runtime schema.
+def _migrate_stale_genomes() -> JsonObject:
+    from ...runtime.context.agi_migration import schedule_agi_migrations
 
-    Reparse jobs run via the standard background machinery (a fresh job-worker
-    subprocess that builds at the current on-disk schema). start_operation_job
-    dedups on source, so re-running install attaches to an in-flight reparse
-    rather than starting a second one. A genome whose source is gone cannot be
-    rebuilt — it is reported, not launched."""
-    from ...runtime import background_jobs
-
-    effective_schema = _effective_runtime_schema()
-    registry = runtime_context.load_registry()
-    agis = registry.get("agis", {})
-    checked = 0
-    launched: list[JsonObject] = []
-    skipped: list[JsonObject] = []
-    for agi_id, record in agis.items():
-        if not isinstance(record, dict):
-            continue
-        agi_path = record.get("agi_path")
-        resolved_agi_path = expand_user_path(str(agi_path)) if agi_path else None
-        if not resolved_agi_path or not resolved_agi_path.exists():
-            continue
-        checked += 1
-        stored = _stored_agi_schema(str(resolved_agi_path))
-        if stored is None or stored >= effective_schema:
-            continue
-        agi_intake_source_path = record.get("agi_intake_source_path")
-        resolved_agi_intake_source_path = (
-            expand_user_path(str(agi_intake_source_path))
-            if agi_intake_source_path
-            else None
-        )
-        agi_intake_source_available = bool(
-            resolved_agi_intake_source_path and resolved_agi_intake_source_path.exists()
-        )
-        entry: JsonObject = {
-            "agi_id": agi_id,
-            "stored_agi_schema_version": stored,
-            "agi_intake_source_available": agi_intake_source_available,
-        }
-        if not agi_intake_source_available:
-            skipped.append({**entry, "reason": "agi_intake_source_unavailable"})
-            continue
-        params: JsonObject = {"source": str(resolved_agi_intake_source_path), "force": True}
-        if record.get("agi_source_format") == "multi":
-            owners = [
-                user["nickname"] for user in registry.get("users", {}).values()
-                if agi_id in user.get("agi_ids", ()) and user.get("nickname")
-            ]
-            if len(owners) != 1:
-                skipped.append({**entry, "reason": "multi_source_owner_unresolved"})
-                continue
-            try:
-                params["source"] = source_intake.load_multi_source(resolved_agi_intake_source_path)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                skipped.append({**entry, "reason": "multi_source_manifest_unavailable"})
-                continue
-            params["user_nickname"] = owners[0]
-            for key in ("genome_build", "reference_fasta"):
-                if record.get(key):
-                    params[key] = record[key]
-        try:
-            job = background_jobs.start_operation_job("genomi.parse_source", params)
-            launched.append({**entry, "job_id": job.get("job_id")})
-        except Exception as exc:  # pragma: no cover - best effort per genome
-            reason = "launch_failed" if record.get("agi_source_format") == "multi" else f"launch_failed: {exc}"
-            skipped.append({**entry, "reason": reason})
-    return {
-        "effective_agi_schema_version": effective_schema,
-        "checked": checked,
-        "stale": len(launched) + len(skipped),
-        "launched": launched,
-        "skipped": skipped,
-    }
+    return schedule_agi_migrations(_effective_runtime_schema())
 
 
 def _tail(text: str, *, limit: int = 4000) -> str:

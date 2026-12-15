@@ -11,6 +11,7 @@ from typing import Any
 import json
 import sqlite3
 from ._agi_schema import ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED, ACTIVE_GENOME_INDEX_BUILD_STATUS_VARIANTS_READY, REQUIRED_QUERY_OBJECTS, SCHEMA_VERSION, _rows_as_dicts, _sort_bins, connect, connect_existing, default_agi_path
+from ._agi_schema import GROUP_INDEXES, GROUP_TABLES, MIGRATABLE_SCHEMA_VERSIONS
 from .identity import AGI_SNAPSHOT_METADATA_FIELDS, agi_snapshot_identity_from_metadata
 
 
@@ -145,11 +146,12 @@ def ensure_active_genome_index_complete(agi_path: str | Path) -> None:
         return
     status = readiness.get("status") or "incomplete"
     reason = readiness.get("reason") or "active_genome_index_not_complete"
+    if reason == "active_genome_index_needs_migration":
+        raise ActiveGenomeIndexNeedsMigration(readiness["agi_snapshot_id"])
     if reason == "active_genome_index_needs_reparse":
         raise ActiveGenomeIndexNeedsReparse(
-            f"Active Genome Index predates the current schema "
-            f"(SCHEMA_VERSION={SCHEMA_VERSION}); re-run genomi.parse_source "
-            "to rebuild it before any capability tool can read it."
+            "This index lacks the evidence needed for an offline upgrade. "
+            "A complete import of the original source is required."
         )
     if reason == "active_genome_index_schema_too_new":
         raise ActiveGenomeIndexSchemaTooNew(
@@ -324,6 +326,15 @@ def _fail_example_rows(connection: sqlite3.Connection, limit: int, *, variants_o
         )
     return examples
 
+def incomplete_array_rows(metadata: dict[str, Any]) -> bool:
+    from .source_intake.agi_store import _ARRAY_ROW_VERSION
+    from .source_intake.arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
+
+    array = (metadata.get("source_kind") == "consumer_genotype_array"
+             or metadata.get("source_format") in SUPPORTED_CONSUMER_ARRAY_FORMATS)
+    return array and metadata.get("array_row_version") != _ARRAY_ROW_VERSION
+
+
 def _active_genome_index_readiness_from_connection(connection: sqlite3.Connection) -> dict[str, Any]:
     objects = {
         (row["type"], row["name"])
@@ -347,7 +358,11 @@ def _active_genome_index_readiness_from_connection(connection: sqlite3.Connectio
             row["key"]: int(row["value"])
             for row in connection.execute("select key, value from stats")
         }
-    missing_objects = sorted(f"{kind}:{name}" for kind, name in REQUIRED_QUERY_OBJECTS - objects)
+    required = REQUIRED_QUERY_OBJECTS
+    if metadata.get("source_kind") == "multi_file":
+        required = required | {("table", name) for name in GROUP_TABLES} | {("index", name) for name in GROUP_INDEXES}
+    missing = required - objects
+    missing_objects = sorted(f"{kind}:{name}" for kind, name in missing)
     missing_metadata = sorted(
         field
         for field in AGI_SNAPSHOT_METADATA_FIELDS
@@ -359,7 +374,18 @@ def _active_genome_index_readiness_from_connection(connection: sqlite3.Connectio
     status = str(metadata.get("active_genome_index_build_status") or ("completed" if marker_complete else "unknown"))
     schema_compat = check_agi_schema_compatibility(connection)
     schema_reason: str | None = None
-    if schema_compat == AGI_SCHEMA_NEEDS_REPARSE:
+    repairable = (marker_complete and status == ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED
+                  and snapshot_identity_valid and bool(stats) and metadata.get("max_records") is None)
+    if schema_compat != AGI_SCHEMA_TOO_NEW and incomplete_array_rows(metadata):
+        schema_compat = AGI_SCHEMA_NEEDS_REPARSE
+    elif schema_compat == AGI_SCHEMA_NEEDS_MIGRATION and not repairable:
+        schema_compat = AGI_SCHEMA_NEEDS_REPARSE
+    elif schema_compat == AGI_SCHEMA_CURRENT and repairable and missing and all(k == "index" for k, _ in missing):
+        schema_compat = AGI_SCHEMA_NEEDS_MIGRATION
+    if schema_compat == AGI_SCHEMA_NEEDS_MIGRATION:
+        status = AGI_SCHEMA_NEEDS_MIGRATION
+        schema_reason = "active_genome_index_needs_migration"
+    elif schema_compat == AGI_SCHEMA_NEEDS_REPARSE:
         status = "needs_reparse"
         schema_reason = "active_genome_index_needs_reparse"
     elif schema_compat == AGI_SCHEMA_TOO_NEW:
@@ -428,8 +454,12 @@ def _public_active_genome_index_readiness(readiness: dict[str, Any], *, agi_path
         "reason": readiness.get("reason"),
         "missing_objects": list(readiness.get("missing_objects") or []),
         "missing_metadata": list(readiness.get("missing_metadata") or []),
-        "retry_operation": "genomi.parse_source",
     }
+    if not complete:
+        result["retry_operation"] = {
+            "active_genome_index_needs_migration": "active_genome_index.migrate",
+            "active_genome_index_schema_too_new": "genomi.install",
+        }.get(result["reason"], "genomi.parse_source")
     metadata = readiness.get("metadata") or {}
     header = metadata.get("header") if isinstance(metadata, dict) else None
     if isinstance(header, dict) and len(header.get("samples") or []) > 1:
@@ -482,9 +512,19 @@ def _reference_pass_job_status(metadata: dict[str, Any]) -> dict[str, Any] | Non
 
 AGI_SCHEMA_CURRENT = "current"
 
+AGI_SCHEMA_NEEDS_MIGRATION = "needs_migration"
+
 AGI_SCHEMA_NEEDS_REPARSE = "needs_reparse"
 
 AGI_SCHEMA_TOO_NEW = "too_new"
+
+class ActiveGenomeIndexNeedsMigration(RuntimeError):
+    """The retained evidence is eligible for an offline upgrade attempt."""
+
+    def __init__(self, agi_snapshot_id: str):
+        self.agi_snapshot_id = agi_snapshot_id
+        super().__init__("Migrate this Active Genome Index before querying it.")
+
 
 class ActiveGenomeIndexNeedsReparse(RuntimeError):
     """Raised when an on-disk Active Genome Index predates the current
@@ -503,19 +543,19 @@ def canonical_source_for_active_genome_index(connection: sqlite3.Connection) -> 
     re-opens it via `pysam.libcbgzf.BGZFile` to append the reference-block tail,
     then reclaims it. Capability tools never read it — they read the SQLite index.
 
-    This is also the lifecycle gate. Every capability tool resolves
-    through here, so we enforce schema-version compatibility once:
-    older Active Genome Indexes raise `ActiveGenomeIndexNeedsReparse`;
-    newer ones raise `ActiveGenomeIndexSchemaTooNew`. The same `< / == / >`
-    compatibility rule is used by `_cached_active_genome_index_if_usable`.
+    The reference pass must run against a compatible build.
     """
 
     compatibility = check_agi_schema_compatibility(connection)
+    if compatibility == AGI_SCHEMA_NEEDS_MIGRATION:
+        state = _active_genome_index_readiness_from_connection(connection)
+        if state.get("reason") == "active_genome_index_needs_migration":
+            raise ActiveGenomeIndexNeedsMigration(state["metadata"]["agi_snapshot_id"])
+        compatibility = AGI_SCHEMA_NEEDS_REPARSE
     if compatibility == AGI_SCHEMA_NEEDS_REPARSE:
         raise ActiveGenomeIndexNeedsReparse(
-            f"Active Genome Index predates the current schema "
-            f"(SCHEMA_VERSION={SCHEMA_VERSION}); re-run genomi.parse_source "
-            "to rebuild it before any capability tool can read it."
+            "This index lacks the evidence needed for an offline upgrade. "
+            "A complete import of the original source is required."
         )
     if compatibility == AGI_SCHEMA_TOO_NEW:
         raise ActiveGenomeIndexSchemaTooNew(
@@ -534,16 +574,7 @@ def canonical_source_for_active_genome_index(connection: sqlite3.Connection) -> 
     return Path(json.loads(row[0]))
 
 def check_agi_schema_compatibility(connection: sqlite3.Connection) -> str:
-    """Compare the stored Active Genome Index schema_version to the runtime's
-    current SCHEMA_VERSION.
-
-    Returns one of:
-    - AGI_SCHEMA_CURRENT: stored == current; safe to read.
-    - AGI_SCHEMA_NEEDS_REPARSE: stored < current; the Active Genome Index predates the
-      runtime, must be rebuilt via genomi.parse_source.
-    - AGI_SCHEMA_TOO_NEW: stored > current; the runtime predates the Active Genome Index,
-      the user must upgrade Genomi before this Active Genome Index is safe to read.
-    """
+    """Classify storage compatibility before checking build completion and query indexes."""
 
     cursor = connection.execute(
         "select value from metadata where key = 'schema_version'"
@@ -556,7 +587,10 @@ def check_agi_schema_compatibility(connection: sqlite3.Connection) -> str:
     except (TypeError, ValueError, json.JSONDecodeError):
         return AGI_SCHEMA_NEEDS_REPARSE
     if stored < SCHEMA_VERSION:
-        return AGI_SCHEMA_NEEDS_REPARSE
+        return AGI_SCHEMA_NEEDS_MIGRATION if stored in MIGRATABLE_SCHEMA_VERSIONS else AGI_SCHEMA_NEEDS_REPARSE
     if stored > SCHEMA_VERSION:
         return AGI_SCHEMA_TOO_NEW
+    from .depth_storage import requires_depth_rebuild
+    if requires_depth_rebuild(connection):
+        return AGI_SCHEMA_NEEDS_MIGRATION
     return AGI_SCHEMA_CURRENT

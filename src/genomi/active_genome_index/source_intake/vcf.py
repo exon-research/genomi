@@ -24,9 +24,9 @@ from ..active_genome_index import (
 )
 from .._agi_schema import _upsert_metadata
 from .._agi_build import _cached_active_genome_index_if_usable
-from .published import published_cache
+from .published import published_cache, release_completed_build, vcf_publication
 from ..canonical import build_canonical_bgzip
-from ..identity import source_content_sha256
+from ..identity import read_agi_snapshot_identity, source_content_sha256
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
@@ -104,10 +104,11 @@ def _parse_vcf_active_genome_index(
                     intake_for_canonical.unlink()
         canonical_path = Path(canonical_result["canonical_path"])
         cache = None
-        if managed and detection.source_format == "vcf":
+        if managed:
             cache = published_cache(
                 agi_path, intake_content_sha256,
-                agi_id=sample_slug_from_source(source_path, source_format="vcf"), force=force,
+                agi_id=sample_slug_from_source(source_path, source_format=detection.source_format),
+                agi_format=detection.source_format, force=force,
             )
         cached = _cached_active_genome_index_if_usable(
             canonical_path, cache, include_reference=True, max_records=max_records,
@@ -141,7 +142,9 @@ def _parse_vcf_active_genome_index(
             reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
         else:
             _discard_canonical(canonical_path, keep=None)
-            _discard_canonical(index_canonical, keep=None)
+            from ..canonical import canonical_paths_for_active_genome_index
+            if index_canonical == canonical_paths_for_active_genome_index(agi_path)[0]:
+                _discard_canonical(index_canonical, keep=None)
     outputs: dict[str, Any] = {"agi_path": agi_result["agi_path"]}
     if reference_job is not None:
         outputs["reference_pass_job_id"] = reference_job.get("job_id")
@@ -224,6 +227,24 @@ def _materialize_vcf_intake_for_canonical(
         shutil.copyfileobj(source, output)
     tmp.replace(extracted)
     return extracted
+
+
+def finish_reference_pass(agi_path: Path, parallel_workers: int | None) -> tuple[JsonObject, str | None]:
+    """Publish the reference tail only for its own committed variant snapshot."""
+    from ...runtime.context import register_current_agi_build_revision
+
+    # The detached worker may run before the intake has finished archiving
+    # its inputs. It must not take the previous import's ownership or archive.
+    with vcf_publication(agi_path):
+        pending = read_agi_snapshot_identity(agi_path).get("agi_snapshot_id")
+        result = append_reference_pass(agi_path, parallel_workers=parallel_workers)
+        if result.get("active_genome_index_complete") and pending:
+            run = register_current_agi_build_revision(agi_path, expected_snapshot_id=pending)
+            if run and run.get("agi_snapshot_id"):
+                result["agi_path"] = run["agi_path"]
+                release_completed_build(run)
+                return result, run["agi_snapshot_id"]
+        return result, None
 
 
 def _enqueue_reference_pass(agi_path: Path, parallel_workers: int | None) -> JsonObject | None:

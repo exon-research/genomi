@@ -9,6 +9,9 @@ from pathlib import Path
 from ...active_genome_index import source_intake
 from ...runtime import context as runtime_context
 from .coerce import _bool, _optional_int, _optional_path, _remember_source_result, _str
+from ...active_genome_index._agi_readiness import (
+    ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew,
+)
 from .errors import JsonObject, OperationError
 from .handlers_admin_next_actions import (
     assign_profile_next_action,
@@ -76,17 +79,30 @@ def _unusable_genome_source(source: Path | None) -> OperationError:
 
 
 def _genomi_parse_source(params: JsonObject) -> JsonObject:
+    mode = params.get("storage_mode", "compact")
+    if mode not in ("compact", "complete") or (mode == "complete" and params.get("max_records") is not None):
+        raise OperationError("invalid_params", "Select compact or an uncapped complete import.")
     group = params.get("source")
     if isinstance(group, (str, Path)) or group is None:
         source = _optional_path(params, "source")
         if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
             raise _unusable_genome_source(source)
-        return _parse_and_publish(params, source)
+        if mode == "compact":
+            return _parse_and_publish(params, source)
+        try:
+            return _parse_and_publish(params, source)
+        except OperationError:
+            raise
+        except (OSError, ValueError) as exc:
+            from .handlers_preservation import preservation_error
+            raise preservation_error(exc) from None
 
     # Direct CLI and worker calls also need nested validation before path expansion.
     require_params_in_input_schema("genomi.parse_source", params)
     try:
         return _parse_and_publish(params, group)
+    except (ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
+        raise
     except Exception as exc:
         # File readers and external callers can put sample names and paths into
         # their exceptions. Only pass typed intake reasons across the worker boundary.
@@ -102,8 +118,15 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
 
 
 def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObject:
+    from ...runtime.context.agi_preservation import prepare_retention, preservation_receipt
     set_default_user = _bool(params, "set_default_user")
+    nickname = params.get("user_nickname")
     with ExitStack() as publication_scope:
+        if isinstance(source, dict) and "base_agi_snapshot_id" in source:
+            from ...active_genome_index.source_intake.extension import authorize_base
+            base = authorize_base(source["base_agi_snapshot_id"], nickname=nickname)
+            nickname = base["owner_nickname"]
+        retain = prepare_retention(source, publication_scope, nickname) if params.get("storage_mode") == "complete" else None
         result = source_intake.parse_source(
             source,
             publication_scope=publication_scope,
@@ -117,27 +140,25 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
             max_records=params.get("max_records"),
             parallel_workers=_optional_int(params, "parallel_workers"),
         )
-        result_status = str(result.get("status") or "")
-        parse_completed = result_status == "completed"
+        if result.get("status") != "completed":
+            # No revision exists for this attempt. Never bind an existing
+            # snapshot at the same path to a blocked import or a new session.
+            return _blocked_intake(result)
         if isinstance(source, dict):
-            if not parse_completed:
-                # Blocked groups have no published revision or access grant.
-                return {key: result[key] for key in (
-                    "status", "source_format", "reason", "member_index", "next_actions",
-                    "missing_libraries", "ask_user", "identity_check", "coverage_state",
-                ) if key in result}
             if result.get("source_format") != "multi" or not result.get("source"):
                 raise ValueError("missing_multi_source_manifest")
             intake_path = Path(result["source"])
         else:
             intake_path = source
+        seal = retain(result) if retain else None
         parsed = _remember_source_result(
             intake_path,
             result,
-            status="parsed" if parse_completed else (result_status or "blocked"),
-            user_nickname=params.get("user_nickname"),
+            user_nickname=nickname,
             set_default_user=set_default_user,
+            archive_seal=seal,
         )
+        parsed["preservation"] = preservation_receipt(parsed.get("active_genome_index") or {}, seal)
     build_status = ""
     steps = result.get("steps")
     if isinstance(steps, list) and steps and isinstance(steps[0], dict):
@@ -149,23 +170,42 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
     reference_job_id = outputs.get("reference_pass_job_id")
     reference_pending = build_status == "variants_ready" or bool(reference_job_id)
 
-    if parse_completed:
-        readiness = (parsed.get("active_genome_index") or {}).get("active_genome_index_readiness") or {}
-        action = (
-            {"action": "parse_complete_source", "operation": "genomi.parse_source"}
-            if readiness.get("agi_record_limit") is not None else read_agi_skill_next_action()
-        )
-        parsed = with_next_action(parsed, action)
+    readiness = (parsed.get("active_genome_index") or {}).get("active_genome_index_readiness") or {}
+    action = (
+        {"action": "parse_complete_source", "operation": "genomi.parse_source"}
+        if readiness.get("agi_record_limit") is not None else read_agi_skill_next_action()
+    )
+    parsed = with_next_action(parsed, action)
     # Fresh homes and an already-selected user are unambiguous and are assigned
     # during intake. Ask only when an existing multi-user registry cannot tell
     # which profile owns this newly parsed genome.
-    parsed_context = runtime_context.describe_context() if parse_completed else {}
-    if parse_completed and not parsed_context.get("active_user_id"):
+    parsed_context = runtime_context.describe_context()
+    if not parsed_context.get("active_user_id"):
         parsed = with_next_action(parsed, assign_profile_next_action(parsed_context["active_agi_id"]))
-    if parse_completed:
-        # Supplying the source path is the session's approval to read it; the
-        # result states that so the host does not approve access a second time.
-        parsed["active_genome_index_access"] = parsed_context.get("active_genome_index_access")
+    parsed["active_genome_index_access"] = parsed_context.get("active_genome_index_access")
+    if readiness.get("complete"):
+        reference_pending = False
+    if readiness.get("complete") and readiness.get("agi_record_limit") is None:
+        from ...runtime.context.agi_originals import placement_action
+        snapshot = (parsed.get("active_genome_index") or {}).get("agi_snapshot_id")
+        placement = placement_action(snapshot) if snapshot else None
+        if placement:
+            parsed = with_next_action(parsed, placement)
     if reference_pending:
         parsed = with_next_action(parsed, reference_pass_next_action(reference_job_id, outputs.get("reference_pass_job_path")))
     return parsed
+
+
+def _blocked_intake(result: JsonObject) -> JsonObject:
+    fields = ("status", "source_format", "source_kind", "reason", "member_index",
+              "next_actions", "missing_libraries", "library_install_request",
+              "ask_user", "identity_check", "coverage_state", "genome_build")
+    blocked = {key: result[key] for key in fields if key in result}
+    steps = []
+    for step in result.get("steps", ()):
+        details = step.get("result") or {}
+        if details.get("status"):
+            steps.append({"name": step.get("name"), "result": {k: details[k] for k in fields if k in details}})
+    if steps:
+        blocked["steps"] = steps
+    return blocked

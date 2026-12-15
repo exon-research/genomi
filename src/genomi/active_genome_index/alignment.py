@@ -446,20 +446,22 @@ def infer_genome_build_from_bam(bam: str | Path) -> str | None:
 
 
 def infer_genome_build_from_bam_header(header_text: str) -> str | None:
-    lowered = header_text.lower()
-    if any(token in lowered for token in ("grch37", "hg19", "b37")):
-        return "GRCh37"
-    if any(token in lowered for token in ("grch38", "hg38", "b38")):
-        return "GRCh38"
-    if "sn:chr1" in lowered and "ln:248956422" in lowered:
-        return "GRCh38"
-    if "sn:1" in lowered and "ln:248956422" in lowered:
-        return "GRCh38"
-    if "sn:chr1" in lowered and "ln:249250621" in lowered:
-        return "GRCh37"
-    if "sn:1" in lowered and "ln:249250621" in lowered:
-        return "GRCh37"
-    return None
+    """Infer assembly from the sequence dictionary, never a command path or read group."""
+    builds = set()
+    for line in header_text.splitlines():
+        if not line.startswith("@SQ\t"):
+            continue
+        fields = dict(field.split(":", 1) for field in line.split("\t")[1:] if ":" in field)
+        if fields.get("SN", "").removeprefix("chr") == "1":
+            length = fields.get("LN")
+            if length in {"249250621", "248956422"}:
+                builds.add("GRCh37" if length == "249250621" else "GRCh38")
+        for label in re.findall(r"(?<![a-z0-9])(?:grch3[78]|hg19|hg38|b3[78])(?![a-z0-9])",
+                                fields.get("AS", "").lower()):
+            builds.add("GRCh37" if label in {"grch37", "hg19", "b37"} else "GRCh38")
+    if len(builds) > 1:
+        raise ValueError("conflicting_alignment_genome_builds")
+    return next(iter(builds), None)
 
 
 def normalize_alignment_genome_build(requested: str | None, inferred: str | None = None) -> str:

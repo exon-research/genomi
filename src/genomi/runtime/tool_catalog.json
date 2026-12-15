@@ -78,7 +78,7 @@
     "genomi.install": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Install or update Genomi, host skills and selected libraries, rebuild indexes and schedule stale genome reparses.",
+      "description": "Install or update Genomi, host skills and selected libraries, rebuild indexes and migrate supported stale Active Genome Index snapshots offline.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -190,7 +190,7 @@
     "genomi.parse_source": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Index a local file or combine a single sample’s files into one Active Genome Index. Supports VCF/gVCF, BAM/CRAM, paired FASTQ, consumer arrays and .genome bundles.",
+      "description": "Index, combine or append files from one sample. The approved base snapshot can be extended offline. Supports VCF/gVCF, BAM/CRAM, paired FASTQ, consumer arrays and .genome bundles.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -204,7 +204,7 @@
             "properties": {
               "members": {
                 "type": "array",
-                "minItems": 2,
+                "minItems": 1,
                 "uniqueItems": true,
                 "items": {
                   "type": "object",
@@ -238,6 +238,11 @@
                   "additionalProperties": false
                 }
               },
+              "base_agi_snapshot_id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Approved active snapshot to extend with one or more new members."
+              },
               "confirm_same_sample": {
                 "type": "boolean",
                 "default": false
@@ -246,7 +251,15 @@
             "required": [
               "members"
             ],
+            "if": {"not": {"required": ["base_agi_snapshot_id"]}},
+            "then": {"properties": {"members": {"minItems": 2}}},
             "additionalProperties": false
+          },
+          "storage_mode": {
+            "type": "string",
+            "enum": ["compact", "complete"],
+            "default": "compact",
+            "description": "Use complete only on explicit request to retain recoverable original bytes in a private archive."
           },
           "source_evidence_db": {
             "$ref": "#/schema_fragments/properties/local_path"

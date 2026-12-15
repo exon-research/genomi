@@ -604,6 +604,12 @@ class GenomiLabAuthorizationTests(GenomiRuntimeTestCase):
         call_operation(
             "active_genome_index.select_user", {"user_id": self.user_id}
         )
+        with self.assertRaises(investigation_access.InvestigationAgiAuthorizationError):
+            self._issue()
+        call_operation(
+            "active_genome_index.assign_user_genome",
+            {"user_id": self.user_id, "source": str(self.vcf), "agi_id": self.agi_id},
+        )
         handle = self._issue()
         registry = runtime_context.load_registry()
         registry["agis"][self.agi_id]["agi_snapshot_id"] = "agi-snapshot-replaced"

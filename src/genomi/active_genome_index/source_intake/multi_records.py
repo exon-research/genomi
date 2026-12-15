@@ -8,22 +8,32 @@ import sqlite3
 
 from .._agi_schema import _RECORD_COLUMNS, _INSERT_RECORDS
 from ..agi_info import merge_info_blocks
+from ..depth_storage import store_depth
 from ..filtering import is_passing_call
 from ..intervals import covering_sql
-from ..reference_quality import uses_sequencing_blocks
+from ..reference_quality import block_policy, uses_sequencing_blocks
 from ..vcf import parse_sample
+from .extension import store_identity
 from .multi_alignment import iter_depth_tiles
 from .multi_plan import record_role
 from .text_io import open_genomic_binary
 
 
+def _identity_tables(db):
+    db.executescript("""
+        create table if not exists agi_member_identity(member integer primary key, sample_id text,
+            pair_key text, contigs text, fingerprint blob);
+        create table if not exists agi_original_filters(record_id integer primary key, filter text);
+    """)
+
+
 def initialize(db):
+    _identity_tables(db)
     db.executescript("""
         create table agi_members(member integer primary key, role text, format text, digest text unique,
             evidence_count integer, is_primary integer);
         create table agi_events(member integer, chrom text, pos integer, end integer,
             event_type text, observation text, masks_reference integer);
-        create table agi_depth(member integer, chrom text, pos integer, end integer, depth integer);
         create table agi_masks(chrom text, pos integer, end integer, reason text);
         create table agi_supplement as select 0 as member, * from records where 0;
     """)
@@ -53,6 +63,27 @@ def _event(fields, role):
     return chrom.removeprefix("chr"), left, right, event, json.dumps(evidence), int(masks), info
 
 
+def _store_event(db, member, fields, role):
+    chrom, pos, end, kind, payload, masks, info = _event(fields, role)
+    db.execute("insert into agi_events values (?,?,?,?,?,?,?)",
+               (member, chrom, pos, end, kind, payload, masks))
+    if masks:
+        start_delta = int(info.get("CIPOS", "0").split(",")[0])
+        end_delta = int(info.get("CIEND", "0").split(",")[-1])
+        db.execute("insert into agi_masks values (?,?,?,'overlapping_variant')",
+                   (chrom, max(1, pos + min(start_delta, 0)), end + max(end_delta, 0)))
+
+
+def _restore_events(db, member):
+    from .stored_events import stored_events
+    db.execute("create temp table structural_rows(id integer primary key)")
+    for row_id, fields, role in stored_events(db):
+        _store_event(db, member, fields, role)
+        db.execute("insert into structural_rows values (?)", (row_id,))
+    db.execute("delete from records where rowid in (select id from structural_rows)")
+    db.execute("drop table structural_rows")
+
+
 def events(db, m):
     count = 0
     with open_genomic_binary(m.path, member_name=m.detection.member_name) as stream:
@@ -65,14 +96,7 @@ def events(db, m):
             fields = raw.decode().rstrip().split("\t")
             if len(fields) != 10 or role == "small_calls":
                 raise ValueError("invalid_structural_record")
-            chrom, pos, end, kind, payload, masks, info = _event(fields, role)
-            db.execute("insert into agi_events values (?,?,?,?,?,?,?)",
-                       (m.ordinal, chrom, pos, end, kind, payload, masks))
-            if masks:
-                start_delta = int(info.get("CIPOS", "0").split(",")[0])
-                end_delta = int(info.get("CIEND", "0").split(",")[-1])
-                db.execute("insert into agi_masks values (?,?,?,'overlapping_variant')",
-                           (chrom, max(1, pos + min(start_delta, 0)), end + max(end_delta, 0)))
+            _store_event(db, m.ordinal, fields, role)
             count += 1
     return count
 
@@ -81,6 +105,28 @@ def _discordance(a, b):
     if not a or not b:
         return 0
     return int(sorted(json.loads(a)) != sorted(json.loads(b)))
+
+
+def _merge_reference_intervals(db, part):
+    """Apply conflicts at the differing positions, never discard an unrelated flank."""
+    if not db.execute("select 1 from incoming_sites where record_kind='reference_block' limit 1").fetchone():
+        return
+    from .._agi_schema import _upsert_metadata
+    with part.reader.connect() as other:
+        incoming_policy = uses_sequencing_blocks(other)
+    policy = block_policy(db)
+    if policy.primary != incoming_policy:
+        span = tuple(db.execute("select min(id),max(id) from incoming_sites").fetchone())
+        _upsert_metadata(db, "agi_alternate_block_ranges", [*policy.alternate_ranges, span])
+    db.execute("""insert into agi_masks select distinct s.c,r.pos,r.pos,'conflicting_calls'
+        from incoming_sites s cross join records r indexed by records_region_idx
+        where s.record_kind='reference_block' and r.chrom in (s.c,'chr'||s.c)
+        and r.pos>s.pos and r.pos<=s.end and r.is_variant=1""")
+    # Preserve both complete observations. Readers take the union of
+    # coverage, mask discordances and evaluate each block's own QC policy.
+    db.execute("""delete from excluded where id in (
+        select id from incoming_sites where record_kind='reference_block')""")
+
 
 
 def include_calls(db, part):
@@ -94,17 +140,19 @@ def include_calls(db, part):
         cols[cols.index("info")] = "case when typeof(info)='integer' then info+? else info end"
         db.execute(f"insert into agi_supplement select ?, {','.join(cols)} from incoming.records", (member, delta))
         db.create_function("discordant_calls", 2, _discordance)
-        # Different spellings of the same chromosome must agree. Never merge
-        # incomparable reference-block GQ policies into the base track.
+        # Different spellings of the same chromosome must agree.
         db.execute("""create temp table incoming_sites as
             select rowid as id,case when chrom like 'chr%' then substr(chrom,4) else chrom end as c,
             pos,end,record_kind,observed_alleles,is_variant from agi_supplement where member=?""", (member,))
         db.execute("""create temp table anchor_hits as
-            select s.id,r.rowid as original,s.c,s.pos,r.record_kind,s.observed_alleles as incoming,r.observed_alleles
+            select s.id,r.rowid as original,s.c,s.pos,r.record_kind,s.observed_alleles as incoming,r.observed_alleles,
+                   s.is_variant as incoming_variant,r.is_variant as existing_variant,s.record_kind as incoming_kind
             from incoming_sites s cross join records r indexed by records_region_idx
             where r.chrom in (s.c,'chr'||s.c) and r.pos=s.pos""")
         db.execute("""insert into agi_masks select distinct c,pos,pos,'conflicting_calls' from anchor_hits
-                      where discordant_calls(incoming,observed_alleles)""")
+                      where discordant_calls(incoming,observed_alleles)
+                         or (record_kind='reference_block' and incoming_variant=1)
+                         or (incoming_kind='reference_block' and existing_variant=1)""")
         db.execute("""create temp table excluded(id integer primary key)""")
         db.execute("insert or ignore into excluded select id from anchor_hits")
         db.execute(f"""create temp table interior_hits as
@@ -114,14 +162,7 @@ def include_calls(db, part):
         db.execute("""insert into agi_masks select distinct c,pos,pos,'conflicting_calls' from interior_hits
             where is_variant=1 and existing='reference_block'""")
         db.execute("insert or ignore into excluded select id from interior_hits")
-        # A second reference track cannot fill gaps across a different
-        # provider's variant, no-call or reference span.
-        with part.reader.connect() as other:
-            same_policy = uses_sequencing_blocks(db) == uses_sequencing_blocks(other)
-        db.execute("""insert or ignore into excluded select s.id from incoming_sites s
-            where s.record_kind='reference_block' and (? or exists (
-                select 1 from records r indexed by records_region_idx
-                where r.chrom in (s.c,'chr'||s.c) and r.pos between s.pos and s.end))""", (not same_policy,))
+        _merge_reference_intervals(db, part)
         db.execute("""insert into agi_masks select distinct s.c,s.pos,s.end,'overlapping_variant'
             from incoming_sites s where s.record_kind in ('no_call','array_no_call')""")
         cols = list(_RECORD_COLUMNS)
@@ -139,21 +180,54 @@ def include_calls(db, part):
         db.execute("detach database incoming")
 
 
-def write_tracks(db: sqlite3.Connection, items, parts):
-    initialize(db)
-    members = []
-    for part in parts[1:]:
+def create_indexes(db):
+    db.executescript("""
+        create index if not exists agi_events_region on agi_events(chrom,pos,end);
+        create index if not exists agi_masks_region on agi_masks(chrom,pos,end);
+        create index if not exists agi_supplement_region on agi_supplement(chrom,pos,end);
+    """)
+
+
+def _retain_base(db, base):
+    if base and base.grouped:
+        _identity_tables(db)
+    else:
+        initialize(db)
+    if base:
+        for m in base.members:
+            if not base.grouped:
+                if m.retained_events:
+                    _restore_events(db, m.ordinal)
+                db.execute("insert into agi_members values (?,?,?,?,?,?)",
+                           (m.ordinal, m.role, m.fmt, m.digest, m.count, int(m.primary)))
+            store_identity(db, m)
+
+
+def _refresh_calls(db):
+    db.execute("""insert or ignore into agi_original_filters
+        select r.rowid,r.filter from agi_masks m cross join records r indexed by records_region_idx
+        where m.reason='conflicting_calls' and r.chrom in (m.chrom,'chr'||m.chrom)
+        and r.pos=m.pos and r.record_kind!='reference_block' and r.filter!='GenomiConflict'""")
+    db.execute("""update records set filter='GenomiConflict'
+                  where rowid in (select record_id from agi_original_filters)""")
+    db.execute("""insert or replace into stats select 'total_records',count(*) from records""")
+    for name, predicate in (("variant_records","is_variant=1"),("reference_records","record_kind='reference_block'"),
+                            ("no_call_records","record_kind in ('array_no_call','no_call')"),
+                            ("pass_records","filter in ('PASS','.')"),("fail_records","filter not in ('PASS','.')")):
+        db.execute(f"insert or replace into stats select ?,count(*) from records where {predicate}", (name,))
+
+
+def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
+    _retain_base(db, base)
+    members = list(base.reader.multi_evidence().get("members", [])) if base and base.grouped else []
+    if base and not base.grouped:
+        members.extend(dict(member=m.ordinal, role=m.role, source_format=m.fmt,
+                            record_count=m.count, primary=bool(m.primary)) for m in base.members)
+    supplements = parts if base else parts[1:]
+    for part in supplements:
         include_calls(db, part)
-    if len(parts) > 1:
-        db.execute("""update records set filter='GenomiConflict' where rowid in (
-            select r.rowid from agi_masks m cross join records r indexed by records_region_idx
-            where m.reason='conflicting_calls' and r.chrom in (m.chrom,'chr'||m.chrom)
-            and r.pos=m.pos and r.record_kind!='reference_block')""")
-        db.execute("""insert or replace into stats select 'total_records',count(*) from records""")
-        for name, predicate in (("variant_records","is_variant=1"),("reference_records","record_kind='reference_block'"),
-                                ("no_call_records","record_kind in ('array_no_call','no_call')"),
-                                ("pass_records","filter in ('PASS','.')"),("fail_records","filter not in ('PASS','.')")):
-            db.execute(f"insert or replace into stats select ?,count(*) from records where {predicate}", (name,))
+    if supplements or (base and any(m.retained_events for m in base.members)):
+        _refresh_calls(db)
     for item in items:
         part = next((p for p in parts if p.member is item), None)
         count = 0
@@ -161,22 +235,19 @@ def write_tracks(db: sqlite3.Connection, items, parts):
             count = int(part.reader.summary()["stats"]["total_records"])
             if item.mixed:
                 count += events(db, item)
-            if part.alignment:
-                db.executemany("insert into agi_depth values (?,?,?,?,?)", (
-                    (item.ordinal, chrom.removeprefix("chr"), start, end, depth)
-                    for chrom, start, end, depth in iter_depth_tiles(part.alignment)
-                ))
+            if part.alignment and item.shared_depth_member is None:
+                store_depth(db, item.ordinal, iter_depth_tiles(part.alignment))
         elif item.role in {"structural", "copy_number"}:
             count = events(db, item)
-        primary = item is parts[0].member
+        store_identity(db, item)
+        primary = not base and item is parts[0].member
         db.execute("insert into agi_members values (?,?,?,?,?,?)",
                    (item.ordinal, item.role, item.detection.source_format, item.digest, count, int(primary)))
         members.append(dict(member=item.ordinal, role=item.role, source_format=item.detection.source_format,
                             record_count=count, primary=primary))
-    db.executescript("""
-        create index agi_events_region on agi_events(chrom,pos,end);
-        create index agi_depth_region on agi_depth(chrom,pos,end);
-        create index agi_masks_region on agi_masks(chrom,pos,end);
-        create index agi_supplement_region on agi_supplement(chrom,pos,end);
-    """)
+        if item.read_comparison:
+            members[-1]["read_comparison"] = item.read_comparison
+        if item.shared_depth_member is not None:
+            members[-1]["shared_depth_member"] = item.shared_depth_member
+    create_indexes(db)
     return members
