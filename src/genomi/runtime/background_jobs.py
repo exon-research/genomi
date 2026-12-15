@@ -140,6 +140,17 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     return current
 
 
+_worker_lock = threading.Lock()
+_workers: set[int] = set()
+_last_worker_exit = 0.0
+
+
+def workers_idle_since() -> float | None:
+    """Monotonic completion time for this server's workers, or None while busy."""
+    with _worker_lock:
+        return None if _workers else _last_worker_exit
+
+
 def _reap_detached_process(process: subprocess.Popen[bytes]) -> None:
     """Retain and reap a detached worker without blocking its caller.
 
@@ -150,8 +161,19 @@ def _reap_detached_process(process: subprocess.Popen[bytes]) -> None:
     status boundary.
     """
 
+    def wait() -> None:
+        global _last_worker_exit
+        try:
+            process.wait()
+        finally:
+            with _worker_lock:
+                _workers.discard(process.pid)
+                _last_worker_exit = time.monotonic()
+
+    with _worker_lock:
+        _workers.add(process.pid)
     threading.Thread(
-        target=process.wait,
+        target=wait,
         name=f"genomi-job-reaper-{process.pid}",
         daemon=True,
     ).start()

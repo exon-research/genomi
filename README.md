@@ -86,6 +86,12 @@ already packaged or otherwise present, the canonical install/update path is
 `genomi install` or the MCP operation `genomi.install`; the source bootstrap is
 only for hosts that do not have Genomi yet.
 
+A stdio `genomi serve` process exits after one hour without requests. The
+timer starts after the response or the last local worker finishes. An open
+GenomiLab workspace keeps the session alive. If the host does not reconnect
+automatically, start a new session. HTTP servers run independently of this
+timeout.
+
 ## GenomiLab Local Research Workspace (Developer Preview)
 
 Request `tools/list` with `{"capability":"genomilab"}` to load the Lab

@@ -30,7 +30,9 @@ MAX_HTTP_REQUEST_BYTES = 64 * 1024 * 1024
 
 
 def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None, stderr: TextIO | None = None) -> int:
-    input_stream = stdin or sys.stdin
+    from .stdio_idle import requests
+
+    input_stream = stdin if stdin is not None else requests(sys.stdin)
     output_stream = stdout or sys.stdout
     error_stream = stderr or sys.stderr
     print("[genomi] starting MCP server on stdio", file=error_stream, flush=True)

@@ -211,6 +211,12 @@ def agent_transport_scope(transport: str):
         _CURRENT_TRANSPORT.reset(token)
 
 
+def has_active_workspace() -> bool:
+    """An initialized host alone does not own an open research workspace."""
+    with _LOCK:
+        return _RUNTIME is not None and not _RUNTIME._closed
+
+
 def close_agent_runtime() -> None:
     global _HOST, _RUNTIME
     with _LOCK:
@@ -243,5 +249,6 @@ __all__ = [
     "close_agent_runtime",
     "configure_mcp_host",
     "current_agent_runtime",
+    "has_active_workspace",
     "reset_agent_runtime_for_tests",
 ]
