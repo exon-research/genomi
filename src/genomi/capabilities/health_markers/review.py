@@ -35,6 +35,9 @@ def genome_review(
         clinvar = {"status": "not_assessed", "reason": "genome_build_mismatch_suspected"}
     elif scan["status"] == "requires_library_install":
         clinvar = {"status": scan["status"], "ask_user": scan["ask_user"]}
+    elif scan["status"] == "source_unavailable":
+        clinvar = {key: scan[key] for key in ("status", "reason", "library") if key in scan}
+        guidance.append("clinvar_source_unavailable:limit_interpretation_to_consulted_markers")
     else:
         consulted.append("clinvar")
         clinvar = inventory_table(scan, row_budget=18)

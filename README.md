@@ -478,6 +478,27 @@ Genomi keeps the most sensitive data close to you.
 - Memory exports omit private evidence links unless explicitly requested and
   approved.
 
+### Local ClinVar storage
+
+When matching against an installed ClinVar library, Genomi builds one read-only
+index per reference build and source file digest. Samples keep separate matches,
+quality checks and private notes. Older indexes stay available to runs that still
+use those releases.
+
+To check an existing import, pass the exact path of each evidence database.
+
+```sh
+genomi compact-clinvar /path/to/run/evidence/evidence.sqlite
+genomi compact-clinvar /path/to/run/evidence/evidence.sqlite --apply
+```
+
+The first command previews the selection. If it reports `requires_index`,
+`--apply` builds the index from the installed public VCF. Genomi verifies the
+complete import, including every INFO field and gene and rsID link, before
+reclaiming duplicate rows. It skips custom or partial imports. If an active
+reader delays space reclamation, close that reader and repeat the command.
+Restart any Genomi servers still running earlier code before migrating.
+
 ## Sources, Libraries, And Attribution
 
 Genomi talks to trusted, verified databases and specialist genomics tools so

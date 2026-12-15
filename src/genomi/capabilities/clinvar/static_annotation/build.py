@@ -15,14 +15,11 @@ from ....active_genome_index.normalize import normalize_vcf
 from ....active_genome_index.source_intake import parse_source as parse_genome_source
 from ....evidence import (
     build_clinvar_annotation_index,
-    build_clinvar_gene_index,
     build_clinvar_rsid_annotation_index,
-    build_clinvar_rsid_index,
     default_evidence_path,
     evidence_summary,
     extract_clinvar_candidates,
     fetch_gnomad_variant,
-    import_clinvar_vcf,
     import_population_vcf,
     match_clinvar_variants_from_active_genome_index,
     summarize_clinvar_matches,
@@ -37,14 +34,16 @@ from ....runtime.paths import (
 )
 from ....runtime.static_dependencies import resolve_genome_build
 
+from .cache import (
+    _has_clinvar_evidence,
+    _resolve_clinvar_cache_build,
+    prepare_static_clinvar,
+    library_name_for_clinvar,
+)
 from ._helpers import (
     LONG_RUNNING_STATIC_REASON,
     WORKFLOW_AREA_ID,
-    _has_clinvar_evidence,
-    library_name_for_clinvar,
     _link_run_db_to_shared_static,
-    _resolve_clinvar_cache_build,
-    _reusable_static_db_with_clinvar,
     _shared_static_write_db,
     default_static_outputs,
     init_static_run,
@@ -92,9 +91,6 @@ def build_static_annotation(
     )
     db_path = Path(evidence_db) if evidence_db is not None else Path(init["evidence_db"])
     shared_db_path = Path(shared_evidence_db) if shared_evidence_db is not None else Path(init["shared_evidence_db"])
-    public_read_db_path = db_path
-    public_write_db_path = db_path
-    public_force = force
     agi_path = default_agi_path(vcf_path)
     exported_path = default_export_variants_path(
         vcf_path,
@@ -270,9 +266,11 @@ def build_static_annotation(
         )
         agi_comparable_variant_export = Path(normalized["output"])
 
-    if clinvar_vcf is None and not _has_clinvar_evidence(public_read_db_path, effective_genome_build):
-        clinvar_library = library_name_for_clinvar(effective_genome_build)
-        clinvar_status = library_manager.status(clinvar_library)
+    clinvar_library = library_name_for_clinvar(effective_genome_build)
+    clinvar_status = library_manager.status(clinvar_library)
+    if clinvar_vcf is None and (
+        clinvar_status["installed"] or not _has_clinvar_evidence(db_path, effective_genome_build)
+    ):
         if clinvar_status["installed"]:
             clinvar_vcf = Path(clinvar_status["required_paths"][0])
             steps.append(
@@ -321,45 +319,11 @@ def build_static_annotation(
                 )
             )
 
-    imported_clinvar_db_path: Path | None = None
-    if clinvar_vcf is not None or _has_clinvar_evidence(public_read_db_path, effective_genome_build):
-        if clinvar_vcf is not None:
-            steps.append(
-                workflow_step(
-                    "import-clinvar",
-                    import_clinvar_vcf(
-                        clinvar_vcf,
-                        public_write_db_path,
-                        genome_build=effective_genome_build,
-                        force=public_force,
-                    ),
-                        "static",
-                        reason="Imported ClinVar rows need a gene index before exact sample matching.",
-                )
-            )
-            imported_clinvar_db_path = public_write_db_path
-        reusable_clinvar_db_path = _reusable_static_db_with_clinvar(
-            public_read_db_path,
-            shared_db_path,
-            effective_genome_build,
-            preferred_db=imported_clinvar_db_path,
-        )
-        steps.append(
-            workflow_step(
-                "index-clinvar-genes",
-                build_clinvar_gene_index(reusable_clinvar_db_path, force=force),
-                "static",
-                reason="The ClinVar gene index is ready; match sample alleles to exact ClinVar assertions.",
-            )
-        )
-        steps.append(
-            workflow_step(
-                "index-clinvar-rsids",
-                build_clinvar_rsid_index(reusable_clinvar_db_path, force=force),
-                "static",
-                reason="The reusable ClinVar rsID index is ready for sample variants whose VCF IDs are rsIDs.",
-            )
-        )
+    if clinvar_vcf is not None or _has_clinvar_evidence(db_path, effective_genome_build):
+        steps.extend(prepare_static_clinvar(
+            db_path, shared_db_path, effective_genome_build, clinvar_vcf,
+            installed=clinvar_status, sync_shared=sync_shared, force=force,
+        ))
         matches = run_output_path(vcf_path, "clinvar.matches.jsonl")
         active_genome_index_reader = open_reader(
             agi_path,
@@ -368,7 +332,7 @@ def build_static_annotation(
         )
         match_result = match_clinvar_variants_from_active_genome_index(
             active_genome_index_reader,
-            public_read_db_path,
+            db_path,
             matches,
             genome_build=effective_genome_build,
             max_records=max_records,
@@ -407,7 +371,7 @@ def build_static_annotation(
                 "index-clinvar-rsid-annotations",
                 build_clinvar_rsid_annotation_index(
                     active_genome_index_reader,
-                    public_read_db_path,
+                    db_path,
                     run_output_path(vcf_path, "clinvar.rsid-annotations.json"),
                     genome_build=effective_genome_build,
                     force=force,
@@ -440,11 +404,11 @@ def build_static_annotation(
                 "import-population",
                 import_population_vcf(
                     population_vcf,
-                    public_write_db_path,
+                    db_path,
                     source=population_source,
                     source_version=population_version,
                     genome_build=effective_genome_build,
-                    force=public_force,
+                    force=force,
                 ),
                 "research",
                 reason="Reusable public population rows are available; research can use them to resolve target-specific context.",
@@ -533,7 +497,6 @@ def match_static_clinvar_from_active_genome_index(
     cache_build, missing_library = _resolve_clinvar_cache_build(
         db_path,
         effective_genome_build,
-        force=force,
         operation=operation,
         intent=intent,
     )

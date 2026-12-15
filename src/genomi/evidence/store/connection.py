@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
 from ...runtime.external import file_metadata
+from ...runtime.libraries import manager
 from ...runtime.sqlite_support import connect_sqlite
 
+from . import clinvar_binding
 from .constants import (
     RESEARCH_FINDING_COLUMNS,
     SHARED_EVIDENCE_ALIAS,
@@ -82,7 +87,10 @@ _PRIVATE_SAMPLE_CONTEXT_TABLES = {
 
 
 
-def connect_evidence(path: str | Path, *, attach_shared: bool = True) -> sqlite3.Connection:
+def connect_evidence(
+    path: str | Path, *, attach_shared: bool = True, attach_clinvar: bool = True,
+    clinvar_build: str | None = None,
+) -> sqlite3.Connection:
     # WAL lets concurrent readers (e.g. classify_region_callability while
     # match_clinvar_variants is still writing) coexist with a single writer
     # instead of immediately failing with "database is locked". The busy
@@ -92,16 +100,21 @@ def connect_evidence(path: str | Path, *, attach_shared: bool = True) -> sqlite3
         timeout_seconds=SQLITE_BUSY_TIMEOUT_SECONDS,
         create_parent=True,
         wal=True,
+        uri=True,
     )
     if attach_shared:
-        _attach_linked_shared_evidence(connection, Path(path))
+        try:
+            _attach_linked_shared_evidence(connection, Path(path), attach_clinvar, clinvar_build)
+        except Exception:
+            connection.close()
+            raise
     return connection
 
 
 def init_evidence_db(path: str | Path) -> dict[str, Any]:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with connect_evidence(path) as connection:
+    with connect_evidence(path, attach_shared=False) as connection:
         _ensure_schema(connection)
         connection.commit()
     return {
@@ -109,18 +122,32 @@ def init_evidence_db(path: str | Path) -> dict[str, Any]:
     }
 
 
-def _attach_linked_shared_evidence(connection: sqlite3.Connection, evidence_db: Path) -> None:
+def _attach_linked_shared_evidence(
+    connection: sqlite3.Connection, evidence_db: Path, attach_clinvar: bool, clinvar_build: str | None,
+) -> None:
     shared_path = _linked_shared_evidence_path(connection, evidence_db)
-    if shared_path is None:
+    if shared_path is not None:
+        connection.execute(f"attach database ? as {SHARED_EVIDENCE_ALIAS}", (str(shared_path.resolve()),))
+    if not attach_clinvar:
         return
-    connection.execute(f"attach database ? as {SHARED_EVIDENCE_ALIAS}", (str(shared_path.resolve()),))
+    binding = clinvar_binding.binding_for(connection)
+    if not binding and not _local_clinvar_import(connection):
+        if shared_path is not None:
+            binding = clinvar_binding.binding_for(connection, SHARED_EVIDENCE_ALIAS)
+        if not binding and clinvar_build:
+            if metadata := manager.current_clinvar_index(clinvar_build):
+                binding = clinvar_binding.snapshot(metadata)
+    if binding:
+        clinvar_binding.attach_index(connection, binding)
 
 
 def _linked_shared_evidence_path(connection: sqlite3.Connection, evidence_db: Path) -> Path | None:
     if not evidence_db.exists():
         return None
     try:
-        metadata_rows = connection.execute("select key, value from main.metadata").fetchall()
+        metadata_rows = connection.execute(
+            "select key, value from main.metadata where key in ('source_evidence_db', 'shared_evidence_db')"
+        ).fetchall()
     except sqlite3.OperationalError:
         return None
     metadata = {row["key"]: json.loads(row["value"]) for row in metadata_rows}
@@ -143,14 +170,20 @@ def _local_clinvar_import(connection: sqlite3.Connection) -> bool:
 
 
 def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
+    managed = clinvar_binding.install_attached_views(connection)
     if not _has_attached_shared_evidence(connection):
         return
     local_clinvar = _local_clinvar_import(connection)
     for table in SHARED_EVIDENCE_TABLES:
         if not _attached_table_exists(connection, table):
             continue
-        connection.execute(f"drop view if exists temp.{table}")
-        if local_clinvar and table.startswith("clinvar_"):
+        if table.startswith("clinvar_"):
+            # All three tables must come from a single release: variant_rowid
+            # is meaningful only within the database that produced it.
+            if not (managed or local_clinvar):
+                connection.execute(
+                    f"create temp view {table} as select rowid, * from {SHARED_EVIDENCE_ALIAS}.{table}"
+                )
             continue
         connection.execute(
             f"""
@@ -216,10 +249,11 @@ def _read_metadata(connection: sqlite3.Connection) -> dict[str, Any]:
                 for row in connection.execute(
                     f"""
                     select key, value from {SHARED_EVIDENCE_ALIAS}.metadata
-                    where key like 'clinvar_%'
+                    where (key glob 'clinvar_*' and ?)
                        or key like 'population_%'
                        or key like 'gnomad_%'
-                    """
+                    """,
+                    (not _local_clinvar_import(connection),),
                 )
             }
         )
@@ -229,19 +263,40 @@ def _read_metadata(connection: sqlite3.Connection) -> dict[str, Any]:
             for row in connection.execute("select key, value from main.metadata")
         }
     )
+    metadata.pop(clinvar_binding.BINDING_KEY, None)
+    if managed := clinvar_binding.attached_metadata(connection):
+        metadata = {key: value for key, value in metadata.items() if not key.startswith("clinvar_")}
+        metadata.update(managed)
     return metadata
 
 
 def _clinvar_cache_identity(connection: sqlite3.Connection) -> dict[str, Any]:
     metadata = _read_metadata(connection)
-    record_count = connection.execute("select count(*) as records from clinvar_variants").fetchone()["records"]
+    record_count = metadata.get("clinvar_counts", {}).get("alleles")
+    if record_count is None:
+        record_count = connection.execute("select count(*) from clinvar_variants").fetchone()[0]
     return {
         "source": metadata.get("clinvar_source"),
+        **({"source_sha256": metadata["clinvar_source_sha256"]} if "clinvar_source_sha256" in metadata else {}),
         "source_version": metadata.get("clinvar_source_version"),
         "genome_build": metadata.get("clinvar_genome_build"),
         "max_records": metadata.get("clinvar_max_records"),
         "record_count": record_count,
     }
+
+
+@contextmanager
+def _clinvar_snapshot(path: Path, expected: dict[str, Any]) -> Iterator[sqlite3.Connection]:
+    """Check the release used for the manifest before opening any output for writing."""
+    with connect_evidence(path) as connection:
+        # Large match batches must be able to spill their temporary tables.
+        connection.execute("pragma temp_store = file")
+        _ensure_schema(connection)
+        if not connection.in_transaction:
+            connection.execute("begin")
+        if _clinvar_cache_identity(connection) != expected:
+            raise RuntimeError("ClinVar release changed before matching. Retry with the current release.")
+        yield connection
 
 
 def _population_cache_identity(connection: sqlite3.Connection) -> dict[str, Any]:

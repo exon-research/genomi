@@ -201,6 +201,15 @@ class LongitudinalResearchTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
                 "clinvar.match_variants",
             )
 
+    def test_changed_bytes_with_the_same_release_date_require_fresh_matches(self):
+        self.tool(fx.RECORD)
+        self.install(NEW.replace("2026-02-02", "2026-01-05"))
+        for operation, params in [(GATHER, ALLELE), (GENE, {"gene": "GENEA"})]:
+            self.assertEqual(self.tool(operation, **params)["status"], "materialization_incomplete")
+        self.tool("clinvar.match_variants")
+        gene = self.tool(GENE, gene="GENEA")
+        self.assertEqual(gene["sample_matches"]["total_records"], 1)
+
     def test_shared_store_cannot_restore_removed_records(self):
         import_clinvar_vcf(
             fx.EARLIER_RELEASE, shared_evidence_db_path(), genome_build="GRCh38"

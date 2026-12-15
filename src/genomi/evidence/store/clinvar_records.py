@@ -41,13 +41,7 @@ def imported_clinvar_release(evidence_db: str | Path) -> JsonObject:
 
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
-        tables = _clinvar_tables(connection, "clinvar_variants")
         metadata = _read_metadata(connection)
-        if "main.clinvar_variants" not in tables and tables:
-            metadata = {
-                row["key"]: json.loads(row["value"])
-                for row in connection.execute(f"select key, value from {SHARED_EVIDENCE_ALIAS}.metadata")
-            }
     return {
         "genome_build": metadata.get("clinvar_genome_build"),
         "release": metadata.get("clinvar_source_version"),
@@ -70,18 +64,17 @@ def clinvar_info_for_alleles(
         _ensure_schema(connection)
         _stage_alleles(connection, wanted)
         try:
-            for table in _clinvar_tables(connection, "clinvar_variants"):
-                for row in connection.execute(
-                    f"""
-                    select a.allele_index, cv.raw_info_json
-                    from temp._clinvar_record_alleles a
-                    cross join {table} as cv indexed by clinvar_variant_idx
-                    where cv.chrom = a.chrom and cv.pos = a.pos and cv.ref = a.ref and cv.alt = a.alt
-                      and cv.genome_build = ?
-                    """,
-                    (genome_build,),
-                ):
-                    info_by_allele.setdefault(wanted[int(row["allele_index"])], json.loads(row["raw_info_json"]))
+            for row in connection.execute(
+                """
+                select a.allele_index, cv.raw_info_json
+                from temp._clinvar_record_alleles a
+                cross join clinvar_variants as cv
+                where cv.chrom = a.chrom and cv.pos = a.pos and cv.ref = a.ref and cv.alt = a.alt
+                  and cv.genome_build = ?
+                """,
+                (genome_build,),
+            ):
+                info_by_allele.setdefault(wanted[int(row["allele_index"])], json.loads(row["raw_info_json"]))
         finally:
             connection.execute("drop table if exists temp._clinvar_record_alleles")
     return info_by_allele
@@ -108,24 +101,22 @@ def iter_clinvar_records_for_genes(
     label_filter = "and cv.clinical_significance glob '*athogenic*'" if pathogenic_labelled_only else ""
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
-        for table in _clinvar_tables(connection, "clinvar_variants"):
-            gene_table = table.replace("clinvar_variants", "clinvar_variant_genes")
-            for row in connection.execute(
-                f"""
-                select cg.gene_symbol as gene, cv.chrom, cv.pos, cv.ref, cv.alt,
-                       cv.clinical_significance, cv.raw_info_json
-                from {gene_table} cg
-                join {table} cv on cv.rowid = cg.variant_rowid
-                where cg.gene_symbol in ({placeholders})
-                  and cg.genome_build = ?
-                  and cv.genome_build = ?
-                  {label_filter}
-                """,
-                (*[gene.upper() for gene in genes], genome_build, genome_build),
-            ):
-                record = dict(row)
-                record["info"] = json.loads(record.pop("raw_info_json"))
-                yield record
+        for row in connection.execute(
+            f"""
+            select cg.gene_symbol as gene, cv.chrom, cv.pos, cv.ref, cv.alt,
+                   cv.clinical_significance, cv.raw_info_json
+            from clinvar_variant_genes cg
+            join clinvar_variants cv on cv.rowid = cg.variant_rowid
+            where cg.gene_symbol in ({placeholders})
+              and cg.genome_build = ?
+              and cv.genome_build = ?
+              {label_filter}
+            """,
+            (*[gene.upper() for gene in genes], genome_build, genome_build),
+        ):
+            record = dict(row)
+            record["info"] = json.loads(record.pop("raw_info_json"))
+            yield record
 
 
 def stored_global_population_frequencies(
@@ -140,11 +131,11 @@ def stored_global_population_frequencies(
     rows_by_allele: dict[Allele, list[JsonObject]] = {}
     if not wanted:
         return rows_by_allele
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
         _stage_alleles(connection, wanted, chrom_aliases=True)
         try:
-            for table in _clinvar_tables(connection, "population_frequencies"):
+            for table in _population_tables(connection):
                 for row in connection.execute(
                     f"""
                     select distinct a.allele_index, pf.source, pf.source_version, pf.allele_frequency,
@@ -176,16 +167,17 @@ def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele], *, chr
     )
     connection.executemany(
         "insert into temp._clinvar_record_alleles(allele_index, chrom, pos, ref, alt) values (?, ?, ?, ?, ?)",
-        [
+        (
             (allele_index, chrom_value, int(pos), ref, alt)
             for allele_index, (chrom, pos, ref, alt) in enumerate(alleles)
             for chrom_value in (chromosome_aliases(str(chrom)) if chrom_aliases else [str(chrom)])
-        ],
+        ),
     )
 
 
-def _clinvar_tables(connection: sqlite3.Connection, table: str) -> list[str]:
-    """The stores holding rows of ``table``: this genome's and, when linked, the shared one."""
+def _population_tables(connection: sqlite3.Connection) -> list[str]:
+    """Population rows may come from both the run and a shared evidence store."""
+    table = "population_frequencies"
 
     tables = []
     if connection.execute(f"select 1 from main.{table} limit 1").fetchone() is not None:

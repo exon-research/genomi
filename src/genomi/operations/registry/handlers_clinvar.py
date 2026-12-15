@@ -65,7 +65,7 @@ def scan_agi_candidates(agi_reader: ActiveGenomeIndexReader, params: JsonObject)
         allow_shared_db_without_vcf=False,
     )
     materialized = _materialize_clinvar_matches_for_scan(agi_reader, resolved)
-    if materialized.get("status") == "requires_library_install":
+    if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     scan = static_annotation.scan_static_candidates(
         Path(materialized["output"]),

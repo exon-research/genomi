@@ -15,20 +15,16 @@ from ...runtime.external import file_metadata, matching_manifest, utc_now
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
-from .constants import (
-    SHARED_EVIDENCE_ALIAS,
-)
 from .helpers import (
     _is_passing_filter,
     _iter_vcf_record_groups,
     _none_if_dot,
 )
 from .connection import (
-    _attached_table_exists,
     _clinvar_cache_identity,
+    _clinvar_snapshot,
     _ensure_schema,
-    _has_attached_shared_evidence,
-    _local_clinvar_import,
+    _read_metadata,
     connect_evidence,
 )
 from .clinvar_query import (
@@ -116,8 +112,7 @@ def match_clinvar_variants(
     lift_dropped_alleles = 0
     created_at = utc_now()
 
-    with connect_evidence(evidence_db) as connection, output_path.open("w", encoding="utf-8") as handle:
-        _ensure_schema(connection)
+    with _clinvar_snapshot(evidence_db, clinvar_identity) as connection, output_path.open("w", encoding="utf-8") as handle:
         for record, sample_records in _iter_vcf_record_groups(vcf_path):
             if max_records is not None and scanned_records >= max_records:
                 break
@@ -341,8 +336,7 @@ def match_clinvar_variants_from_active_genome_index(
     lifted_alleles = 0
     lift_dropped_alleles = 0
     created_at = utc_now()
-    with connect_evidence(evidence_db) as evidence_connection, output_path.open("w", encoding="utf-8") as handle:
-        _ensure_schema(evidence_connection)
+    with _clinvar_snapshot(evidence_db, clinvar_identity) as evidence_connection, output_path.open("w", encoding="utf-8") as handle:
         staged = reader.stage_clinvar_match_records(evidence_connection)
         skipped_non_pass = reader.count_selected_clinvar_non_pass_records(
             evidence_connection,
@@ -436,16 +430,13 @@ def _write_clinvar_active_genome_index_direct_matches(
         max_records=max_records,
         cross_build=cross_build,
     )
-    for table_name in _clinvar_index_source_tables(connection):
-        clinvar_chrom_style = _clinvar_table_chrom_style(connection, table_name, genome_build)
-        if clinvar_chrom_style == "empty":
-            continue
+    clinvar_chrom_style = _clinvar_table_chrom_style(connection, genome_build)
+    if clinvar_chrom_style != "empty":
         for mode in _chrom_match_modes(sample_chrom_style, clinvar_chrom_style):
             chrom_expression = _chrom_match_expression(mode)
             extra_where = "cv.chrom <> r.chrom" if mode == "complement" else None
             source_selects.append(
                 _clinvar_index_direct_select_sql(
-                    table_name,
                     chrom_expression=chrom_expression,
                     extra_where=extra_where,
                     cross_build=cross_build,
@@ -496,30 +487,18 @@ def _write_clinvar_active_genome_index_direct_matches(
     )
 
 
-def _clinvar_index_source_tables(connection: sqlite3.Connection) -> list[str]:
-    tables = []
-    if _local_clinvar_import(connection):
-        return ["main.clinvar_variants"]
-    if _table_has_rows(connection, "main.clinvar_variants"):
-        tables.append("main.clinvar_variants")
-    if _has_attached_shared_evidence(connection) and _attached_table_exists(connection, "clinvar_variants"):
-        shared_table = f"{SHARED_EVIDENCE_ALIAS}.clinvar_variants"
-        if _table_has_rows(connection, shared_table):
-            tables.append(shared_table)
-    return tables
-
-
-def _table_has_rows(connection: sqlite3.Connection, table_name: str) -> bool:
-    return connection.execute(f"select 1 from {table_name} limit 1").fetchone() is not None
-
-
-def _clinvar_table_chrom_style(connection: sqlite3.Connection, table_name: str, genome_build: str) -> str:
+def _clinvar_table_chrom_style(connection: sqlite3.Connection, genome_build: str) -> str:
+    metadata = _read_metadata(connection)
+    if counts := metadata.get("clinvar_counts"):
+        if genome_build != metadata["clinvar_genome_build"]:
+            return "empty"
+        return _chrom_style_from_counts(counts["chr_rows"], counts["alleles"])
     row = connection.execute(
-        f"""
+        """
         select
             coalesce(sum(case when chrom like 'chr%' then 1 else 0 end), 0) as chr_rows,
             count(*) as total_rows
-        from {table_name}
+        from clinvar_variants
         where genome_build = ?
         """,
         (genome_build,),
@@ -554,7 +533,6 @@ def _chrom_match_expression(mode: str) -> str:
 
 
 def _clinvar_index_direct_select_sql(
-    table_name: str,
     *,
     chrom_expression: str,
     extra_where: str | None = None,
@@ -635,7 +613,7 @@ def _clinvar_index_direct_select_sql(
                 cv.imported_at as imported_at
                 {lifted_columns_select}
             from selected_records r
-            cross join {table_name} as cv indexed by clinvar_variant_idx
+            cross join clinvar_variants as cv
             where 1 = 1
               {where}
         """

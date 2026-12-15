@@ -87,17 +87,24 @@ def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
     """Keep a prior match file or evidence database from standing in for an installed release."""
     build = str(resolved.get("genome_build") or "GRCh38")
     installed = installed_release(build)
+    digest = library_manager.installed_clinvar_digest(build)
     matches = Path(resolved["matches"]) if resolved.get("matches") else None
     versions = set()
-    if installed and resolved.get("db"):
-        versions.add(stored_release(Path(resolved["db"]), build, include_linked=True))
     incomplete = False
+    if resolved.get("db"):
+        release = stored_release(Path(resolved["db"]), build, include_linked=True)
+        if release:
+            versions.add(release.version)
+            incomplete = release.stale(installed, digest)
     if matches and matches.is_file():
         manifest = read_manifest(f"{matches}.genomi-manifest.json")
         agi_record = resolve_agi_record(resolved, require_approved=True) or {}
         if manifest:
-            versions.add((manifest.get("clinvar_evidence") or {}).get("source_version"))
-            incomplete = manifest.get("output_metadata") != file_metadata(matches)
+            evidence = manifest.get("clinvar_evidence") or {}
+            versions.add(evidence.get("source_version"))
+            if digest and evidence.get("source_sha256") and evidence.get("genome_build") == build:
+                incomplete |= evidence["source_sha256"] != digest
+            incomplete |= manifest.get("output_metadata") != file_metadata(matches)
             if agi_path := agi_record.get("agi_path"):
                 incomplete |= manifest.get("input_active_genome_index") != file_metadata(agi_path)
         elif agi_record:

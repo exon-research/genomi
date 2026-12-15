@@ -36,7 +36,7 @@ def _rare_variants_triage_candidates(params: JsonObject) -> JsonObject:
         operation=triage.TRIAGE_OPERATION,
         intent="rare-variant triage for this Active Genome Index",
     )
-    if materialized.get("status") == "requires_library_install":
+    if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     return triage.triage_candidates(
         matches_path=Path(str(materialized["output"])),
@@ -65,7 +65,7 @@ def _rare_variants_screen_secondary_findings(params: JsonObject) -> JsonObject:
         operation=secondary_findings.SCREEN_OPERATION,
         intent="the ACMG secondary-findings screen of this Active Genome Index",
     )
-    if materialized.get("status") == "requires_library_install":
+    if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     return secondary_findings.screen_secondary_findings(
         agi_reader,

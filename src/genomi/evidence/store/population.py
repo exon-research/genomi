@@ -195,7 +195,7 @@ def query_population_frequency(
         params.append(population)
     params.append(limit)
 
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
         rows = [
             dict(row)

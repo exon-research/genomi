@@ -31,7 +31,7 @@ from typing import Any
 from .. import source_fetch
 from ..external import file_metadata, read_manifest, utc_now, write_manifest
 from ..paths import genomi_data_root, prs_score_dir
-from . import reference_genotypes, registry
+from . import clinvar, reference_genotypes, registry
 from .spec import Freshness, Kind, LibrarySpec, Transform
 from . import transforms
 
@@ -51,6 +51,37 @@ def _resolve(rel: Path, root: str | Path | None) -> Path:
 
 def _required_paths(spec: LibrarySpec, root: str | Path | None) -> list[Path]:
     return [_resolve(rel, root) for rel in spec.required_paths]
+
+
+def clinvar_index_path(genome_build: str, digest: str) -> Path:
+    return clinvar.index_path(genome_build, digest)
+
+
+def verified_clinvar_index(genome_build: str, digest: str) -> dict[str, Any] | None:
+    return clinvar.verified_index(genome_build, digest)
+
+
+def installed_clinvar_digest(genome_build: str) -> str | None:
+    if genome_build not in {"GRCh37", "GRCh38"}:
+        return None
+    library = status(f"clinvar-{genome_build.lower()}")
+    if not library["installed"]:
+        return None
+    return clinvar.source_digest(Path(library["required_paths"][0]))
+
+
+def current_clinvar_index(genome_build: str) -> dict[str, Any] | None:
+    """Inspect an existing index without building one or installing a library."""
+    digest = installed_clinvar_digest(genome_build)
+    return verified_clinvar_index(genome_build, digest) if digest else None
+
+
+def materialize_clinvar_index(genome_build: str) -> dict[str, Any]:
+    """Index the installed public library. No run database or sample enters the builder."""
+    library = status(f"clinvar-{genome_build.lower()}")
+    if not library["installed"]:
+        raise FileNotFoundError(f"ClinVar library for {genome_build} is not installed")
+    return clinvar.materialize(Path(library["required_paths"][0]), genome_build)
 
 
 def _user_agent(spec: LibrarySpec) -> str:

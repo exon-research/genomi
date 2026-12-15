@@ -67,6 +67,16 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
         self.assertEqual(review["evidence_envelope"]["answer_readiness"], "scoped_answer_only")
         self.assertEqual(review["haplotype_calls"][0]["e4_copies"], 2)
 
+    def test_partial_review_preserves_marker_evidence_when_clinvar_is_truncated(self):
+        self.prepare()
+        path = genomi_data_root() / "resources/clinvar/GRCh37/clinvar.vcf.gz"
+        path.write_bytes(path.read_bytes()[:-6])
+        review = self.tool("health_markers.review_genome")
+        self.assertEqual(review["status"], "partial")
+        self.assertEqual(review["clinvar"]["status"], "source_unavailable")
+        self.assertEqual(review["clinvar"]["reason"], "incomplete_clinvar_release")
+        self.assertEqual(review["haplotype_calls"][0]["e4_copies"], 2)
+
     def test_missing_personal_context_and_malformed_approval(self):
         result = self.tool(
             "pharmacogenomics.review_medication", drug="clopidogrel", include_active_genome_index=True, error=True

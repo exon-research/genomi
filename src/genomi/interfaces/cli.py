@@ -130,10 +130,25 @@ def build_parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--ancestry-panel-dir", help="Copy a prebuilt compact ancestry panel directory.")
     install_parser.set_defaults(func=_cmd_install)
 
+    compact_parser = subparsers.add_parser(
+        "compact-clinvar", help="Check selected evidence databases for duplicate public ClinVar imports."
+    )
+    compact_parser.add_argument("evidence_db", type=Path, nargs="+", help="Path to a run's evidence.sqlite")
+    compact_parser.add_argument(
+        "--apply", action="store_true", help="Build the shared index, verify all rows, then reclaim identical copies."
+    )
+    compact_parser.set_defaults(func=_cmd_compact_clinvar)
+
     workflow_parser = subparsers.add_parser("workflow", help="Print the agent runtime and evidence contracts.")
     workflow_parser.set_defaults(func=_cmd_workflow)
 
     return parser
+
+
+def _cmd_compact_clinvar(args: argparse.Namespace) -> dict[str, Any]:
+    from ..evidence.store.clinvar_compaction import compact_clinvar
+
+    return {"databases": [compact_clinvar(path, apply=args.apply) for path in args.evidence_db]}
 
 
 def _cmd_tools(args: argparse.Namespace) -> dict[str, Any]:

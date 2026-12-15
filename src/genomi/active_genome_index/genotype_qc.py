@@ -581,7 +581,7 @@ def _callability_evidence_boundaries(callability: dict[str, Any]) -> dict[str, A
 
 def _record_sample_qc(evidence_db: Path, payload: dict[str, Any]) -> None:
     init_evidence_db(evidence_db)
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         connection.execute(
             """
             insert or replace into sample_qc (
@@ -611,7 +611,7 @@ def _record_genotype_support(evidence_db: Path, payload: dict[str, Any]) -> None
     init_evidence_db(evidence_db)
     observation = payload["sample_observation"]
     variant = payload["variant"]
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         connection.execute(
             """
             insert or replace into genotype_support (
@@ -643,7 +643,7 @@ def _record_genotype_support(evidence_db: Path, payload: dict[str, Any]) -> None
 
 def _record_region_callability(evidence_db: Path, payload: dict[str, Any]) -> None:
     init_evidence_db(evidence_db)
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         connection.execute(
             """
             insert or replace into region_callability (

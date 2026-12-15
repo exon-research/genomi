@@ -205,7 +205,7 @@ def fetch_gene_evidence(
     if not evidence_db.exists():
         raise FileNotFoundError(evidence_db)
 
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, clinvar_build=genome_build) as connection:
         _ensure_schema(connection)
         metadata = _read_metadata(connection)
         clinvar_summary = _clinvar_gene_summary(

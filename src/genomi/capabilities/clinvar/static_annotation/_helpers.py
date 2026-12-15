@@ -11,14 +11,11 @@ from ....active_genome_index.active_genome_index import (
 from ....evidence import (
     _ensure_schema,
     build_clinvar_gene_index,
-    build_clinvar_rsid_index,
     connect_evidence,
-    import_clinvar_vcf,
     init_evidence_db,
 )
-from ....runtime.handoff import attach_evidence_context, evidence_context
-from ....runtime.libraries import manager as library_manager
-from ....runtime.libraries.manager import status as library_status
+from ....evidence.store.clinvar_binding import binding_for
+from ....runtime.handoff import evidence_context
 from ....runtime.paths import (
     default_export_variants_path,
     enclosing_work_dir,
@@ -31,10 +28,6 @@ from ....runtime.paths import (
     sample_slug_from_vcf,
     shared_evidence_db_path,
 )
-
-
-def library_name_for_clinvar(genome_build: str) -> str:
-    return f"clinvar-{genome_build.strip().lower()}"
 
 
 WORKFLOW_AREA_ID = "static"
@@ -105,30 +98,21 @@ def init_static_run(
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
 
-    evidence_status = "existing"
+    if clone_source_db is not None and not clone_source_db.exists():
+        raise FileNotFoundError(clone_source_db)
+    # Rebuilding annotations may refresh a link, but the same database also
+    # owns sample QC and private research. Never unlink it to refresh a cache.
     if clone_source_db is not None:
-        if not clone_source_db.exists():
-            raise FileNotFoundError(clone_source_db)
-        if force and evidence_db.exists():
-            _unlink_sqlite_db(evidence_db)
-        if evidence_db.exists():
-            evidence_status = "existing_linked_shared_static"
-        else:
-            init_evidence_db(evidence_db)
-            evidence_status = "linked_shared_static"
-    elif evidence_db.exists() and not force:
-        evidence_status = "existing"
+        evidence_status = "existing_linked_shared_static" if evidence_db.exists() else "linked_shared_static"
     else:
-        if evidence_db.exists():
-            evidence_db.unlink()
-        init_evidence_db(evidence_db)
-        evidence_status = "initialized"
+        evidence_status = "existing" if evidence_db.exists() else "initialized"
 
     _record_run_metadata(
         evidence_db,
         vcf_path,
         source_evidence_db=clone_source_db,
         shared_evidence_db=shared_db,
+        refresh_link=force,
     )
     return {
         "workflow_area": WORKFLOW_AREA_ID,
@@ -149,13 +133,6 @@ def init_static_run(
             reason="Prepare the run evidence store; focused tools materialize deterministic library artifacts when those facts are needed.",
         ),
     }
-
-
-def _unlink_sqlite_db(path: Path) -> None:
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        candidate = Path(str(path) + suffix)
-        if candidate.exists():
-            candidate.unlink()
 
 
 def default_static_outputs(vcf: str | Path) -> dict[str, str]:
@@ -261,7 +238,10 @@ def sync_static_evidence_to_shared(
     init_evidence_db(source_db)
     init_evidence_db(shared_db)
     with connect_evidence(source_db, attach_shared=False) as source, connect_evidence(shared_db, attach_shared=False) as target:
-        inserted_clinvar = _copy_unique_rows(
+        # Managed releases are already shared across runs. A run may also
+        # retain a custom import, which is not part of the selected release.
+        managed = binding_for(source) is not None
+        inserted_clinvar = 0 if managed else _copy_unique_rows(
             source,
             target,
             "clinvar_variants",
@@ -308,7 +288,7 @@ def sync_static_evidence_to_shared(
             ],
             ["chrom", "pos", "ref", "alt", "genome_build", "source", "source_version", "population"],
         )
-        _copy_shared_metadata(source, target)
+        _copy_shared_metadata(source, target, include_clinvar=not managed)
         target.commit()
     if inserted_clinvar:
         build_clinvar_gene_index(shared_db, force=True)
@@ -325,168 +305,6 @@ def sync_static_evidence_to_shared(
             reason="Reusable static rows are synced to shared evidence; continue with target-scoped research.",
         ),
     }
-
-
-def _has_clinvar_evidence(evidence_db: Path, genome_build: str) -> bool:
-    if not evidence_db.exists():
-        return False
-    with connect_evidence(evidence_db) as connection:
-        try:
-            _ensure_schema(connection)
-            row = connection.execute(
-                "select count(*) from clinvar_variants where genome_build = ?",
-                (genome_build,),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return False
-    return bool(row and row[0])
-
-
-def _other_build(genome_build: str) -> str:
-    return "GRCh37" if genome_build == "GRCh38" else "GRCh38"
-
-
-def _ensure_clinvar_cache_imported(
-    db_path: Path,
-    library_vcf: Path,
-    genome_build: str,
-    *,
-    force: bool,
-) -> None:
-    """Make the evidence DB's ClinVar cache for a build match the installed
-    library. Idempotent when it already matches; rebuilds when forced or when a
-    stale/mismatched cache (different source) is present, then refreshes the
-    gene/rsID indexes over the imported rows."""
-    rebuilt = force
-    try:
-        import_clinvar_vcf(library_vcf, db_path, genome_build=genome_build, force=force)
-    except RuntimeError as exc:
-        if "different source" not in str(exc):
-            raise
-        import_clinvar_vcf(library_vcf, db_path, genome_build=genome_build, force=True)
-        rebuilt = True
-    build_clinvar_gene_index(db_path, force=rebuilt)
-    build_clinvar_rsid_index(db_path, force=rebuilt)
-
-
-def _resolve_clinvar_cache_build(
-    db_path: Path,
-    sample_build: str,
-    *,
-    force: bool,
-    operation: str,
-    intent: str,
-) -> tuple[str, dict[str, Any] | None]:
-    """Pick which ClinVar cache to query.
-
-    Preference order:
-    1. The matching-build cache (already in the DB or library installed).
-    2. The other-build cache + liftover-chains library, so the runtime can
-       lift sample positions to that build at query time.
-    3. Otherwise return the matching-build install prompt — installing the
-       directly-matching ClinVar library is still the simplest user path.
-    """
-
-    init_evidence_db(db_path)
-    matching_library = library_name_for_clinvar(sample_build)
-    matching_status = library_status(matching_library)
-    if matching_status["installed"]:
-        # Reconcile the evidence DB against the INSTALLED library cache rather
-        # than trusting "some clinvar rows exist" — a stale, partial, or wrong
-        # prior import (e.g. a 3-record fixture) must not pin scans to the wrong
-        # data. Import is idempotent when the cache already matches the library;
-        # a mismatched cache is rebuilt automatically.
-        _ensure_clinvar_cache_imported(
-            db_path,
-            Path(matching_status["required_paths"][0]),
-            sample_build,
-            force=force,
-        )
-        return sample_build, None
-
-    # Matching-build library is not installed: reuse whatever ClinVar evidence
-    # was already imported for this build (cannot re-import without a library).
-    if _has_clinvar_evidence(db_path, sample_build):
-        return sample_build, None
-
-    other_build = _other_build(sample_build)
-    liftover_status = library_status("liftover-chains")
-    if liftover_status["installed"]:
-        if _has_clinvar_evidence(db_path, other_build):
-            return other_build, None
-        other_library_status = library_status(library_name_for_clinvar(other_build))
-        if other_library_status["installed"]:
-            import_clinvar_vcf(
-                Path(other_library_status["required_paths"][0]),
-                db_path,
-                genome_build=other_build,
-                force=force,
-            )
-            build_clinvar_gene_index(db_path, force=force)
-            build_clinvar_rsid_index(db_path, force=force)
-            return other_build, None
-
-    request = library_manager.missing_request(
-        matching_library,
-        intent=intent,
-        operation=operation,
-        genome_build=sample_build,
-    )
-    return sample_build, attach_evidence_context(
-        request,
-        "static",
-        reason="ClinVar matching cannot run until either the matching ClinVar library is installed, or liftover-chains plus the other-build ClinVar library are installed.",
-    )
-
-
-def _ensure_clinvar_evidence(
-    db_path: Path,
-    genome_build: str,
-    *,
-    force: bool,
-    operation: str,
-    intent: str,
-) -> dict[str, Any] | None:
-    init_evidence_db(db_path)
-    if _has_clinvar_evidence(db_path, genome_build):
-        return None
-    clinvar_library = library_name_for_clinvar(genome_build)
-    clinvar_status = library_status(clinvar_library)
-    if not clinvar_status["installed"]:
-        request = library_manager.missing_request(
-            clinvar_library,
-            intent=intent,
-            operation=operation,
-            genome_build=genome_build,
-        )
-        return attach_evidence_context(
-            request,
-            "static",
-            reason="ClinVar matching cannot run until the matching ClinVar public library is installed.",
-        )
-    import_clinvar_vcf(
-        Path(clinvar_status["required_paths"][0]),
-        db_path,
-        genome_build=genome_build,
-        force=force,
-    )
-    build_clinvar_gene_index(db_path, force=force)
-    build_clinvar_rsid_index(db_path, force=force)
-    return None
-
-
-def _reusable_static_db_with_clinvar(
-    run_db: Path,
-    shared_db: Path,
-    genome_build: str,
-    *,
-    preferred_db: Path | None = None,
-) -> Path:
-    if preferred_db is not None and _has_clinvar_evidence(preferred_db, genome_build):
-        return preferred_db
-    if shared_db.exists() and _has_clinvar_evidence(shared_db, genome_build):
-        return shared_db
-    return run_db
 
 
 def _copy_unique_rows(
@@ -512,14 +330,15 @@ def _copy_unique_rows(
     return inserted
 
 
-def _copy_shared_metadata(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
+def _copy_shared_metadata(source: sqlite3.Connection, target: sqlite3.Connection, *, include_clinvar: bool) -> None:
     for row in source.execute(
         """
         select key, value from metadata
-        where key like 'clinvar_%'
+        where (key glob 'clinvar_*' and ?)
            or key like 'population_%'
            or key like 'gnomad_%'
-        """
+        """,
+        (include_clinvar,),
     ):
         target.execute(
             """
@@ -536,6 +355,7 @@ def _record_run_metadata(
     *,
     source_evidence_db: str | Path | None,
     shared_evidence_db: str | Path | None,
+    refresh_link: bool = False,
 ) -> None:
     init_evidence_db(evidence_db)
     metadata = {
@@ -551,7 +371,7 @@ def _record_run_metadata(
     }
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         for key, value in metadata.items():
-            if key == "source_evidence_db" and value is None:
+            if key == "source_evidence_db" and value is None and not refresh_link:
                 existing = connection.execute("select 1 from metadata where key = ?", (key,)).fetchone()
                 if existing is not None:
                     continue

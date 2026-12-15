@@ -24,6 +24,7 @@ from .helpers import (
 )
 from .connection import (
     _clinvar_cache_identity,
+    _clinvar_snapshot,
     _ensure_schema,
     connect_evidence,
 )
@@ -423,8 +424,7 @@ def build_clinvar_rsid_annotation_index(
     matched_rsids = 0
     clinical_significance_counts: Counter[str] = Counter()
     gene_counts: Counter[str] = Counter()
-    with connect_evidence(evidence_db) as evidence_connection:
-        _ensure_schema(evidence_connection)
+    with _clinvar_snapshot(evidence_db, clinvar_identity) as evidence_connection:
         for sample_by_rsid in reader.iter_pass_variant_rsid_batches(batch_size=batch_size):
             queried_rsids += len(sample_by_rsid)
             sample_variant_count += sum(len(records) for records in sample_by_rsid.values())

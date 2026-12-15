@@ -250,6 +250,19 @@ DNA 的问题往往很私人、很乱、很容易讲过头。Genomi 把不同来
 - 项目级 journal 在 v1 里直接拒收私有 / 样本证据的链接。
 - 记忆导出默认就把私有证据链接抹掉，除非你点头同意。
 
+### ClinVar 的本地存储
+
+Genomi 匹配已安装的 ClinVar 库时，使用相同参考基因组版本和相同源文件的样本共用一份只读索引。各样本的匹配结果、质控记录和私有笔记分别保存。仍在使用旧版数据的样本可以继续读取对应的旧索引。
+
+如果要检查已有的导入数据，可以指定一份或多份证据库的完整路径。
+
+```sh
+genomi compact-clinvar /path/to/run/evidence/evidence.sqlite
+genomi compact-clinvar /path/to/run/evidence/evidence.sqlite --apply
+```
+
+第一条命令只做预检。若显示 `requires_index`，加上 `--apply` 后会先用已安装的公共 VCF 建索引。Genomi 会逐条比对完整记录、INFO 字段、基因关联和 rsID 关联，确认一致后才回收重复数据。自定义或部分导入会跳过。若其他读取程序占用了数据库，关闭该程序后可以重复执行。迁移前请重启仍在运行旧版代码的 Genomi 服务。
+
 ## 来源、库和归属
 
 答案得扎在真实证据上，不能靠感觉。所以 Genomi 接的，是能核对的数据库和专业基因组学工具。安装时下载的库，能写 source manifest 的都会写；在线 adapter 会把 source URL 和访问背景放回结果信封；需要审阅的 source family 不能当背景知识用，agent 要引用或 journal 具体用到的 source record。

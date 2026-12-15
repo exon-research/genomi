@@ -7,6 +7,7 @@ from typing import Any
 
 from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
+from ....evidence.store import clinvar_binding, clinvar_index
 from ....runtime.sqlite_support import connect_readonly_sqlite
 from .parsing import _dedupe_records, _target_key
 
@@ -249,10 +250,17 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
     try:
         with _connect_readonly(path) as connection:
             table_match = re.search(r"\bfrom\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql)
-            if table_match and not _table_exists(connection, table_match.group(1)):
-                return []
+            if table_match:
+                table = table_match.group(1)
+                if table.startswith("clinvar_") and label == "clinvar_index":
+                    clinvar_index.install_index_views(connection, "main", clinvar_index.index_metadata(connection, "main"))
+                elif table.startswith("clinvar_") and (binding := clinvar_binding.binding_for(connection)):
+                    clinvar_binding.attach_index(connection, binding)
+                    clinvar_binding.install_attached_views(connection)
+                elif not _table_exists(connection, table):
+                    return []
             rows = [dict(row) for row in connection.execute(sql, params)]
-    except sqlite3.Error:
+    except (sqlite3.Error, FileNotFoundError, ValueError):
         warnings.append("evidence_store_query_failed:public_context_incomplete")
         return []
     for row in rows:

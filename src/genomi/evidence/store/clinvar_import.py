@@ -8,6 +8,7 @@ from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
 from ...runtime.libraries.transforms import file_lock
 
+from .clinvar_binding import BINDING_KEY
 from .constants import (
     CLINVAR_RSID_INDEX_RULE_SET_VERSION,
 )
@@ -29,6 +30,8 @@ from .connection import (
     _upsert_metadata,
     connect_evidence,
 )
+
+_BATCH_SIZE = 8192
 
 
 def _clinvar_materialization_lock(evidence_db: Path) -> file_lock:
@@ -79,6 +82,8 @@ def _import_clinvar_vcf_unlocked(
     scanned = 0
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
+        connection.execute("pragma cache_size = -32768")
+        connection.execute("pragma temp_store = file")
         if not force:
             cached = _clinvar_import_cache(
                 connection,
@@ -89,6 +94,7 @@ def _import_clinvar_vcf_unlocked(
                 max_records,
             )
             if cached is not None:
+                connection.execute("delete from main.metadata where key = ?", (BINDING_KEY,))
                 return cached
             existing_records = connection.execute("select count(*) as records from clinvar_variants").fetchone()["records"]
             if existing_records:
@@ -96,12 +102,13 @@ def _import_clinvar_vcf_unlocked(
                     "evidence DB already contains ClinVar rows from different source/options; use --force to rebuild"
                 )
         else:
+            _checkpoint_truncate_wal(connection)
             connection.execute("delete from main.clinvar_variants")
             connection.execute("delete from main.clinvar_variant_genes")
-            connection.execute("delete from main.metadata where key like 'clinvar_%'")
-            connection.commit()
-            _checkpoint_truncate_wal(connection)
+            connection.execute("delete from main.clinvar_variant_rsids")
+            connection.execute("delete from main.metadata where key glob 'clinvar_*'")
 
+        connection.execute("delete from main.metadata where key = ?", (BINDING_KEY,))
         _upsert_metadata(connection, "clinvar_source", file_metadata(clinvar_vcf))
         _upsert_metadata(connection, "clinvar_source_header", header_metadata)
         _upsert_metadata(connection, "clinvar_source_version", effective_source_version)
@@ -112,14 +119,6 @@ def _import_clinvar_vcf_unlocked(
         # per row. They are rebuilt after all data is loaded, which is much faster.
         connection.execute("drop index if exists main.clinvar_variant_idx")
         connection.execute("drop index if exists main.clinvar_id_idx")
-        # Commit metadata + index drops before setting pragmas — synchronous level
-        # cannot be changed inside an open transaction.
-        connection.commit()
-        # Disable fsync and expand the page cache for the duration of the import.
-        connection.execute("pragma synchronous = off")
-        connection.execute("pragma cache_size = -131072")  # 128 MB
-        connection.execute("pragma temp_store = memory")
-
         batch: list[tuple[Any, ...]] = []
         for record in _iter_vcf_records(clinvar_vcf):
             scanned += 1
@@ -157,15 +156,13 @@ def _import_clinvar_vcf_unlocked(
                     )
                 )
                 inserted += 1
-            if len(batch) >= 100_000:
+            if len(batch) >= _BATCH_SIZE:
                 _insert_clinvar_batch(connection, batch)
                 batch.clear()
             if max_records is not None and scanned >= max_records:
                 break
         if batch:
             _insert_clinvar_batch(connection, batch)
-        connection.commit()
-
         # Rebuild indexes now that all rows are present — one B-tree sort pass
         # is far cheaper than per-row maintenance across 4M+ inserts.
         connection.execute(
@@ -175,7 +172,6 @@ def _import_clinvar_vcf_unlocked(
         connection.execute(
             "create index if not exists clinvar_id_idx on clinvar_variants(clinvar_id)"
         )
-        connection.execute("pragma synchronous = normal")
         connection.commit()
         _checkpoint_truncate_wal(connection)
 
@@ -233,7 +229,8 @@ def _build_clinvar_gene_index_unlocked(
                 "gene_links": existing_gene_links,
             }
 
-        gene_index_rows: list[tuple[str, int, str]] = []
+        connection.execute("delete from main.clinvar_variant_genes")
+        batch: list[tuple[str, int, str]] = []
         scanned = 0
         gene_links = 0
         for row in connection.execute(
@@ -245,12 +242,13 @@ def _build_clinvar_gene_index_unlocked(
         ):
             scanned += 1
             for gene in _gene_symbols(row["gene_info"]):
-                gene_index_rows.append((gene, int(row["variant_rowid"]), row["genome_build"]))
+                batch.append((gene, int(row["variant_rowid"]), row["genome_build"]))
                 gene_links += 1
-
-        connection.execute("delete from main.clinvar_variant_genes")
-        for start in range(0, len(gene_index_rows), 50_000):
-            _insert_gene_index_batch(connection, gene_index_rows[start : start + 50_000])
+            if len(batch) >= _BATCH_SIZE:
+                _insert_gene_index_batch(connection, batch)
+                batch.clear()
+        if batch:
+            _insert_gene_index_batch(connection, batch)
         _upsert_metadata(connection, "clinvar_gene_index", expected_cache)
         connection.commit()
         _checkpoint_truncate_wal(connection)
@@ -319,9 +317,8 @@ def _build_clinvar_rsid_index_unlocked(
             for rsid in _clinvar_raw_info_rsids(row["raw_info_json"]):
                 batch.append((rsid, int(row["variant_rowid"]), row["genome_build"]))
                 rsid_links += 1
-            if len(batch) >= 50_000:
+            if len(batch) >= _BATCH_SIZE:
                 _insert_rsid_index_batch(connection, batch)
-                connection.commit()
                 batch.clear()
         if batch:
             _insert_rsid_index_batch(connection, batch)

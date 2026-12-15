@@ -45,7 +45,10 @@ def _clinvar_raw_info_rsids(raw_info_json: str) -> list[str]:
         raw_info = json.loads(raw_info_json)
     except json.JSONDecodeError:
         return []
-    raw_rsids = raw_info.get("RS")
+    return _clinvar_rsids(raw_info.get("RS"))
+
+
+def _clinvar_rsids(raw_rsids: Any) -> list[str]:
     if raw_rsids is None:
         return []
     if isinstance(raw_rsids, list):

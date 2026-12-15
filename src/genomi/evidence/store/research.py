@@ -111,7 +111,7 @@ def query_research_findings(
         where += " and research_scope = ?"
         params.append(normalized_scope)
     params.append(limit)
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
         rows = [
             _public_research_record(dict(row))
@@ -185,7 +185,7 @@ def search_research_findings(
     if normalized_scope is not None:
         where_parts.append("research_scope = ?")
         params.append(normalized_scope)
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
         rows = [
             _public_research_record(dict(row))

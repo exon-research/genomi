@@ -28,12 +28,14 @@ def connect_sqlite(
     row_factory: bool = True,
     wal: bool = False,
     foreign_keys: bool = False,
+    uri: bool = False,
 ) -> sqlite3.Connection:
     database = Path(path)
     if create_parent:
         database.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(
-        database,
+        database.absolute().as_uri() if uri else database,
+        uri=uri,
         timeout=timeout_seconds,
         factory=ClosingConnection,
     )

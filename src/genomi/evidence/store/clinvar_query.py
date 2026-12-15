@@ -29,7 +29,7 @@ def query_clinvar(
     genome_build: str = "GRCh38",
     limit: int = 20,
 ) -> dict[str, Any]:
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, clinvar_build=genome_build) as connection:
         _ensure_schema(connection)
         rows = [
             dict(row)
@@ -57,7 +57,7 @@ def query_sample_qc(
     genome_build: str = "GRCh38",
     limit: int = 10,
 ) -> dict[str, Any]:
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         rows = [
             _sample_qc_row(row)
@@ -95,7 +95,7 @@ def query_genotype_support(
     genome_build: str = "GRCh38",
     limit: int = 10,
 ) -> dict[str, Any]:
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
         placeholders = ", ".join("?" for _ in chrom_values)
@@ -137,7 +137,7 @@ def query_region_callability_for_locus(
     genome_build: str = "GRCh38",
     limit: int = 10,
 ) -> dict[str, Any]:
-    with connect_evidence(evidence_db) as connection:
+    with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
         placeholders = ", ".join("?" for _ in chrom_values)
@@ -199,8 +199,12 @@ def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
         metadata = _read_metadata(connection)
-        clinvar_count = connection.execute("select count(*) as records from clinvar_variants").fetchone()["records"]
-        gene_link_count = connection.execute("select count(*) as records from clinvar_variant_genes").fetchone()["records"]
+        if counts := metadata.get("clinvar_counts"):
+            clinvar_count = counts["alleles"]
+            gene_link_count = counts["gene_links"]
+        else:
+            clinvar_count = connection.execute("select count(*) from clinvar_variants").fetchone()[0]
+            gene_link_count = connection.execute("select count(*) from clinvar_variant_genes").fetchone()[0]
         population_count = connection.execute("select count(*) as records from population_frequencies").fetchone()["records"]
         research_count = connection.execute("select count(*) as records from research_findings").fetchone()["records"]
         sample_qc_count = connection.execute("select count(*) as records from sample_qc").fetchone()["records"]
@@ -432,7 +436,7 @@ def _gene_query_parts(
     gene: str,
     genome_build: str,
 ) -> tuple[str, str, tuple[str, ...], str]:
-    indexed_links = int(connection.execute("select count(*) as records from clinvar_variant_genes").fetchone()["records"])
+    indexed_links = connection.execute("select 1 from clinvar_variant_genes limit 1").fetchone()
     if indexed_links:
         return (
             "clinvar_variant_genes cg join clinvar_variants cv on cv.rowid = cg.variant_rowid",

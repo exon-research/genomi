@@ -18,7 +18,7 @@ from ...evidence.store.helpers import _gene_symbols, _iter_jsonl
 from ...runtime.libraries import manager as library_manager
 from ..variant.variant_lookup.parsing import _clean_chrom
 from . import static_annotation
-from .static_annotation._helpers import library_name_for_clinvar
+from .static_annotation.cache import library_name_for_clinvar
 
 JsonObject = dict[str, Any]
 
@@ -71,6 +71,8 @@ def read_carried_classifications(
         operation=operation,
         intent=intent,
     )
+    if materialized.get("status") == "source_unavailable":
+        return unavailable(materialized["reason"])
     if materialized.get("status") == "requires_library_install":
         return materialized
     release = materialized["clinvar_evidence"]
