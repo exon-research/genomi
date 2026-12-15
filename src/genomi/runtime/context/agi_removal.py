@@ -420,7 +420,13 @@ def _artifact_path(value: object) -> Path | None:
 
 
 def _owned_artifact_state(path: Path, genomi_root: Path, expected_project_dir: Path | None) -> str:
+    from .original_moves import ORIGINALS
+
     resolved = path.resolve(strict=False)
+    if resolved.is_relative_to(genomi_root / ".agi-archive"):
+        return "protected_archive"
+    if resolved.is_relative_to(genomi_root / ORIGINALS):
+        return "protected_originals"
     if resolved == genomi_root or not resolved.is_relative_to(genomi_root):
         return "outside_genomi_home"
     if expected_project_dir is None:

@@ -70,9 +70,9 @@ class ParseSourcePathExpansionTests(GenomiRuntimeTestCase):
         self.assertEqual(context["active_user"]["nickname"], "Default user")
         self.assertEqual(context["active_agi_id"], parsed_agi_id)
         self.assertTrue(context["active_genome_index_access"]["approved"])
-        self.assertFalse(
-            any(item.get("action") == "ask_user" for item in parsed["next_actions"])
-        )
+        questions = [item for item in parsed["next_actions"] if item.get("action") == "ask_user"]
+        self.assertEqual([q["operation"] for q in questions], ["active_genome_index.move_originals"])
+        self.assertEqual(questions[0]["choices"], ["keep_in_place", "move_to_library"])
 
     def test_decode_uses_digitized_agi_after_profile_assignment_by_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,6 +123,7 @@ class ParseSourcePathExpansionTests(GenomiRuntimeTestCase):
                 "agi_source_format",
                 "agi_source_kind",
                 "agi_source_member",
+                "agi_member_digests",
                 "agi_source_provider",
                 "candidate_inventory",
                 "created_at",

@@ -22,51 +22,50 @@ tools:
   - active_genome_index.clear_selection
   - active_genome_index.revoke_access
   - active_genome_index.list
+  - active_genome_index.migrate
+  - active_genome_index.archive_originals
+  - active_genome_index.extract_originals
+  - active_genome_index.verify_integrity
+  - active_genome_index.collect_archive
+  - active_genome_index.export_backup
+  - active_genome_index.verify_backup
+  - active_genome_index.restore_backup
+  - active_genome_index.inspect_reads
+  - active_genome_index.reanalyze
+  - active_genome_index.move_originals
   - active_genome_index.remove
 mutating: true
 ---
 
 # Active Genome Index
 
-Use this skill when the user provides a genome result file, asks to parse a genome
-source, asks what local Active Genome Index context exists, or asks a sample-specific question
-that requires a user file.
+Use this skill to import genome files and work with private sample evidence.
+Consult the relevant evidence skill before interpreting health implications.
 
-## Goal
-
-Create or refresh the private Active Genome Index and local evidence stores. Interpret health meaning
-only after the relevant evidence skill gathers support for the user's claim.
-
-> **Convention:** See `skills/conventions/context-routing.md`.
-> **Convention:** See `skills/_output-rules.md`.
+> **Convention:** See `skills/conventions/context-routing.md` and `skills/_output-rules.md`.
 
 ## Contract
 
-Contract:
-
-- A supplied source file or an Active Genome Index explicitly approved in the current session is accessible before sample-specific work.
-- `GENOMI_HOME` stores durable Active Genome Index records.
-- Each successful import creates or reuses one Active Genome Index, including an import of multiple files for one sample.
-- User/profile nicknames belong to users, not genome artifacts.
-- A user can have multiple genome records and one selected Active Genome Index.
-- A default user is auto-selected as metadata for every session using this `GENOMI_HOME`; its selected Active Genome Index still requires current-session approval before a private read.
-- `genomi.parse_source` digitizes the intake file so future inquiries use the Active Genome Index.
-- The original intake path is hidden from normal agent-facing context after parsing.
-- Parsing success creates a source-appropriate Active Genome Index for later interpretation.
+- Each successful import creates or reuses one index for one sample. A user
+  can own multiple indexes and select one. Nicknames identify users.
+- `GENOMI_HOME` retains the index. After import, normal queries use the
+  index and hide original paths. A default selection identifies a profile.
+  Access requires a source supplied or an index approved in this session.
 
 ## Supported Sources
 
-- VCF/gVCF: variant callsets with VCF records, genotype fields, optional depth/quality, and possible region callability.
-- BAM/CRAM: aligned sequencing reads. Genomi derives a local VCF from the reads with a matching reference FASTA, then builds an Active Genome Index for the derived callset for normal sample-specific tools.
-- FASTQ (paired-end): raw reads from sequencing services such as Nebula, Dante Labs, and Sequencing.com. Genomi auto-detects the R2 sibling, picks minimap2 (long reads) or bwa-mem2 (short reads) by the median sniffed read length, sorts the aligned BAM with samtools, then hands the BAM off to the standard BAM → derived-VCF path. Requires the `wgs-alignment` install purpose (or aligner binaries on PATH); a missing aligner returns `requires_library_install` instead of failing.
-- 23andMe raw genotype text or zip/tar archive: consumer SNP-array calls with `rsid`, chromosome, position, and plus-strand genotype on GRCh37.
-- genome.computer `.genome/1.0` bundle directory or archive with `manifest.json`, `schema.json`, and partitioned `variants.parquet` records.
-- AncestryDNA raw genotype text or zip/tar archive: consumer SNP-array calls with `rsid`, chromosome, position, `allele1`, and `allele2` on GRCh37/build 37.1.
-- MyHeritage raw genotype CSV or zip/tar archive: comma-delimited `RSID,CHROMOSOME,POSITION,RESULT` exports prefixed with a `# MyHeritage DNA raw data` banner, GRCh37.
-- FamilyTreeDNA Family Finder autosomal CSV or compressed/zip/tar archive: same `RSID,CHROMOSOME,POSITION,RESULT` columns as MyHeritage but with no banner, build encoded in the filename (`_o37_`), GRCh37.
-- Living DNA autosomal text or zip/tar archive: tab-separated `rsid/chromosome/position/genotype` rows with a `# Living DNA customer genotype data` banner on GRCh37.
-
-VCF deliverables from named consumer sequencing services (Nebula Genomics, Dante Labs, Sequencing.com) are accepted through the generic VCF path; the source provider is detected from header signatures and surfaced as `provider` on the parse result.
+- VCF/gVCF callsets, including Nebula, Dante Labs and Sequencing.com.
+  Check the available quality fields and reference blocks before claiming coverage.
+- BAM and CRAM alignments need a matching local reference FASTA for calling.
+- Paired FASTQ needs the same reference and local alignment tools
+  (`wgs-alignment`). Supply R1 for automatic R2 detection. If a dependency
+  is missing, follow the returned installation request.
+- GRCh37 consumer genotypes from 23andMe, AncestryDNA, MyHeritage,
+  FamilyTreeDNA Family Finder and Living DNA. Keep the original header and
+  provider filename, including the Family Finder build marker.
+- genome.computer `.genome/1.0` directory or archive with manifest, schema
+  and partitioned variants. Supported compressed and archived deliveries
+  can be supplied directly.
 
 ## Cross-Capability Synthesis
 
@@ -195,6 +194,100 @@ List users and Active Genome Index records.
 
 **Result semantics**: Returns structured `users` and `active_genome_indexes`; AGI records include IDs, hashes, names, typed source references, source metadata, linked users, readiness, and artifact availability. It does not approve private reads.
 
+### active_genome_index.migrate
+
+Upgrade an approved immutable snapshot from its stored evidence without reopening genome sources.
+
+**Params**: `agi_snapshot_id` (string, required).
+
+Use the selected snapshot ID when Genomi reports a supported upgrade. An unsupported or incomplete snapshot may require a new source import. No original paths are needed for a supported upgrade.
+
+### active_genome_index.archive_originals
+
+Preserve all explicitly selected originals of an approved compact snapshot for byte-exact recovery.
+
+**Params**: `agi_snapshot_id` (string, required); `sources` (registered_originals or array of string, required); `confirmed_by_user` (boolean, required).
+
+Confirm complete storage and the exact inputs. Supply all paths including both mates, or use `registered_originals` only after approval for the entire registered set including moved files. Already compressed inputs can need roughly their current size again.
+
+### active_genome_index.extract_originals
+
+Restore the approved archived originals into a new private directory and verify their content.
+
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required).
+
+Confirm the destination and that the user wants plaintext originals. Use a new directory. Compare the verified count with the archived input count.
+
+### active_genome_index.verify_integrity
+
+Verify stored evidence counts, integrity and original-byte recovery for the approved active snapshot.
+
+**Params**: `agi_snapshot_id` (string, required).
+
+Use before relying on a local archive or planning to move data to a new machine. Distinguish a verified analytical snapshot from verified original bytes. File presence alone is insufficient. This check makes no clinical inference.
+
+### active_genome_index.collect_archive
+
+Preview or permanently remove unreferenced archive objects across this Genomi home with explicit consent.
+
+**Params**: `confirmed_by_user` (boolean, required); `dry_run` (boolean, default true).
+
+Obtain permission for a home-wide inventory. Start with the default preview. Only run with dry_run=false after the user approves permanent removal of the unreferenced objects. The preview can include the only remaining archive of a removed AGI. All remaining archived AGIs require current-session approval.
+
+### active_genome_index.export_backup
+
+Export an approved AGI and its retained originals, when archived, to a new private local backup.
+
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required).
+
+Confirm a new local path ending in .agi. A backup contains sensitive personal data without encryption. Keep the returned SHA-256 separately. Allow temporary disk space for the snapshot.
+
+### active_genome_index.verify_backup
+
+Verify the supplied local AGI backup and compute its SHA-256 digest without selecting it.
+
+**Params**: `backup` (path, required); `sha256` (string).
+
+Supply the saved SHA-256 to check the intended backup. Computing a fresh digest alone cannot establish origin. Verification uses private temporary storage.
+
+### active_genome_index.restore_backup
+
+Restore a verified local AGI backup into the confirmed profile without importing session grants.
+
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
+
+Supply the expected digest, the confirmed profile nickname and a backup explicitly selected for this session. Restoration selects a new local snapshot and grants access in this session only.
+
+### active_genome_index.inspect_reads
+
+Inspect primary reads over up to 1,000 bases of an approved archived BAM or CRAM. Use member 0 for a single alignment and supply the local FASTA for CRAM.
+
+**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
+
+Use a 1-based inclusive region. The limit bounds example observations. Counts cover primary alignments including duplicates and failed QC. Compare them separately with filtered fragment depth. Plain alignments are streamed and containers may need private temporary disk space.
+
+### active_genome_index.reanalyze
+
+Recompute a new AGI from the approved complete archive using local temporary files, preserving the previous snapshot. Supply a matching local FASTA for read inputs.
+
+**Params**: `agi_snapshot_id` (string, required); `confirmed_by_user` (boolean, required); `reference_fasta` (path).
+
+Request only when the user wants a fresh interpretation of the archived input files by the current parsers or callers. The operation requires temporary space for the files and processing. For a new question about already indexed calls, use the evidence tools directly.
+
+### active_genome_index.move_originals
+
+Move explicitly selected originals to Genomi storage after a complete import.
+
+**Params**: `agi_snapshot_id` (string, required); `sources` (array of string, required); `confirmed_by_user` (boolean, required).
+
+**Use when** the user has confirmed the specific originals to move and the
+current session has access to that snapshot. Offer keeping the files in place
+or moving them. Keeping them in place requires no call. Include both paths for
+paired reads. Import consent and same-sample confirmation do not authorize a move.
+
+**Result semantics** report the number moved. Moves require the same filesystem
+and a vacant destination. Index removal preserves the originals.
+
 ### active_genome_index.remove
 
 Remove confirmed Active Genome Index records, user/profile records, and
@@ -215,7 +308,7 @@ AGIs. The original intake source and shared evidence database are not deleted.
 
 Import a local path or combine files from the same individual into one Active Genome Index. Supply only the paths approved for this session. Use the known profile nickname when importing into an existing profile.
 
-**Params**: `source` (string or object, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
+**Params**: `source` (string or object, required); `db` (path); `shared_db` (path); `storage_mode` (string, one of compact | complete, default compact); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
 
 For a single file, pass `{"source":"/data/calls.vcf.gz"}`. For several files, pass a group such as
 
@@ -233,6 +326,10 @@ For a single file, pass `{"source":"/data/calls.vcf.gz"}`. For several files, pa
 ```
 
 Each member needs a `path`. Optional `role` values are `small_calls`, `copy_number`, `structural`, `alignment`, `reads_1`, `reads_2`, `array` and `genome`. Use the same `pair` label for paired FASTQ mates. Set `source.confirm_same_sample` to `true` only when the user has explicitly confirmed the files belong to the same sample. It defaults to `false`. Check `identity_check`, the member summaries and readiness before interpreting results.
+
+For incremental import add `source.base_agi_snapshot_id` to the group and submit only new files in `members`. The base must be the approved complete selection. The new revision preserves earlier evidence. Select the original profile if ownership is unclear.
+
+`storage_mode` defaults to `compact`. Use `complete` only if the user explicitly requests a recoverable archive and understands the extra space. A complete extension needs a complete parent. An existing compact snapshot can be archived with its exact originals. Check `preservation`, `intake_source.availability` and the readiness of the selected snapshot separately. Storage mode never authorizes moving or deleting files.
 
 ### active_genome_index.rename_user
 

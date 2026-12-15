@@ -33,6 +33,11 @@ import time
 # Annotations share independently compressed blocks in the same snapshot.
 SCHEMA_VERSION = 12
 
+# Only reviewed, evidence-preserving conversions may enter the offline migrator.
+MIGRATABLE_SCHEMA_VERSIONS = frozenset({9, 10, 11, 12})
+GROUP_TABLES = {"agi_members", "agi_events", "agi_masks", "agi_supplement"}
+GROUP_INDEXES = {"agi_events_region", "agi_masks_region", "agi_supplement_region"}
+
 ACTIVE_GENOME_INDEX_BUILD_STATUS_IN_PROGRESS = "in_progress"
 
 # Intermediate state for the two-phase gVCF build: every variant record is
@@ -53,6 +58,7 @@ REQUIRED_QUERY_OBJECTS = {
     ("table", "info_blocks"),
     ("table", "source_header_lines"),
     ("index", "records_rsid_idx"),
+    ("index", "records_multiple_ids_idx"),
     ("index", "records_region_idx"),
     ("index", "records_export_idx"),
     ("index", "records_offset_sample_idx"),

@@ -52,7 +52,7 @@ class GenomiRuntimeSettingsTests(GenomiRuntimeTestCase):
         agi_path = self.genomi_home / "blocked" / "active-genome-index.sqlite"
 
         with mock.patch(
-            "genomi.operations.registry.handlers_admin.source_intake.parse_source",
+            "genomi.active_genome_index.source_intake.parse_source",
             return_value={
                 "status": "requires_library_install",
                 "source": str(source),
@@ -81,11 +81,10 @@ class GenomiRuntimeSettingsTests(GenomiRuntimeTestCase):
         self.assertEqual(parsed["status"], "requires_library_install")
         self.assertEqual(parsed["missing_libraries"][0]["binary"], "samtools")
         self.assertEqual(parsed["steps"][0]["result"]["missing_libraries"][0]["install_library"], "samtools")
-        active = parsed["active_genome_index"]
-        self.assertEqual(active["status"], "requires_library_install")
-        self.assertFalse(active["digitized"])
-        self.assertEqual(active["active_genome_index_readiness"]["status"], "missing")
-        self.assertFalse(active["active_genome_index_readiness"]["complete"])
+        from genomi.runtime import context
+        self.assertIsNone(context.active_accessible_agi_record())
+        self.assertEqual(context.load_registry()["agis"], {})
+        self.assertEqual(context.load_registry()["users"], {})
 
     def test_describe_context_surfaces_active_response_profile_default(self) -> None:
         context = call_operation("genomi.describe_context")

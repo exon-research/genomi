@@ -16,7 +16,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from .event_masks import EventMasks
 from .intervals import covering_sql, panel_span_join
-from .reference_quality import mark_reference_quality, uses_sequencing_blocks
+from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
 from .reference_coverage import LIMITED_REFERENCE, reference_issue
 from .vcf import parse_sample
 from .record_kinds import (
@@ -48,7 +48,7 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
 _COLUMNS = """
-    r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
+    r.offset, r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
     case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.format end as format,
     case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.sample end as sample
 """
@@ -108,7 +108,7 @@ def classify_site_calls(
                     for chrom_value in chromosome_aliases(str(chrom))
                 ],
             )
-            blocks = uses_sequencing_blocks(connection)
+            blocks = block_policy(connection)
             for query in (
                 f"""
                 select s.site_index, 0 as interior, {_COLUMNS}
@@ -120,7 +120,7 @@ def classify_site_calls(
                 {panel_span_join(connection, "_agi_site_call_sites", len(sites))}
                 """,
             ):
-                for row in connection.execute(query, {"blocks": blocks}):
+                for row in connection.execute(query, {"blocks": blocks.enabled}):
                     site_index = int(row["site_index"])
                     if row["interior"] and row["record_kind"] == RECORD_KIND_VARIANT_CALL:
                         spanning_variants.add(site_index)
@@ -169,14 +169,14 @@ def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:
 
 
 def classify_record(
-    row: sqlite3.Row, sequencing_blocks: bool, *, min_depth: int, min_genotype_quality: int
+    row: sqlite3.Row, sequencing_blocks: BlockPolicy, *, min_depth: int, min_genotype_quality: int
 ) -> JsonObject:
     kind = row["record_kind"]
     if kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
         return {"state": SITE_NO_CALL, "record_kind": kind}
     record = dict(row)
     record["sample"] = parse_sample(row["format"], row["sample"]) if row["format"] else {}
-    if sequencing_blocks:
+    if sequencing_blocks and sequencing_blocks.applies(row["offset"]):
         mark_reference_quality(record)
     if kind == RECORD_KIND_ARRAY_CALL:
         issue = reference_issue(record, min_depth=None, min_genotype_quality=None)
@@ -203,7 +203,7 @@ def classify_reference_intervals(
     Seek covering spans and then anchors in genomic order. Do not expand to
     individual bases or truncate a dense interval at a display limit.
     """
-    blocks = uses_sequencing_blocks(connection)
+    blocks = block_policy(connection)
     masks = EventMasks(connection)
     results = []
     for chrom, start, end in intervals:
@@ -219,7 +219,7 @@ def classify_reference_intervals(
             where r.chrom in ({marks}) and r.pos between :start and :end
             order by pos
         """
-        rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks))
+        rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks.enabled))
         through = start - 1
         gap = overlap = False
         worst = {"state": SITE_CALLED, "record_kind": RECORD_KIND_REFERENCE_BLOCK}

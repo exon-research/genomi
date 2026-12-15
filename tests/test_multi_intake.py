@@ -135,6 +135,8 @@ def test_combined_bam_cram_and_vcf_never_sum_replicate_depth(tmp_path):
     agi = opened(parse_source(group(a, {"path": str(bam)}, {"path": str(cram)}), reference_fasta=fasta))
     data = agi.multi_evidence("1", 101, 115)
     assert [x["depth"] for x in data["alignment_depth"]] == [24, 24]
+    alignment_members = [m for m in data["members"] if m["role"] == "alignment"]
+    assert alignment_members[1]["shared_depth_member"] == alignment_members[0]["member"]
     assert len({x["member"] for x in data["alignment_depth"]}) == 2
     assert len(agi.query_region("1", 101, 120)) == 1
 
@@ -172,6 +174,9 @@ def test_delivery_with_paired_fastq_and_cram(tmp_path):
     files = group(*delivery(), {"path": str(cram)}, *pair)
     result = parse_source(files, reference_fasta=reference)
     assert len(result["members"]) == 6
+    reads = next(m for m in result["members"] if m["role"] == "reads_1")
+    assert reads["read_comparison"]["relationship"] == "verified_subset"
+    assert reads["read_comparison"]["compared_read_count"] == 2
     data = opened(result).multi_evidence("1", 1, 120)
     assert len(data["structural_observations"]) == 3
     assert [r["depth"] for r in data["alignment_depth"]] == [1, 24]
@@ -216,3 +221,14 @@ def test_five_file_delivery_calls_paired_reads(tmp_path):
     assert len(result["members"]) == 5
     data = opened(result).multi_evidence("1", 1, 600)
     assert [(r["pos"], r["end"]) for r in data["alignment_depth"]] == [(301, 425), (476, 600)]
+
+
+def test_structural_overlap_explains_why_a_covered_marker_is_unresolved():
+    from genomi.capabilities.health_markers.genotyping import observe_marker, NO_CALL
+
+    agi = opened(parse_source(group(*delivery())))
+    marker = {"locus": {"GRCh38": {"chrom": "1", "pos": 74, "ref": "A"}},
+              "effect_allele": "G", "other_allele": "A"}
+    call = observe_marker(agi, marker, genome_build="GRCh38", reference_fasta=None)
+    assert call["call_state"] == NO_CALL
+    assert call["limitation"] == "overlapping_variant"

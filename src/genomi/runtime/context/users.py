@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..paths import vcf_content_hash
 from .normalize import (
     JsonObject,
     _assert_unique_user_nickname,
@@ -157,9 +156,14 @@ def _assign_user_genome_locked(
             # Managed intake detects format from the contents, including
             # archive members and renamed files. Preserve it on reassignment
             # only while the supplied bytes still identify that source.
-            if not agi_source_format and existing and existing.get("source_content_sha256"):
-                if vcf_content_hash(source) == existing["source_content_sha256"]:
-                    agi_source_format = existing.get("agi_source_format")
+            if existing and existing.get("agi_snapshot_id"):
+                from .agi_originals import original_digests
+                from ...active_genome_index.identity import source_content_sha256
+                if source_content_sha256(source) in original_digests(existing):
+                    agi_source_format = agi_source_format or existing.get("agi_source_format")
+                    if not agi_path or (not Path(agi_path).exists()
+                                        and str(Path(agi_path).resolve()) == existing.get("agi_build_path")):
+                        agi_path = existing.get("agi_path")
             run = infer_agi_record(
                 source,
                 agi_source_format=agi_source_format,
@@ -206,6 +210,7 @@ def _assign_user_genome_locked(
     else:
         raise ValueError("agi_id or source is required")
     target_agi_id = str(run.get("agi_id") or "")
+    _assign_owner(registry, user, run, source, root=root)
     _attach_agi_to_user(user, target_agi_id, make_active=set_active or not user.get("active_agi_id"))
     if set_default_user:
         _mark_default_user(registry, str(user["user_id"]))
@@ -220,6 +225,38 @@ def _assign_user_genome_locked(
     else:
         save_registry(registry, root)
     return user
+
+
+def _assign_owner(registry, user, run, source, *, root):
+    """An explicit reassignment transfers a standalone index, never splits a delivery."""
+    from .agi_originals import original_digests
+    from ...active_genome_index.identity import source_content_sha256
+
+    agi_id = run["agi_id"]
+    inputs = set(original_digests(run))
+    if source and run.get("agi_snapshot_id") and inputs:
+        if run.get("agi_source_format") == "multi" or source_content_sha256(source) not in inputs:
+            raise ValueError("source_does_not_identify_snapshot")
+        if run.get("agi_mate_digest"):
+            from ...active_genome_index.alignment import detect_paired_fastq
+            pair = detect_paired_fastq(Path(source))
+            if not pair or {source_content_sha256(p) for p in pair} != inputs:
+                raise ValueError("source_does_not_identify_snapshot")
+    related = {key for key, row in registry["agis"].items()
+               if key != agi_id and inputs.intersection(original_digests(row))}
+    for other in registry["users"].values():
+        if other["user_id"] == user["user_id"]:
+            continue
+        if related.intersection(other["agi_ids"]):
+            raise ValueError("member_owner_mismatch")
+        if agi_id in other["agi_ids"]:
+            from .agi_access import agi_access_approved
+            if not source and not agi_access_approved(agi_id, root=root):
+                raise ValueError("approved_snapshot_required_for_transfer")
+            other["agi_ids"] = [key for key in other["agi_ids"] if key != agi_id]
+            if other.get("active_agi_id") == agi_id:
+                other["active_agi_id"] = other["agi_ids"][0] if other["agi_ids"] else None
+            other["updated_at"] = _now()
 
 
 def _has_explicit_agi_materialization(**values: object) -> bool:

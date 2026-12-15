@@ -174,6 +174,12 @@ class ReferencePassRegistrationTests(GenomiRuntimeTestCase):
             finished = call_operation("active_genome_index.build_reference_pass", detached_jobs[0]["params"])
 
             self.assertTrue(finished["active_genome_index_complete"])
+            self.assertEqual(parsed["preservation"]["analysis_snapshot"], "incomplete")
+            self.assertEqual(finished["preservation"]["analysis_snapshot"], "ready")
+            self.assertTrue(finished["preservation"]["retained_evidence"]["reference_blocks"])
+            run = runtime_context.active_accessible_agi_record()
+            self.assertEqual(finished["agi_snapshot_id"], run["agi_snapshot_id"])
+            self.assertEqual(finished["storage"]["agi_snapshot_bytes"], Path(run["agi_path"]).stat().st_size)
             reader = agi_access.open_agi(
                 need=ActiveGenomeIndexNeed.REFERENCE, action="reading the parsed test genome", params={}
             )

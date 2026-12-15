@@ -172,25 +172,27 @@ def _remember_source_result(
     agi_intake_source_path: Path,
     result: JsonObject,
     *,
-    status: str,
     user_nickname: str | None = None,
     set_default_user: bool = False,
+    archive_seal=None,
 ) -> JsonObject:
     try:
         active = runtime_context.set_active_agi_from_source(
             agi_intake_source_path,
             agi_source_format=result.get("source_format"),
             operation_result=result,
-            status=status,
+            status="parsed",
             user_nickname=user_nickname,
             set_default_user=set_default_user,
             grant_access=True,
+            archive_seal=archive_seal,
         )
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
     finish_publication(agi_intake_source_path, result, active)
-    agent_result = _hide_intake_source_after_digitization(result) if status == "parsed" else dict(result)
+    agent_result = _hide_intake_source_after_digitization(result)
     agent_result["active_genome_index"] = runtime_context.describe_agi_record(active)
+    agent_result["intake_source"] = agent_result["active_genome_index"].get("intake_source")
     return agent_result
 
 
@@ -200,14 +202,6 @@ def _hide_intake_source_after_digitization(result: JsonObject) -> JsonObject:
     agi_comparable_variant_export = payload.pop("agi_comparable_variant_export", None)
     if agi_comparable_variant_export:
         payload["agi_comparable_variant_export"] = agi_comparable_variant_export
-    payload["intake_source"] = {
-        "role": "ingestion_source_for_digitization",
-        "hidden_after_digitization": True,
-        "available_for_rebuild": bool(
-            agi_intake_source_path
-            and Path(str(agi_intake_source_path)).exists()
-        ),
-    }
     payload["digitization_contract"] = runtime_context.DIGITIZATION_CONTRACT
     hidden_paths = _hidden_intake_path_strings(agi_intake_source_path)
     return _redact_intake_paths(payload, hidden_paths)

@@ -25,7 +25,7 @@ from genomi.active_genome_index.dosage import dosage_for_variants
 from genomi.active_genome_index.intervals import SPAN_INDEX_SQL, covering_sql
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
 from genomi.active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
-from genomi.active_genome_index.reference_quality import sequencing_header, uses_sequencing_blocks
+from genomi.active_genome_index.reference_quality import block_policy, sequencing_header
 from genomi.active_genome_index.site_calls import classify_site_calls
 from genomi.active_genome_index.vcf import parse_record_line, read_header_bgzf
 from genomi.coordinates import chromosome_aliases
@@ -401,7 +401,7 @@ class WindowReader:
 
     def query_regions(self, intervals, *, variants_only=False, pass_only=False, limit=200):
         with self._stage(intervals) as db:
-            sequencing_blocks = uses_sequencing_blocks(db)
+            sequencing_blocks = block_policy(db)
             return [
                 read_region(db, c, lo, hi, variants_only=variants_only, pass_only=pass_only,
                             limit=limit, sequencing_blocks=sequencing_blocks)

@@ -1,11 +1,9 @@
 """Active Genome Index canonical source files.
 
-During parse, the intake is materialized into a canonical bgzip copy at
-`<agi_work_dir>/source/canonical.vcf.gz` (with a sibling `.gzi` BGZF index).
-It is a strict bgzip recompression of the intake — same record bytes, same
-header lines, no reordering — partitioned by BGZF block (block_address << 16 |
-within-block-offset) so the multi-worker parse and the deferred reference pass
-(Phase B) can seek into it via `pysam.libcbgzf.BGZFile`.
+During parse, native BGZF inputs are read through a temporary symlink.
+Other inputs are reblocked into a temporary BGZF stream. A private .gzi
+lets workers and the deferred reference pass seek by block. Cleanup always
+unlinks the private names, leaving the original and its sidecars alone.
 
 The canonical is a **parse-time intermediate**, not a permanent artifact. Once
 the build is complete the structured SQLite index is self-sufficient — every
@@ -92,18 +90,22 @@ def build_canonical_bgzip(
     gzi_path = Path(gzi_path) if gzi_path is not None else canonical_gzi_path(agi_work_dir)
     canonical_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if not force and canonical_path.exists() and gzi_path.exists():
+    for path in (canonical_path, gzi_path):
+        if path.parent.is_symlink() or intake_path in {
+            path.parent.resolve() / path.name, path.parent.resolve() / (path.name + ".tmp")
+        }:
+            raise ValueError("canonical_path_conflicts_with_input")
+    # A native BGZF can change in place or be replaced. Rebuild its small
+    # offset index on each intake, never following a stale link for a new job.
+    native = _is_bgzip(intake_path)
+    if (not force and not native and not canonical_path.is_symlink()
+            and canonical_path.exists() and gzi_path.exists()):
         return {
             "status": "cached",
             "canonical_path": str(canonical_path),
             "gzi_path": str(gzi_path),
         }
 
-    # A plain gzip intake is NOT bgzip (no random-access block structure), so
-    # it must be decompressed and re-compressed through bgzip. But a true bgzip
-    # intake (the common gVCF case) is already block-structured: we byte-copy it
-    # and just (re)build the `.gzi` index — skipping the multi-minute recompress
-    # of a multi-GB file.
     bgzip_exe = shutil.which("bgzip")
     if bgzip_exe is None:
         raise RuntimeError(
@@ -117,21 +119,21 @@ def build_canonical_bgzip(
     tmp_canonical = canonical_path.with_suffix(canonical_path.suffix + ".tmp")
     tmp_gzi = gzi_path.with_suffix(gzi_path.suffix + ".tmp")
     for stale in (tmp_canonical, tmp_gzi):
-        if stale.exists():
+        if stale.is_symlink() or stale.exists():
             stale.unlink()
 
     threads = _bgzip_threads()
 
-    if _is_bgzip(intake_path):
-        # Fast path: already bgzip. Copy the bytes verbatim (no recompress) and
-        # build the .gzi block index over the copy.
-        shutil.copyfile(intake_path, tmp_canonical)
+    if native:
+        # Keep all writable names in private storage, including the .gzi.
+        # A platform without symlink support must fail without copying.
         proc = subprocess.run(
-            [bgzip_exe, "-@", str(threads), "--reindex", "--index-name", str(tmp_gzi), str(tmp_canonical)],
+            [bgzip_exe, "-@", str(threads), "--reindex", "--index-name", str(tmp_gzi), str(intake_path)],
             check=False,
         )
         if proc.returncode != 0:
             raise RuntimeError(f"bgzip --reindex exited with rc={proc.returncode}")
+        tmp_canonical.symlink_to(intake_path)
         tmp_canonical.replace(canonical_path)
         tmp_gzi.replace(gzi_path)
         return {

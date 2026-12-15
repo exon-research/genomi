@@ -7,6 +7,7 @@ from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexIncomplete as _ActiveGenomeIndexIncomplete,
 )
 from ...active_genome_index.active_genome_index import (
+    ActiveGenomeIndexNeedsMigration as _ActiveGenomeIndexNeedsMigration,
     ActiveGenomeIndexNeedsReparse as _ActiveGenomeIndexNeedsReparse,
 )
 from ...active_genome_index.active_genome_index import (
@@ -43,6 +44,7 @@ from .handlers_agi_lifecycle import (
     _genomi_clear_selection,
     _genomi_describe_context,
     _genomi_list_agis,
+    _genomi_move_originals,
     _genomi_remove_agi,
     _genomi_rename_user,
     _genomi_revoke_agi_access,
@@ -50,7 +52,21 @@ from .handlers_agi_lifecycle import (
     _genomi_set_default_user,
 )
 from .handlers_intake import _genomi_parse_source
+from .handlers_preservation import (
+    _agi_reanalyze,
+    _agi_inspect_reads,
+    _agi_archive_originals,
+    _agi_extract_originals,
+    _agi_verify_integrity,
+    _agi_collect_archive,
+)
+from .handlers_portable import (
+    _agi_export_backup,
+    _agi_verify_backup,
+    _agi_restore_backup,
+)
 from .handlers_admin import (
+    _agi_migrate,
     _genomi_install,
     _genomi_invoke,
     _genomi_search_indexes,
@@ -201,6 +217,17 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.approve_access', _genomi_approve_agi_access),
     Operation('active_genome_index.revoke_access', _genomi_revoke_agi_access),
     Operation('active_genome_index.list', _genomi_list_agis),
+    Operation('active_genome_index.migrate', _agi_migrate),
+    Operation('active_genome_index.archive_originals', _agi_archive_originals),
+    Operation('active_genome_index.extract_originals', _agi_extract_originals),
+    Operation('active_genome_index.verify_integrity', _agi_verify_integrity),
+    Operation('active_genome_index.collect_archive', _agi_collect_archive),
+    Operation('active_genome_index.export_backup', _agi_export_backup),
+    Operation('active_genome_index.verify_backup', _agi_verify_backup),
+    Operation('active_genome_index.restore_backup', _agi_restore_backup),
+    Operation('active_genome_index.inspect_reads', _agi_inspect_reads),
+    Operation('active_genome_index.reanalyze', _agi_reanalyze),
+    Operation('active_genome_index.move_originals', _genomi_move_originals),
     Operation('active_genome_index.remove', _genomi_remove_agi),
     Operation('active_genome_index.select_user', _genomi_select_user),
     Operation('active_genome_index.rename_user', _genomi_rename_user),
@@ -539,6 +566,13 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
         # structured error so the agent gets an actionable message instead
         # of a background_job_exception.
         raise OperationError("needs_input", str(exc)) from exc
+    except _ActiveGenomeIndexNeedsMigration as exc:
+        raise OperationError(
+            "active_genome_index_needs_migration", str(exc),
+            details={"next_actions": [{
+                "operation": "active_genome_index.migrate", "params": {"agi_snapshot_id": exc.agi_snapshot_id},
+            }]},
+        ) from exc
     except _ActiveGenomeIndexNeedsReparse as exc:
         # An on-disk Active Genome Index predates the current schema; the
         # capability tool can't safely read it. Surface a structured code so

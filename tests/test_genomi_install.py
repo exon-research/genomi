@@ -4,43 +4,17 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from genomi.active_genome_index.active_genome_index import (
-    connect_existing,
-    create_active_genome_index,
-)
-from genomi.active_genome_index._agi_schema import _upsert_metadata
 from genomi.interfaces.cli import build_parser
 from genomi.operations import call_operation
-from genomi.runtime import context as runtime_context
+from tests.support.active_genome_index.migration_fixtures import registered_snapshot
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
-
-
-def _register_stale_genome(home, *, stored_schema: int = 1):
-    """Build a real index, mark its stored schema stale, and register it."""
-    vcf = home / "stale.vcf"
-    vcf.parent.mkdir(parents=True, exist_ok=True)
-    vcf.write_text(
-        "##fileformat=VCFv4.2\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "1\t100\trs1\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
-        encoding="utf-8",
-    )
-    index = vcf.with_suffix(".sqlite")
-    create_active_genome_index(vcf, index)
-    with connect_existing(index) as connection:
-        _upsert_metadata(connection, "schema_version", stored_schema)
-        connection.commit()
-    run = runtime_context.set_active_agi_from_source(
-        vcf, status="parsed", agi_path=index, genome_build="GRCh38"
-    )
-    return vcf, index, str(run["agi_id"])
 
 
 class GenomiInstallTests(GenomiRuntimeTestCase):
     def test_bare_install_defaults_to_everything(self) -> None:
         # `genomi install` with no flags updates everything: libraries default
-        # to 'everything'; runtime update and reparse-stale are unconditional in
+        # to 'everything'; runtime update and approved AGI migration are unconditional in
         # the operation, not flags.
         args = build_parser().parse_args(["install"])
         self.assertEqual(args.libraries, "everything")
@@ -48,7 +22,7 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
 
     def test_cli_install_requests_everything(self) -> None:
         # The command front door forwards the library selection; runtime update,
-        # reindex, and reparse-stale are unconditional in the operation, so the
+        # reindex, and approved AGI migration are unconditional in the operation, so the
         # CLI forwards only the current install parameters.
         captured: dict[str, object] = {}
 
@@ -90,83 +64,40 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
         self.assertTrue(commands)
         self.assertTrue(all(command.startswith("genomi install --libraries ") for command in commands))
 
-    def test_operation_always_reparses_and_attempts_runtime_update(self) -> None:
-        # No skip flags: a bare operation call reparses stale genomes and
-        # attempts the runtime update. There is no way to call the operation
-        # and have it silently skip those steps.
-        _vcf, _index, agi_id = _register_stale_genome(self.genomi_home)
-        with mock.patch(
-            "genomi.runtime.background_jobs.start_operation_job",
-            return_value={"job_id": "job-x", "job_path": "/tmp/job-x.json"},
-        ):
+    def test_install_schedules_only_a_pinned_agi_even_after_source_removal(self) -> None:
+        run = registered_snapshot(self.genomi_home)
+        with mock.patch("genomi.runtime.background_jobs.start_operation_job", return_value={
+            "job_id": "job-x", "reused_existing": True,
+        }) as start:
             result = call_operation("genomi.install", {})
-        self.assertEqual(result["reparse"]["stale"], 1)
-        self.assertEqual(
-            result["reparse"]["launched"][0],
-            {
-                "agi_id": agi_id,
-                "stored_agi_schema_version": 1,
-                "agi_intake_source_available": True,
-                "job_id": "job-x",
-            },
-        )
-        # Runtime pull was attempted (unmanaged here — not a git checkout).
+        start.assert_called_once_with("active_genome_index.migrate", {"agi_snapshot_id": run["agi_snapshot_id"]})
+        plan = result["agi_migration"]
+        self.assertEqual((plan["checked"], plan["stale"]), (1, 1))
+        entry = plan["launched"][0]
+        self.assertEqual(entry["stored_agi_schema_version"], 11)
+        self.assertEqual(entry["check"], {"operation": "genomi.check_background_job", "params": {"job_id": "job-x"}})
+        self.assertTrue(entry["reused_existing"])
         self.assertEqual(result["runtime_update"]["status"], "unmanaged")
 
-    def test_reparse_stale_launches_background_job_per_genome(self) -> None:
-        vcf, _index, agi_id = _register_stale_genome(self.genomi_home)
+    def test_install_leaves_unapproved_agis_private(self) -> None:
+        registered_snapshot(self.genomi_home, grant=False)
+        with mock.patch("genomi.runtime.context.agi_migration.agi_migration_needed") as inspect:
+            plan = call_operation("genomi.install", {})["agi_migration"]
+        inspect.assert_not_called()
+        self.assertEqual(plan["scope"], "session_approved")
+        self.assertEqual((plan["checked"], plan["launched"], plan["skipped"]), (0, [], []))
 
-        launched: list[tuple[str, dict]] = []
-
-        def _fake_start(operation: str, params: dict) -> dict:
-            launched.append((operation, params))
-            return {"job_id": "job-x", "job_path": "/tmp/job-x.json"}
-
-        with mock.patch(
-            "genomi.runtime.background_jobs.start_operation_job", side_effect=_fake_start
-        ):
-            result = call_operation("genomi.install", {})
-
-        reparse = result["reparse"]
-        self.assertEqual(reparse["stale"], 1)
-        self.assertEqual(
-            reparse["launched"],
-            [
-                {
-                    "agi_id": agi_id,
-                    "stored_agi_schema_version": 1,
-                    "agi_intake_source_available": True,
-                    "job_id": "job-x",
-                }
-            ],
-        )
-        self.assertEqual(len(launched), 1)
-        self.assertEqual(launched[0][0], "genomi.parse_source")
-        self.assertEqual(Path(launched[0][1]["source"]).resolve(), vcf.resolve())
-        self.assertEqual(launched[0][1]["force"], True)
-
-    def test_reparse_skips_genome_whose_source_is_gone(self) -> None:
-        vcf, _index, agi_id = _register_stale_genome(self.genomi_home)
-        vcf.unlink()  # source no longer available — cannot rebuild
-
+    def test_unsupported_agi_explains_what_requires_reimport(self) -> None:
+        registered_snapshot(self.genomi_home, version=8)
         with mock.patch("genomi.runtime.background_jobs.start_operation_job") as start:
             result = call_operation("genomi.install", {})
-
         start.assert_not_called()
-        reparse = result["reparse"]
-        self.assertEqual(reparse["stale"], 1)
-        self.assertEqual(reparse["launched"], [])
-        self.assertEqual(
-            reparse["skipped"],
-            [
-                {
-                    "agi_id": agi_id,
-                    "stored_agi_schema_version": 1,
-                    "agi_intake_source_available": False,
-                    "reason": "agi_intake_source_unavailable",
-                }
-            ],
-        )
+        self.assertEqual(result["status"], "partial")
+        blocked = result["agi_migration"]["skipped"][0]
+        self.assertEqual(blocked["reason"], "unverified_reference_confidence")
+        self.assertEqual(blocked["next_actions"], [
+            {"operation": "genomi.parse_source", "action": "request_original_reimport"}
+        ])
 
     def test_skip_env_suppresses_runtime_git_pull(self) -> None:
         # The gate's whole reason for existing: a non-git distribution sets it so
@@ -262,7 +193,7 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
             calls.append(command)
             return _completed(stdout="Successfully installed genomi")
 
-        with mock.patch.object(handlers_admin, "_reparse_stale_genomes", return_value=None), \
+        with mock.patch.object(handlers_admin, "_migrate_stale_genomes", return_value={"skipped": []}), \
              mock.patch.object(handlers_admin, "_runtime_git_repo", return_value=handlers_admin.Path("/tmp/genomi-repo")), \
              mock.patch.object(handlers_admin, "_git", side_effect=_git_pull_sequence(before="aaa", after="bbb")), \
              mock.patch.object(handlers_admin.subprocess, "run", side_effect=_fake_run):
@@ -284,7 +215,7 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
         # don't assume/invoke a package manager when there's nothing to sync).
         from genomi.operations.registry import handlers_admin
 
-        with mock.patch.object(handlers_admin, "_reparse_stale_genomes", return_value=None), \
+        with mock.patch.object(handlers_admin, "_migrate_stale_genomes", return_value={"skipped": []}), \
              mock.patch.object(handlers_admin, "_runtime_git_repo", return_value=handlers_admin.Path("/tmp/genomi-repo")), \
              mock.patch.object(handlers_admin, "_git", side_effect=_git_pull_sequence(before="aaa", after="bbb", dep_diff="")), \
              mock.patch.object(handlers_admin.subprocess, "run", side_effect=AssertionError("no installer must run")):
@@ -299,7 +230,7 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
         # HEAD unchanged → nothing pulled → no dependency probe at all.
         from genomi.operations.registry import handlers_admin
 
-        with mock.patch.object(handlers_admin, "_reparse_stale_genomes", return_value=None), \
+        with mock.patch.object(handlers_admin, "_migrate_stale_genomes", return_value={"skipped": []}), \
              mock.patch.object(handlers_admin, "_runtime_git_repo", return_value=handlers_admin.Path("/tmp/genomi-repo")), \
              mock.patch.object(handlers_admin, "_git", side_effect=_git_pull_sequence(before="aaa", after="aaa")), \
              mock.patch.object(handlers_admin.subprocess, "run", side_effect=AssertionError("no installer must run")):
@@ -320,7 +251,7 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
         def _fake_run(command, **kwargs):
             return _completed(returncode=1, stderr="No module named pip")
 
-        with mock.patch.object(handlers_admin, "_reparse_stale_genomes", return_value=None), \
+        with mock.patch.object(handlers_admin, "_migrate_stale_genomes", return_value={"skipped": []}), \
              mock.patch.object(handlers_admin, "_runtime_git_repo", return_value=handlers_admin.Path("/tmp/genomi-repo")), \
              mock.patch.object(handlers_admin, "_git", side_effect=_git_pull_sequence(before="aaa", after="bbb")), \
              mock.patch.object(handlers_admin.shutil, "which", return_value=None), \
@@ -338,7 +269,6 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
 def _load_install_lib():
     """Load scripts/_install_for_agents_lib.py by path (it isn't an importable package)."""
     import importlib.util
-    from pathlib import Path
 
     import genomi
 

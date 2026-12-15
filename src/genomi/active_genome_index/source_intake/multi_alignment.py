@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +15,7 @@ from ..alignment import (
 from ..alignment_depth import iter_depth_tiles as iter_depth_tiles
 from ..alignment_reference import alignment_header, checked_reference, decode_cram, local_file, sample_name
 from .detection import detect_source
+from .read_identity import validate_fastq_pair as validate_fastq_pair
 from .reference import installed_reference_fasta
 from .sequencing import _materialize_bam_intake_if_needed, _resolve_fastq_pair
 
@@ -25,66 +24,6 @@ class AlignmentDependencyError(ValueError):
     def __init__(self, result: dict[str, Any]):
         self.result = result
         super().__init__("Alignment requires a missing local dependency.")
-
-
-def _read_id(read: pysam.FastxRecord, mate: str) -> str:
-    name = read.name
-    if not name or not read.sequence or not read.quality or len(read.sequence) != len(read.quality):
-        raise ValueError("Malformed FASTQ read or missing quality string.")
-    if name.endswith(("/1", "/2")):
-        if name[-1] != mate:
-            raise ValueError("FASTQ mates have reversed read labels.")
-        name = name[:-2]
-    label = re.match(r"^([12]):", read.comment or "")
-    if label and label[1] != mate:
-        raise ValueError("FASTQ mate label disagrees with file order.")
-    return name
-
-
-def validate_fastq_pair(path: Path, mate: Path) -> dict[str, tuple[str, str]]:
-    """Check every paired identifier, including legacy /1 and /2 and CASAVA labels."""
-    path, mate = local_file(path), local_file(mate)
-    if path.samefile(mate):
-        raise ValueError("FASTQ mates must be distinct files.")
-    count = 0
-    probes = {}
-    try:
-        with pysam.FastxFile(str(path)) as left, pysam.FastxFile(str(mate)) as right:
-            for first, second in zip_longest(left, right):
-                if first is None or second is None:
-                    raise ValueError("FASTQ mates have different read counts.")
-                name = _read_id(first, "1")
-                if name != _read_id(second, "2"):
-                    raise ValueError("FASTQ mate identifiers disagree.")
-                if count < 512:
-                    probes[name] = first.sequence.upper(), second.sequence.upper()
-                count += 1
-    except (OSError, ValueError, UnicodeError):
-        raise ValueError("Invalid FASTQ pair. Check read IDs, mate order, counts and quality strings.") from None
-    if not count:
-        raise ValueError("FASTQ files contain no reads.")
-
-    return probes
-
-
-def verify_read_origin(probes: dict[str, tuple[str, str]], alignments: list[Path]) -> None:
-    """Only mark FASTQ as redundant if a supplied alignment contains the same read pairs."""
-    for path in alignments:
-        seen = set()
-        with pysam.AlignmentFile(str(local_file(path)), "rb") as stream:
-            for read in stream:
-                if read.is_secondary or read.is_supplementary or not read.is_paired:
-                    continue
-                name = read.query_name
-                if name not in probes or not read.query_sequence:
-                    continue
-                mate = int(read.is_read2)
-                if read.get_forward_sequence().upper() != probes[name][mate]:
-                    raise ValueError("aligned_read_sequence_mismatch")
-                seen.add((name, mate))
-                if len(seen) == 2 * len(probes):
-                    return
-    raise ValueError("aligned_read_origin_unverified")
 
 
 def prepare_alignment(

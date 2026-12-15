@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.clinvar import static_annotation
 from ...capabilities.variant import effect_prediction, rsid_coordinates, variant_lookup
@@ -29,7 +31,7 @@ def _agi_build_reference_pass(params: JsonObject) -> JsonObject:
     parse_source — not a user-facing capability. It needs only the index path;
     the canonical source is resolved from the index's own metadata.
     """
-    from ...active_genome_index.active_genome_index import append_reference_pass
+    from ...active_genome_index.source_intake.vcf import finish_reference_pass
 
     agi_path = _optional_path(params, "agi_path")
     if agi_path is None:
@@ -37,11 +39,21 @@ def _agi_build_reference_pass(params: JsonObject) -> JsonObject:
             "invalid_params",
             "active_genome_index.build_reference_pass requires agi_path",
         )
-    result = append_reference_pass(agi_path, parallel_workers=_optional_int(params, "parallel_workers"))
-    if result.get("active_genome_index_complete"):
-        # Readers follow the registered revision, which the parse pinned before
-        # this pass ran; register the finished build so they see the reference tail.
-        runtime_context.register_current_agi_build_revision(agi_path)
+    result, snapshot = finish_reference_pass(agi_path, _optional_int(params, "parallel_workers"))
+    if snapshot:
+        from ...runtime.context.agi_originals import placement_action
+        from ...runtime.context.agi_preservation import preservation_receipt
+        from .handlers_admin_next_actions import with_next_action
+
+        # Phase A was provisional. Deliver the durable identity and actual
+        # retained evidence only if this session still selects that snapshot.
+        run = runtime_context.active_accessible_agi_record()
+        if run and run.get("agi_snapshot_id") == snapshot:
+            result["agi_snapshot_id"] = snapshot
+            result["preservation"] = preservation_receipt(runtime_context.describe_agi_record(run))
+            result["storage"] = {"agi_snapshot_bytes": Path(run["agi_path"]).stat().st_size}
+            if action := placement_action(snapshot):
+                result = with_next_action(result, action)
     return result
 
 

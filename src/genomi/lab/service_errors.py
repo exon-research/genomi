@@ -23,6 +23,9 @@ def patient_safe_operation_message(code: str) -> str:
         "active_genome_index_incomplete": (
             "The genome index is still incomplete; finish intake before investigating it."
         ),
+        "active_genome_index_needs_migration": (
+            "Upgrade this genome index from its stored evidence before investigating it."
+        ),
         "active_genome_index_needs_reparse": (
             "This genome index must be rebuilt with the current Genomi version."
         ),

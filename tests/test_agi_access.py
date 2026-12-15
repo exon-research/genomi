@@ -10,6 +10,7 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from genomi.active_genome_index.active_genome_index import (
     ActiveGenomeIndexIncomplete,
     ActiveGenomeIndexNeed,
+    ActiveGenomeIndexNeedsMigration,
     ActiveGenomeIndexNeedsReparse,
     SCHEMA_VERSION,
     append_reference_pass,
@@ -119,6 +120,26 @@ class ReaderParseStateTests(unittest.TestCase):
 
 class OpenAgiAuthTests(GenomiRuntimeTestCase):
     """open_agi composes session authorization with the reader."""
+
+    def test_stale_approved_snapshot_returns_an_executable_offline_repair(self) -> None:
+        from tests.support.active_genome_index.migration_fixtures import registered_snapshot
+
+        run = registered_snapshot(self.genomi_home)
+        readiness = active_genome_index_readiness(run["agi_path"])
+        self.assertEqual(readiness["status"], "needs_migration")
+        self.assertEqual(readiness["retry_operation"], "active_genome_index.migrate")
+        with self.assertRaises(ActiveGenomeIndexNeedsMigration):
+            ensure_active_genome_index_complete(run["agi_path"])
+        operation = "active_genome_index.classify_region_callability"
+        with self.assertRaises(OperationError) as blocked:
+            call_operation(operation, {"region": "1:20-60"})
+        envelope = blocked.exception.to_json(operation=operation)["evidence_envelope"]
+        self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
+        action = envelope["next_actions"][0]
+        self.assertEqual(action["params"], {"agi_snapshot_id": run["agi_snapshot_id"]})
+        result = call_operation(action["operation"], action["params"])
+        self.assertEqual(result["migration"], "migrated")
+        self.assertTrue(active_genome_index_readiness(runtime_context.active_agi_record()["agi_path"])["complete"])
 
     def _set_active(
         self,

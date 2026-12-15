@@ -132,7 +132,6 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
                 "status": "parsed",
                 "agi_source_format": "vcf",
                 "agi_source_kind": "variant_callset",
-                "agi_source_member": "sample.vcf",
                 "genome_build": "GRCh38",
             },
         )

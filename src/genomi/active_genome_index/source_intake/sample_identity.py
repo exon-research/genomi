@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 from itertools import combinations
 import re
 
@@ -80,9 +81,15 @@ def fingerprint_from_agi(reader: ActiveGenomeIndexReader) -> Fingerprint:
     }
 
 
+def portable_label(label: str | None) -> str | None:
+    if label and ("/" in label or "\\" in label):
+        return "sample-" + hashlib.sha256(label.encode()).hexdigest()
+    return label
+
+
 def _identifier(value: str | None) -> str | None:
     label = (value or "").strip()
-    return None if label.casefold() in _PLACEHOLDERS else label
+    return None if label.casefold() in _PLACEHOLDERS else portable_label(label)
 
 
 def _same_specimen(left: SampleEvidence, right: SampleEvidence) -> bool:
@@ -121,7 +128,9 @@ def _compare(left: Fingerprint, right: Fingerprint) -> tuple[int, int, bool]:
     return len(shared), differences, sufficient
 
 
-def validate_samples(samples: list[SampleEvidence], *, confirmed: bool = False) -> dict[str, int]:
+def validate_samples(
+    samples: list[SampleEvidence], *, confirmed: bool = False, prior_count: int = 0,
+) -> dict[str, int]:
     """Check all pairs, including supplementary-to-supplementary comparisons."""
     if len(samples) < 2:
         raise ValueError("sample_identity_requires_multiple_sources")
@@ -134,8 +143,12 @@ def validate_samples(samples: list[SampleEvidence], *, confirmed: bool = False) 
         "discordant_site_count": 0,
         "confirmation_required_pair_count": 0,
     }
-    verified = set()
+    # A verified snapshot already admitted its own members. All new pairs,
+    # including new vs. each stored fingerprint, must independently qualify.
+    verified = set(range(prior_count))
     for i, j in combinations(range(len(samples)), 2):
+        if j < prior_count:
+            continue
         left, right = samples[i], samples[j]
         count, differences, sufficient = _compare(left.fingerprint, right.fingerprint)
         stats["comparison_count"] += 1
@@ -148,6 +161,8 @@ def validate_samples(samples: list[SampleEvidence], *, confirmed: bool = False) 
                 verified.add(j)
             if right.role not in _STRUCTURAL:
                 verified.add(i)
+    if prior_count:
+        stats["prior_sample_count"] = prior_count
     if any(item.role in _STRUCTURAL and i not in verified for i, item in enumerate(samples)):
         raise ValueError("sample_identity_unverified")
     if stats["confirmation_required_pair_count"] and confirmed is not True:

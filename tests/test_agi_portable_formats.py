@@ -1,0 +1,96 @@
+"""A restored AGI must answer evidence queries without its original input format."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import random
+import shutil
+
+import pytest
+
+from genomi.active_genome_index.identity import source_content_sha256
+from genomi.active_genome_index.source_intake.extension import approved_base
+from genomi.operations import call_operation
+from genomi.runtime import context
+from tests.support.active_genome_index.contract_fixtures import ActiveGenomeIndexContractFixtureMixin
+from tests.test_agi_portable import _export, _parse, _restore, isolated as isolated
+from tests.test_multi_alignment import alignments
+from tests.test_multi_intake import group, vcf
+
+_CALLERS = all(shutil.which(tool) for tool in ("samtools", "bcftools"))
+
+
+def _round_trip(tmp_path, monkeypatch, source, originals, **options):
+    run = _parse(source, **options)
+    expected = sorted({source_content_sha256(path) for path in originals})
+    assert Path(run["agi_path"]).is_file()
+    assert not Path(run["agi_build_path"]).exists()
+    assert _parse(source, **options)["agi_snapshot_id"] == run["agi_snapshot_id"]
+    for path in originals:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    saved = _export(run)
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "replacement"))
+    restored = _restore(saved)
+    selected = context.active_accessible_agi_record()
+    assert restored["agi_snapshot_id"] == selected["agi_snapshot_id"]
+    assert selected["agi_member_digests"] == expected
+    return selected
+
+
+@pytest.mark.parametrize("case,fmt,write", ActiveGenomeIndexContractFixtureMixin()._source_cases())
+def test_callsets_arrays_and_genome_bundles(case, fmt, write, tmp_path, monkeypatch):
+    source = write(tmp_path / case)
+    run = _round_trip(tmp_path, monkeypatch, str(source), [source], genome_build="GRCh37")
+    assert run["agi_source_format"] == fmt
+    result = call_operation("active_genome_index.classify_genotype_support",
+                            {"chrom": "1", "pos": 100, "ref": "A", "alt": "C"})
+    assert result["agi_snapshot_id"] == run["agi_snapshot_id"]
+    assert result["sample_observation"]["alt_allele_count"] == 2
+
+
+@pytest.mark.skipif(not _CALLERS, reason="native alignment tools")
+@pytest.mark.parametrize("format_name", ["bam", "cram", "multi"])
+def test_alignments_and_independent_fragment_depth(format_name, tmp_path, monkeypatch):
+    reference, bam, cram = alignments(tmp_path)
+    if format_name == "multi":
+        calls = vcf("calls.vcf", "1 201 . A G . PASS . GT:DP:GQ 0/1:30:60")
+        source = group(calls, {"path": str(bam)}, {"path": str(cram)})
+        paths = [Path(calls["path"]), bam, cram]
+    else:
+        paths = [bam if format_name == "bam" else cram]
+        source = str(paths[0])
+    run = _round_trip(tmp_path, monkeypatch, source, paths, reference_fasta=str(reference), genome_build="GRCh38")
+    reference.unlink()
+    assert run["agi_source_format"] == format_name
+    result = call_operation("active_genome_index.classify_genotype_support",
+                            {"chrom": "1", "pos": 111, "ref": "A", "alt": "G"})
+    assert result["sample_observation"]["alt_allele_count"] == 2
+    if format_name == "multi":
+        observation = call_operation("active_genome_index.classify_region_callability", {"region": "1:101-115"})
+        depth = observation["combined_evidence"]["alignment_depth"]
+        assert [row["depth"] for row in depth] == [24, 24]
+        assert len({row["member"] for row in depth}) == 2
+        base = approved_base(run["agi_snapshot_id"])
+        assert sorted(base.digests) == run["agi_member_digests"]
+        assert base.reference_digest
+
+
+@pytest.mark.skipif(not _CALLERS or not shutil.which("bwa-mem2"), reason="native FASTQ aligner")
+def test_fastq_pair_retains_both_content_identities(tmp_path, monkeypatch):
+    sequence = "".join(random.Random(1729).choices("ACGT", k=3000))
+    reference = tmp_path / "reference.fa"
+    reference.write_text(">1\n" + sequence + "\n")
+    paths = []
+    for i, read in enumerate((sequence[300:425], sequence[475:600][::-1].translate(str.maketrans("ACGT","TGCA"))), 1):
+        path = tmp_path / f"lane_R{i}.fastq"
+        path.write_text(f"@pair/{i}\n{read}\n+\n{'I' * 125}\n")
+        paths.append(path)
+    mate = source_content_sha256(paths[1])
+    run = _round_trip(tmp_path, monkeypatch, str(paths[0]), paths,
+                      reference_fasta=str(reference), genome_build="GRCh38")
+    assert run["agi_mate_digest"] == mate
+    assert run["agi_source_format"] == "fastq"
+    assert sorted(approved_base(run["agi_snapshot_id"]).digests) == run["agi_member_digests"]

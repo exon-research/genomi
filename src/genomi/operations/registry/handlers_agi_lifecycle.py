@@ -43,6 +43,26 @@ def _genomi_revoke_agi_access(params: JsonObject) -> JsonObject:
     return runtime_context.revoke_agi_access(agi_id=params.get("agi_id"))
 
 
+def _genomi_move_originals(params: JsonObject) -> JsonObject:
+    from ...runtime.context.agi_originals import move_originals
+    from ...runtime.context.original_moves import MoveError
+
+    if params.get("confirmed_by_user") is not True:
+        raise OperationError("confirmation_required", "Explicit confirmation is required to move originals.")
+    sources = params.get("sources")
+    snapshot = params.get("agi_snapshot_id")
+    if (not isinstance(snapshot, str) or not snapshot or not isinstance(sources, list)
+            or not sources or not all(isinstance(item, str) and item.strip() for item in sources)):
+        raise OperationError("invalid_params", "Provide the snapshot ID and confirmed original paths.")
+    try:
+        return move_originals(snapshot, sources)
+    except MoveError as exc:
+        reason = str(exc)
+    except (OSError, ValueError, TypeError, KeyError):
+        reason = "originals_storage_unavailable"
+    raise OperationError("originals_move_failed", "Unable to relocate originals.", details={"reason": reason})
+
+
 def _genomi_remove_agi(params: JsonObject) -> JsonObject:
     if not _bool(params, "confirmed_by_user"):
         raise OperationError(

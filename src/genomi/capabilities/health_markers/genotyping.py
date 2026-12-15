@@ -74,8 +74,10 @@ def observe_marker(
             "expected_reference": reference_base,
             "observed_reference": site.get("reference_base") or source_record.get("ref"),
         }
-    if site.get("site_status") == "conflicting_genotypes":
+    if site.get("site_status") == "conflicting_genotypes" and site.get("observed_genotypes"):
         return {"call_source": call_source, "call_state": NO_CALL, "conflicting_genotypes": site["observed_genotypes"]}
+    if site.get("site_status") in {"overlapping_variant", "conflicting_calls", "conflicting_genotypes"}:
+        return {"call_source": call_source, "call_state": NO_CALL, "limitation": site["site_status"]}
     if not allele_bases:
         if support["support_status"] == "no_call" or site.get("site_status") == "reference_block_unresolved":
             # The source has a record at the site (an array probe, a call) without a genotype.

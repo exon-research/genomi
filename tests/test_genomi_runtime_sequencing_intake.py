@@ -159,11 +159,8 @@ class GenomiRuntimeSequencingIntakeTests(GenomiRuntimeTestCase):
             try:
                 archive = Path("fastq-pair.zip")
                 short_seq = "ACGT" * 37 + "AC"
-                r1_record = f"@r1\n{short_seq}\n+\n{'I' * len(short_seq)}\n".encode("utf-8")
-                r2_record = (
-                    f"@r2\n{short_seq}\n+\n{'I' * len(short_seq)}\n"
-                    f"@r2b\n{short_seq}\n+\n{'I' * len(short_seq)}\n"
-                ).encode("utf-8")
+                r1_record = f"@pair/1\n{short_seq}\n+\n{'I' * len(short_seq)}\n".encode()
+                r2_record = f"@pair/2\n{short_seq}\n+\n{'I' * len(short_seq)}\n".encode()
                 with zipfile.ZipFile(archive, "w") as bundle:
                     bundle.writestr("reads/sample_R1_001.fastq.gz", gzip.compress(r1_record))
                     bundle.writestr("reads/sample_R2_001.fastq.gz", gzip.compress(r2_record))
@@ -226,7 +223,9 @@ class GenomiRuntimeSequencingIntakeTests(GenomiRuntimeTestCase):
             os.chdir(tmp)
             try:
                 bam = Path("sample.bam")
-                bam.write_bytes(b"BAM\x01")
+                import pysam
+                with pysam.AlignmentFile(str(bam), "wb", header={"SQ": [{"SN": "chr1", "LN": 200}]}):
+                    pass
                 reference = Path("reference.fa")
                 reference.write_text(">chr1\n" + "A" * 200 + "\n", encoding="utf-8")
 
@@ -268,8 +267,11 @@ class GenomiRuntimeSequencingIntakeTests(GenomiRuntimeTestCase):
                 self.assertEqual(parsed["source_kind"], "alignment_reads")
                 self.assertIn("active_genome_index", parsed)
                 self.assertEqual([step["name"] for step in parsed["steps"]], ["init-source", "materialize-variants-from-bam", "build-active-genome-index-from-derived-vcf"])
-                self.assertEqual(set(parsed["outputs"]), {"agi_path", "bam_variant_call_manifest", "derived_vcf"})
-                self.assertTrue(Path(parsed["outputs"]["derived_vcf"]).exists())
+                self.assertTrue(Path(parsed["outputs"]["agi_path"]).is_file())
+                checked = call_operation("active_genome_index.verify_integrity", {
+                    "agi_snapshot_id": parsed["active_genome_index"]["agi_snapshot_id"],
+                })
+                self.assertEqual(checked["record_counts"]["variant_call"], 1)
                 self.assertIsNone(parsed.get("genotype_reference_fasta"))
                 self.assertIsNone(parsed.get("evidence_summary"))
                 self.assertEqual(_hidden_path_leaks(parsed, bam), [])

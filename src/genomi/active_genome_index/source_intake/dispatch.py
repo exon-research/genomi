@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from ...runtime.paths import expand_user_path
+from ...runtime.paths import expand_user_path, genomi_data_root
+from ...runtime.private_storage import ensure_private_directory
 from .._agi_schema import _active_genome_index_build_lock, default_agi_path
 from .agi_store import JsonObject
 from .arrays import (
@@ -12,6 +14,7 @@ from .arrays import (
 )
 from .detection import detect_source
 from .genome_bundle import parse_genome_bundle_source
+from .published import vcf_publication
 from .sequencing import parse_bam_source, parse_fastq_source
 from .vcf import _parse_vcf_active_genome_index
 
@@ -51,13 +54,24 @@ def parse_source(
         )
     source_path = expand_user_path(source)
     detection = detect_source(source_path)
+    if publication_scope is not None:
+        from .originals import hold_originals
+        from ..alignment import paired_fastq_r2_name
+
+        paths = [source_path]
+        if detection.source_format == "fastq" and detection.member_name is None:
+            if mate := paired_fastq_r2_name(source_path.name):
+                paths.append(source_path.with_name(mate))
+        publication_scope.enter_context(hold_originals(paths))
+        if not source_path.exists():
+            raise ValueError("original_unavailable")
     if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
         # Hold the same content-specific lock through publication and
         # registration. Direct callers retain their own mutable database.
-        managed = publication_scope is not None and detection.source_format == "vcf"
+        managed = publication_scope is not None
         if managed:
             build = default_agi_path(source_path)
-            publication_scope.enter_context(_active_genome_index_build_lock(build.with_suffix(".intake")))
+            publication_scope.enter_context(vcf_publication(build))
         result = _parse_vcf_active_genome_index(
             source_path,
             managed=managed,
@@ -76,9 +90,22 @@ def parse_source(
         result["source_kind"] = detection.source_kind
         result["source"] = str(source_path)
         return result
+    # Standalone archives can expand to much more than their on-disk size.
+    # Limit extracted members to this publication, even if the caller aborts.
+    archive_workspace = None
+    if publication_scope is not None:
+        from ...runtime.paths import run_work_dir_for_source
+        work = run_work_dir_for_source(source_path, source_format=detection.source_format)
+        publication_scope.enter_context(_active_genome_index_build_lock(work / "source.intake"))
+    if publication_scope is not None and detection.source_format in SUPPORTED_SEQUENCING_SOURCE_FORMATS:
+        archive_workspace = Path(publication_scope.enter_context(TemporaryDirectory(dir=work)))
+    elif publication_scope is not None and source_path.is_file() and detection.source_format == "genome":
+        home = ensure_private_directory(genomi_data_root())
+        archive_workspace = Path(publication_scope.enter_context(TemporaryDirectory(dir=home)))
     if detection.source_format in {"bam", "cram"}:
         return parse_bam_source(
             source_path,
+            archive_workspace=archive_workspace,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,
@@ -93,6 +120,7 @@ def parse_source(
     if detection.source_format in SUPPORTED_CONSUMER_ARRAY_FORMATS:
         return parse_consumer_array_source(
             source_path,
+            managed=publication_scope is not None,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,
@@ -104,6 +132,8 @@ def parse_source(
     if detection.source_format in SUPPORTED_GENOME_BUNDLE_FORMATS:
         return parse_genome_bundle_source(
             source_path,
+            managed=publication_scope is not None,
+            archive_workspace=archive_workspace,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,
@@ -115,6 +145,7 @@ def parse_source(
     if detection.source_format == "fastq":
         return parse_fastq_source(
             source_path,
+            archive_workspace=archive_workspace,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,

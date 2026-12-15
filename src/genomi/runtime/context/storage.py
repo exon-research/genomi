@@ -113,7 +113,9 @@ def context_authority_lock(root: str | Path | None = None) -> Iterator[None]:
         try:
             if fcntl is not None:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
+            from .original_moves import recover_original_moves
             _recover_authority_transaction(root)
+            recover_original_moves(root)
             yield
         finally:
             latest = dict(getattr(_CONTEXT_LOCK_LOCAL, "depths", {}))
@@ -148,15 +150,39 @@ def load_context(root: str | Path | None = None) -> JsonObject:
 def load_registry(root: str | Path | None = None) -> JsonObject:
     with context_authority_lock(root):
         path = registry_path(root)
-        if not path.exists():
+        if not os.path.lexists(path):
+            # A session can describe an unmaterialized selection without a
+            # registry. A previously pinned snapshot always had a registry.
+            if any(r.get("agi_snapshot_id") for r in load_context(root).get("agis", {}).values()):
+                raise ValueError("missing_agi_registry")
             return _empty_registry()
         try:
             value = read_private_json(path)
-        except (ValueError, OSError):
-            return _empty_registry()
-        if not isinstance(value, dict):
-            return _empty_registry()
+            _validate_registry(value)
+        except (ValueError, OSError, TypeError, KeyError, RecursionError):
+            raise ValueError("invalid_agi_registry") from None
         return _normalize_registry(value)
+
+
+def _validate_registry(value: JsonObject) -> None:
+    """A damaged registry must never be normalized to a new, ownerless machine."""
+    if not isinstance(value, dict):
+        raise ValueError("invalid_agi_registry")
+    for name, field in (("agis", "agi_id"), ("users", "user_id"), ("agi_revisions", "agi_snapshot_id")):
+        rows = value[name]
+        if not isinstance(rows, dict):
+            raise ValueError("invalid_agi_registry")
+        for identifier, row in rows.items():
+            if not isinstance(row, dict) or not identifier or row.get(field) != identifier:
+                raise ValueError("invalid_agi_registry")
+            if name == "users" and (not isinstance(row.get("agi_ids"), list)
+                                    or not all(isinstance(agi, str) for agi in row["agi_ids"])
+                                    or not isinstance(row.get("nickname"), str)):
+                raise ValueError("invalid_agi_registry")
+            if name == "agis" and "agi_member_digests" in row and (
+                    not isinstance(row["agi_member_digests"], list)
+                    or not all(isinstance(digest, str) for digest in row["agi_member_digests"])):
+                raise ValueError("invalid_agi_registry")
 
 
 def save_context(context: JsonObject, root: str | Path | None = None) -> JsonObject:
@@ -246,6 +272,14 @@ def _save_context_at_path_locked(
         private_root=private_root_for_path(path, genomi_data_root(root)),
     )
     return context
+
+
+def discard_unpublished_project(agi_id, home):
+    """Under the authority lock retire only this call's uncommitted new project."""
+    import shutil
+    if (not os.path.lexists(_authority_transaction_path(None))
+            and agi_id not in load_registry()["agis"] and (home / agi_id).parent == genomi_data_root()):
+        shutil.rmtree(home / agi_id)
 
 
 def _authority_transaction_path(root: str | Path | None) -> Path:

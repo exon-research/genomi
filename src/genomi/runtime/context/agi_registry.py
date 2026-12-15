@@ -65,7 +65,7 @@ def save_agi_to_registry(run: JsonObject, root: str | Path | None = None) -> Jso
 
 
 def register_current_agi_build_revision(
-    agi_build_path: str | Path, root: str | Path | None = None
+    agi_build_path: str | Path, *, expected_snapshot_id: str, root: str | Path | None = None
 ) -> JsonObject | None:
     """Pin the registered Active Genome Index built at ``agi_build_path`` to an
     immutable revision of that build as it is now.
@@ -79,7 +79,9 @@ def register_current_agi_build_revision(
     build_path = Path(agi_build_path).expanduser().resolve(strict=False)
 
     def _builds_here(run: object) -> bool:
-        live_path = run.get("agi_build_path") or run.get("agi_path") if isinstance(run, dict) else None
+        if not isinstance(run, dict) or run.get("agi_snapshot_id") != expected_snapshot_id:
+            return False
+        live_path = run.get("agi_build_path") or run.get("agi_path")
         return bool(live_path) and Path(str(live_path)).expanduser().resolve(strict=False) == build_path
 
     if not any(_builds_here(run) for run in load_registry(root).get("agis", {}).values()):
@@ -97,6 +99,7 @@ def register_current_agi_build_revision(
                     **identity,
                     "agi_schema_version": identity.get("schema_version"),
                     "agi_path": revision["agi_revision_path"],
+                    "outputs": {**(run.get("outputs") or {}), "agi_path": revision["agi_revision_path"]},
                     "agi_artifact_sha256": revision["agi_artifact_sha256"],
                     "agi_build_path": str(build_path),
                     "updated_at": _now(),
@@ -124,6 +127,9 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
             "agi_build_revision": run.get("agi_build_revision"),
             "agi_snapshot_created_at": run.get("agi_snapshot_created_at"),
             "agi_schema_version": run.get("agi_schema_version"),
+            "agi_parent_snapshot_id": run.get("agi_parent_snapshot_id"),
+            "agi_origin_snapshot_id": run.get("agi_origin_snapshot_id"),
+            "agi_archive_sha256": run.get("agi_archive_sha256"),
             "source_content_sha256": run.get("source_content_sha256"),
             "genome_build": run.get("genome_build"),
             "agi_path": agi_path,
@@ -159,6 +165,13 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
         run["genome_build"] = require_agi_build(run.get("genome_build"), actual)
         revision["genome_build"] = actual
     if isinstance(existing, dict):
+        for key in ("agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256"):
+            if existing.get(key):
+                if run.get(key) and existing[key] != run[key]:
+                    raise ValueError("revision_provenance_mismatch")
+                run[key] = existing[key]
+            elif run.get(key):
+                existing[key] = run[key]
         return
     revision["agi_artifact_sha256"] = verified["agi_artifact_sha256"]
     revisions[snapshot_id] = revision
@@ -284,14 +297,13 @@ def _find_agi_by_intake_source(
 ) -> JsonObject | None:
     target = _resolved_intake_source_path(agi_intake_source)
     matches: list[JsonObject] = []
-    for container in (context.get("agis"), registry.get("agis")):
-        if not isinstance(container, dict):
+    # A session may predate a relocation. Prefer the current registered path.
+    records = {**context.get("agis", {}), **registry.get("agis", {})}
+    for run in records.values():
+        if not isinstance(run, dict) or not run.get("agi_intake_source_path"):
             continue
-        for run in container.values():
-            if not isinstance(run, dict) or not run.get("agi_intake_source_path"):
-                continue
-            if _resolved_intake_source_path(run["agi_intake_source_path"]) == target:
-                matches.append(run)
+        if _resolved_intake_source_path(run["agi_intake_source_path"]) == target:
+            matches.append(run)
     return _preferred_agi_record(matches)
 
 

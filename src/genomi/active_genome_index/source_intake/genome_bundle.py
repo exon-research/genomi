@@ -47,6 +47,8 @@ from .detection import SourceDetection, detect_source
 def parse_genome_bundle_source(
     source: str | Path,
     *,
+    managed: bool = False,
+    archive_workspace: Path | None = None,
     detection: SourceDetection | None = None,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -75,7 +77,7 @@ def parse_genome_bundle_source(
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
 
-    bundle_dir = _materialize_genome_bundle(source_path, detection=detection, work_dir=work_dir, force=force)
+    bundle_dir = _materialize_genome_bundle(source_path, detection=detection, work_dir=archive_workspace or work_dir, force=force)
     manifest = _read_manifest(bundle_dir)
     effective_build = _effective_genome_build(genome_build, manifest.get("genome_build"), detection.reference_build)
 
@@ -86,7 +88,11 @@ def parse_genome_bundle_source(
         source_evidence_db=source_evidence_db,
         shared_evidence_db=shared_db,
     )
-    agi_result = _build_genome_bundle_active_genome_index(
+    from .published import cached_single_build
+    cache = cached_single_build(
+        source_path, detection, work_dir, build=effective_build, limit=max_records, force=force,
+    ) if managed else None
+    agi_result = cache or _build_genome_bundle_active_genome_index(
         source_path,
         bundle_dir,
         agi_path,
@@ -112,7 +118,7 @@ def parse_genome_bundle_source(
         "work_dir": str(work_dir),
         "evidence_dir": str(evidence_dir),
         "reference_dir": str(reference_dir),
-        "outputs": {"agi_path": str(agi_path), "bundle_dir": str(bundle_dir)},
+        "outputs": {"agi_path": agi_result["agi_path"], **({} if managed else {"bundle_dir": str(bundle_dir)})},
         "steps": [
             {
                 "name": "build-active-genome-index",

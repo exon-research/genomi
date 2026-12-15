@@ -29,6 +29,10 @@ class Member:
     contigs: dict = field(default_factory=dict)
     ordinal: int = 0
     mixed: bool = False
+    fingerprint: dict = field(default_factory=dict)
+    read_comparison: dict = field(default_factory=dict)
+    read_signature: dict = field(default_factory=dict)
+    shared_depth_member: int | None = None
 
     def key(self):
         return self.role, self.digest, self.pair, self.detection.source_format
@@ -103,14 +107,17 @@ def event_role(fields):
     return None
 
 
-def plan(source, requested):
+def plan(source, requested, *, prior_build=None, reanalysis=False):
     members = source.get("members")
-    if (not isinstance(members, list) or len(members) < 2 or set(source) - {"members", "confirm_same_sample"}
+    minimum = 1 if prior_build or reanalysis else 2
+    if (not isinstance(members, list) or len(members) < minimum
+            or set(source) - {"members", "confirm_same_sample", "base_agi_snapshot_id"}
+            or bool(prior_build) != ("base_agi_snapshot_id" in source)
             or not isinstance(source.get("confirm_same_sample", False), bool)):
         raise ValueError("invalid_multi_source")
     unique = {}
     contigs = {}
-    builds = set()
+    builds = {prior_build} if prior_build else set()
     if requested and requested != "auto":
         builds.add(normalize_build(requested))
     for entry in members:
@@ -164,7 +171,7 @@ def plan(source, requested):
             contigs[name] = length, md5 or digest
         if unique.setdefault(item.digest, item).key() != item.key():
             raise ValueError("duplicate_member_role_mismatch")
-    if len(unique) < 2:
+    if len(unique) < minimum:
         raise ValueError("distinct_members_required")
     if len(builds) != 1 or not builds.issubset({"GRCh37", "GRCh38"}):
         raise ValueError("genome_build_mismatch" if builds else "genome_build_required")
@@ -178,8 +185,10 @@ def plan(source, requested):
     return items, builds.pop()
 
 
-def manifest_digest(items, build, reference_digest):
+def manifest_digest(items, build, reference_digest, *, base_snapshot=None):
     key = [build, reference_digest, [m.key() for m in items]]
+    if base_snapshot:
+        key.append(base_snapshot)
     return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -191,7 +200,9 @@ def load_multi_source(path: Path) -> dict:
         raise ValueError("unregistered_manifest")
     doc = json.loads(path.read_text())
     source = doc["source"]
-    items, build = plan(source, doc["build"])
-    if "multi-sha256-" + manifest_digest(items, build, doc.get("reference_digest")) != path.parent.name:
+    parent = source.get("base_agi_snapshot_id")
+    items, build = plan(source, doc["build"], prior_build=doc["build"] if parent else None)
+    key = manifest_digest(items, build, doc.get("reference_digest"), base_snapshot=parent)
+    if "multi-sha256-" + key != path.parent.name:
         raise ValueError("manifest_identity_changed")
     return source
