@@ -81,7 +81,7 @@ def test_other_providers_use_standard_gq(tmp_path, header, provider):
     assert reader.resolve_locus_genotype("1", 10, "A", "C")["support_status"] == "weak"
 
 
-@pytest.mark.parametrize("agi_format", ["bam", "fastq", "genome"])
+@pytest.mark.parametrize("agi_format", ["bam", "cram", "fastq", "genome"])
 def test_derived_calls_keep_their_own_quality_semantics(tmp_path, agi_format):
     _, reader = build(tmp_path, "##source=Sequencing.com", [
         "1 10 . A . . PASS END=20 GT:DP:GQ:MIN_DP 0/0:28:0:22",

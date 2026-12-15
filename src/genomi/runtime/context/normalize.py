@@ -36,6 +36,7 @@ AGI_RECORD_FIELDS = frozenset(
         "agi_source_kind",
         "agi_source_member",
         "agi_source_provider",
+        "agi_member_digests",
         "source_content_sha256",
         "project_dir",
         "work_dir",
@@ -98,6 +99,8 @@ def _infer_agi_source_format(agi_intake_path: Path, source_format: object | None
         return "gvcf"
     if name.endswith((".vcf", ".vcf.gz")):
         return "vcf"
+    if name.endswith(".cram"):
+        return "cram"
     if name.endswith(".bam"):
         return "bam"
     if name.endswith(".genome") or ".genome." in name:

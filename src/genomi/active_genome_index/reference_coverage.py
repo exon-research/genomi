@@ -47,14 +47,15 @@ def reference_segments(
     *,
     min_depth: int | None = None,
     min_genotype_quality: int | None = None,
+    masks: tuple[tuple[int, int, str], ...] = (),
 ) -> tuple[list[tuple[int, int]], set[str]]:
     """Mask overlaps with no-calls, variants and unusable reference records.
 
     Without thresholds this yields raw unfiltered reference coverage only.
     """
     segments = []
-    gaps = []
-    issues = set()
+    gaps = [(left, right) for left, right, _ in masks]
+    issues = {reason for _, _, reason in masks}
     for row in records:
         span = max(start, int(row["pos"])), min(end, int(row["end"]))
         if span[0] > span[1]:

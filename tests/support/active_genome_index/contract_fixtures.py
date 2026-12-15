@@ -81,7 +81,7 @@ EXPECTED_CLINVAR_MATCHED_ALLELES = 2
 
 class ActiveGenomeIndexContractFixtureMixin:
     def _expected_genotype_for_source(self, source_format: str, locus_index: int) -> str:
-        if source_format in {"vcf", "gvcf", "bam", "fastq", "genome"}:
+        if source_format in {"vcf", "gvcf", "bam", "cram", "fastq", "genome"}:
             return str(LOCUS_MODEL[locus_index]["vcf_gt"])
         return str(LOCUS_MODEL[locus_index]["bases"])
 
@@ -149,6 +149,32 @@ class ActiveGenomeIndexContractFixtureMixin:
     def _write_reference_fasta(self, path: Path) -> Path:
         path.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
         return path
+
+    def _write_cram_source(self, path: Path) -> Path:
+        import pysam
+
+        reference = self._write_reference_fasta(path.with_suffix(".fa"))
+        pysam.faidx(str(reference))
+        header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "1", "LN": 1000}]}
+        with pysam.AlignmentFile(str(path), "wc", header=header, reference_filename=str(reference)) as cram:
+            read = pysam.AlignedSegment()
+            read.query_name = "fixture"
+            read.query_sequence = "A" * 10 + "C" + "A" * 9
+            read.query_qualities = pysam.qualitystring_to_array("I" * 20)
+            read.reference_id = 0
+            read.reference_start = 89
+            read.cigarstring = "20M"
+            read.mapping_quality = 60
+            cram.write(read)
+        return path
+
+    def _write_cram_zip_source(self, stem: Path) -> Path:
+        cram = self._write_cram_source(stem.with_name("synthetic.cram"))
+        return self._write_zip_member(stem.with_suffix(".zip"), "reads/synthetic.cram", cram.read_bytes())
+
+    def _write_cram_tar_source(self, stem: Path) -> Path:
+        cram = self._write_cram_source(stem.with_name("synthetic.cram"))
+        return self._write_tar_member(stem.with_suffix(".tar.gz"), "reads/synthetic.cram", cram.read_bytes())
 
     def _write_bam_source(self, path: Path) -> Path:
         path.write_bytes(b"BAM\x01")
@@ -832,7 +858,7 @@ class ActiveGenomeIndexContractFixtureMixin:
             self.assertEqual(provenance_agi_record["info"], sample["agi_record_info"])
             if "/" not in genotype and "|" not in genotype:
                 self.assertIn(clinvar["alt"], genotype)
-            if expected_format in {"vcf", "gvcf", "bam", "fastq", "genome"}:
+            if expected_format in {"vcf", "gvcf", "bam", "cram", "fastq", "genome"}:
                 self.assertEqual(sample["ref"], clinvar["ref"])
                 self.assertEqual(sample["alt"], clinvar["alt"])
                 self.assertEqual(match_basis, "exact_allele")

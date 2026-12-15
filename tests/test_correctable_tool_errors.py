@@ -157,7 +157,7 @@ class CorrectableToolErrorTests(GenomiRuntimeTestCase):
         payload = outcome["payload"]
         self.assertEqual(payload["status"], "invalid_params")
         self.assertEqual(payload["unknown_params"], ["path"])
-        self.assertEqual(payload["accepted_params"]["source"], {"type": "string"})
+        self.assertEqual(payload["accepted_params"]["source"]["type"], ["string", "object"])
 
     def test_error_message_is_reported_once_in_envelope_notes(self) -> None:
         payload = OperationError("needs_input", "gene is required").to_json(operation="variant.resolve")

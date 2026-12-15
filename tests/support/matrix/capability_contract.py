@@ -47,6 +47,7 @@ SOURCE_FORMAT_MATRIX_SOURCE_FORMATS = frozenset(
         "23andme",
         "ancestrydna",
         "bam",
+        "cram",
         "fastq",
         "ftdna",
         "genome",

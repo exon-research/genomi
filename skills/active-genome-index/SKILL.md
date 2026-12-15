@@ -2,7 +2,7 @@
 name: active-genome-index
 description: |
   Register, parse, and digitize private genome source files into a local Active Genome Index and
-  supporting evidence stores. Use when the session explicitly supplies a VCF/gVCF, BAM,
+  supporting evidence stores. Use when the session explicitly supplies a VCF/gVCF, BAM/CRAM, paired FASTQ,
   genome.computer .genome/1.0 bundle, 23andMe raw genotype export, AncestryDNA raw genotype export, MyHeritage raw
   genotype export, FamilyTreeDNA Family Finder export, Living DNA autosomal export, supported source zip/tar,
   or known Active Genome Index.
@@ -46,7 +46,7 @@ Contract:
 
 - A supplied source file or an Active Genome Index explicitly approved in the current session is accessible before sample-specific work.
 - `GENOMI_HOME` stores durable Active Genome Index records.
-- Every genome source parsed by Genomi becomes an Active Genome Index record.
+- Each successful import creates or reuses one Active Genome Index, including an import of multiple files for one sample.
 - User/profile nicknames belong to users, not genome artifacts.
 - A user can have multiple genome records and one selected Active Genome Index.
 - A default user is auto-selected as metadata for every session using this `GENOMI_HOME`; its selected Active Genome Index still requires current-session approval before a private read.
@@ -57,7 +57,7 @@ Contract:
 ## Supported Sources
 
 - VCF/gVCF: variant callsets with VCF records, genotype fields, optional depth/quality, and possible region callability.
-- BAM: aligned sequencing reads. Genomi derives a local VCF from the reads with a matching reference FASTA, then builds an Active Genome Index for the derived callset for normal sample-specific tools.
+- BAM/CRAM: aligned sequencing reads. Genomi derives a local VCF from the reads with a matching reference FASTA, then builds an Active Genome Index for the derived callset for normal sample-specific tools.
 - FASTQ (paired-end): raw reads from sequencing services such as Nebula, Dante Labs, and Sequencing.com. Genomi auto-detects the R2 sibling, picks minimap2 (long reads) or bwa-mem2 (short reads) by the median sniffed read length, sorts the aligned BAM with samtools, then hands the BAM off to the standard BAM → derived-VCF path. Requires the `wgs-alignment` install purpose (or aligner binaries on PATH); a missing aligner returns `requires_library_install` instead of failing.
 - 23andMe raw genotype text or zip/tar archive: consumer SNP-array calls with `rsid`, chromosome, position, and plus-strand genotype on GRCh37.
 - genome.computer `.genome/1.0` bundle directory or archive with `manifest.json`, `schema.json`, and partitioned `variants.parquet` records.
@@ -213,12 +213,26 @@ AGIs. The original intake source and shared evidence database are not deleted.
 
 ### genomi.parse_source
 
-`genomi.parse_source` is a core `genomi.*` tool, documented in the root Genomi
-skill (`SKILL.md` → "Parsing A Genome Source"). This skill drives the workflow
-around it — select user, approve access, assign the parsed genome to a profile,
-and lifecycle reparse — plus the `active_genome_index.*` interpretation tools.
+Import a local path or combine files from the same individual into one Active Genome Index. Supply only the paths approved for this session. Use the known profile nickname when importing into an existing profile.
 
-**Params**: `source` (path, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
+**Params**: `source` (string or object, required); `db` (path); `shared_db` (path); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
+
+For a single file, pass `{"source":"/data/calls.vcf.gz"}`. For several files, pass a group such as
+
+```json
+{
+  "source": {
+    "members": [
+      {"path": "/data/calls.vcf.gz", "role": "small_calls"},
+      {"path": "/data/reads.cram", "role": "alignment"}
+    ]
+  },
+  "genome_build": "GRCh38",
+  "reference_fasta": "/data/reference.fa"
+}
+```
+
+Each member needs a `path`. Optional `role` values are `small_calls`, `copy_number`, `structural`, `alignment`, `reads_1`, `reads_2`, `array` and `genome`. Use the same `pair` label for paired FASTQ mates. Set `source.confirm_same_sample` to `true` only when the user has explicitly confirmed the files belong to the same sample. It defaults to `false`. Check `identity_check`, the member summaries and readiness before interpreting results.
 
 ### active_genome_index.rename_user
 

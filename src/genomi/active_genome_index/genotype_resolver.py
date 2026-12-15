@@ -14,9 +14,10 @@ from .array_genotypes import (
     count_array_allele,
     is_array_genotype_record,
 )
+from .event_masks import CONFLICT, EventMasks
 from .filtering import is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
-from .record_kinds import RECORD_KIND_NO_CALL, is_reference_block_record
+from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
 from .reference_coverage import reference_issue
 
 
@@ -43,14 +44,19 @@ def resolve_locus_genotype(
     """Resolve one target allele into deterministic sample-site evidence."""
 
     agi_path = Path(agi_path)
-    records = _records_covering_locus(agi_path, chrom, pos)
+    records = query_region(agi_path, chrom, pos, pos, variants_only=False, pass_only=False, limit=500)
+    with connect_existing_readonly(agi_path) as connection:
+        mask = EventMasks(connection).reason(chrom, pos, pos + len(ref) - 1)
+        row = connection.execute("select value from metadata where key = 'source_format'").fetchone()
+    if row and (agi_format := json.loads(row["value"])):
+        records = [{**record, "agi_source_format": agi_format} for record in records]
     return resolve_locus_genotype_from_records(
         records,
         chrom,
         pos,
         ref,
         alt,
-        reference_fasta=reference_fasta,
+        reference_fasta=reference_fasta, event_mask=mask,
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
     )
@@ -66,6 +72,7 @@ def resolve_locus_genotype_from_records(
     reference_fasta: str | Path | None = None,
     min_depth: int = 10,
     min_genotype_quality: int = 20,
+    event_mask: str | None = None,
 ) -> dict[str, Any]:
     """Resolve one target allele from already-fetched Active Genome Index records."""
 
@@ -73,6 +80,25 @@ def resolve_locus_genotype_from_records(
     if not ref or not alt or ref == alt:
         raise ValueError("A target allele requires distinct REF and ALT values")
     records = [_normalize_record(record) for record in records]
+    if event_mask:
+        for row in records:
+            if row["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
+                return _classify_no_call_record(row, records=records)
+        # Only a directly observed copy can survive an event mask. A different
+        # alternate or a projected base must never support absence here.
+        if event_mask == CONFLICT or not any(
+            row.get("is_variant") and row["pos"] == pos and row["ref"] == ref
+            and alt in _genotype_allele_bases(row["genotype"], ref, row["alts"])
+            for row in records
+        ):
+            return _support_payload(
+                "unknown", "genotype_support_unknown", event_mask,
+                record=None, alt_allele_count=None, matched_records=records,
+                site_observation={
+                    "site_status": event_mask, "record_type": None,
+                    "reference_call_supported": False, "allele_bases": [],
+                },
+            )
     if len(records) > 1:
         conflict = _discordant_calls(records, pos, ref, alt)
         if conflict:
@@ -301,26 +327,6 @@ def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
         if not indices or (is_reference_block_record(payload) and any(indices)):
             payload.update(record_kind=RECORD_KIND_NO_CALL, is_variant=False)
     return payload
-
-
-def _records_covering_locus(agi_path: Path, chrom: str, pos: int) -> list[dict[str, Any]]:
-    records = query_region(agi_path, chrom, pos, pos, variants_only=False, pass_only=False, limit=500)
-    if records and (agi_source_format := _agi_source_format(agi_path)):
-        return [{**record, "agi_source_format": agi_source_format} for record in records]
-    return records
-
-
-def _agi_source_format(agi_path: Path) -> str | None:
-    with connect_existing_readonly(agi_path) as connection:
-        row = connection.execute("select value from metadata where key = 'source_format'").fetchone()
-    if row is None:
-        return None
-    raw = row["value"]
-    try:
-        decoded = json.loads(str(raw))
-    except json.JSONDecodeError:
-        decoded = raw
-    return str(decoded) if decoded not in (None, "") else None
 
 
 def _classify_variant_record(

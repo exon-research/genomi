@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..coordinates import chromosome_aliases
+from .event_masks import EventMasks
 from .intervals import covering_sql, panel_span_join
 from .reference_quality import mark_reference_quality, uses_sequencing_blocks
 from .reference_coverage import LIMITED_REFERENCE, reference_issue
@@ -66,10 +67,12 @@ def callset_scope(connection: sqlite3.Connection) -> str:
             is not None
         )
 
-    if holds(RECORD_KIND_ARRAY_CALL, RECORD_KIND_ARRAY_NO_CALL):
-        return SCOPE_ARRAY_POSITIONS
     if holds(RECORD_KIND_REFERENCE_BLOCK):
         return SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS
+    if holds(RECORD_KIND_ARRAY_CALL, RECORD_KIND_ARRAY_NO_CALL) and not (
+        holds(RECORD_KIND_NO_CALL) or connection.execute("select 1 from records where is_variant=1 limit 1").fetchone()
+    ):
+        return SCOPE_ARRAY_POSITIONS
     return SCOPE_VARIANT_SITES_ONLY
 
 
@@ -142,10 +145,18 @@ def classify_site_calls(
             best[index] = {"state": SITE_OVERLAP}
         elif existing["state"] != SITE_NO_CALL:
             conflicts.add(index)
-    return [
-        {"state": SITE_CONFLICT} if i in conflicts else best.get(i, {"state": SITE_NO_RECORD})
-        for i in range(len(sites))
-    ]
+    masks = EventMasks(connection)
+    results = []
+    for index, (chrom, pos) in enumerate(sites):
+        call = best.get(index, {"state": SITE_NO_RECORD})
+        reason = masks.reason(chrom, pos, pos)
+        if call["state"] != SITE_NO_CALL:
+            if index in conflicts or reason == SITE_CONFLICT:
+                call = {"state": SITE_CONFLICT}
+            elif reason and call.get("record_kind") != RECORD_KIND_VARIANT_CALL:
+                call = {"state": reason}
+        results.append(call)
+    return results
 
 
 def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:
@@ -193,6 +204,7 @@ def classify_reference_intervals(
     individual bases or truncate a dense interval at a display limit.
     """
     blocks = uses_sequencing_blocks(connection)
+    masks = EventMasks(connection)
     results = []
     for chrom, start, end in intervals:
         if start < 1 or end < start:
@@ -224,8 +236,9 @@ def classify_reference_intervals(
             if _priority(call) < _priority(worst):
                 worst = call
         if worst["state"] != SITE_NO_CALL:
-            if overlap:
-                worst = {"state": SITE_OVERLAP}
+            reason = masks.reason(chrom, start, end)
+            if reason or overlap:
+                worst = {"state": reason or SITE_OVERLAP}
             elif gap or through < end:
                 worst = {"state": SITE_INCOMPLETE}
         results.append(worst)

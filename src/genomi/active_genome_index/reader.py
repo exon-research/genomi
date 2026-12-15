@@ -36,6 +36,7 @@ from ._agi_readiness import (
     ensure_active_genome_index_complete,
 )
 from ._agi_schema import connect_existing_readonly, read_header_from_active_genome_index
+from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
@@ -137,6 +138,12 @@ class ActiveGenomeIndexReader:
     def summary(self) -> JsonObject:
         self.ensure_ready()
         return active_genome_index_summary(self.agi_path)
+
+    def multi_evidence(self, chrom=None, start=None, end=None, *, limit=100) -> JsonObject:
+        """Read member provenance, structural observations and measured depth."""
+        from .multi_evidence import tracks
+        with self.connect() as connection:
+            return tracks(connection, chrom, start, end, limit=limit)
 
     def query_rsid(self, rsid: str, *, limit: int = 50, pass_only: bool = False) -> list[dict[str, Any]]:
         return self.query_anchors([rsid], limit=limit, pass_only=pass_only)[0]
@@ -380,6 +387,12 @@ class ActiveGenomeIndexReader:
             min_depth=min_depth,
             min_genotype_quality=min_genotype_quality,
         )
+
+    def event_masks_for_intervals(self, intervals: Sequence[tuple[str, int, int]]) -> list[str | None]:
+        """Check combined-source conflicts and event overlaps in interval order."""
+        with self.connect() as connection:
+            masks = EventMasks(connection)
+            return [masks.reason(*span) for span in intervals]
 
     def classify_site_calls(
         self,

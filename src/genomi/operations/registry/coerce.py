@@ -273,6 +273,10 @@ def defaults_applied_for_call(operation_name: str, params: JsonObject | None = N
         if resolved is not _UNRESOLVED_DEFAULT:
             record["value"] = resolved
         applied.append(record)
+    if operation_name == "genomi.parse_source" and isinstance(source := safe_params.get("source"), dict):
+        if "confirm_same_sample" not in source:
+            confirmation = operation.input_schema["properties"]["source"]["properties"]["confirm_same_sample"]
+            applied.append({"parameter": "source.confirm_same_sample", "value": confirmation["default"]})
     return applied
 
 

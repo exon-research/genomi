@@ -6,6 +6,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .array_genotypes import count_array_allele, is_array_genotype_record
+from .event_masks import CONFLICT, EventMasks
 from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
@@ -15,6 +16,7 @@ from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
     RECORD_KIND_REFERENCE_BLOCK,
+    RECORD_KIND_VARIANT_CALL,
 )
 
 JsonObject = dict[str, Any]
@@ -60,6 +62,7 @@ def dosage_for_variants(
         return [item for item in results if item is not None]
 
     records_by_key = _bulk_fetch_records(connection, sites)
+    masks = EventMasks(connection)
 
     for i, variant in enumerate(variants):
         if results[i] is not None:
@@ -74,6 +77,26 @@ def dosage_for_variants(
                     continue
                 seen_records.add(dedupe)
                 candidate_records.append(record)
+        end = pos + max(1, len(variant.get("reference_allele") or "")) - 1
+        mask = masks.reason(str(variant["chrom"]), pos, end)
+        if mask:
+            no_call = next((r for r in candidate_records if r["record_kind"] in (
+                RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL
+            )), None)
+            if no_call:
+                results[i] = _missing(variant, "no_call", record=no_call)
+                continue
+            if mask == CONFLICT:
+                results[i] = _excluded(variant, mask)
+                continue
+            alleles = {str(variant.get(k) or "").upper() for k in ("effect_allele", "other_allele")}
+            if not any(
+                r["record_kind"] == RECORD_KIND_VARIANT_CALL and r["pos"] == pos and
+                any(base != r["ref"] and base in alleles for base in r["observed_alleles"])
+                for r in candidate_records
+            ):
+                results[i] = _missing(variant, mask)
+                continue
         if not candidate_records:
             results[i] = _missing(variant, "no_record_at_locus")
             continue

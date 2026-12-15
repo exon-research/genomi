@@ -1,20 +1,16 @@
-# One Active Genome Index for a set of genome files
+# Import several genome files into one Active Genome Index
 
-**Status** — Proposed import contract. The current release accepts a single source, including supported paired reads. This proposal adds a manifest to the existing import operation. It requires a new AGI schema and reader support before activation. CRAM decoding, joined import and alignment depth queries are future work.
-
-## One explicit import
-
-Extend `genomi.parse_source` to accept a manifest as the value of `source`. Keep the existing path form. A caller supplies exact local paths in one session. Never discover additional genomes by searching a directory or grouping common filename prefixes.
-
-A synthetic example of a Sequencing.com delivery follows.
+Call `genomi.parse_source` once with the approved local files for one person. The ordinary single-path form still works. An existing profile can be selected by nickname.
 
 ```json
 {
+  "user_nickname": "example",
+  "genome_build": "GRCh38",
   "source": {
     "members": [
-      {"path": "/example/run.snp-indel.genome.vcf.gz", "role": "small_calls"},
-      {"path": "/example/run.cnv.vcf.gz", "role": "copy_number"},
-      {"path": "/example/run.sv.vcf.gz", "role": "structural"},
+      {"path": "/example/run.snp-indel.genome.vcf.gz"},
+      {"path": "/example/run.cnv.vcf.gz"},
+      {"path": "/example/run.sv.vcf.gz"},
       {"path": "/example/run.1.fq.gz", "role": "reads_1", "pair": "lane1"},
       {"path": "/example/run.2.fq.gz", "role": "reads_2", "pair": "lane1"}
     ]
@@ -22,40 +18,31 @@ A synthetic example of a Sequencing.com delivery follows.
 }
 ```
 
-An aligned delivery may also include a BAM or CRAM with role `alignment`. Index sidecars belong to the alignment. Allow an explicit sample selector for multi-sample records. When adding members to an existing approved AGI, pin the parent snapshot and verify its artifact digest before staging. Require a new session grant for the resulting revision. Do not activate intermediate member imports as separate users or genomes.
+If the result requests sample confirmation, ask the user whether the listed files all belong to the same sample. Only after explicit confirmation, repeat the request with `source.confirm_same_sample` set to `true`. Confirmation defaults to false. For long operations, poll `genomi.check_background_job` with the returned job ID.
 
-## Admission and publication
+## What the files contribute
 
-1. Resolve access and probe content locally. Validate headers, sample columns, read groups, FASTQ pairing and read names. Split mixed VCF records by type. File suffixes are hints. An archive member must be explicitly selected when ambiguous. Treat identical digests with incompatible roles as errors. Deduplicate repeated members.
-2. Verify contig dictionaries, assembly, reference sequence digests when available and an identical reference for CRAM decoding. Use the managed local reference and disable remote sequence retrieval. Block mixed assemblies, ambiguous contigs and missing prerequisites. A reference name alone cannot prove a CRAM reference match.
-3. Bind one individual. Check selected sample IDs and read groups, then compare callable, independent fingerprint sites across sources when available. Contradictions block publication. Insufficient evidence requires explicit sample association and a recorded provenance link. A shared filename, placeholder sample ID, or selected profile alone cannot authorize joining. CNV and SV files with no fingerprint loci require sample or delivery linkage. Preserve uncertainty.
-4. Hash each member and the sorted manifest of member digests, sample selectors, roles, pair links, lineage, parent snapshot and reference identity. Keep paths out of identity, logs and presented results. Include parser settings and tool versions in the build key. Use the key for a single resumable job and lock. A re-ordered input set must reuse the job. Check member identity again before publication.
-5. Build immutable member partitions under staging. Record verified checkpoints per member. Reuse compatible parent partitions only within the same authorized context. Retry missing work without rewriting completed members. Publish one manifest, one artifact digest and one AGI snapshot atomically after all requested partitions validate. Use compare-and-swap on the parent revision. A crash, cancellation or changed parent leaves the previous selection readable. Background jobs expose the standard check operation.
+| Input | Role | Evidence |
+|---|---|---|
+| VCF or gVCF | `small_calls` | Small variants, explicit calls and reference blocks where present. Structural records in a mixed callset are separated. |
+| CNV or SV VCF | `copy_number`, `structural` | Event intervals, uncertainty and sample metrics. Include a genotype source with a matching meaningful sample identifier. |
+| BAM or CRAM | `alignment` | Derived calls and per-file filtered fragment depth. Supply a matching local `reference_fasta` or install the managed reference for the assembly. CRAM requires matching M5 digests. |
+| Paired FASTQ | `reads_1`, `reads_2` | Give each lane a distinct shared `pair` label. The pair is aligned locally when there is no alignment file. |
+| Consumer array export | `array` | Assayed positions from 23andMe, AncestryDNA, MyHeritage, FamilyTreeDNA or Living DNA. |
+| genome.computer directory or archive | `genome` | Calls with their recorded quality fields. |
 
-## Reader and evidence model
+Use the supported compressed or archived forms. Give each archive one payload or one paired FASTQ set. File content determines the format. Common FASTQ direction suffixes can supply mate order. No extra paths are added to a group by searching a directory.
 
-A single reader opens the verified snapshot. The manifest binds typed partitions by member digest and local ordinal. All downstream consumers use reader methods. Cache keys include the snapshot, selected sample, evidence scope and relevant library release. A change to a member invalidates dependent results.
+When BAM or CRAM is supplied alongside FASTQ, the reads must be represented in an alignment. Genomi validates mate names, counts and quality lengths and compares up to the first 512 pairs by name and forward sequence. Independent, trimmed or renamed reads can fail this check. Matching reads contribute no second depth track. Alignment depth alone cannot establish a reference genotype.
 
-| Partition | Contents | Scope |
-| --- | --- | --- |
-| Small calls | Selected GT, allele, phasing, quality, filters, raw provider fields | Direct allele evidence |
-| Reference blocks | Closed intervals, ploidy, minimum depth, quality basis | Conservative bounds across the span |
-| Copy number | Segment, copy number, uncertainty, caller and quality | Dosage evidence, independent of small calls |
-| Structural events | Event ID, breakends, mates, boundaries, uncertainty and filters | Event evidence and unresolved overlaps |
-| Aligned reads | Local immutable indexed alignments or verified derived depth tiles | Position-specific read support at a declared filter policy |
-| Paired reads | Pair identity, digest and derivation lineage | Raw input for optional alignment |
-| Arrays and bundles | Probe or bundle identity, observed alleles and missingness | Only directly represented calls |
+## How a mix-up is caught
 
-Keep each observation with its member and derivation lineage. Preserve provider rules per record. Normalise comparable alleles on the verified reference while retaining original representation. Coalesce compatible duplicates for counting, retain contributing observations, and flag discordant genotypes. Avoid double counting one event represented in both CNV and SV files. Uncertain breakpoints remain uncertain. Explicit no-calls and overlapping events block automatic reference inference. No CNV or SV result enters a small-variant-only report as a new positive or a negative.
+- The group requires one build. Give an explicit assembly when it cannot be established from the inputs. Incompatible builds, conflicting sequence dictionaries, multiple samples in a VCF or alignment and conflicting known owners block publication.
+- Genomi compares meaningful internal sample identifiers and checks high-quality autosomal SNP genotypes pairwise. The automatic gate needs 100 shared sites, 20 occupied megabase bins, three chromosomes and 20 matching calls each for heterozygotes and homozygotes. Disagreement above 2% of shared sites or 10% of the sum of matched heterozygotes and differences blocks import even with confirmation.
+- Sparse overlap requires confirmation. Structural files often have no comparable SNPs. A shared filename or a generic sample label cannot link them to a genotype source. These checks reduce accidental mix-ups. They cannot establish personal identity or rule out mislabeled samples with no comparable genotypes.
 
-## Depth and conflict decisions
+## Read and extend the result
 
-- Prefer compatible indexed alignments over re-aligning the same FASTQ pair. If only reads exist, run the existing managed alignment workflow once after resources and compute are authorized. Never add depths from a VCF, its BAM and its original reads. Match lineage before treating two alignments as independent.
-- Keep raw block minimum and measured per-position depth separate. Record mapping and base quality filters, duplicate and secondary read rules, paired-read overlap handling, ploidy, reference digest and caller. Tile covered intervals with explicit gaps and no-calls. Derive evidence during import so later sessions need no raw paths.
-- A block minimum of 8–9 with a strict floor of 10 is limited evidence. CNV and SV files cannot fill missing depth. Alignment depth alone cannot turn it into a confident genotype. Require validated, sample-matched genotype evidence across the complete reference span, acceptable quality, no conflicting ALT and no unresolved overlapping event. Missing evidence stays unassessed.
-- A direct high-quality deletion can be observed without reference calls inside its own deletion. Distinguish an uncovered interval, invalid filters, missing quality, insufficient minimum depth, conflicting evidence and an overlapping deletion. Report per-gene counts and keep limited evidence outside the strict assessed total.
-- Carry readiness by partition in the evidence envelope. A complete small-call partition cannot establish structural or dosage completeness. Registry, journal and background-job access remain snapshot-scoped. No private member labels or paths in public fixtures.
+A successful group creates a separate, selectable snapshot. The previous index remains registered. Reordering the same group reuses the completed result. To add a file, supply the full updated group in the current approved session. Partial imports with `max_records` are refused.
 
-## Release gates
-
-Start with sample-matched VCF, CNV and SV import. Add local BAM and CRAM depth partitions and then paired-read derivation. Each stage must refuse unsupported roles explicitly. Require public fixtures covering one five-file delivery, a BAM plus its matching CRAM, a second sample with the same prefix, a mismatched reference, incomplete pairs, duplicate files, failed imports, concurrent retries and parent revision changes. Exercise per-source provider rules, direct and conflicting calls, per-base gaps, masked deletions, array-only loci, and downstream ClinVar, secondary findings, variant lookup, PRS, ancestry, pharmacogenomics and decode. Verify a restart, revoked access and attempts to read the previous revision.
+Check `active_genome_index.summarize` for member counts and `identity_check`. Use `active_genome_index.classify_region_callability` for interval-specific structural observations, depth runs and supplemental calls. Check truncation before drawing conclusions. Contradictory calls and overlapping structural events limit reference claims. Normal copy-number segments do not establish SNP calls. Event counts include observations and do not measure disease burden.

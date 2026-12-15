@@ -48,6 +48,8 @@ def allele_reasons(
     sites = sorted({span[:2] for span in mapped.values() if span})
     floors = dict(min_depth=observed.MIN_DEPTH, min_genotype_quality=observed.MIN_GENOTYPE_QUALITY)
     calls = dict(zip(sites, reader.classify_site_calls(sites, **floors), strict=True))
+    targets = [span for span in mapped.values() if span]
+    masks = dict(zip(targets, reader.event_masks_for_intervals(targets), strict=True))
     reasons = {}
     intervals: dict[Span, list[observed.Allele]] = {}
     for allele in listed:
@@ -58,7 +60,10 @@ def allele_reasons(
             continue
         call = calls[span[:2]]
         reason = _not_assessed_reason(allele, call, scope)
-        if allele in matched:
+        mask = masks[span]
+        if reason != NOT_ASSESSED_NO_CALL and mask and (mask == "conflicting_calls" or allele not in matched):
+            reason = _SITE_STATE_REASONS.get(mask, mask)
+        elif allele in matched:
             if reason is None:
                 reason = _matched_issue(matched[allele])
         elif len(ref) > 1 and reason in (None, LIMITED_REFERENCE):
