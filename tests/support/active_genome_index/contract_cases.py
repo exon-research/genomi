@@ -53,7 +53,9 @@ class SourceContractCase:
     def expected_callability_for_called_site(self) -> str:
         if self.is_consumer_array:
             return "unknown_no_reference_blocks"
-        return "unknown_missing_depth"
+        # The first fixture locus is homozygous alternate. It interrupts
+        # reference coverage before the reference depth check is applied.
+        return "not_callable"
 
     @property
     def expected_callability_for_unrepresented_site(self) -> str:

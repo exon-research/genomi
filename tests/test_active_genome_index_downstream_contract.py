@@ -551,6 +551,17 @@ class ActiveGenomeIndexDownstreamContractTests(
         self.assertFalse(called_site["can_support_negative_or_reference_claim"])
         self.assertEqual(len(called_site["matched_records"]), 1)
 
+        if contract.expected_format in {"vcf", "gvcf"}:
+            # The third locus has a reference genotype but no depth. Keep
+            # that distinct from the first locus's alternate genotype.
+            reference = call_operation(
+                "active_genome_index.classify_region_callability",
+                {"region": "1:300-300", "genome_build": "GRCh37", "min_covered_fraction": 0.1},
+            )
+            self.assertEqual(reference["callability_status"], "unknown_missing_depth")
+            self.assertEqual(reference["quality_issues"], ["missing_depth"])
+            self.assertFalse(reference["can_support_negative_or_reference_claim"])
+
         unrepresented_site = call_operation(
             "active_genome_index.classify_region_callability",
             {
