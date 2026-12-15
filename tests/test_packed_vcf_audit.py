@@ -18,10 +18,11 @@ def register(tmp_path, monkeypatch):
     monkeypatch.setenv("GENOMI_SESSION_ID", "audit-session")
     monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
 
-    def build(rows, workers=1):
+    def build(rows, workers=1, provider=""):
         path = tmp_path / "sample.g.vcf"
         path.write_text(
             "##fileformat=VCFv4.5\n"
+            f"{provider}"
             "##reference=GRCh38\n"
             "##contig=<ID=chr1,length=248956422>\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
@@ -35,6 +36,19 @@ def register(tmp_path, monkeypatch):
         return source, reader
 
     return build
+
+
+def test_compact_windows_preserve_provider_reference_quality(register, tmp_path):
+    source, agi = register(
+        ["chr1 20 . G <NON_REF> . PASS END=25 GT:DP:GQ:MIN_DP 0/0:30:0:16"],
+        provider="##source=Sequencing.com\n",
+    )
+    intervals = [("1", 21, 22)]
+    expected = agi.query_regions(intervals)
+    assert expected[0][0]["reference_quality_basis"] == "sequencingdotcom_pass_min_dp"
+    with Pin.create(source, tmp_path / "compact").open() as reader:
+        assert reader.query_regions(intervals) == expected
+        assert reader.classify_site_calls([("1", 21)]) == agi.classify_site_calls([("1", 21)])
 
 
 def test_compact_spans_filters_and_paging_after_source_removal(register, tmp_path):

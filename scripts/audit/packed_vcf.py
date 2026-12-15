@@ -25,6 +25,7 @@ from genomi.active_genome_index.dosage import dosage_for_variants
 from genomi.active_genome_index.intervals import SPAN_INDEX_SQL, covering_sql
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
 from genomi.active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
+from genomi.active_genome_index.reference_quality import sequencing_header, uses_sequencing_blocks
 from genomi.active_genome_index.site_calls import classify_site_calls
 from genomi.active_genome_index.vcf import parse_record_line, read_header_bgzf
 from genomi.coordinates import chromosome_aliases
@@ -210,6 +211,7 @@ class Pin:
     files: tuple[Path, Path]
     hashes: tuple[str, str]
     rows: int
+    quality_headers: tuple[str, ...]
 
     @classmethod
     def create(cls, source, root, *, layout="scan"):
@@ -250,7 +252,8 @@ class Pin:
         hashes = tuple(manifest(files))
         if hashes[0] != grant.source or _grant() != grant:
             raise PermissionError("Source or authorization changed during scan")
-        return cls(grant, sample, files, hashes, count)
+        quality_headers = tuple(line for line in reader.header().meta if sequencing_header(line))
+        return cls(grant, sample, files, hashes, count, quality_headers)
 
     def check(self):
         if _grant() != self.grant:
@@ -374,6 +377,9 @@ class WindowReader:
             try:
                 db.row_factory = sqlite3.Row
                 _reset_schema(db)
+                if self.pin.quality_headers:
+                    db.execute("insert into metadata values ('source_format', ?)", ('"vcf"',))
+                    db.executemany("insert into source_header_lines values (?, ?)", enumerate(self.pin.quality_headers))
                 db.executemany(_INSERT, self._selected(hits))
                 _create_query_indexes(db)
             except BaseException:
@@ -395,8 +401,10 @@ class WindowReader:
 
     def query_regions(self, intervals, *, variants_only=False, pass_only=False, limit=200):
         with self._stage(intervals) as db:
+            sequencing_blocks = uses_sequencing_blocks(db)
             return [
-                read_region(db, c, lo, hi, variants_only=variants_only, pass_only=pass_only, limit=limit)
+                read_region(db, c, lo, hi, variants_only=variants_only, pass_only=pass_only,
+                            limit=limit, sequencing_blocks=sequencing_blocks)
                 for c, lo, hi in intervals
             ]
 
