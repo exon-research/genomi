@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .filtering import is_passing_call
+from .reference_quality import SEQUENCING_MIN_DP
 from .record_kinds import is_reference_block_record
 
 
@@ -19,6 +20,8 @@ def reference_issue(
             return "missing_depth"
         if record["depth"] < min_depth:
             return "low_depth"
+    if record.get("reference_quality_basis") == SEQUENCING_MIN_DP:
+        return None
     if min_genotype_quality is not None:
         if record.get("genotype_quality") is None:
             return "missing_genotype_quality"

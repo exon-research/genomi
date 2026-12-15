@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ...active_genome_index.reference_coverage import reference_issue
 from ...active_genome_index.observations import called_indices, format_observed_genotype
 
 JsonObject = dict[str, Any]
@@ -104,7 +105,7 @@ def observe_marker(
         # Include the supporting measurements for both passing and weak calls.
         observation["call_quality"] = {
             key: source_record[key]
-            for key in ("filter", "depth", "genotype_quality")
+            for key in ("filter", "depth", "genotype_quality", "reference_quality_basis")
             if source_record.get(key) is not None
         }
         missing = [key for key in ("depth", "genotype_quality") if source_record.get(key) is None]
@@ -144,6 +145,10 @@ def _has_multi_base_allele(source_record: JsonObject) -> bool:
 
 
 def _passes_quality_floor(source_record: JsonObject) -> bool:
+    if source_record.get("genotype_filter") not in _PASSING_FILTERS:
+        return False
+    if source_record.get("record_kind") == "reference_block":
+        return reference_issue(source_record, min_depth=MIN_DEPTH, min_genotype_quality=MIN_GENOTYPE_QUALITY) is None
     depth = source_record.get("depth")
     genotype_quality = source_record.get("genotype_quality")
     return (

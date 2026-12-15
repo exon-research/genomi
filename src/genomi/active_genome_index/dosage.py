@@ -9,6 +9,7 @@ from .array_genotypes import count_array_allele, is_array_genotype_record
 from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
+from .reference_quality import mark_reference_quality, uses_sequencing_blocks
 from .vcf import parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
@@ -21,7 +22,8 @@ JsonObject = dict[str, Any]
 _MINIMAL_COLUMNS = (
     "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, r.depth, "
     "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort, "
-    "case when instr(r.format, 'FT') then r.sample end as filtered_sample"
+    "r.genotype_quality, case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) "
+    "then r.sample end as filtered_sample"
 )
 
 
@@ -132,13 +134,14 @@ def _bulk_fetch_records(
 
         # Drive exact seeks from the panel. SQLite otherwise scans the whole
         # callset to probe the temporary index even for a handful of sites.
+        blocks = uses_sequencing_blocks(connection)
         point_rows = connection.execute(
             f"""
             select {_MINIMAL_COLUMNS}
             from _agi_dosage_sites s
             cross join records r on r.chrom = s.chrom and r.pos = s.pos
             order by r.chrom_sort, r.pos, r.offset, r.sample_index
-            """
+            """, {"blocks": blocks},
         )
         for row in point_rows:
             chrom = str(row["chrom"])
@@ -149,7 +152,7 @@ def _bulk_fetch_records(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row))
+            records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row, blocks))
 
         # Interior deletions and no-calls both mask reference inference.
         span_rows = connection.execute(
@@ -157,7 +160,7 @@ def _bulk_fetch_records(
             select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
             {panel_span_join(connection, "_agi_dosage_sites", len(sites))}
             order by r.pos desc, r.offset, r.sample_index
-            """,
+            """, {"blocks": blocks},
         )
         for row in span_rows:
             query_chrom = str(row["query_chrom"])
@@ -168,16 +171,16 @@ def _bulk_fetch_records(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            records_by_key.setdefault((query_chrom, query_pos), []).append(_row_to_record_dict(row))
+            records_by_key.setdefault((query_chrom, query_pos), []).append(_row_to_record_dict(row, blocks))
 
         return records_by_key
     finally:
         connection.execute("drop table if exists _agi_dosage_sites")
 
 
-def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
+def _row_to_record_dict(row: sqlite3.Row, sequencing_blocks: bool) -> JsonObject:
     alt = "" if row["alt"] == "." else str(row["alt"] or "")
-    return {
+    record = {
         "chrom": row["chrom"],
         "pos": int(row["pos"]),
         "end": int(row["end"]),
@@ -189,11 +192,16 @@ def _row_to_record_dict(row: sqlite3.Row) -> JsonObject:
         "format": row["format"],
         "genotype": row["genotype"],
         "depth": row["depth"],
+        "genotype_quality": row["genotype_quality"],
         "record_kind": row["record_kind"],
         "observed_alleles": _json_list(row["observed_alleles"]),
         "offset": int(row["offset"]),
         "sample_index": int(row["sample_index"] or 0),
     }
+    if sequencing_blocks and record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and record["genotype_quality"] == 0:
+        mark_reference_quality(record)
+        record["requires_minimum_depth"] = True
+    return record
 
 
 def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
@@ -253,6 +261,8 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
         # A block minimum of zero leaves the particular uncovered base unknown.
         if record["depth"] == 0:
             return _missing(variant, "zero_depth_reference_block", record=record)
+        if record.get("requires_minimum_depth") and not record.get("reference_quality_basis"):
+            return _missing(variant, "unconfirmed_reference_block", record=record)
         if ref in {effect, other}:
             return _matched(
                 variant,
@@ -309,6 +319,7 @@ def _matched(
             "alt": record.get("alt"),
             "genotype": record.get("genotype"),
             "record_kind": record.get("record_kind"),
+            **({"reference_quality_basis": basis} if (basis := record.get("reference_quality_basis")) else {}),
             "observed_alleles": record.get("observed_alleles"),
         },
         "match_type": match_type,
@@ -344,6 +355,7 @@ def _nonmatch(status: str, variant: JsonObject, reason: str, *, record: JsonObje
             "alt": record.get("alt"),
             "genotype": record.get("genotype"),
             "record_kind": record.get("record_kind"),
+            **({"reference_quality_basis": basis} if (basis := record.get("reference_quality_basis")) else {}),
             "observed_alleles": record.get("observed_alleles"),
         }
     return payload

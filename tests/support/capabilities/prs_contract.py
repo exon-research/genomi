@@ -162,6 +162,9 @@ def memory_prs_index() -> sqlite3.Connection:
     connection.row_factory = sqlite3.Row
     connection.executescript(
         """
+        create table metadata (key text primary key, value text not null);
+        insert into metadata values ('source_format', '"vcf"');
+        create table source_header_lines (line_number integer primary key, line text not null);
         create table records (
             chrom text not null,
             chrom_sort integer not null,
@@ -174,6 +177,7 @@ def memory_prs_index() -> sqlite3.Connection:
             sample text,
             genotype text not null,
             depth integer,
+            genotype_quality integer,
             record_kind text not null,
             observed_alleles text,
             offset integer not null,

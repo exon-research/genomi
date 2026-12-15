@@ -440,6 +440,19 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
             self.assertEqual(finding["genotype"]["depth"], 30)
             self.assertEqual(finding["genotype"]["call_confidence"], "confident")
 
+    def test_reference_block_quality_is_distinct_from_carried_allele_quality(self) -> None:
+        self._install_clinvar()
+        header = VCF_HEADER.replace("#CHROM", "##source=Sequencing.com (30x WGS)\n#CHROM")
+        self._parse("calls.vcf", header + (
+            "17\t43045712\t.\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:0\n"
+            "17\t43045713\t.\tA\t.\t.\tPASS\tEND=43046000\tGT:DP:GQ:MIN_DP\t0/0:30:0:22\n"
+        ))
+        result = self._screen()
+        gene = next(row for row in result["genes"] if row["gene"] == "BRCA1")
+        self.assertEqual(gene["assessed_variant_count"], 1)
+        self.assertEqual(gene["not_assessed_reasons"], {"low_quality_call_at_position": 1})
+        self.assertEqual(result["findings"], [])
+
     def test_reference_blocks_make_listed_variants_assessable_per_gene(self) -> None:
         self._install_clinvar()
         self._parse("sample.g.vcf", GVCF)

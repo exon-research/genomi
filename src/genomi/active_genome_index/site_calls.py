@@ -16,6 +16,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from .intervals import panel_span_join
 from .filtering import is_passing_call
+from .reference_quality import mark_reference_quality, uses_sequencing_blocks
 from .reference_coverage import reference_issue
 from .vcf import parse_sample
 from .record_kinds import (
@@ -45,9 +46,9 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
 _COLUMNS = """
-    r.record_kind, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
-    case when instr(r.format, 'FT') then r.format end as format,
-    case when instr(r.format, 'FT') then r.sample end as sample
+    r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
+    case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) then r.format end as format,
+    case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) then r.sample end as sample
 """
 
 
@@ -103,6 +104,7 @@ def classify_site_calls(
                     for chrom_value in chromosome_aliases(str(chrom))
                 ],
             )
+            blocks = uses_sequencing_blocks(connection)
             for query in (
                 f"""
                 select s.site_index, 0 as interior, {_COLUMNS}
@@ -114,12 +116,12 @@ def classify_site_calls(
                 {panel_span_join(connection, "_agi_site_call_sites", len(sites))}
                 """,
             ):
-                for row in connection.execute(query):
+                for row in connection.execute(query, {"blocks": blocks}):
                     site_index = int(row["site_index"])
                     if row["interior"] and row["record_kind"] == RECORD_KIND_VARIANT_CALL:
                         spanning_variants.add(site_index)
                         continue
-                    state = _record_call_state(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+                    state = _record_call_state(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
                     if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
                         alleles = row["observed_alleles"]
                         previous = calls.setdefault(site_index, alleles)
@@ -155,7 +157,7 @@ def _priority(state: str, kind: str) -> tuple[bool, int]:
     return False, _STATE_RANK[state]
 
 
-def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality: int) -> str:
+def _record_call_state(row: sqlite3.Row, sequencing_blocks: bool, *, min_depth: int, min_genotype_quality: int) -> str:
     record_kind = str(row["record_kind"])
     if record_kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
         return SITE_NO_CALL
@@ -163,6 +165,8 @@ def _record_call_state(row: sqlite3.Row, *, min_depth: int, min_genotype_quality
     if record_kind == RECORD_KIND_REFERENCE_BLOCK:
         record = dict(row)
         record["sample"] = sample
+        if sequencing_blocks:
+            mark_reference_quality(record)
         issue = reference_issue(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
         return SITE_LOW_QUALITY_CALL if issue else SITE_CALLED
     if not is_passing_call(row["filter"], sample):

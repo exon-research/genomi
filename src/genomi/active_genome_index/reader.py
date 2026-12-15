@@ -27,6 +27,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
+from .reference_quality import uses_sequencing_blocks
 from ._agi_query import coverage_query, query_variant, read_anchors, read_interval_variants, read_region
 from ._agi_readiness import (
     REFERENCE_PENDING_NOTE,
@@ -189,8 +190,12 @@ class ActiveGenomeIndexReader:
     ) -> list[list[JsonObject]]:
         """Read one group per closed interval in input order, with independent limits."""
         with self.connect() as connection:
+            sequencing_blocks = uses_sequencing_blocks(connection)
             return [
-                read_region(connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only, limit=limit)
+                read_region(
+                    connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only,
+                    limit=limit, sequencing_blocks=sequencing_blocks,
+                )
                 for chrom, start, end in intervals
             ]
 

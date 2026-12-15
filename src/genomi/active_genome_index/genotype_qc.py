@@ -20,6 +20,7 @@ from .active_genome_index import (
 from .active_genome_index import connect_existing as connect_active_genome_index_existing
 from .record_kinds import RECORD_KIND_NO_CALL, array_no_call_sql, reference_block_sql
 from .reference_coverage import reference_segments
+from .reference_quality import block_minimum_count_sql
 from .site_calls import SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS, callset_scope
 from .vcf import parse_region
 
@@ -90,7 +91,8 @@ def assess_sample_qc_from_agi(
         "depth_present_records": counts["depth_present_records"],
         "low_depth_records": counts["low_depth_records"],
         "genotype_quality_present_records": counts["genotype_quality_present_records"],
-        "low_genotype_quality_records": counts["low_genotype_quality_records"],
+        "low_genotype_quality_records": counts["low_genotype_quality_records"] - counts["block_minimum_records"],
+        "block_minimum_records": counts["block_minimum_records"],
         "filter_counts": counts["filter_counts"],
         "genotype_counts": counts["genotype_counts"],
         "format_key_counts": scan["format_key_counts"],
@@ -353,6 +355,7 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
             f"""
             select
               count(*) as total_records,
+              {block_minimum_count_sql(connection)} as block_minimum_records,
               sum(case when record_kind = 'variant_call' then 1 else 0 end) as variant_records,
               sum(case when {reference_block_predicate} then 1 else 0 end) as reference_records,
               sum(case when filter in ('PASS', '.') then 1 else 0 end) as pass_records,
@@ -399,6 +402,7 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
             "low_depth_records",
             "genotype_quality_present_records",
             "low_genotype_quality_records",
+            "block_minimum_records",
             "no_call_records",
             "array_call_records",
             "array_no_call_records",

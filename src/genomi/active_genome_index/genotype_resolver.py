@@ -739,6 +739,7 @@ def _compact_record(record: dict[str, Any]) -> dict[str, Any]:
         "filter": record.get("filter"),
         **({"genotype_filter": ft} if (ft := (record.get("sample") or {}).get("FT")) else {}),
         "record_kind": record.get("record_kind"),
+        **({"reference_quality_basis": basis} if (basis := record.get("reference_quality_basis")) else {}),
         "agi_source_format": record.get("agi_source_format"),
         "genotype": record.get("genotype"),
         "depth": record.get("depth"),

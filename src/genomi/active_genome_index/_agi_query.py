@@ -13,6 +13,7 @@ from .agi_info import InfoReader
 from .filtering import passing_call_sql
 from .intervals import covering_sql
 from .observations import normalize_allele
+from .reference_quality import mark_reference_quality, uses_sequencing_blocks
 from .reference_coverage import reference_segments
 from .vcf import parse_info, parse_sample
 
@@ -54,6 +55,7 @@ def read_anchors(
             for label in set(value.split(";")).intersection(identifiers):
                 identifiers[label].append(value)
     decode = InfoReader(connection)
+    sequencing_blocks = uses_sequencing_blocks(connection)
     output = []
     for target in targets:
         if isinstance(target, str):
@@ -66,7 +68,7 @@ def read_anchors(
             where = f"chrom in ({','.join('?' for _ in aliases)}) and pos = ?"
             params = (*aliases, pos, limit)
         rows = connection.execute("select * from records where " + where + suffix, params)
-        output.append([_index_record_to_dict(row, decode) for row in rows])
+        output.append([_index_record_to_dict(row, decode, sequencing_blocks) for row in rows])
     return output
 
 
@@ -159,7 +161,10 @@ def query_region(
 ) -> list[dict[str, Any]]:
     ensure_active_genome_index_complete(agi_path)
     with connect_existing_readonly(agi_path) as connection:
-        return read_region(connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only, limit=limit)
+        return read_region(
+            connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only,
+            limit=limit, sequencing_blocks=uses_sequencing_blocks(connection),
+        )
 
 
 def read_region(
@@ -171,6 +176,7 @@ def read_region(
     variants_only: bool,
     pass_only: bool,
     limit: int,
+    sequencing_blocks: bool,
 ) -> list[dict[str, Any]]:
     """Return distinct source rows, retaining every sample and alternate."""
     if limit < 1 or start > end:
@@ -198,7 +204,7 @@ def read_region(
     """
     rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit))
     decode = InfoReader(connection)
-    records = [_index_record_to_dict(row, decode) for row in rows]
+    records = [_index_record_to_dict(row, decode, sequencing_blocks) for row in rows]
     if start == end:
         records.sort(key=lambda r: (r["pos"], r["offset"], r["sample_index"]))
     return records
@@ -235,7 +241,7 @@ def coverage_query(
     # so there is a single source of truth.
     return result
 
-def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader) -> dict[str, Any]:
+def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader, sequencing_blocks: bool = False) -> dict[str, Any]:
     ref = None if row["ref"] == "." else row["ref"]
     alt = None if row["alt"] == "." else row["alt"]
     info_genes = _json_list(row["info_genes"]) if _row_has_key(row, "info_genes") else []
@@ -272,6 +278,8 @@ def _index_record_to_dict(row: sqlite3.Row, decode: InfoReader) -> dict[str, Any
         "offset": int(row["offset"]),
         "line_length": int(row["line_length"]),
     }
+    if sequencing_blocks:
+        mark_reference_quality(payload)
     return payload
 
 def _row_has_key(row: sqlite3.Row, key: str) -> bool:

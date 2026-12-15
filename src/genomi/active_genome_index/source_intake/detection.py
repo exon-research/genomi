@@ -21,9 +21,11 @@ import csv
 import json
 import re
 from dataclasses import dataclass, replace
+from itertools import takewhile
 from pathlib import Path
 
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
+from ..reference_quality import sequencing_header
 from .text_io import archive_member_names, open_genomic_binary, select_archive_member
 
 # How much decompressed payload we decode to classify. Comfortably covers a WGS
@@ -45,8 +47,6 @@ class SourceDetection:
 # Detected from VCF header substrings; informational only — the canonical
 # parsing path is still the generic VCF Active Genome Index builder.
 _VCF_PROVIDER_SIGNATURES: tuple[tuple[str, str, str], ...] = (
-    ("##source=Sequencing.com", "sequencingdotcom", "GRCh38"),
-    ("##dataAnalysisProvider=Sequencing.com", "sequencingdotcom", "GRCh38"),
     ("##DRAGENCommandLine=<ID=dragen", "dantelabs", "GRCh37"),
     ("##reference=file:///references/grch37/reference.bin", "dantelabs", "GRCh37"),
     ("MegaBOLT_scheduler", "nebula", "GRCh38"),
@@ -253,6 +253,9 @@ def _looks_like_gvcf_lines(lines: list[str]) -> bool:
 
 def _detect_vcf_provider_lines(lines: list[str]) -> tuple[str | None, str | None]:
     """Sniff VCF header lines for a known sequencing-service provider tag."""
+    # Explicit provider declarations outrank caller and sample-name hints.
+    if any(sequencing_header(line) for line in takewhile(lambda line: line.startswith("##"), lines)):
+        return ("sequencingdotcom", "GRCh38")
     for line in lines:
         if not line.startswith("#"):
             break

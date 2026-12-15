@@ -1,5 +1,11 @@
 # Unreleased
 
+- Genomi now recognizes [Sequencing.com reference blocks](https://sequencing.com/knowledge-center/faqs/what-types-data-are-provided-your-dna-testing-and-genome-sequencing)
+  in VCF and gVCF files. A passing reference block with explicit positive
+  `MIN_DP` can support a call at the required depth even when its recorded
+  `GQ` is zero. Variant calls and other providers keep their existing quality
+  rules. Current AGI 12 snapshots already contain the necessary evidence.
+
 - Reparse earlier Active Genome Indexes from the approved source for schema 8.
   Genomi now checks every genotype copy against the ordered ALT list before
   indexing a call. Unresolved copies withhold dosage and reference support.
