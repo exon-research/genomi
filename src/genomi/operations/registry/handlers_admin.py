@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import ExitStack
 from pathlib import Path
 
 from ...active_genome_index import source_intake
@@ -20,20 +19,11 @@ from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
 from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
-from .handlers_admin_next_actions import (
-    assign_profile_next_action,
-    read_agi_skill_next_action,
-    reference_pass_next_action,
-    with_next_action,
-)
 from .coerce import (
     _bool,
     _int,
     _list_str,
-    _optional_int,
-    _optional_path,
     _optional_str,
-    _remember_source_result,
     _str,
     defaults_applied_for_call,
 )
@@ -526,13 +516,30 @@ def _reparse_stale_genomes() -> JsonObject:
         if not agi_intake_source_available:
             skipped.append({**entry, "reason": "agi_intake_source_unavailable"})
             continue
+        params: JsonObject = {"source": str(resolved_agi_intake_source_path), "force": True}
+        if record.get("agi_source_format") == "multi":
+            owners = [
+                user["nickname"] for user in registry.get("users", {}).values()
+                if agi_id in user.get("agi_ids", ()) and user.get("nickname")
+            ]
+            if len(owners) != 1:
+                skipped.append({**entry, "reason": "multi_source_owner_unresolved"})
+                continue
+            try:
+                params["source"] = source_intake.load_multi_source(resolved_agi_intake_source_path)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                skipped.append({**entry, "reason": "multi_source_manifest_unavailable"})
+                continue
+            params["user_nickname"] = owners[0]
+            for key in ("genome_build", "reference_fasta"):
+                if record.get(key):
+                    params[key] = record[key]
         try:
-            job = background_jobs.start_operation_job(
-                "genomi.parse_source", {"source": str(resolved_agi_intake_source_path), "force": True}
-            )
+            job = background_jobs.start_operation_job("genomi.parse_source", params)
             launched.append({**entry, "job_id": job.get("job_id")})
         except Exception as exc:  # pragma: no cover - best effort per genome
-            skipped.append({**entry, "reason": f"launch_failed: {exc}"})
+            reason = "launch_failed" if record.get("agi_source_format") == "multi" else f"launch_failed: {exc}"
+            skipped.append({**entry, "reason": reason})
     return {
         "effective_agi_schema_version": effective_schema,
         "checked": checked,
@@ -819,121 +826,3 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
             compact=compact and job_id == job.get("job_id") and not job_path, expected=expected,
         )
     return payload
-
-
-_GENOME_SOURCE_NAME_SUFFIXES = (
-    ".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".bam", ".cram",
-    ".fastq", ".fastq.gz", ".fq.gz", ".genome", ".txt", ".csv", ".tsv", ".zip", ".tar", ".tar.gz", ".tgz",
-)
-_GENOME_SOURCE_CANDIDATE_LIMIT = 20
-
-
-def _unusable_genome_source(source: Path | None) -> OperationError:
-    """Refuse a source that is not a genome file and list the genome-like files nearby.
-
-    Candidates are chosen by file name only; no file is opened. They let the
-    host bind ``source`` to a real path or ask the user instead of retrying an
-    invented one.
-    """
-
-    if source is None:
-        source_state, searched_directory = "not_provided", Path.cwd()
-    elif source.is_dir():
-        source_state, searched_directory = "is_directory", source
-    else:
-        source_state = "does_not_exist"
-        searched_directory = source.parent if source.parent.is_dir() else Path.cwd()
-    searched_directory = searched_directory.resolve()
-    try:
-        candidates = sorted(
-            str(entry)
-            for entry in searched_directory.iterdir()
-            if entry.is_file()
-            and entry.name.lower().endswith(_GENOME_SOURCE_NAME_SUFFIXES)
-            and not entry.name.startswith(".")
-        )
-    except OSError:
-        candidates = []
-    next_actions: list[JsonObject] = [{"action": "ask_user_for_genome_source_path"}]
-    if candidates:
-        next_actions.insert(
-            0,
-            {
-                "action": "confirm_candidate_with_user_then_parse",
-                "operation": "genomi.parse_source",
-                "param": "source",
-            },
-        )
-    return OperationError(
-        "invalid_genome_source_path",
-        f"Genome source must be an existing genome file; source_state is {source_state}.",
-        details={
-            "source": str(source) if source is not None else None,
-            "source_state": source_state,
-            "searched_directory": str(searched_directory),
-            "source_candidates": candidates[:_GENOME_SOURCE_CANDIDATE_LIMIT],
-            "source_candidates_truncated": len(candidates) > _GENOME_SOURCE_CANDIDATE_LIMIT,
-            "next_actions": next_actions,
-        },
-    )
-
-
-def _genomi_parse_source(params: JsonObject) -> JsonObject:
-    source = _optional_path(params, "source")
-    if source is None or not (source.is_file() or source_intake.is_genome_bundle_directory(source)):
-        raise _unusable_genome_source(source)
-    set_default_user = _bool(params, "set_default_user")
-    with ExitStack() as publication_scope:
-        result = source_intake.parse_source(
-            source,
-            publication_scope=publication_scope,
-            evidence_db=_optional_path(params, "db"),
-            source_evidence_db=_optional_path(params, "source_evidence_db"),
-            shared_evidence_db=_optional_path(params, "shared_db"),
-            reference_fasta=_optional_path(params, "reference_fasta"),
-            auto_reference_fasta=_bool(params, "auto_reference_fasta", True),
-            genome_build=_str(params, "genome_build", "auto"),
-            force=_bool(params, "force"),
-            max_records=params.get("max_records"),
-            parallel_workers=_optional_int(params, "parallel_workers"),
-        )
-        result_status = str(result.get("status") or "")
-        parse_completed = result_status == "completed"
-        parsed = _remember_source_result(
-            source,
-            result,
-            status="parsed" if parse_completed else (result_status or "blocked"),
-            user_nickname=params.get("user_nickname"),
-            set_default_user=set_default_user,
-        )
-    build_status = ""
-    steps = result.get("steps")
-    if isinstance(steps, list) and steps and isinstance(steps[0], dict):
-        step_result = steps[0].get("result")
-        if isinstance(step_result, dict):
-            build_status = str(step_result.get("status") or "")
-    outputs_value = result.get("outputs")
-    outputs: JsonObject = outputs_value if isinstance(outputs_value, dict) else {}
-    reference_job_id = outputs.get("reference_pass_job_id")
-    reference_pending = build_status == "variants_ready" or bool(reference_job_id)
-
-    if parse_completed:
-        readiness = (parsed.get("active_genome_index") or {}).get("active_genome_index_readiness") or {}
-        action = (
-            {"action": "parse_complete_source", "operation": "genomi.parse_source"}
-            if readiness.get("agi_record_limit") is not None else read_agi_skill_next_action()
-        )
-        parsed = with_next_action(parsed, action)
-    # Fresh homes and an already-selected user are unambiguous and are assigned
-    # during intake. Ask only when an existing multi-user registry cannot tell
-    # which profile owns this newly parsed genome.
-    parsed_context = runtime_context.describe_context() if parse_completed else {}
-    if parse_completed and not parsed_context.get("active_user_id"):
-        parsed = with_next_action(parsed, assign_profile_next_action(parsed_context["active_agi_id"]))
-    if parse_completed:
-        # Supplying the source path is the session's approval to read it; the
-        # result states that so the host does not approve access a second time.
-        parsed["active_genome_index_access"] = parsed_context.get("active_genome_index_access")
-    if reference_pending:
-        parsed = with_next_action(parsed, reference_pass_next_action(reference_job_id, outputs.get("reference_pass_job_path")))
-    return parsed

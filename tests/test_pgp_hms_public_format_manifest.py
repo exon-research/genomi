@@ -109,6 +109,9 @@ class PGPHMSPublicFormatManifestTests(ActiveGenomeIndexContractFixtureMixin, uni
                 source_path = writer(root / case_id)
                 observed_names.extend(self._archive_and_file_names(source_path))
             for case_id, writer in (
+                ("cram", self._write_cram_source),
+                ("cram_zip", self._write_cram_zip_source),
+                ("cram_tar", self._write_cram_tar_source),
                 ("bam", self._write_bam_source),
                 ("bam_zip", self._write_bam_zip_source),
                 ("bam_tar", self._write_bam_tar_source),
@@ -133,7 +136,7 @@ class PGPHMSPublicFormatManifestTests(ActiveGenomeIndexContractFixtureMixin, uni
             for source_format, spec in supported.items()
             if not spec["public_pgp_hms_examples_observed"]
         }
-        self.assertEqual(formats_without_public_pgp_examples, {"genome", "livingdna"})
+        self.assertEqual(formats_without_public_pgp_examples, {"genome", "livingdna", "cram"})
         for source_format, spec in supported.items():
             evidence = spec["pgp_public_evidence"]
             if source_format in formats_without_public_pgp_examples:

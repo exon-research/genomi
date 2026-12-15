@@ -10,6 +10,7 @@ from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
 from .agi_info import InfoReader
+from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .intervals import covering_sql
 from .observations import normalize_allele
@@ -222,7 +223,9 @@ def coverage_query(
     limit = max(0, limit)
     records = query_region(agi_path, chrom, start, end, variants_only=False, limit=limit + 1)
     truncated = len(records) > limit
-    merged, _ = reference_segments([] if truncated else records, start, end)
+    with connect_existing_readonly(agi_path) as connection:
+        masks = tuple(EventMasks(connection).intersect(chrom, start, end))
+    merged, _ = reference_segments([] if truncated else records, start, end, masks=masks)
     covered_bases = sum(segment_end - segment_start + 1 for segment_start, segment_end in merged)
     requested_bases = end - start + 1
     result: dict[str, Any] = {

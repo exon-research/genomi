@@ -26,7 +26,7 @@ SOURCE_CONTENT_HASH_PREFIX = "source-sha256"
 HASH_CHUNK_SIZE = 8 * 1024 * 1024
 
 _VCF_EXTENSIONS = (".vcf.gz", ".g.vcf.gz", ".gvcf.gz", ".vcf")
-_SOURCE_EXTENSIONS = (*_VCF_EXTENSIONS, ".bam", ".genome", ".txt", ".zip", ".csv", ".tsv")
+_SOURCE_EXTENSIONS = (*_VCF_EXTENSIONS, ".bam", ".cram", ".genome", ".txt", ".zip", ".csv", ".tsv")
 _PIPELINE_SUFFIXES = {
     "filtered",
     "hard-filtered",
@@ -183,7 +183,7 @@ def vcf_content_hash(vcf_path: str | Path) -> str | None:
         stat = resolved.stat()
     except OSError:
         return None
-    return _cached_file_sha256(str(resolved), stat.st_size, stat.st_mtime_ns)
+    return _cached_file_sha256(str(resolved), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
 
 
 def run_work_dir(vcf_path: str | Path, root: str | Path | None = None) -> Path:
@@ -402,8 +402,8 @@ def _first_sample_from_header(path: Path) -> str | None:
 
 
 @lru_cache(maxsize=256)
-def _cached_file_sha256(path: str, size: int, mtime_ns: int) -> str | None:
-    del size, mtime_ns
+def _cached_file_sha256(path: str, size: int, mtime_ns: int, ctime_ns: int, inode: int) -> str | None:
+    del size, mtime_ns, ctime_ns, inode
     digest = hashlib.sha256()
     try:
         with Path(path).open("rb") as handle:

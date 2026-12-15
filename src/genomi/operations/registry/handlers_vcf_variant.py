@@ -50,10 +50,13 @@ def _agi_summary(params: JsonObject) -> JsonObject:
     # Genome Index on demand, so they must not be blocked by a readiness gate.
     reader = open_agi(need=ActiveGenomeIndexNeed.NONE, action="reading Active Genome Index artifacts", params=params)
     resolved = _with_context(params, db=True, allow_shared_db_without_vcf=False)
-    return static_annotation.summarize_static_state_from_agi(
+    result = static_annotation.summarize_static_state_from_agi(
         reader.agi_path,
         evidence_db=_optional_path(resolved, "db"),
     )
+    if reader.agi_path.exists() and (evidence := reader.multi_evidence()):
+        result["combined_evidence"] = evidence
+    return result
 
 
 def _agi_qc(params: JsonObject) -> JsonObject:
@@ -111,6 +114,10 @@ def _agi_callability(params: JsonObject) -> JsonObject:
         min_covered_fraction=_float(params, "min_covered_fraction", 0.95),
         limit=_int(params, "limit", 5000),
     )
+    if result.get("chrom") and (evidence := reader.multi_evidence(
+        result["chrom"], result["start"], result["end"], limit=min(5000, max(1, _int(params, "limit", 100)))
+    )):
+        result["combined_evidence"] = evidence
     if reader.verified_snapshot_id:
         result["agi_snapshot_id"] = reader.verified_snapshot_id
     return result

@@ -14,7 +14,13 @@ from .dispatch import (
 )
 from .sequencing import parse_bam_source, parse_fastq_source
 
+def load_multi_source(path):
+    from .multi_plan import load_multi_source as load
+    return load(path)
+
+
 __all__ = [
+    "load_multi_source",
     "JsonObject",
     "SUPPORTED_CONSUMER_ARRAY_FORMATS",
     "SUPPORTED_GENOME_BUNDLE_FORMATS",

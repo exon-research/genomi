@@ -59,6 +59,9 @@ SOURCE_FIXTURE_INVENTORY = (
 )
 
 SEQUENCING_SOURCE_FIXTURE_FORMATS = {
+    "cram": "cram",
+    "cram_zip": "cram",
+    "cram_tar": "cram",
     "bam": "bam",
     "bam_zip": "bam",
     "bam_tar": "bam",

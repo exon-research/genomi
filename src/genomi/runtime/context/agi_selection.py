@@ -78,6 +78,8 @@ def set_active_agi_from_source(
         context = load_context(root)
         registry = load_registry(root)
         agi_id = str(run["agi_id"])
+        if run.get("agi_source_format") == "multi":
+            user_nickname = _combined_owner(registry, run, user_nickname)
         previous = context.get("agis", {}).get(agi_id) or registry.get(
             "agis", {}
         ).get(agi_id)
@@ -201,3 +203,25 @@ def _selection_source(context: JsonObject, registry: JsonObject, active: JsonObj
 
 def _auto_selected_agi_record(root: str | Path | None) -> JsonObject | None:
     return _default_selected_agi(root)
+
+
+def _combined_owner(registry, run, nickname):
+    """Do not silently move one member, or a group, to another person's profile."""
+    import json
+    manifest = json.loads(Path(run["agi_intake_source_path"]).read_text())
+    digests = set(manifest["digests"])
+    run["agi_member_digests"] = sorted(digests)
+    related = {run["agi_id"]}
+    for key, other in registry.get("agis", {}).items():
+        if other.get("source_content_sha256") in digests:
+            related.add(key)
+        if digests.intersection(other.get("agi_member_digests") or []):
+            related.add(key)
+    owners = [user for user in registry.get("users", {}).values() if related.intersection(user.get("agi_ids", []))]
+    if len(owners) > 1 or (owners and nickname and nickname.casefold() != owners[0]["nickname"].casefold()):
+        raise ValueError("member_owner_mismatch")
+    if owners:
+        return owners[0]["nickname"]
+    if registry.get("users") and not nickname:
+        raise ValueError("explicit_genome_owner_required")
+    return nickname

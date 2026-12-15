@@ -20,13 +20,16 @@ def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str
         return
     anchors = [(row["chrom"], row["pos"]) for row in rows]
     groups = reader.query_anchors(anchors, limit=_MAX_RECORDS + 1)
-    for row, records in zip(rows, groups, strict=True):
+    masks = reader.event_masks_for_intervals([
+        (row["chrom"], row["pos"], row["pos"] + len(row["ref"]) - 1) for row in rows
+    ])
+    for row, records, mask in zip(rows, groups, masks, strict=True):
         if len(records) > _MAX_RECORDS:
             row.update(support_status="unknown", anchor_records_truncated=True)
             continue
         support = resolve_locus_genotype_from_records(
             records, row["chrom"], row["pos"], row["ref"], row["alt"],
-            min_depth=DEFAULT_MIN_DEPTH, min_genotype_quality=DEFAULT_MIN_GENOTYPE_QUALITY,
+            min_depth=DEFAULT_MIN_DEPTH, min_genotype_quality=DEFAULT_MIN_GENOTYPE_QUALITY, event_mask=mask,
         )
         row["support_status"] = support["support_status"]
         observation = support["sample_observation"]

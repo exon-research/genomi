@@ -91,10 +91,7 @@ def detect_source(source: str | Path) -> SourceDetection:
     if probe.head.startswith(_BAM_MAGIC):
         return SourceDetection(source_format="bam", source_kind="alignment_reads", member_name=member_name)
     if probe.head.startswith(_CRAM_MAGIC):
-        raise ValueError(
-            "CRAM alignment detected. Genomi does not ingest CRAM directly yet; "
-            "convert it to BAM (`samtools view -b -T <ref>`) or call variants to a VCF first."
-        )
+        return SourceDetection(source_format="cram", source_kind="alignment_reads", member_name=member_name)
 
     for classifier in (_classify_vcf, _classify_fastq, _classify_consumer_array):
         detection = classifier(probe)
@@ -111,7 +108,7 @@ def detect_source(source: str | Path) -> SourceDetection:
 
     raise ValueError(
         "Could not detect the genome source type from its content. Supported sources: "
-        "genome.computer .genome/1.0 bundles, VCF/gVCF, BAM, paired-end FASTQ, and raw genotype exports from 23andMe, "
+        "genome.computer .genome/1.0 bundles, VCF/gVCF, BAM, CRAM, paired-end FASTQ, and raw genotype exports from 23andMe, "
         "AncestryDNA, MyHeritage, FamilyTreeDNA (Family Finder), and Living DNA — "
         "compressed (gzip/bzip2/xz) or inside a zip/tar archive."
     )

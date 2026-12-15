@@ -75,6 +75,8 @@ def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: b
 def _type(schema: dict[str, Any]) -> str:
     if schema.get("description") == "Local filesystem path.":
         return "path"
+    if isinstance(schema.get("type"), list):
+        return " or ".join(schema["type"])
     kind = str(schema.get("type") or "any")
     if kind == "array":
         items = schema.get("items") or {}

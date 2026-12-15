@@ -59,9 +59,9 @@ def test_block_depth_is_limited_only_when_minimum_is_the_sole_issue(
     assert region["quality_issues"] == ["limited_reference_block_depth", "low_block_minimum_depth"]
 
 
-@pytest.mark.parametrize("agi_format", ["vcf", "gvcf", "bam", "fastq", "genome"])
+@pytest.mark.parametrize("agi_format", ["vcf", "gvcf", "bam", "cram", "fastq", "genome"])
 def test_variant_and_derived_call_quality_require_site_evidence(tmp_path, agi_format):
-    # BAM and FASTQ callsets enter the AGI builder as derived VCF records.
+    # BAM, CRAM and FASTQ callsets enter the AGI builder as derived VCF records.
     reader = _build(tmp_path, [
         "1 10 . A G . PASS . GT:DP:GQ 0/1:8:45",
         "1 20 . A G . PASS . GT:DP:GQ 0/1:.:40",

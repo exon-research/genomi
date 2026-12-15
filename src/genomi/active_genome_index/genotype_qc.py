@@ -10,6 +10,7 @@ from ..runtime.external import utc_now
 from ..runtime.handoff import evidence_context
 from ..runtime.paths import run_output_path, sample_slug_from_vcf
 from ..runtime.static_dependencies import _infer_genome_build_from_header, resolve_genome_build
+from .event_masks import EventMasks
 from .genotype_resolver import resolve_locus_genotype
 from .active_genome_index import (
     create_active_genome_index,
@@ -290,11 +291,12 @@ def assess_region_callability_from_agi(
     # Full-table genotype and filter histograms belong to whole-callset QC.
     with connect_active_genome_index_existing(agi_path) as connection:
         has_reference_blocks = callset_scope(connection) == SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS
+        masks = tuple(EventMasks(connection).intersect(chrom, start, end))
     callability = _classify_callability(
         records,
         start,
         end,
-        has_reference_blocks=has_reference_blocks,
+        has_reference_blocks=has_reference_blocks, masks=masks,
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
@@ -468,6 +470,7 @@ def _classify_callability(
     end: int,
     *,
     has_reference_blocks: bool,
+    masks: tuple[tuple[int, int, str], ...],
     min_depth: int,
     min_genotype_quality: int,
     min_covered_fraction: float,
@@ -485,7 +488,7 @@ def _classify_callability(
         covered_bases = 0
     else:
         merged, issues = reference_segments(
-            records, start, end, min_depth=min_depth, min_genotype_quality=min_genotype_quality
+            records, start, end, min_depth=min_depth, min_genotype_quality=min_genotype_quality, masks=masks
         )
         segments = [{"start": left, "end": right} for left, right in merged]
         covered_bases = sum(right - left + 1 for left, right in merged)

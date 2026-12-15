@@ -1,0 +1,188 @@
+"""Build or reuse complete member partitions without publishing intermediate genomes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import json
+import os
+import shutil
+
+from .._agi_build import create_active_genome_index
+from ..alignment import materialize_bam_variant_vcf
+from ..identity import source_content_sha256
+from ..reader import ActiveGenomeIndexNeed, ActiveGenomeIndexReader, open_reader
+from .arrays import _CONSUMER_ARRAY_SPECS, _build_consumer_array_active_genome_index
+from .genome_bundle import _build_genome_bundle_active_genome_index, _materialize_genome_bundle, _read_manifest
+from .multi_plan import Member, record_role
+from .text_io import open_genomic_binary
+from .sample_identity import SampleEvidence, fingerprint_from_agi, validate_samples
+from .vcf import _materialize_vcf_intake_for_canonical
+
+
+@dataclass(repr=False)
+class Partition:
+    member: Member
+    reader: ActiveGenomeIndexReader
+    alignment: Path | None = None
+    reference: Path | None = None
+
+
+def _split_calls(item, folder):
+    path = folder / "small.vcf"
+    with open_genomic_binary(item.path, member_name=item.detection.member_name) as stream, path.open("wb") as out:
+        for raw in stream:
+            if raw.startswith(b"#") or (raw.strip() and record_role(raw) == "small_calls"):
+                out.write(raw)
+    return path
+
+
+def _approved_member(item, build):
+    """Reuse only a fully pinned and currently granted revision of these exact bytes."""
+    from ...runtime import context
+    selected = context.describe_context()
+    if not (selected.get("active_genome_index_access") or {}).get("approved"):
+        return None
+    key = selected.get("active_agi_id")
+    run = context.find_agi(key) if key else None
+    if (not run or run.get("source_content_sha256") != item.digest or run.get("genome_build") != build
+            or run.get("agi_snapshot_id") != selected.get("active_agi_snapshot_id")
+            or run.get("agi_source_format") not in {"vcf", "gvcf"}):
+        return None
+    pin = context.require_registered_agi_revision(run)
+    reader = open_reader(pin["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build,
+                         expected_snapshot_id=pin["agi_snapshot_id"], expected_artifact_sha256=pin["agi_artifact_sha256"])
+    return reader if reader.complete else None
+
+
+def _build_partition(item, items, folder, build, reference, workers, force):
+    if item.role == "small_calls" and not item.mixed and not force:
+        approved = _approved_member(item, build)
+        if approved:
+            return Partition(item, approved)
+    folder.mkdir(exist_ok=True, parents=True, mode=0o700)
+    target = folder / "partition.sqlite"
+    fmt = item.detection.source_format
+    bam = fasta = None
+    ready = folder / "verified.json"
+    if not force and ready.exists() and target.is_file():
+        attestation = json.loads(ready.read_text())
+        if (attestation["digest"] == source_content_sha256(target)
+                and item.role not in {"alignment", "reads_1"}):
+            reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
+            if reader.complete:
+                return Partition(item, reader)
+    if item.role == "array":
+        _build_consumer_array_active_genome_index(
+            item.path, target, source_format=fmt, spec=_CONSUMER_ARRAY_SPECS[fmt], detection=item.detection,
+            genome_build=build, max_records=None, force=True,
+        )
+    elif item.role == "genome":
+        directory = _materialize_genome_bundle(item.path, detection=item.detection, work_dir=folder, force=True)
+        _build_genome_bundle_active_genome_index(
+            item.path, directory, target, detection=item.detection, genome_build=build,
+            manifest=_read_manifest(directory), max_records=None, force=True,
+        )
+    else:
+        if item.role in {"alignment", "reads_1"}:
+            from .multi_alignment import prepare_alignment, AlignmentDependencyError
+            mate = next((m.path for m in items if m.role == "reads_2" and m.pair == item.pair), None)
+            bam, fasta, item.sample = prepare_alignment(
+                item.path, mate=mate if item.role == "reads_1" else None,
+                work=folder, genome_build=build, reference_fasta=reference,
+            )
+            from ..alignment_reference import alignment_header
+            for contig in alignment_header(bam, cram=False).get("SQ", ()):
+                name = contig["SN"].removeprefix("chr")
+                signature = (contig["LN"], contig.get("M5", "").lower())
+                for other in items:
+                    length, md5 = other.contigs.get(name, signature)
+                    if length != signature[0] or (md5 and signature[1] and md5 != signature[1]):
+                        raise ValueError("contig_dictionary_mismatch")
+                item.contigs[name] = signature
+            vcf = folder / "derived.vcf"
+            result = materialize_bam_variant_vcf(bam, fasta, vcf, force=True)
+            if result["status"] == "requires_library_install":
+                raise AlignmentDependencyError(result)
+            if result["status"] not in {"completed", "cached"}:
+                raise ValueError("alignment_calling_failed")
+        elif item.mixed:
+            vcf = _split_calls(item, folder)
+        else:
+            vcf = _materialize_vcf_intake_for_canonical(
+                item.path, detection=item.detection, work_dir=folder, force=True
+            )
+        create_active_genome_index(
+            vcf, target, include_reference=True, defer_reference=False, reuse_existing=False,
+            source_format=fmt, provider=item.detection.provider, genome_build=build,
+            source_content_sha256=item.digest, parallel_workers=workers,
+        )
+    reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
+    reader.for_personal_evidence()
+    if not reader.complete:
+        raise ValueError("member_index_incomplete")
+    temp = ready.with_suffix(".tmp")
+    temp.write_text(json.dumps({"digest": source_content_sha256(target)}))
+    os.replace(temp, ready)
+    return Partition(item, reader, bam, fasta)
+
+
+def partitions(items: list[Member], folder, build, reference, workers, confirmed, force):
+    from .multi_alignment import validate_fastq_pair, verify_read_origin
+    from .sequencing import _resolve_fastq_pair
+
+    # Reject contradictory labels before e.g. aligning an entire lane.
+    labels = [SampleEvidence(m.sample, m.role) for m in items if m.sample]
+    if len(labels) > 1 and any(m.role == "small_calls" for m in items):
+        validate_samples(labels, confirmed=True)
+    parts = []
+    evidence = []
+    aligned = any(m.role == "alignment" for m in items)
+    for m in items:
+        if m.role in {"structural", "copy_number"}:
+            evidence.append(SampleEvidence(m.sample, m.role))
+        elif m.role == "reads_2":
+            continue
+        elif m.role == "reads_1" and aligned:
+            if m.detection.member_name:
+                pair = _resolve_fastq_pair(m.path, detection=m.detection, work_dir=folder / m.digest, force=True)
+            else:
+                pair = m.path, next(r.path for r in items if r.role == "reads_2" and r.pair == m.pair)
+            probes = validate_fastq_pair(*pair)
+            verify_read_origin(probes, [p.alignment for p in parts if p.alignment])
+            # Do not count the same reads twice. No calls or depth are
+            # attributed to the unaligned pair. Require explicit association.
+            evidence.append(SampleEvidence(None, m.role))
+        else:
+            parts.append(_build_partition(m, items, folder / m.digest, build, reference, workers, force))
+    if not parts:
+        raise ValueError("a_genotype_source_is_required")
+    for part in parts:
+        m = part.member
+        # Structural-only supplements contain no SNPs to compare.
+        fingerprint = fingerprint_from_agi(part.reader) if len(parts) > 1 else {}
+        evidence.append(SampleEvidence(m.sample, m.role, fingerprint))
+    if len(evidence) == 1 and len(items) == 2 and items[0].role == "reads_1":
+        checks = {"sample_count": 1, "paired_reads_validated": True}
+    else:
+        checks = validate_samples(evidence, confirmed=confirmed)
+    priority = {"small_calls": 0, "genome": 1, "alignment": 2, "reads_1": 2, "array": 3}
+    parts.sort(key=lambda p: (priority[p.member.role], p.reader.callset_scope() != "variant_sites_and_reference_blocks",
+                              -p.reader.agi_path.stat().st_size))
+    return parts, checks
+
+
+def copy_partition(reader, destination):
+    # A registered AGI is an immutable standalone database. Copy on write
+    # where supported. Mutable staged partitions may have a WAL.
+    if reader.verified_artifact_sha256:
+        reader.ensure_ready()
+        shutil.copyfile(reader.agi_path, destination)
+        os.chmod(destination, 0o600)
+        if source_content_sha256(destination) != reader.verified_artifact_sha256:
+            raise ValueError("parent_revision_changed")
+    else:
+        import sqlite3
+        from contextlib import closing
+        with reader.connect() as db, closing(sqlite3.connect(destination)) as target:
+            db.backup(target)

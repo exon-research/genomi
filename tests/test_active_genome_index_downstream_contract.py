@@ -265,6 +265,16 @@ class ActiveGenomeIndexDownstreamContractTests(
                 expected_format,
                 (SourceContractCase(case_id=case_id, expected_format=expected_format, writer=writer), Path(case_id), False),
             )
+        representatives["cram"] = (
+            SourceContractCase(
+                case_id="cram",
+                expected_format="cram",
+                writer=self._write_cram_source,
+                parse_overrides={"reference_fasta": str(reference)},
+            ),
+            Path("synthetic.cram"),
+            False,
+        )
         representatives["bam"] = (
             SourceContractCase(
                 case_id="bam",
@@ -320,6 +330,23 @@ class ActiveGenomeIndexDownstreamContractTests(
     ) -> None:
         reference = self._write_reference_fasta(Path("contract-reference.fa"))
         cases = [
+            *(
+                (
+                    SourceContractCase(
+                        case_id=case_id,
+                        expected_format="cram",
+                        writer=writer,
+                        parse_overrides={"reference_fasta": str(reference)},
+                    ),
+                    Path("synthetic.cram" if case_id == "cram" else case_id),
+                    False,
+                )
+                for case_id, writer in (
+                    ("cram", self._write_cram_source),
+                    ("cram_zip", self._write_cram_zip_source),
+                    ("cram_tar", self._write_cram_tar_source),
+                )
+            ),
             (
                 SourceContractCase(
                     case_id="bam",
@@ -659,7 +686,7 @@ class ActiveGenomeIndexDownstreamContractTests(
         candidates_by_pos = {int(candidate["variant"]["pos"]): candidate for candidate in scanned["candidate_inventory"]}
         self.assertIn(200, candidates_by_pos)
         self.assertIn("heterozygous_p_lp_context_needed", candidates_by_pos[200]["buckets"])
-        if contract.expected_format in {"vcf", "gvcf", "bam", "fastq", "genome"}:
+        if contract.expected_format in {"vcf", "gvcf", "bam", "cram", "fastq", "genome"}:
             self.assertEqual(scanned["summary"]["total_exact_match_variants"], EXPECTED_CLINVAR_MATCHED_ALLELES)
             self.assertEqual(scanned["summary"]["total_consumer_array_inferred_match_variants"], 0)
             self.assertEqual(candidates_by_pos[200]["match_provenance"]["primary_match_basis"], "exact_allele")
@@ -809,7 +836,7 @@ class ActiveGenomeIndexDownstreamContractTests(
             self.assertEqual(reclassified["to"]["clinical_significance"], "Likely_benign")
 
     def _assert_rare_variant_contract(self, contract: SourceContractCase, clinvar_db: Path) -> None:
-        is_array = contract.expected_format not in {"vcf", "gvcf", "bam", "fastq", "genome"}
+        is_array = contract.expected_format not in {"vcf", "gvcf", "bam", "cram", "fastq", "genome"}
         with self.subTest(source=contract.case_id, contract="rare_variants.triage_candidates"):
             triage = call_operation("rare_variants.triage_candidates", {"db": str(clinvar_db)})
             self.assertEqual(triage["status"], "completed", triage)

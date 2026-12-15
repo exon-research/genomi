@@ -147,6 +147,17 @@
         "gvcf_tar"
       ]
     },
+    "cram": {
+      "public_pgp_hms_examples_observed": false,
+      "pgp_public_evidence": [
+        "No CRAM example identified in this PGP-HMS inventory. CI encodes a synthetic alignment against a local synthetic FASTA."
+      ],
+      "contract_fixture_cases": [
+        "cram",
+        "cram_zip",
+        "cram_tar"
+      ]
+    },
     "bam": {
       "public_pgp_hms_examples_observed": true,
       "pgp_public_evidence": [
@@ -367,6 +378,15 @@
         "PGP_PUBLIC.hg38.g.vcf.gz"
       ],
       "download_size_limit_reason": "Explicit public gVCF downloads observed on the PGP-HMS page were hundreds of MB to GB scale, so CI uses a tiny anonymized gVCF fixture derived from public file shape and standard gVCF headers.",
+      "content_rows_committed": false
+    },
+    "cram": {
+      "sample_access_kind": "no_public_example_observed",
+      "anonymized_fixture_names": [
+        "synthetic.cram",
+        "cram_zip.zip",
+        "cram_tar.tar.gz"
+      ],
       "content_rows_committed": false
     },
     "bam": {

@@ -79,6 +79,7 @@ class SourceContractCase:
     def expected_source_kind(self) -> str:
         return {
             "bam": "alignment_reads",
+            "cram": "alignment_reads",
             "fastq": "paired_reads_input",
             "genome": "genome_bundle",
         }.get(

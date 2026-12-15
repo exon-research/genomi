@@ -190,12 +190,63 @@
     "genomi.parse_source": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Index a supplied genome source on its declared build. Supports VCF/gVCF, BAM, paired FASTQ, consumer exports and .genome bundles.",
+      "description": "Index a local file or combine a single sample’s files into one Active Genome Index. Supports VCF/gVCF, BAM/CRAM, paired FASTQ, consumer arrays and .genome bundles.",
       "input_schema": {
         "type": "object",
         "properties": {
           "source": {
-            "$ref": "#/schema_fragments/properties/local_path"
+            "type": [
+              "string",
+              "object"
+            ],
+            "description": "Local path or a group of files from one sample. Set confirm_same_sample only with explicit confirmation.",
+            "pattern": "\\S",
+            "properties": {
+              "members": {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "small_calls",
+                        "copy_number",
+                        "structural",
+                        "alignment",
+                        "reads_1",
+                        "reads_2",
+                        "array",
+                        "genome"
+                      ]
+                    },
+                    "pair": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "description": "Shared label for paired FASTQ reads."
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "confirm_same_sample": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "required": [
+              "members"
+            ],
+            "additionalProperties": false
           },
           "source_evidence_db": {
             "$ref": "#/schema_fragments/properties/local_path"

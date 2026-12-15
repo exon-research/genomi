@@ -299,13 +299,12 @@ class BinaryFormatTests(unittest.TestCase):
             self.assertEqual(detection.source_format, "bam")
             self.assertEqual(detection.member_name, "reads/sample.bam")
 
-    def test_cram_magic_raises_clear_error(self) -> None:
+    def test_cram_magic_detects_alignment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "reads.bin"
             path.write_bytes(b"CRAM" + struct.pack("BB", 3, 0) + b"\x00" * 32)
-            with self.assertRaises(ValueError) as raised:
-                detect_source(path)
-            self.assertIn("CRAM", str(raised.exception))
+            detection = detect_source(path)
+            self.assertEqual((detection.source_format, detection.source_kind), ("cram", "alignment_reads"))
 
 
 class UnknownContentTests(unittest.TestCase):

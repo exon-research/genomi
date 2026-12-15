@@ -19,9 +19,11 @@ from ..alignment import (
     infer_genome_build_from_bam,
     materialize_bam_variant_vcf,
     normalize_alignment_genome_build,
+    infer_genome_build_from_bam_header,
     paired_fastq_r1_name,
     paired_fastq_r2_name,
 )
+from ..alignment_reference import alignment_header, decode_cram
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
@@ -46,25 +48,34 @@ def parse_bam_source(
 ) -> JsonObject:
     source_path = Path(source)
     detection = detection or SourceDetection(source_format="bam", source_kind="alignment_reads")
-    effective_agi_source_format = agi_source_format or "bam"
-    project_dir = run_project_dir_for_source(source_path, source_format="bam")
-    work_dir = run_work_dir_for_source(source_path, source_format="bam")
-    evidence_dir = run_evidence_dir_for_source(source_path, source_format="bam")
-    reference_dir = run_reference_dir_for_source(source_path, source_format="bam")
-    db_path = Path(evidence_db) if evidence_db is not None else run_evidence_db_path_for_source(source_path, source_format="bam")
+    fmt = detection.source_format
+    effective_agi_source_format = agi_source_format or fmt
+    project_dir = run_project_dir_for_source(source_path, source_format=fmt)
+    work_dir = run_work_dir_for_source(source_path, source_format=fmt)
+    evidence_dir = run_evidence_dir_for_source(source_path, source_format=fmt)
+    reference_dir = run_reference_dir_for_source(source_path, source_format=fmt)
+    db_path = Path(evidence_db) if evidence_db is not None else run_evidence_db_path_for_source(source_path, source_format=fmt)
     shared_db = Path(shared_evidence_db) if shared_evidence_db is not None else shared_evidence_db_path()
     project_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
     bam_path = _materialize_bam_intake_if_needed(source_path, detection=detection, work_dir=work_dir, force=force)
-    inferred_build = infer_genome_build_from_bam(bam_path)
+    if fmt == "cram":
+        import pysam
+
+        header = alignment_header(bam_path, cram=True)
+        inferred_build = infer_genome_build_from_bam_header(str(pysam.AlignmentHeader.from_dict(header)))
+    else:
+        inferred_build = infer_genome_build_from_bam(bam_path)
     effective_build = normalize_alignment_genome_build(genome_build, inferred_build)
+    if inferred_build and effective_build != inferred_build:
+        raise ValueError("Alignment build disagrees with the requested genome build.")
 
     _init_source_evidence_db(
         db_path,
         source_path,
-        source_format="bam",
+        source_format=fmt,
         source_evidence_db=source_evidence_db,
         shared_evidence_db=shared_db,
     )
@@ -79,19 +90,19 @@ def parse_bam_source(
                 "evidence_db": str(db_path),
                 "shared_evidence_db": str(shared_db),
             },
-            "reason": "The BAM run layout and evidence DB are ready before deriving a variant callset.",
+            "reason": "The alignment run layout and evidence DB are ready before deriving a variant callset.",
         }
     ]
     if bam_path != source_path:
         steps.append(
             {
-                "name": "materialize-bam-archive-member",
+                "name": f"materialize-{fmt}-archive-member",
                 "result": {
                     "status": "completed",
                     "source_member": detection.member_name,
                     "output": str(bam_path),
                 },
-                "reason": "Archive-backed BAM members are materialized to a local BAM path before header inspection and variant calling.",
+                "reason": "Archive-backed alignments are materialized locally before header inspection and variant calling.",
             }
         )
 
@@ -102,15 +113,15 @@ def parse_bam_source(
             {
                 "name": "ensure-reference-fasta",
                 "result": dependency,
-                "reason": "BAM variant calling needs the matching reference FASTA.",
+                "reason": "Alignment variant calling needs the matching reference FASTA.",
             }
         )
         if dependency.get("status") == "requires_library_install":
             return _missing_reference_result(
                 source_path,
-                source_format="bam",
+                source_format=fmt,
                 source_kind=detection.source_kind,
-                sample_slug=sample_slug_from_source(source_path, source_format="bam"),
+                sample_slug=sample_slug_from_source(source_path, source_format=fmt),
                 genome_build=effective_build,
                 db_path=db_path,
                 shared_db=shared_db,
@@ -122,9 +133,13 @@ def parse_bam_source(
             )
         resolved_reference_fasta = Path(str(dependency["reference_fasta"]))
     if resolved_reference_fasta is None:
-        raise ValueError("BAM source parsing requires reference_fasta or auto_reference_fasta=true.")
+        raise ValueError("Alignment source parsing requires reference_fasta or auto_reference_fasta=true.")
 
-    derived_vcf = run_output_path_for_source(source_path, "derived.variants.vcf", source_format="bam")
+    if fmt == "cram":
+        bam_path = decode_cram(bam_path, resolved_reference_fasta, work_dir, force=force)
+        steps.append({"name": "decode-cram", "result": {"status": "completed", "output": str(bam_path)}})
+
+    derived_vcf = run_output_path_for_source(source_path, "derived.variants.vcf", source_format=fmt)
     materialized = materialize_bam_variant_vcf(
         bam_path,
         resolved_reference_fasta,
@@ -143,9 +158,9 @@ def parse_bam_source(
             "workflow_area": "active-genome-index",
             "status": "requires_library_install",
             "source": str(source_path),
-            "source_format": "bam",
+            "source_format": fmt,
             "source_kind": detection.source_kind,
-            "sample_slug": sample_slug_from_source(source_path, source_format="bam"),
+            "sample_slug": sample_slug_from_source(source_path, source_format=fmt),
             "genome_build": effective_build,
             "bam_header_genome_build": inferred_build,
             "evidence_db": str(db_path),
@@ -189,9 +204,9 @@ def parse_bam_source(
         "workflow_area": "active-genome-index",
         "status": "completed",
         "source": str(source_path),
-        "source_format": "bam",
+        "source_format": fmt,
         "source_kind": detection.source_kind,
-        "sample_slug": sample_slug_from_source(source_path, source_format="bam"),
+        "sample_slug": sample_slug_from_source(source_path, source_format=fmt),
         "genome_build": effective_build,
         "bam_header_genome_build": inferred_build,
         "evidence_db": str(db_path),
@@ -216,7 +231,7 @@ def _materialize_bam_intake_if_needed(
 ) -> Path:
     if detection.member_name is None:
         return source_path
-    output = work_dir / "source" / "selected-archive-member.bam"
+    output = work_dir / "source" / f"selected-archive-member.{detection.source_format}"
     return _materialize_archive_member(
         source_path,
         detection.member_name,

@@ -17,7 +17,7 @@ from .vcf import _parse_vcf_active_genome_index
 
 
 SUPPORTED_VARIANT_CALLSET_FORMATS = frozenset({"vcf", "gvcf"})
-SUPPORTED_SEQUENCING_SOURCE_FORMATS = frozenset({"bam", "fastq"})
+SUPPORTED_SEQUENCING_SOURCE_FORMATS = frozenset({"bam", "cram", "fastq"})
 SUPPORTED_GENOME_BUNDLE_FORMATS = frozenset({"genome"})
 SUPPORTED_SOURCE_FORMATS = (
     SUPPORTED_VARIANT_CALLSET_FORMATS
@@ -28,7 +28,7 @@ SUPPORTED_SOURCE_FORMATS = (
 
 
 def parse_source(
-    source: str | Path,
+    source: str | Path | dict,
     *,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -41,6 +41,14 @@ def parse_source(
     parallel_workers: int | None = None,
     publication_scope: ExitStack | None = None,
 ) -> JsonObject:
+    if isinstance(source, dict):
+        from .multi import parse_multi
+        return parse_multi(
+            source, evidence_db=evidence_db, source_evidence_db=source_evidence_db,
+            shared_evidence_db=shared_evidence_db, reference_fasta=reference_fasta,
+            auto_reference_fasta=auto_reference_fasta, genome_build=genome_build, force=force,
+            max_records=max_records, parallel_workers=parallel_workers, publication_scope=publication_scope,
+        )
     source_path = expand_user_path(source)
     detection = detect_source(source_path)
     if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
@@ -68,7 +76,7 @@ def parse_source(
         result["source_kind"] = detection.source_kind
         result["source"] = str(source_path)
         return result
-    if detection.source_format == "bam":
+    if detection.source_format in {"bam", "cram"}:
         return parse_bam_source(
             source_path,
             detection=detection,

@@ -320,6 +320,7 @@ def _compact_genomilab_value(value: object, *, depth: int = 0) -> object:
 
 def _present_active_genome_index_parse(result: JsonObject) -> JsonObject:
     active = _compact_active_index(result.get("active_genome_index"))
+    multi = result.get("source_format") == "multi"
     steps = []
     for step in result.get("steps") or []:
         compact_step = _select(step, ("name", "status", "reason"))
@@ -329,11 +330,18 @@ def _present_active_genome_index_parse(result: JsonObject) -> JsonObject:
                 step_result,
                 ("status", "stats", "schema_version", "include_reference", "header", "missing_libraries", "message"),
             )
+            if multi:
+                compact_step["result"].pop("header", None)
+                compact_step["result"].pop("message", None)
         steps.append(compact_step)
     payload: JsonObject = {
         "status": result.get("status"),
         "message": result.get("message"),
         "workflow_area": result.get("workflow_area"),
+        "reason": result.get("reason"),
+        "member_index": result.get("member_index"),
+        "identity_check": result.get("identity_check"),
+        "members": result.get("members"),
         "source_format": result.get("source_format"),
         "provider": result.get("provider"),
         "source_kind": result.get("source_kind"),

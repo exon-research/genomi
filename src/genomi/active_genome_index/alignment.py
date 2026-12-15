@@ -18,6 +18,7 @@ from ..runtime.external import (
     write_manifest,
 )
 from ..runtime.paths import bwa_mem2_binary_path, minimap2_binary_path
+from .alignment_reference import alignment_header, checked_reference, sample_name
 
 JsonObject = dict[str, Any]
 
@@ -219,7 +220,7 @@ def align_fastq_to_bam(
         # Requires a prebuilt index. We accept either an existing index next
         # to the reference (`.bwt.2bit.64` sibling files) or build one in-place
         # before the first alignment. The build is deterministic and idempotent.
-        _ensure_bwa_mem2_index(aligner_path, reference_path, threads=threads)
+        _ensure_bwa_mem2_index(aligner_path, reference_path)
         align_command = [
             aligner_path,
             "mem",
@@ -269,13 +270,12 @@ def align_fastq_to_bam(
     }
 
 
-def _ensure_bwa_mem2_index(bwa_mem2_path: str, reference_fasta: Path, *, threads: int) -> None:
+def _ensure_bwa_mem2_index(bwa_mem2_path: str, reference_fasta: Path) -> None:
     sentinel = reference_fasta.with_suffix(reference_fasta.suffix + ".bwt.2bit.64")
     if sentinel.exists():
         return
     result = run_command(
-        [bwa_mem2_path, "index", "-t", str(threads), str(reference_fasta)],
-        timeout=None,
+        [bwa_mem2_path, "index", str(reference_fasta)],
     )
     check_returncode(result)
 
@@ -367,6 +367,9 @@ def materialize_bam_variant_vcf(
             ),
             "tools": [check.to_dict() for check in checks],
         }
+    header = alignment_header(bam_path, cram=False)
+    sample_name(header)
+    checked_reference(reference_path, header, cram=False)
     quickcheck = run_command(["samtools", "quickcheck", "-v", str(bam_path)])
     check_returncode(quickcheck)
     index_result = ensure_bam_index(bam_path)
@@ -474,6 +477,6 @@ def normalize_alignment_genome_build(requested: str | None, inferred: str | None
 def _existing_bam_index(bam_path: Path) -> Path | None:
     candidates = [Path(f"{bam_path}.bai"), bam_path.with_suffix(".bai")]
     for candidate in candidates:
-        if candidate.exists():
+        if candidate.exists() and candidate.stat().st_mtime_ns >= bam_path.stat().st_mtime_ns:
             return candidate
     return None

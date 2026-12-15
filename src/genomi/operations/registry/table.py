@@ -49,10 +49,10 @@ from .handlers_agi_lifecycle import (
     _genomi_select_user,
     _genomi_set_default_user,
 )
+from .handlers_intake import _genomi_parse_source
 from .handlers_admin import (
     _genomi_install,
     _genomi_invoke,
-    _genomi_parse_source,
     _genomi_search_indexes,
     _genomi_set_response_profile,
     _resources_libraries,
