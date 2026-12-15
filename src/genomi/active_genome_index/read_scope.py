@@ -29,6 +29,9 @@ _batch_snapshot: ContextVar[str | None] = ContextVar("agi_batch_snapshot", defau
 
 @contextmanager
 def single_snapshot_batch():
+    if _batch_snapshot.get() is not None:
+        yield
+        return
     token = _batch_snapshot.set("")
     try:
         with agi_read_scope():
@@ -67,17 +70,24 @@ def agi_read_scope():
 def fingerprint(path: Path) -> tuple | None:
     if _scope.get() is None:
         return None
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    from .revisions import revision_fingerprint
+
+    return revision_fingerprint(path)
 
 
 def _current(path: Path) -> _Attestation | None:
     cache = _scope.get()
     entry = cache.get(path.absolute()) if cache else None
-    return entry if entry and entry.fingerprint == fingerprint(path) else None
+    if entry:
+        from .revisions import require_same_revision
+
+        require_same_revision(path, entry.fingerprint)
+    return entry
+
+
+def check_registered_file(path: Path) -> None:
+    """Path-based AGI helpers must retain the reader's pin across reopens."""
+    _current(path)
 
 
 def verified_identity(path: Path, digest: str, snapshot: str | None):

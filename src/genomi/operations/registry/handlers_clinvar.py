@@ -73,6 +73,7 @@ def scan_agi_candidates(agi_reader: ActiveGenomeIndexReader, params: JsonObject)
         output=_optional_path(params, "output"),
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         evidence_groups=_list_str(params, "evidence_groups") or None,
+        expected_agi_snapshot_id=agi_reader.verified_snapshot_id or agi_reader.readiness["agi_snapshot_id"],
         force=_bool(resolved, "force"),
     )
     release = materialized.get("clinvar_evidence") or {}

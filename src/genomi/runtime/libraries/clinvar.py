@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .. import file_digests
 from ..paths import genomi_data_root
 from . import registry, transforms
 
@@ -21,8 +22,7 @@ def _file_digest(path: Path, identity: tuple[int, ...]) -> str:
 
 
 def source_digest(source: Path) -> str:
-    stat = source.stat()
-    return _file_digest(source, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    return file_digests.content_sha256(source, "clinvar", _file_digest)
 
 
 def index_path(build: str, digest: str) -> Path:

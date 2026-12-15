@@ -13,10 +13,12 @@ import hmac
 import os
 import re
 import sqlite3
+import stat
 import uuid
 from pathlib import Path
 from typing import Any
 
+from ..runtime import file_digests
 from ._agi_schema import connect_existing_readonly
 from .identity import read_agi_snapshot_identity
 
@@ -45,11 +47,30 @@ def compute_agi_artifact_sha256(agi_path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def revision_fingerprint(path: Path) -> tuple[int, ...] | None:
+    """A published revision is a regular file with no external SQLite state."""
+    try:
+        stamp = file_digests.fingerprint(path)
+        if not stat.S_ISREG(stamp[2]) or any(
+            os.path.lexists(f"{path}{suffix}") for suffix in ("-journal", "-wal", "-shm")
+        ):
+            return None
+        return stamp
+    except OSError:
+        return None
+
+
+def require_same_revision(path: Path, expected: tuple[int, ...] | None) -> None:
+    if expected is None or revision_fingerprint(path) != expected:
+        raise ActiveGenomeIndexArtifactIntegrityError("The verified Active Genome Index file changed.")
+
+
 def verify_immutable_agi_revision(
     agi_path: str | Path,
     *,
     expected_artifact_sha256: str,
     expected_snapshot_id: str | None = None,
+    agi_verification_scope: tuple | None = None,
 ) -> dict[str, Any]:
     """Verify exact artifact bytes before returning its embedded identity.
 
@@ -64,13 +85,24 @@ def verify_immutable_agi_revision(
         raise ActiveGenomeIndexArtifactIntegrityError(
             "The registered Active Genome Index revision has no valid artifact digest."
         )
-    actual_digest = compute_agi_artifact_sha256(agi_path)
+    path = Path(agi_path).expanduser()
+    before = revision_fingerprint(path)
+    if before is None:
+        raise ActiveGenomeIndexArtifactIntegrityError("The registered Active Genome Index is not a standalone file.")
+    token = None
+    if (agi_verification_scope and expected_snapshot_id and not before[2] & 0o222
+            and _is_revision_artifact(path, snapshot_id=expected_snapshot_id)):
+        token = file_digests.key(
+            path, before, ("agi", agi_verification_scope, expected_snapshot_id, expected_digest)
+        )
+    cached = file_digests.lookup(token)
+    actual_digest = cached or compute_agi_artifact_sha256(path)
     if not hmac.compare_digest(actual_digest, expected_digest):
         raise ActiveGenomeIndexArtifactIntegrityError(
             "The registered Active Genome Index artifact failed its integrity check."
         )
     try:
-        identity = read_agi_snapshot_identity(agi_path)
+        identity = read_agi_snapshot_identity(path)
     except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
         raise ActiveGenomeIndexArtifactIntegrityError(
             "The registered Active Genome Index artifact is unreadable."
@@ -80,6 +112,9 @@ def verify_immutable_agi_revision(
         raise ActiveGenomeIndexArtifactIntegrityError(
             "The registered Active Genome Index artifact contains a different snapshot."
         )
+    require_same_revision(path, before)
+    if cached is None:
+        file_digests.remember(token, actual_digest)
     return {**identity, "agi_artifact_sha256": actual_digest}
 
 

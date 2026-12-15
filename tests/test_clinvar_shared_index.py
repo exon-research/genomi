@@ -31,6 +31,25 @@ from tests.support.capabilities.external_layers import TINY_POPULATION
 
 
 class SharedClinVarIndexTests(ClinVarStorageCase):
+    def test_gene_projection_keeps_the_same_records_and_decodes_requested_info(self) -> None:
+        source = self.install(count=2)
+        self.local_import(self.first, source)
+        bind_installed_clinvar(self.second, "GRCh38")
+        for db in (self.first, self.second):
+            with self.subTest(db=db):
+                def records(**options):
+                    return list(iter_clinvar_records_for_genes(
+                        db, ["ONE", "TWO"], genome_build="GRCh38", pathogenic_labelled_only=True, **options
+                    ))
+
+                full = records()
+                self.assertEqual({row["gene"] for row in full}, {"ONE", "TWO"})
+                labels = [{k: v for k, v in row.items() if k != "info"} for row in full]
+                self.assertEqual(records(info_genes=[]), labels)
+                self.assertEqual(records(info_genes=["two"]), [
+                    row if row["gene"] == "TWO" else label for row, label in zip(full, labels, strict=True)
+                ])
+
     def sample(self, name, pos, build="GRCh38") -> Path:
         sample = self.home / f"{name}.vcf"
         sample.write_text(

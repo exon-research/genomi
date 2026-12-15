@@ -24,7 +24,6 @@ from ....evidence import (
     match_clinvar_variants_from_active_genome_index,
     summarize_clinvar_matches,
 )
-from ....evidence.store.constants import DEFAULT_CANDIDATE_EVIDENCE_GROUPS
 from ....evidence.store.population import ancestry_group_frequencies
 from ....runtime.handoff import attach_evidence_context, evidence_context, workflow_step
 from ....runtime.libraries import manager as library_manager
@@ -388,7 +387,6 @@ def build_static_annotation(
                     db_path,
                     run_output_path(vcf_path, "clinvar.candidates.json"),
                     genome_build=effective_genome_build,
-                    evidence_groups=list(DEFAULT_CANDIDATE_EVIDENCE_GROUPS),
                     force=force,
                 ),
                 "research",
@@ -523,6 +521,7 @@ def scan_static_candidates(
     output: str | Path | None = None,
     genome_build: str = "GRCh38",
     evidence_groups: list[str] | None = None,
+    expected_agi_snapshot_id: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
     from ._helpers import _evidence_from_matches
@@ -535,7 +534,8 @@ def scan_static_candidates(
             db_path,
             output_path,
             genome_build=genome_build,
-            evidence_groups=evidence_groups or list(DEFAULT_CANDIDATE_EVIDENCE_GROUPS),
+            evidence_groups=evidence_groups,
+            expected_agi_snapshot_id=expected_agi_snapshot_id,
             force=force,
         ),
         "research",

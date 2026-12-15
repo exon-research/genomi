@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.array_genotypes import called_genotype_tokens
@@ -19,7 +18,6 @@ from .constants import (
     LOW_REVIEW_STATUS,
     POPULATION_COMMON_AF_THRESHOLD,
     POPULATION_RARE_AF_THRESHOLD,
-    POPULATION_TAGS,
     VUS_CLINSIG,
     candidate_evidence_group_choices,
 )
@@ -30,16 +28,12 @@ from .helpers import (
     _optional_int_value,
     _ordered_unique,
 )
-from .clinvar_query import (
-    query_genotype_support,
-)
 from .clinvar_match_provenance import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
     match_basis_from_record,
 )
 from .population import (
     _population_freshness_summary,
-    query_population_frequency,
     summarize_population_frequency,
 )
 
@@ -48,19 +42,15 @@ from .population import (
 def _build_candidate(
     group: dict[str, Any],
     *,
-    evidence_db_path: Path | None,
-    genome_build: str,
-    population_source: str | None,
-    population: str | None,
+    population_query: dict[str, Any] | None,
+    latest_support: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    sample = dict(group["sample_variant"])
-    candidate_allele = dict(group.get("candidate_allele") or _allele_identity(sample))
+    sample = group["sample_variant"]
+    candidate_allele = group["candidate_allele"]
     records = group["records"]
     clinvar_records = [item.get("clinvar") or {} for item in records]
     match_provenance = _candidate_match_provenance(records)
-    clinical_significance: Counter[str] = Counter(
-        record.get("clinical_significance") or "missing" for record in clinvar_records
-    )
+    clinical_significance = group["clinical_significance"]
     review_status: Counter[str] = Counter(record.get("review_status") or "missing" for record in clinvar_records)
     genes = sorted(
         {
@@ -72,21 +62,11 @@ def _build_candidate(
     conditions = _ordered_unique(record.get("conditions") for record in clinvar_records if record.get("conditions"))
     clinvar_ids = _ordered_unique(record.get("clinvar_id") for record in clinvar_records if record.get("clinvar_id"))
     tags = _candidate_tags(clinical_significance, review_status)
-    evidence_groups = _candidate_evidence_groups(clinical_significance)
-    population_evidence = _candidate_population_evidence(
-        evidence_db_path,
-        candidate_allele,
-        genome_build=genome_build,
-        population_source=population_source,
-        population=population,
-    )
+    evidence_groups = group["evidence_groups"]
+    population_evidence = _candidate_population_evidence(population_query)
     tags = _with_population_tags(tags, population_evidence)
     clinvar_triage_score = _clinvar_triage_score(clinical_significance, review_status)
-    genotype_support = _candidate_private_genotype_support(
-        evidence_db_path,
-        candidate_allele,
-        genome_build=genome_build,
-    )
+    genotype_support = _candidate_private_genotype_support(latest_support, checked=population_query is not None)
     candidate = {
         "candidate_allele": candidate_allele,
         "variant": {
@@ -200,50 +180,6 @@ def _primary_counter_value(counter: Counter[str]) -> str | None:
     return counter.most_common(1)[0][0]
 
 
-def _enrich_candidate_population(
-    candidate: dict[str, Any],
-    *,
-    evidence_db_path: Path | None,
-    genome_build: str,
-    population_source: str | None,
-    population: str | None,
-) -> None:
-    candidate_allele = _candidate_query_allele(candidate)
-    population_evidence = _candidate_population_evidence(
-        evidence_db_path,
-        candidate_allele,
-        genome_build=genome_build,
-        population_source=population_source,
-        population=population,
-    )
-    tags = [tag for tag in candidate["tags"] if tag not in POPULATION_TAGS]
-    candidate["tags"] = _with_population_tags(tags, population_evidence)
-    candidate["population_evidence"] = population_evidence
-    genotype_support = _candidate_private_genotype_support(
-        evidence_db_path,
-        candidate_allele,
-        genome_build=genome_build,
-    )
-    candidate["genotype_support"] = genotype_support
-    significance = Counter(dict(candidate["clinvar"]["clinical_significance_counts"]))
-    review = Counter(dict(candidate["clinvar"]["review_status_counts"]))
-    candidate["clinvar_triage_score"] = _clinvar_triage_score(significance, review)
-    candidate["decision_points"] = _candidate_decision_points(
-        candidate["tags"],
-        population_evidence,
-        genotype_support,
-        match_provenance=candidate.get("match_provenance") or {},
-    )
-
-
-def _candidate_is_selected(
-    candidate: dict[str, Any],
-    *,
-    selected_evidence_groups: list[str],
-) -> bool:
-    return bool(set(candidate["evidence_groups"]) & set(selected_evidence_groups))
-
-
 def _normalize_candidate_evidence_groups(evidence_groups: list[str] | None) -> list[str]:
     requested = evidence_groups if evidence_groups is not None else DEFAULT_CANDIDATE_EVIDENCE_GROUPS
     valid = set(candidate_evidence_group_choices())
@@ -353,15 +289,8 @@ def _review_status_score(status: str) -> int:
     }.get(status, 1)
 
 
-def _candidate_population_evidence(
-    evidence_db_path: Path | None,
-    sample: dict[str, Any],
-    *,
-    genome_build: str,
-    population_source: str | None,
-    population: str | None,
-) -> dict[str, Any]:
-    if evidence_db_path is None:
+def _candidate_population_evidence(query: dict[str, Any] | None) -> dict[str, Any]:
+    if query is None:
         return {
             "status": "not_checked",
             "reason": "no evidence DB was provided",
@@ -371,17 +300,6 @@ def _candidate_population_evidence(
                 "note": "No evidence DB was provided, so no population-frequency source was checked.",
             },
         }
-    query = query_population_frequency(
-        evidence_db_path,
-        str(sample.get("chrom")),
-        int(sample.get("pos")),
-        str(sample.get("ref")),
-        str(sample.get("alt")),
-        genome_build=genome_build,
-        source=population_source,
-        population=population,
-        limit=500,
-    )
     records = query["records"]
     if not records:
         return {
@@ -585,15 +503,6 @@ def _candidate_query_allele(candidate: dict[str, Any]) -> dict[str, Any]:
     return candidate["variant"]
 
 
-def _allele_identity(record: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "chrom": record.get("chrom"),
-        "pos": record.get("pos"),
-        "ref": record.get("ref"),
-        "alt": record.get("alt"),
-    }
-
-
 def _ordered_bucket_names(buckets: list[str]) -> list[str]:
     order = {bucket: index for index, bucket in enumerate(_bucket_order())}
     return sorted(set(buckets), key=lambda bucket: (order.get(bucket, len(order)), bucket))
@@ -671,23 +580,10 @@ def _candidate_decision_points(
 
 
 def _candidate_private_genotype_support(
-    evidence_db_path: Path | None,
-    sample: dict[str, Any],
-    *,
-    genome_build: str,
+    latest: dict[str, Any] | None, *, checked: bool,
 ) -> dict[str, Any]:
-    if evidence_db_path is None:
+    if not checked:
         return _candidate_unclassified_genotype_support("No private evidence DB was available for genotype-support classification.")
-    query = query_genotype_support(
-        evidence_db_path,
-        str(sample.get("chrom")),
-        int(sample.get("pos") or 0),
-        str(sample.get("ref")),
-        str(sample.get("alt")),
-        genome_build=genome_build,
-        limit=5,
-    )
-    latest = query.get("latest")
     if not latest:
         return _candidate_unclassified_genotype_support("No private genotype_support row exists for this allele.")
     status = str(latest.get("support_status") or "unknown")

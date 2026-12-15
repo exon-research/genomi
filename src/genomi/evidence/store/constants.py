@@ -8,7 +8,7 @@ from ...runtime.sqlite_support import (
     LONG_WRITE_BUSY_TIMEOUT_SECONDS,
 )
 
-CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v14"
+CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v15"
 CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v1"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
 CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v1"

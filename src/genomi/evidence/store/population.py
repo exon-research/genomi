@@ -6,9 +6,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 from ...active_genome_index.vcf import parse_info
-from ...coordinates import chromosome_aliases
 from ...runtime.external import file_metadata, utc_now
 
+from .allele_evidence import read_allele_evidence
 from .constants import (
     DEFAULT_POPULATION_LABEL,
     GNOMAD_API_URL,
@@ -183,52 +183,12 @@ def query_population_frequency(
     population: str | None = None,
     limit: int = 20,
 ) -> dict[str, Any]:
-    aliases = chromosome_aliases(chrom)
-    placeholders = ", ".join("?" for _ in aliases)
-    clauses = [f"chrom in ({placeholders})", "pos = ?", "ref = ?", "alt = ?", "genome_build = ?"]
-    params: list[Any] = [*aliases, pos, ref, alt, genome_build]
-    if source is not None:
-        clauses.append("source = ?")
-        params.append(source)
-    if population is not None:
-        clauses.append("population = ?")
-        params.append(population)
-    params.append(limit)
-
-    with connect_evidence(evidence_db, attach_clinvar=False) as connection:
-        _ensure_schema(connection)
-        rows = [
-            dict(row)
-            for row in connection.execute(
-                f"""
-                select chrom, pos, ref, alt, genome_build, source, source_version,
-                       population, allele_count, allele_number, allele_frequency,
-                       homozygote_count, source_path, imported_at
-                from population_frequencies
-                where {' and '.join(clauses)}
-                order by
-                  source,
-                  case when population = 'global' then 0 else 1 end,
-                  population
-                limit ?
-                """,
-                params,
-            )
-        ]
-    return {
-        "query": {
-            "source": "population_frequency",
-            "chrom": chrom,
-            "pos": pos,
-            "ref": ref,
-            "alt": alt,
-            "genome_build": genome_build,
-            "population_source": source,
-            "population": population,
-        },
-        "count": len(rows),
-        "records": rows,
-    }
+    allele = (chrom, pos, ref, alt)
+    evidence = read_allele_evidence(
+        Path(evidence_db), [allele], genome_build=genome_build,
+        population_source=source, population=population, population_limit=limit,
+    )
+    return evidence.population_query(0, allele)
 
 
 def summarize_population_frequency(population_frequency: dict[str, Any]) -> dict[str, Any]:

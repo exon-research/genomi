@@ -253,7 +253,7 @@ class ToolingEvals(RareVariantTestCase):
         defaults = {d["parameter"]: d["value"] for d in public["defaults_applied"]}
         self.assertEqual(defaults["genome_build"], "GRCh38")
 
-    def test_index_reuse_stops_at_call_boundary_and_revocation(self):
+    def test_unchanged_index_digest_reused_until_revocation(self):
         self.prepare(count=10)
         with (
             mock.patch.object(
@@ -271,7 +271,7 @@ class ToolingEvals(RareVariantTestCase):
                 ("health_markers.review_genome", "health_markers.scan_markers"), 1
             ):
                 self.assertEqual(self.tool(name)["coverage_state"], "data_returned")
-                self.assertEqual(hashes.call_count, n)
+                self.assertEqual(hashes.call_count, 1)
                 self.assertLessEqual(reads.call_count, 2 * n)
             self.tool("active_genome_index.revoke_access")
             reads.reset_mock()
@@ -345,7 +345,7 @@ class ToolingEvals(RareVariantTestCase):
                 self.assertEqual(hashes.call_count, 1)
                 print(name, "readiness", reads.call_count, "digests", hashes.call_count)
                 reads.reset_mock()
-                hashes.reset_mock()
+            hashes.reset_mock()
             defaults = {d["parameter"]: d["value"] for d in result["defaults_applied"]}
             self.assertEqual(defaults["genome_build"], "GRCh37")
             self.assertTrue(defaults["include_active_genome_index"])
@@ -379,8 +379,10 @@ class ToolingEvals(RareVariantTestCase):
             )
             self.assertIsNone(read_scope.verified_identity(path, "digest", "different"))
             path.write_bytes(b"replacement")
-            self.assertIsNone(read_scope.completed_readiness(path))
-            self.assertIsNone(read_scope.verified_identity(path, "digest", "snapshot"))
+            with self.assertRaises(revisions.ActiveGenomeIndexArtifactIntegrityError):
+                read_scope.completed_readiness(path)
+            with self.assertRaises(revisions.ActiveGenomeIndexArtifactIntegrityError):
+                read_scope.verified_identity(path, "digest", "snapshot")
 
     def test_completed_job_is_bound_to_session_and_genome_approval(self):
         jobs = mcp.background_jobs

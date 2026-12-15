@@ -15,7 +15,7 @@ from ...active_genome_index.active_genome_index import (
 )
 from ...active_genome_index.coordinate_build import AgiBuildMismatch
 from ...active_genome_index.reader import CappedCallset, MultipleSamples
-from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope
+from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, single_snapshot_batch
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
 from ...lab.agent_artifacts import brief_submission_input_schema
@@ -26,6 +26,8 @@ from ...lab.research_artifact_contract import (
     research_artifact_submission_input_schema,
     sequence_substitution_verification_input_schema,
 )
+from ...runtime.context.agi_access import AgiApprovalRequired
+from ...runtime.job_context import requires_single_snapshot
 from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
 from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
 from .coerce import _int, _list_str, _str, _with_defaults_applied
@@ -289,8 +291,8 @@ OPERATIONS: list[Operation] = [
     Operation('variant.fetch_rsid_coordinates', _variant_fetch_rsid_coordinates),
     Operation('variant.fetch_effect_predictions', _variant_fetch_effect_predictions),
     Operation('variant.find_gene_variants', _variant_find_gene_variants, agi_need=_AGI_VARIANT),
-    Operation('clinvar.match_variants', _clinvar_match),
-    Operation('clinvar.scan_candidates', _clinvar_scan),
+    Operation('clinvar.match_variants', _clinvar_match, agi_need=_AGI_VARIANT),
+    Operation('clinvar.scan_candidates', _clinvar_scan, agi_need=_AGI_VARIANT),
     Operation('ancestry.list_reference_panels', _ancestry_list_reference_panels),
     Operation('ancestry.check_sample_overlap', _ancestry_check_sample_overlap, agi_need=_AGI_REFERENCE),
     Operation('ancestry.project_pca', _ancestry_project_pca, agi_need=_AGI_REFERENCE),
@@ -310,7 +312,7 @@ OPERATIONS: list[Operation] = [
     Operation('evidence_updates.record_finding_snapshot', _evidence_updates_record_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('evidence_updates.compare_finding_snapshot', _evidence_updates_compare_finding_snapshot, agi_need=_AGI_VARIANT),
     Operation('health_markers.relate_measurements', _health_markers_relate_measurements, agi_need=_AGI_REFERENCE),
-    Operation('rare_variants.triage_candidates', _rare_variants_triage_candidates),
+    Operation('rare_variants.triage_candidates', _rare_variants_triage_candidates, agi_need=_AGI_VARIANT),
     Operation('rare_variants.screen_secondary_findings', _rare_variants_screen_secondary_findings, agi_need=_AGI_REFERENCE),
     Operation('rare_variants.list_secondary_findings_genes', _rare_variants_list_secondary_findings_genes),
     Operation('nutrigenomics.list_domains', _nutrigenomics_list_domains),
@@ -488,7 +490,7 @@ def call_operation(
         raise OperationError(exc.code, str(exc)) from exc
 
     try:
-        with agi_read_scope():
+        with single_snapshot_batch() if requires_single_snapshot(name, safe_params) else agi_read_scope():
             result = _call_operation_bound(name, safe_params)
         if execution_context is not None and isinstance(result, dict):
             try:
@@ -520,6 +522,10 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
         # Already structured — pass through so MCP/job_worker emits a clean
         # error envelope instead of background_job_exception.
         raise
+    except AgiApprovalRequired as exc:
+        from .agi_access import _approval_error
+
+        raise _approval_error("reading the registered genome") from exc
     except FileNotFoundError as exc:
         # A required path artifact is missing. Most often this is the
         # Active Genome Index ClinVar match file or an evidence db that hasn't been

@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Any
 
 from ...active_genome_index.array_genotypes import called_genotype_tokens
+from .candidate_scoring import _candidate_query_allele
 from .constants import DEFAULT_CANDIDATE_EVIDENCE_GROUPS, POPULATION_TAGS
 
 JsonObject = dict[str, Any]
@@ -61,7 +62,7 @@ def _build_group(
     condition: str | None,
     candidates: list[JsonObject],
 ) -> JsonObject:
-    candidate_ids = sorted({_candidate_id(candidate) for candidate in candidates})
+    candidate_ids = sorted({candidate_id(candidate) for candidate in candidates})
     clinical_significance_counts: Counter[str] = Counter()
     review_status_counts: Counter[str] = Counter()
     evidence_groups: set[str] = set()
@@ -154,8 +155,8 @@ def _combined_state(states: set[str]) -> str:
     return "mixed"
 
 
-def _candidate_id(candidate: JsonObject) -> str:
-    variant = candidate.get("variant") if isinstance(candidate.get("variant"), dict) else {}
+def candidate_id(candidate: JsonObject) -> str:
+    variant = _candidate_query_allele(candidate)
     return "variant:{chrom}-{pos}-{ref}-{alt}".format(
         chrom=variant.get("chrom"),
         pos=variant.get("pos"),
@@ -196,7 +197,7 @@ def _zygosity(candidate: JsonObject) -> str:
 def _genotype_support_state(candidate: JsonObject) -> str:
     support = candidate.get("genotype_support") if isinstance(candidate.get("genotype_support"), dict) else {}
     state = str(support.get("support_status") or support.get("status") or "")
-    if state in {"present", "strong", "moderate", "weak"}:
+    if state in {"supported", "present", "strong", "moderate", "weak"}:
         return "present"
     if state in {"not_checked", "missing"}:
         return state

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .agi_inference import infer_agi_record
-from .agi_registry import _find_agi, _find_agi_by_intake_source
+from .agi_registry import _find_agi, _find_agi_by_intake_source, require_registered_agi_revision
 from .agi_selection import active_agi_record
 from .normalize import (
     AGI_ACCESS_KEY,
@@ -12,7 +13,37 @@ from .normalize import (
     _find_user,
     _grant_agi_access,
 )
-from .storage import context_authority_lock, load_context, load_registry, save_context
+from .storage import context_authority_lock, context_scope, load_context, load_registry, save_context
+
+if TYPE_CHECKING:
+    from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
+
+
+class AgiApprovalRequired(PermissionError):
+    pass
+
+
+def open_approved_agi_revision(
+    run: JsonObject, *, need: ActiveGenomeIndexNeed, genome_build: str | None,
+) -> ActiveGenomeIndexReader:
+    """Bind each personal read to the current grant and registered revision."""
+    from ...active_genome_index.active_genome_index import open_reader
+    from ..job_context import require_job_revision
+
+    require_job_revision(run)
+    grant = agi_access_status(run.get("agi_id"))
+    if not grant["approved"]:
+        raise AgiApprovalRequired("Active Genome Index access is not approved in this session.")
+    revision = require_registered_agi_revision(run)
+    reader = open_reader(
+        Path(str(revision["agi_path"])),
+        need=need,
+        genome_build=genome_build,
+        expected_artifact_sha256=str(revision["agi_artifact_sha256"]),
+        expected_snapshot_id=str(revision["agi_snapshot_id"]),
+        agi_verification_scope=(context_scope(), grant["agi_id"], grant["approved_at"]),
+    )
+    return reader.for_personal_evidence()
 
 
 def approve_agi_access(

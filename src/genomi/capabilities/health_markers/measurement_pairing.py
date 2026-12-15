@@ -81,18 +81,19 @@ def relate_measurements(
         for measurement in sorted(accepted, key=lambda row: row["date"])
         if measurement["analyte"] == pair["analyte"]
     ]
-    genotypes = {
-        domain_id: domain_genotype(
-            domain_id,
-            {
-                record["rsid"]: genotyping.observe_marker(
-                    reader, record, genome_build=genome_build, reference_fasta=reference_fasta
-                )
-                for record in catalog.marker_records([domain_id])
-            },
-        )
-        for domain_id in dict.fromkeys(pair["domain"] for _, pair in pairs)
-    }
+    with reader.locus_genotypes() as resolver:
+        genotypes = {
+            domain_id: domain_genotype(
+                domain_id,
+                {
+                    record["rsid"]: genotyping.observe_marker(
+                        resolver, record, genome_build=genome_build, reference_fasta=reference_fasta
+                    )
+                    for record in catalog.marker_records([domain_id])
+                },
+            )
+            for domain_id in dict.fromkeys(pair["domain"] for _, pair in pairs)
+        }
     pairings = [pair_measurement(measurement, pair, genotypes[pair["domain"]]) for measurement, pair in pairs]
     supplied_analytes = {measurement["analyte"] for measurement in accepted}
     analytes_not_supplied = [

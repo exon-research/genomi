@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..operations import OperationError, call_operation
+from . import file_digests
 from .background_jobs import (
     HEARTBEAT_INTERVAL_SECONDS,
     read_job,
@@ -19,6 +20,7 @@ from .background_jobs import (
 )
 from .context.anonymous import inherit_worker_session
 from .external import utc_now
+from .job_context import bound_job_revisions
 
 JsonObject = dict[str, Any]
 
@@ -31,9 +33,12 @@ _TERMINATION_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP")
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one Genomi operation background job.")
     parser.add_argument("--job", required=True, help="Path to a Genomi background job JSON file.")
+    parser.add_argument("--digest-cache-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     job_path = Path(args.job)
     inherit_worker_session()
+    if args.digest_cache_fd is not None:
+        os.set_inheritable(args.digest_cache_fd, False)
 
     stop_heartbeat = threading.Event()
     _install_termination_handlers(job_path, stop_heartbeat)
@@ -47,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(params, dict):
             raise OperationError("invalid_background_job", "background job params must be an object")
 
-        require_job_context(job)
+        state = require_job_context(job)
         now = utc_now()
         job.update({"status": "running", "pid": os.getpid(), "started_at": job.get("started_at") or now, "heartbeat_at": now, "updated_at": now})
         write_job(job_path, job)
@@ -59,7 +64,10 @@ def main(argv: list[str] | None = None) -> int:
         heartbeat.start()
 
         try:
-            result = call_operation(operation, params)
+            with file_digests.use_descriptor(args.digest_cache_fd), bound_job_revisions(state):
+                result = call_operation(operation, params)
+            if state is not None:
+                require_job_context(job)
         finally:
             stop_heartbeat.set()
 

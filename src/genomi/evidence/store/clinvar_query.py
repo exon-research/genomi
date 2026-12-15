@@ -108,7 +108,7 @@ def query_genotype_support(
                        filter, raw_json, created_at
                 from genotype_support
                 where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
-                order by created_at desc
+                order by created_at desc, chrom, rowid
                 limit ?
                 """,
                 (*chrom_values, pos, ref, alt, genome_build, limit),

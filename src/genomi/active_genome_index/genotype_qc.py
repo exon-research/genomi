@@ -7,11 +7,14 @@ from typing import Any
 
 from ..evidence import connect_evidence, default_evidence_path, init_evidence_db
 from ..runtime.external import utc_now
+from ..runtime.file_digests import fingerprint
 from ..runtime.handoff import evidence_context
 from ..runtime.paths import run_output_path, sample_slug_from_vcf
 from ..runtime.static_dependencies import _infer_genome_build_from_header, resolve_genome_build
 from .event_masks import EventMasks
-from .genotype_resolver import resolve_locus_genotype
+from .identity import read_agi_snapshot_identity, source_content_sha256
+from .read_scope import check_registered_file
+from .reader import ActiveGenomeIndexNeed, open_reader
 from .active_genome_index import (
     create_active_genome_index,
     default_agi_path,
@@ -125,6 +128,7 @@ def assess_sample_qc_from_agi(
     if extra_payload:
         payload.update(extra_payload)
     db_path = Path(evidence_db) if evidence_db is not None else _default_agi_evidence_path(agi_path)
+    check_registered_file(agi_path)
     _record_sample_qc(db_path, payload)
     output_path = Path(output) if output is not None else agi_path.parent / "sample-qc.json"
     _write_json(output_path, payload)
@@ -185,8 +189,19 @@ def assess_genotype_support_from_agi(
     """Classify whether one exact allele has sample support in an AGI."""
 
     agi_path = Path(agi_path)
-    support = resolve_locus_genotype(
-        agi_path,
+    inputs = [agi_path]
+    if extra_payload and extra_payload.get("agi_intake_source_path"):
+        inputs.append(Path(extra_payload["agi_intake_source_path"]))
+    before = [fingerprint(path.resolve(strict=True)) for path in inputs]
+    reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE)
+    reader.ensure_ready()
+    identity = read_agi_snapshot_identity(agi_path)
+    if len(inputs) > 1:
+        _check_intake_source(identity, inputs[1])
+    # A raw VCF is keyed by its exact contents. The index stores that digest,
+    # so later AGI-only queries retain the link even with the original offline.
+    sample_input_ids = [identity["agi_snapshot_id"], identity["source_content_sha256"]]
+    support = reader.resolve_locus_genotype(
         chrom,
         pos,
         ref,
@@ -228,7 +243,10 @@ def assess_genotype_support_from_agi(
     if extra_payload:
         payload.update(extra_payload)
     db_path = Path(evidence_db) if evidence_db is not None else _default_agi_evidence_path(agi_path)
-    _record_genotype_support(db_path, payload)
+    if before != [fingerprint(path.resolve(strict=True)) for path in inputs]:
+        raise RuntimeError("Sample changed during genotype support classification.")
+    check_registered_file(agi_path)
+    _record_genotype_support(db_path, payload, sample_input_ids)
     if output is not None:
         _write_json(Path(output), payload)
         payload["output"] = str(output)
@@ -328,6 +346,7 @@ def assess_region_callability_from_agi(
     if extra_payload:
         payload.update(extra_payload)
     db_path = Path(evidence_db) if evidence_db is not None else _default_agi_evidence_path(agi_path)
+    check_registered_file(agi_path)
     _record_region_callability(db_path, payload)
     if output is not None:
         _write_json(Path(output), payload)
@@ -335,10 +354,17 @@ def assess_region_callability_from_agi(
     return payload
 
 
+def _check_intake_source(identity: dict[str, Any], vcf_path: Path) -> None:
+    if identity.get("source_content_sha256") != source_content_sha256(vcf_path):
+        raise ValueError("agi_source_mismatch")
+
+
 def _ensure_active_genome_index(vcf_path: Path, agi_path: str | Path | None) -> Path:
     agi_path = Path(agi_path) if agi_path is not None else default_agi_path(vcf_path)
     if not agi_path.exists():
         create_active_genome_index(vcf_path, agi_path, include_reference=True)
+    else:
+        _check_intake_source(read_agi_snapshot_identity(agi_path), vcf_path)
     return agi_path
 
 
@@ -610,22 +636,32 @@ def _record_sample_qc(evidence_db: Path, payload: dict[str, Any]) -> None:
         connection.commit()
 
 
-def _record_genotype_support(evidence_db: Path, payload: dict[str, Any]) -> None:
+def _record_genotype_support(evidence_db: Path, payload: dict[str, Any], sample_input_ids: list[str]) -> None:
     init_evidence_db(evidence_db)
     observation = payload["sample_observation"]
     variant = payload["variant"]
+    chrom = str(variant["chrom"]).removeprefix("chr")
+    if chrom == "M":
+        chrom = "MT"
+    stored = {**payload, "variant": {**variant, "chrom": chrom}, "sample_input_ids": sample_input_ids}
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         connection.execute(
             """
-            insert or replace into genotype_support (
+            insert into genotype_support (
                 agi_path, chrom, pos, ref, alt, genome_build, support_status,
                 evidence_class, genotype, zygosity, depth, genotype_quality,
                 filter, raw_json, created_at
             ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            on conflict (agi_path, chrom, pos, ref, alt, genome_build) do update set
+                support_status = excluded.support_status, evidence_class = excluded.evidence_class,
+                genotype = excluded.genotype, zygosity = excluded.zygosity, depth = excluded.depth,
+                genotype_quality = excluded.genotype_quality, filter = excluded.filter,
+                raw_json = excluded.raw_json, created_at = excluded.created_at
+            where genotype_support.raw_json != excluded.raw_json
             """,
             (
                 _private_agi_path(payload),
-                variant["chrom"],
+                chrom,
                 variant["pos"],
                 variant["ref"],
                 variant["alt"],
@@ -637,7 +673,7 @@ def _record_genotype_support(evidence_db: Path, payload: dict[str, Any]) -> None
                 observation.get("depth"),
                 observation.get("genotype_quality"),
                 observation.get("filter"),
-                json.dumps(payload, sort_keys=True),
+                json.dumps(stored, sort_keys=True),
                 utc_now(),
             ),
         )

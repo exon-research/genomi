@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
+
 from ...clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE as MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
     MATCH_BASIS_EXACT_ALLELE as MATCH_BASIS_EXACT_ALLELE,
@@ -277,4 +278,29 @@ def _inferred_clinvar_allele(row: sqlite3.Row, row_keys: set[str]) -> dict[str, 
         "pos": int(row["pos"]),
         "ref": ref,
         "alt": alt,
+    }
+
+
+def candidate_allele_from_match(item: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
+    """Probe the sample build even when the ClinVar hit was lifted to another build."""
+    provenance = item.get("match_provenance") or {}
+    inferred = provenance.get("inferred_clinvar_allele")
+    clinvar = item.get("clinvar") or {}
+    if isinstance(inferred, dict):
+        allele = _allele_identity(inferred)
+    else:
+        allele = {key: clinvar.get(key) or sample.get(key) for key in ("chrom", "pos", "ref", "alt")}
+    if provenance.get("liftover"):
+        allele.update(chrom=sample["chrom"], pos=sample["pos"])
+        if not inferred:
+            allele.update(ref=sample.get("ref") or allele["ref"], alt=sample.get("alt") or allele["alt"])
+    return allele
+
+
+def _allele_identity(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "chrom": record.get("chrom"),
+        "pos": record.get("pos"),
+        "ref": record.get("ref"),
+        "alt": record.get("alt"),
     }

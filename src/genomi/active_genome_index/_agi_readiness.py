@@ -134,8 +134,14 @@ REFERENCE_PENDING_FAILED_NOTE = (
     "lookups are already final."
 )
 
-def ensure_active_genome_index_complete(agi_path: str | Path) -> None:
+def ensure_active_genome_index_complete(
+    agi_path: str | Path, *, expected_agi_snapshot_id: str | None = None,
+) -> None:
     readiness = active_genome_index_readiness(agi_path)
+    if expected_agi_snapshot_id and readiness.get("agi_snapshot_id") and readiness["agi_snapshot_id"] != expected_agi_snapshot_id:
+        from .revisions import ActiveGenomeIndexArtifactIntegrityError
+
+        raise ActiveGenomeIndexArtifactIntegrityError("The Active Genome Index snapshot changed after the reader opened.")
     if readiness.get("complete"):
         return
     # A variants_ready index is a usable read target: every variant is stored

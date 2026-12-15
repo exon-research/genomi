@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from ._agi_query import query_region
-from ._agi_schema import connect_existing_readonly
+from ._agi_query import read_region
+from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
     called_genotype_tokens,
@@ -30,36 +31,41 @@ class FastaIndexRow:
     line_width: int
 
 
-def resolve_locus_genotype(
-    agi_path: str | Path,
-    chrom: str,
-    pos: int,
-    ref: str,
-    alt: str,
-    *,
-    reference_fasta: str | Path | None = None,
-    min_depth: int = 10,
-    min_genotype_quality: int = 20,
-) -> dict[str, Any]:
-    """Resolve one target allele into deterministic sample-site evidence."""
+class LocusResolver:
+    """Resolve independent alleles on one reader connection with shared event masks."""
 
-    agi_path = Path(agi_path)
-    records = query_region(agi_path, chrom, pos, pos, variants_only=False, pass_only=False, limit=500)
-    with connect_existing_readonly(agi_path) as connection:
-        mask = EventMasks(connection).reason(chrom, pos, pos + len(ref) - 1)
+    def __init__(self, connection: sqlite3.Connection):
+        self._connection = connection
+        self._masks = EventMasks(connection)
+        self._blocks = block_policy(connection)
         row = connection.execute("select value from metadata where key = 'source_format'").fetchone()
-    if row and (agi_format := json.loads(row["value"])):
-        records = [{**record, "agi_source_format": agi_format} for record in records]
-    return resolve_locus_genotype_from_records(
-        records,
-        chrom,
-        pos,
-        ref,
-        alt,
-        reference_fasta=reference_fasta, event_mask=mask,
-        min_depth=min_depth,
-        min_genotype_quality=min_genotype_quality,
-    )
+        self._agi_format = json.loads(row["value"]) if row else None
+
+    def resolve_locus_genotype(
+        self,
+        chrom: str,
+        pos: int,
+        ref: str,
+        alt: str,
+        *,
+        reference_fasta: str | Path | None = None,
+        min_depth: int = 10,
+        min_genotype_quality: int = 20,
+    ) -> dict[str, Any]:
+        records = read_region(
+            self._connection, chrom, pos, pos, variants_only=False, pass_only=False, limit=500,
+            sequencing_blocks=self._blocks,
+        )
+        if self._agi_format:
+            for record in records:
+                record["agi_source_format"] = self._agi_format
+        return resolve_locus_genotype_from_records(
+            records, chrom, pos, ref, alt,
+            reference_fasta=reference_fasta,
+            event_mask=self._masks.reason(chrom, pos, pos + len(ref) - 1),
+            min_depth=min_depth,
+            min_genotype_quality=min_genotype_quality,
+        )
 
 
 def resolve_locus_genotype_from_records(

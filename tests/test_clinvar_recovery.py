@@ -123,7 +123,7 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
             bind_installed_clinvar(self.first, "GRCh38")
             return None
 
-        with patch("genomi.evidence.store.clinvar_match.matching_manifest", side_effect=switch_release):
+        with patch("genomi.evidence.store.clinvar_files.matching_manifest", side_effect=switch_release):
             with self.assertRaisesRegex(RuntimeError, "release changed"):
                 match_clinvar_variants(sample, self.first, output)
         self.assertEqual(output.read_text(), "previous result")

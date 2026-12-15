@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ...active_genome_index.genotype_resolver import LocusResolver
 from ...active_genome_index.reference_coverage import reference_issue
 from ...active_genome_index.observations import called_indices, format_observed_genotype
 
@@ -31,7 +32,7 @@ _APOE_E2_RSID = "rs7412"
 
 
 def observe_marker(
-    reader: ActiveGenomeIndexReader,
+    reader: ActiveGenomeIndexReader | LocusResolver,
     record: JsonObject,
     *,
     genome_build: str,

@@ -31,12 +31,12 @@ from pathlib import Path
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexNeed,
     ActiveGenomeIndexReader,
-    open_reader,
 )
 from ...active_genome_index._agi_readiness import reference_pending as _reference_pending
 from ...active_genome_index.read_scope import bind_snapshot
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...runtime import context as runtime_context
+from ...runtime.context.agi_access import AgiApprovalRequired, open_approved_agi_revision
 from ...runtime.paths import expand_user_path
 from .errors import JsonObject, OperationError
 from .execution import current_execution_context
@@ -61,32 +61,16 @@ def _clean_build(value: object) -> str | None:
     return build if build and build != "auto" else None
 
 
-def _registered_revision(run: JsonObject) -> JsonObject:
-    try:
-        return runtime_context.require_registered_agi_revision(run)
-    except ActiveGenomeIndexArtifactIntegrityError as exc:
-        raise OperationError(
-            "active_genome_index_artifact_integrity_failed",
-            str(exc),
-        ) from exc
-
-
 def _open_registered_reader(
     run: JsonObject,
     *,
     need: ActiveGenomeIndexNeed,
     genome_build: str | None,
 ) -> ActiveGenomeIndexReader:
-    revision = _registered_revision(run)
     try:
-        reader = open_reader(
-            Path(str(revision["agi_path"])),
-            need=need,
-            genome_build=genome_build,
-            expected_artifact_sha256=str(revision["agi_artifact_sha256"]),
-            expected_snapshot_id=str(revision["agi_snapshot_id"]),
-        )
-        return reader.for_personal_evidence()
+        return open_approved_agi_revision(run, need=need, genome_build=genome_build)
+    except AgiApprovalRequired as exc:
+        raise _approval_error("reading the registered genome") from exc
     except ActiveGenomeIndexArtifactIntegrityError as exc:
         raise OperationError(
             "active_genome_index_artifact_integrity_failed",

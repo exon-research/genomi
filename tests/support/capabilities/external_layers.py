@@ -44,6 +44,7 @@ def _insert_genotype_support(
     }.get(status, "genotype_support_unknown")
     accepted = ["sample_observation", "genotype_support_supported"] if status == "supported" else []
     raw = {
+        "sample_input_ids": ["synthetic-sample"],
         "support_status": status,
         "evidence_class": evidence_class,
         "accepted_report_evidence_classes": accepted,

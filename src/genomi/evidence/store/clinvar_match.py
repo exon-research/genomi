@@ -9,12 +9,14 @@ from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
 )
 from ...active_genome_index.filtering import is_passing_call
+from ...active_genome_index.identity import source_content_sha256
 from ...active_genome_index.observations import observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
-from ...runtime.external import file_metadata, matching_manifest, utc_now
+from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
+from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
 from .helpers import (
     _is_passing_filter,
     _iter_vcf_record_groups,
@@ -71,14 +73,17 @@ def match_clinvar_variants(
         raise FileNotFoundError(evidence_db)
 
     output_path = Path(output_path) if output_path is not None else run_output_path(vcf_path, "clinvar.matches.jsonl")
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    require_separate_output(output_path, vcf_path, evidence_db)
+    output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
     with connect_evidence(evidence_db) as connection:
+        require_output_outside_store(output_path, connection)
         _ensure_schema(connection)
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar",
         "input_vcf": file_metadata(vcf_path),
+        "sample_input_id": source_content_sha256(vcf_path),
         "evidence_db": str(evidence_db),
         "clinvar_evidence": clinvar_identity,
         "output": str(output_path),
@@ -90,8 +95,8 @@ def match_clinvar_variants(
         "max_evidence_per_allele": max_evidence_per_allele,
     }
     if not force:
-        cached = matching_manifest(manifest_path, cache_expected, required_paths=[output_path])
-        if cached is not None and cached.get("output_metadata") == file_metadata(output_path):
+        cached = cached_matches(output_path, cache_expected)
+        if cached is not None:
             return {
                 "status": "cached",
                 "output": str(output_path),
@@ -110,9 +115,13 @@ def match_clinvar_variants(
     written_records = 0
     lifted_alleles = 0
     lift_dropped_alleles = 0
-    created_at = utc_now()
-
-    with _clinvar_snapshot(evidence_db, clinvar_identity) as connection, output_path.open("w", encoding="utf-8") as handle:
+    with (
+        match_writer(output_path, vcf_path, cache_expected) as (handle, stats),
+        _clinvar_snapshot(evidence_db, clinvar_identity) as connection,
+    ):
+        require_output_outside_store(output_path, connection)
+        if source_content_sha256(vcf_path) != cache_expected["sample_input_id"]:
+            raise RuntimeError("Sample changed before ClinVar matching.")
         for record, sample_records in _iter_vcf_record_groups(vcf_path):
             if max_records is not None and scanned_records >= max_records:
                 break
@@ -230,37 +239,20 @@ def match_clinvar_variants(
             if progress_every is not None and progress is not None and scanned_records % progress_every == 0:
                 progress(scanned_records, queried_alleles, matched_alleles)
 
-    manifest = {
-        "step": "match_clinvar",
-        "created_at_utc": created_at,
-        "input_vcf": file_metadata(vcf_path),
-        "evidence_db": str(evidence_db),
-        "clinvar_evidence": clinvar_identity,
-        "output": str(output_path),
-        "output_metadata": file_metadata(output_path),
-        "genome_build": genome_build,
-        "cache_genome_build": cache_build,
-        "pass_only": pass_only,
-        "filter_fields": ["FILTER", "FORMAT/FT"],
-        "max_records": max_records,
-        "max_evidence_per_allele": max_evidence_per_allele,
-        "stats": {
-            "scanned_records": scanned_records,
-            "skipped_non_pass_records": skipped_non_pass,
-            "queried_alleles": queried_alleles,
-            "matched_alleles": matched_alleles,
-            "written_records": written_records,
-            "lifted_alleles": lifted_alleles,
-            "lift_dropped_alleles": lift_dropped_alleles,
-        },
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
+        stats.update(
+            scanned_records=scanned_records,
+            skipped_non_pass_records=skipped_non_pass,
+            queried_alleles=queried_alleles,
+            matched_alleles=matched_alleles,
+            written_records=written_records,
+            lifted_alleles=lifted_alleles,
+            lift_dropped_alleles=lift_dropped_alleles,
+        )
     return {
         "status": "completed",
         "output": str(output_path),
         "manifest_path": str(manifest_path),
-        "stats": manifest["stats"],
+        "stats": stats,
         "evidence_context": evidence_context(
             "static",
             reason="ClinVar exact matches can be summarized and scanned into deterministic candidate inventory.",
@@ -290,18 +282,22 @@ def match_clinvar_variants_from_active_genome_index(
         raise FileNotFoundError(evidence_db)
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than zero")
+    reader.ensure_ready()
 
     cache_build = cache_genome_build or genome_build
     cross_build = cache_build != genome_build
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    require_separate_output(output_path, agi_path, evidence_db)
+    output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
     with connect_evidence(evidence_db) as connection:
+        require_output_outside_store(output_path, connection)
         _ensure_schema(connection)
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
         "input_active_genome_index": file_metadata(agi_path),
+        "sample_input_id": reader.readiness["agi_snapshot_id"],
         "evidence_db": str(evidence_db),
         "clinvar_evidence": clinvar_identity,
         "output": str(output_path),
@@ -314,8 +310,8 @@ def match_clinvar_variants_from_active_genome_index(
         "batch_size": batch_size,
     }
     if not force:
-        cached = matching_manifest(manifest_path, cache_expected, required_paths=[output_path])
-        if cached is not None and cached.get("output_metadata") == file_metadata(output_path):
+        cached = cached_matches(output_path, cache_expected)
+        if cached is not None:
             return {
                 "status": "cached",
                 "output": str(output_path),
@@ -335,8 +331,11 @@ def match_clinvar_variants_from_active_genome_index(
     written_records = 0
     lifted_alleles = 0
     lift_dropped_alleles = 0
-    created_at = utc_now()
-    with _clinvar_snapshot(evidence_db, clinvar_identity) as evidence_connection, output_path.open("w", encoding="utf-8") as handle:
+    with (
+        match_writer(output_path, agi_path, cache_expected) as (handle, stats),
+        _clinvar_snapshot(evidence_db, clinvar_identity) as evidence_connection,
+    ):
+        require_output_outside_store(output_path, evidence_connection)
         staged = reader.stage_clinvar_match_records(evidence_connection)
         skipped_non_pass = reader.count_selected_clinvar_non_pass_records(
             evidence_connection,
@@ -380,22 +379,16 @@ def match_clinvar_variants_from_active_genome_index(
         matched_alleles += direct_stats["matched_alleles"]
         written_records += direct_stats["written_records"]
 
-    stats = {
-        "scanned_records": scanned_records,
-        "skipped_non_pass_records": skipped_non_pass,
-        "queried_alleles": queried_alleles,
-        "matched_alleles": matched_alleles,
-        "written_records": written_records,
-        "lifted_alleles": lifted_alleles,
-        "lift_dropped_alleles": lift_dropped_alleles,
-    }
-    manifest = {
-        **cache_expected,
-        "created_at_utc": created_at,
-        "output_metadata": file_metadata(output_path),
-        "stats": stats,
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+        stats.update(
+            scanned_records=scanned_records,
+            skipped_non_pass_records=skipped_non_pass,
+            queried_alleles=queried_alleles,
+            matched_alleles=matched_alleles,
+            written_records=written_records,
+            lifted_alleles=lifted_alleles,
+            lift_dropped_alleles=lift_dropped_alleles,
+        )
     return {
         "status": "completed",
         "input_active_genome_index": {"hidden_agi_path": True},

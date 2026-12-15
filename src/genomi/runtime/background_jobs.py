@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -13,8 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from ..evidence import envelope as _env
+from . import file_digests
 from .context.anonymous import worker_environment
 from .external import utc_now
+from .job_context import operation_context_fingerprint
 from .paths import genomi_data_root
 from .private_storage import (
     atomic_write_private_json,
@@ -73,7 +76,8 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     job_root = jobs_dir()
     ensure_private_directory(job_root, private_root=private_root)
     safe_params = dict(params)
-    digest = operation_params_digest(operation, safe_params)
+    state = operation_context_fingerprint(operation, safe_params)
+    digest = _params_digest(operation, safe_params, state)
     active = find_active_job(operation, digest)
     if active is not None:
         active["reused_existing"] = True
@@ -92,7 +96,7 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
         "operation": operation,
         "params": safe_params,
         "params_digest": digest,
-        "context_fingerprint": operation_context_fingerprint(operation, safe_params),
+        "context_fingerprint": state,
         "status": "queued",
         "created_at": utc_now(),
         "updated_at": utc_now(),
@@ -105,8 +109,9 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     write_job(job_path, job)
 
     command = [sys.executable, "-m", "genomi.runtime.job_worker", "--job", str(job_path)]
-    log_handle = open_private_binary_append(log_path, private_root=private_root)
-    try:
+    with file_digests.host_scope() as cache_fd, open_private_binary_append(log_path, private_root=private_root) as log_handle:
+        if cache_fd is not None:
+            command.extend(["--digest-cache-fd", str(cache_fd)])
         try:
             process = subprocess.Popen(
                 command,
@@ -115,6 +120,7 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 env=worker_environment(),
+                pass_fds=(cache_fd,) if cache_fd is not None else (),
             )
         except Exception as exc:
             job.update(
@@ -127,8 +133,6 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
             )
             write_job(job_path, job)
             raise
-    finally:
-        log_handle.close()
     _reap_detached_process(process)
 
     current = _read_job_file(job_path)
@@ -332,16 +336,23 @@ def public_job_status(job: JsonObject, *, timeout_seconds: float | None = None) 
     return payload
 
 
-def require_job_context(job: JsonObject) -> None:
+def require_job_context(job: JsonObject) -> JsonObject | None:
     """Recheck the queuing session and target before executing or delivering a job."""
     from ..operations import OperationError
 
     operation = str(job.get("operation") or "")
-    if job.get("params_digest") != operation_params_digest(operation, job.get("params") or {}):
+    params = job.get("params") or {}
+    state = operation_context_fingerprint(operation, params)
+    if job.get("params_digest") != _params_digest(operation, params, state):
         raise OperationError("background_job_context_changed", "The job belongs to a different session or genome context.")
+    return state
 
 
 def operation_params_digest(operation: str, params: JsonObject) -> str:
+    return _params_digest(operation, params, operation_context_fingerprint(operation, params))
+
+
+def _params_digest(operation: str, params: JsonObject, state: JsonObject | None) -> str:
     from . import context as runtime_context
 
     scope = runtime_context.context_scope()
@@ -350,122 +361,13 @@ def operation_params_digest(operation: str, params: JsonObject) -> str:
             "operation": operation,
             "session": [scope["type"], scope["id"]],
             "params": params,
-            "context_fingerprint": operation_context_fingerprint(operation, params),
+            "context_fingerprint": state,
         },
         sort_keys=True,
         separators=(",", ":"),
         default=str,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def operation_context_fingerprint(operation: str, params: JsonObject) -> JsonObject | None:
-    target_operation, target_params = _effective_operation(operation, params)
-    if not _operation_reads_active_genome_index(target_operation, target_params):
-        return None
-    from . import context as runtime_context
-
-    run = _target_agi_record(target_params)
-    if not isinstance(run, dict):
-        return {
-            "context_scope": runtime_context.context_scope(),
-            "active_agi_id": None,
-        }
-    return {
-        "context_scope": runtime_context.context_scope(),
-        "active_agi_id": run.get("agi_id"),
-        "approved": runtime_context.agi_access_approved(run),
-        "agi_snapshot_id": run.get("agi_snapshot_id"),
-        "sample_slug": run.get("sample_slug"),
-        "agi_path": run.get("agi_path"),
-    }
-
-
-def _effective_operation(operation: str, params: JsonObject) -> tuple[str, JsonObject]:
-    if operation == "genomi.invoke":
-        tool = params.get("tool")
-        inner = params.get("params")
-        if isinstance(tool, str) and isinstance(inner, dict):
-            return tool, dict(inner)
-    return operation, params
-
-
-def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> bool:
-    if operation == "genomi.parse_source":
-        source = params.get("source")
-        return isinstance(source, dict) and bool(source.get("base_agi_snapshot_id"))
-    if params.get("matches") or params.get("db"):
-        return True
-    if operation in {
-        "variant.gather_gene_context",
-        "variant.gather_allele_context",
-        "active_genome_index.move_originals",
-        "active_genome_index.migrate",
-        "active_genome_index.archive_originals",
-        "active_genome_index.extract_originals",
-        "active_genome_index.verify_integrity",
-        "active_genome_index.export_backup",
-        "active_genome_index.inspect_reads",
-        "active_genome_index.reanalyze",
-        "active_genome_index.summarize",
-        "clinvar.match_variants",
-        "clinvar.scan_candidates",
-        "pharmacogenomics.run_pharmcat",
-        "pharmacogenomics.preflight_pharmcat",
-        "decode.build_dashboard_evidence",
-        "decode.render_dashboard",
-    }:
-        return True
-    if operation == "variant.resolve":
-        return bool(params.get("agi_id") or params.get("include_known_active_genome_indexes")
-                    or params.get("include_active_genome_index", True))
-    if operation == "phenotype.plan_risk_investigation":
-        return bool(params.get("matches") or params.get("include_active_genome_index"))
-    if operation == "pharmacogenomics.review_medication":
-        if any(params.get(key) not in (None, "") for key in ("agi_id", "agi_path", "db", "matches")):
-            return True
-        if "include_active_genome_index" in params:
-            return bool(params.get("include_active_genome_index"))
-        from . import context as runtime_context
-
-        return runtime_context.active_agi_record() is not None
-    try:
-        from ..operations import get_operation
-
-        registered = get_operation(operation)
-    except Exception:
-        return False
-    return bool(registered.agi_need)
-
-
-def _target_agi_record(params: JsonObject) -> JsonObject | None:
-    from . import context as runtime_context
-
-    source = params.get("source")
-    snapshot = params.get("agi_snapshot_id") or (source.get("base_agi_snapshot_id") if isinstance(source, dict) else None)
-    if snapshot:
-        # Publication may advance the selection. Keep the job bound to the
-        # approved input revision through final delivery, including revocation.
-        return runtime_context.load_registry().get("agi_revisions", {}).get(str(snapshot))
-    agi_path = params.get("agi_path")
-    if agi_path not in (None, ""):
-        target = str(Path(str(agi_path)).expanduser().resolve(strict=False))
-        context = runtime_context.load_context()
-        registry = runtime_context.load_registry()
-        for container in (context.get("agis"), registry.get("agis")):
-            if not isinstance(container, dict):
-                continue
-            for run in container.values():
-                if not isinstance(run, dict) or not run.get("agi_path"):
-                    continue
-                if str(Path(str(run["agi_path"])).expanduser().resolve(strict=False)) == target:
-                    return run
-        return {"agi_path": target}
-
-    agi_id = params.get("agi_id")
-    if agi_id not in (None, ""):
-        return runtime_context.find_agi(str(agi_id))
-    return runtime_context.active_agi_record()
 
 
 def find_active_job(operation: str, params_digest: str) -> JsonObject | None:
@@ -477,6 +379,7 @@ def find_active_job(operation: str, params_digest: str) -> JsonObject | None:
 # one from a detached worker) has a new identity. Concurrent scans can swap
 # snapshots independently: a lost cache entry simply costs another read.
 _TERMINAL_FILES: frozenset[tuple[int, ...]] = frozenset()
+_JOB_FILENAME = re.compile(r"([a-z0-9-]{1,48})-[0-9]+-[0-9a-f]{12}\.json")
 
 
 def find_latest_job(operation: str, params_digest: str, *, statuses: set[str] | frozenset[str] | None = None) -> JsonObject | None:
@@ -489,6 +392,7 @@ def find_latest_job(operation: str, params_digest: str, *, statuses: set[str] | 
     best = None
     previous = _TERMINAL_FILES
     terminal = set()
+    prefix = _operation_prefix(operation)
     active_only = statuses is not None and statuses <= ACTIVE_STATUSES
     with os.scandir(root) as entries:
         for entry in entries:
@@ -498,6 +402,13 @@ def find_latest_job(operation: str, params_digest: str, *, statuses: set[str] | 
                 key = _file_identity(entry)
                 if active_only and key in previous:
                     terminal.add(key)
+                    continue
+                # The writer stamps its operation into each generated ID.
+                # Avoid decoding unrelated, potentially very large results.
+                generated = _JOB_FILENAME.fullmatch(entry.name)
+                if generated and generated[1] != prefix:
+                    if key in previous:
+                        terminal.add(key)
                     continue
                 job = read_job(job_path=entry.path)
             except (OSError, ValueError):
@@ -553,10 +464,13 @@ def _process_finished(job: JsonObject) -> bool:
     return False
 
 
-def _new_job_id(operation: str) -> str:
+def _operation_prefix(operation: str) -> str:
     safe = "".join(char if char.isalnum() else "-" for char in operation).strip("-").lower()
-    safe = "-".join(part for part in safe.split("-") if part)[:48] or "operation"
-    return f"{safe}-{int(time.time())}-{uuid.uuid4().hex[:12]}"
+    return "-".join(part for part in safe.split("-") if part)[:48] or "operation"
+
+
+def _new_job_id(operation: str) -> str:
+    return f"{_operation_prefix(operation)}-{int(time.time())}-{uuid.uuid4().hex[:12]}"
 
 
 def _status_message(operation: str, status: str) -> str:

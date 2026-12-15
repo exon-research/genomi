@@ -34,6 +34,8 @@ from .candidate_scoring import (
 )
 from .clinvar_match_provenance import (
     MATCH_BASIS_EXACT_ALLELE,
+    _allele_identity,
+    candidate_allele_from_match,
     match_basis_from_record,
 )
 
@@ -192,7 +194,7 @@ def build_clinvar_annotation_index(
     for item in _iter_jsonl(matches_path):
         total_match_records += 1
         sample = item.get("sample_variant") or {}
-        candidate_allele = _candidate_allele_from_match(item, sample)
+        candidate_allele = candidate_allele_from_match(item, sample)
         key = (
             str(candidate_allele.get("chrom")),
             int(candidate_allele.get("pos") or 0),
@@ -336,31 +338,6 @@ def _clinvar_annotation_sort_key(annotation: dict[str, Any]) -> tuple[str, int, 
         str(variant.get("ref")),
         str(variant.get("alt")),
     )
-
-
-def _candidate_allele_from_match(item: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
-    provenance = item.get("match_provenance")
-    inferred = provenance.get("inferred_clinvar_allele") if isinstance(provenance, dict) else None
-    if isinstance(inferred, dict):
-        return _allele_identity(inferred)
-    clinvar = item.get("clinvar")
-    if isinstance(clinvar, dict):
-        return {
-            "chrom": clinvar.get("chrom") or sample.get("chrom"),
-            "pos": clinvar.get("pos") or sample.get("pos"),
-            "ref": clinvar.get("ref") or sample.get("ref"),
-            "alt": clinvar.get("alt") or sample.get("alt"),
-        }
-    return _allele_identity(sample)
-
-
-def _allele_identity(record: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "chrom": record.get("chrom"),
-        "pos": record.get("pos"),
-        "ref": record.get("ref"),
-        "alt": record.get("alt"),
-    }
 
 
 def _primary_counter_value(counter: Counter[str]) -> str | None:

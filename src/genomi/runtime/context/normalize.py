@@ -377,7 +377,7 @@ def _default_user(registry: JsonObject) -> JsonObject | None:
 def _grant_agi_access(context: JsonObject, agi_id: str, *, reason: str) -> None:
     context.setdefault(AGI_ACCESS_KEY, {})[agi_id] = {
         "approved": True,
-        "approved_at": _now(),
+        "approved_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
         "scope": "session",
         "reason": reason,
     }

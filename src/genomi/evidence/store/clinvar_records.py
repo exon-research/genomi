@@ -86,8 +86,9 @@ def iter_clinvar_records_for_genes(
     *,
     genome_build: str,
     pathogenic_labelled_only: bool,
+    info_genes: Sequence[str] | None = None,
 ) -> Iterator[JsonObject]:
-    """Yield the imported records of these genes, each with its parsed INFO fields as ``info``.
+    """Yield imported records, optionally limiting INFO decoding to selected genes.
 
     ``pathogenic_labelled_only`` keeps the records whose classification names
     pathogenicity: Pathogenic, Likely pathogenic, their combined and qualified
@@ -99,12 +100,21 @@ def iter_clinvar_records_for_genes(
         return
     placeholders = ", ".join("?" for _gene in genes)
     label_filter = "and cv.clinical_significance glob '*athogenic*'" if pathogenic_labelled_only else ""
+    # The shared ClinVar view decompresses a block when raw_info_json is
+    # evaluated. A lazy CASE avoids that cost for label-only reporting rules.
+    info = "cv.raw_info_json"
+    info_params = [gene.upper() for gene in info_genes or ()]
+    if info_params:
+        wanted = ", ".join("?" for _ in info_params)
+        info = f"case when cg.gene_symbol in ({wanted}) then cv.raw_info_json end"
+    elif info_genes is not None:
+        info = "null"
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
         for row in connection.execute(
             f"""
             select cg.gene_symbol as gene, cv.chrom, cv.pos, cv.ref, cv.alt,
-                   cv.clinical_significance, cv.raw_info_json
+                   cv.clinical_significance, {info} as raw_info_json
             from clinvar_variant_genes cg
             join clinvar_variants cv on cv.rowid = cg.variant_rowid
             where cg.gene_symbol in ({placeholders})
@@ -112,10 +122,12 @@ def iter_clinvar_records_for_genes(
               and cv.genome_build = ?
               {label_filter}
             """,
-            (*[gene.upper() for gene in genes], genome_build, genome_build),
+            (*info_params, *[gene.upper() for gene in genes], genome_build, genome_build),
         ):
             record = dict(row)
-            record["info"] = json.loads(record.pop("raw_info_json"))
+            raw = record.pop("raw_info_json")
+            if raw is not None:
+                record["info"] = json.loads(raw)
             yield record
 
 

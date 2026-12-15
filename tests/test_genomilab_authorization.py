@@ -106,7 +106,7 @@ class GenomiLabAuthorizationTests(GenomiRuntimeTestCase):
         handle = self._issue()
 
         with mock.patch(
-            "genomi.capabilities.variant.variant_lookup.context.open_reader",
+            "genomi.capabilities.variant.variant_lookup.context.open_approved_agi_revision",
             side_effect=AssertionError(
                 "the exact investigation path must use the boundary reader"
             ),

@@ -12,8 +12,10 @@ import errno
 import json
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, TextIO
 
 PRIVATE_DIRECTORY_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
@@ -88,7 +90,17 @@ def atomic_write_private_text(
     private_root: str | Path | None = None,
     encoding: str = "utf-8",
 ) -> Path:
-    """Atomically replace ``path`` with private text without following links."""
+    """Atomically replace the destination without following links."""
+    with atomic_private_text_writer(path, private_root=private_root, encoding=encoding) as handle:
+        handle.write(text)
+    return _absolute(path)
+
+
+@contextmanager
+def atomic_private_text_writer(
+    path: str | Path, *, private_root: str | Path | None = None, encoding: str = "utf-8",
+) -> Iterator[TextIO]:
+    """Publish the private file only after the entire stream has been written."""
 
     target = _absolute(path)
     _prepare_private_parent(target, private_root=private_root)
@@ -105,7 +117,7 @@ def atomic_write_private_text(
         os.fchmod(descriptor, PRIVATE_FILE_MODE)
         with os.fdopen(descriptor, "w", encoding=encoding) as handle:
             descriptor_open = False
-            handle.write(text)
+            yield handle
             handle.flush()
             os.fsync(handle.fileno())
 
@@ -115,7 +127,6 @@ def atomic_write_private_text(
         _refuse_symlink(target)
         os.replace(temporary, target)
         _fsync_directory(target.parent)
-        return target
     finally:
         if descriptor_open:
             os.close(descriptor)

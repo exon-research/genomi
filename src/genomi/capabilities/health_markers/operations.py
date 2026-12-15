@@ -71,42 +71,43 @@ def scan_markers(
     genotyped_domains: list[str] = []
     call_state_counts = dict.fromkeys(genotyping.CALL_STATES, 0)
     effect_allele_markers = 0
-    for domain_id in selected_domains:
-        definition = catalog.DOMAIN_DEFINITIONS[domain_id]
-        observations_by_rsid: dict[str, JsonObject] = {}
-        for record in catalog.marker_records([domain_id]):
-            observation = genotyping.observe_marker(
-                reader, record, genome_build=genome_build, reference_fasta=reference_fasta
-            )
-            observations_by_rsid[record["rsid"]] = observation
-            call_state_counts[observation["call_state"]] += 1
-            if observation["call_state"] == genotyping.GENOTYPE_OBSERVED and observation["effect_allele_copies"]:
-                effect_allele_markers += 1
-            locus = record["locus"][genome_build]
-            marker_calls.append(
-                {
-                    "rsid": record["rsid"],
-                    "gene": record["gene"],
-                    "allele_name": record["allele_name"],
-                    "condition": definition["label"],
-                    "domain_id": domain_id,
-                    "position": f"{locus['chrom']}:{locus['pos']}",
-                    "effect_allele": record["effect_allele"],
-                    **observation,
-                }
-            )
-            if "observed_genotype" in observation:
-                marker_evidence.append(_evidence_row(record))
-        if any(
-            observation["call_state"] == genotyping.GENOTYPE_OBSERVED for observation in observations_by_rsid.values()
-        ):
-            genotyped_domains.append(domain_id)
-            clinical_measurements.extend(
-                {"domain_id": domain_id, **measurement}
-                for measurement in measurement_catalog.clinical_measurements(domain_id)
-            )
-        if definition.get("haplotype_system") == "apoe_epsilon":
-            haplotype_calls.append({"domain_id": domain_id, **genotyping.apoe_epsilon_call(observations_by_rsid)})
+    with reader.locus_genotypes() as resolver:
+        for domain_id in selected_domains:
+            definition = catalog.DOMAIN_DEFINITIONS[domain_id]
+            observations_by_rsid: dict[str, JsonObject] = {}
+            for record in catalog.marker_records([domain_id]):
+                observation = genotyping.observe_marker(
+                    resolver, record, genome_build=genome_build, reference_fasta=reference_fasta
+                )
+                observations_by_rsid[record["rsid"]] = observation
+                call_state_counts[observation["call_state"]] += 1
+                if observation["call_state"] == genotyping.GENOTYPE_OBSERVED and observation["effect_allele_copies"]:
+                    effect_allele_markers += 1
+                locus = record["locus"][genome_build]
+                marker_calls.append(
+                    {
+                        "rsid": record["rsid"],
+                        "gene": record["gene"],
+                        "allele_name": record["allele_name"],
+                        "condition": definition["label"],
+                        "domain_id": domain_id,
+                        "position": f"{locus['chrom']}:{locus['pos']}",
+                        "effect_allele": record["effect_allele"],
+                        **observation,
+                    }
+                )
+                if "observed_genotype" in observation:
+                    marker_evidence.append(_evidence_row(record))
+            if any(
+                observation["call_state"] == genotyping.GENOTYPE_OBSERVED for observation in observations_by_rsid.values()
+            ):
+                genotyped_domains.append(domain_id)
+                clinical_measurements.extend(
+                    {"domain_id": domain_id, **measurement}
+                    for measurement in measurement_catalog.clinical_measurements(domain_id)
+                )
+            if definition.get("haplotype_system") == "apoe_epsilon":
+                haplotype_calls.append({"domain_id": domain_id, **genotyping.apoe_epsilon_call(observations_by_rsid)})
 
     genotyped = call_state_counts[genotyping.GENOTYPE_OBSERVED]
     marker_count = len(marker_calls)

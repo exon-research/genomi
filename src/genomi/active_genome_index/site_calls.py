@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 
 from ..coordinates import chromosome_aliases
@@ -76,6 +77,22 @@ def callset_scope(connection: sqlite3.Connection) -> str:
     return SCOPE_VARIANT_SITES_ONLY
 
 
+def _panel_contigs(
+    connection: sqlite3.Connection,
+    targets: Sequence[tuple[str, int]] | Sequence[tuple[str, int, int]],
+) -> dict[str, list[str]]:
+    """Avoid repeated probes for absent contig spellings on dense panels."""
+    names = {str(target[0]) for target in targets}
+    aliases = {name: chromosome_aliases(name) for name in names}
+    if len(targets) <= 2 * len(names):
+        return aliases
+    present = {
+        spelling for spelling in {alias for group in aliases.values() for alias in group}
+        if connection.execute("select 1 from records where chrom = ? limit 1", (spelling,)).fetchone()
+    }
+    return {name: [alias for alias in group if alias in present] for name, group in aliases.items()}
+
+
 def classify_site_calls(
     connection: sqlite3.Connection,
     sites: Sequence[tuple[str, int]],
@@ -95,6 +112,7 @@ def classify_site_calls(
     best: dict[int, JsonObject] = {}
     spanning_variants: set[int] = set()
     if sites:
+        contigs = _panel_contigs(connection, sites)
         connection.execute("drop table if exists _agi_site_call_sites")
         connection.execute(
             "create temp table _agi_site_call_sites (site_index integer not null, chrom text not null, pos integer not null)"
@@ -102,11 +120,11 @@ def classify_site_calls(
         try:
             connection.executemany(
                 "insert into _agi_site_call_sites(site_index, chrom, pos) values (?, ?, ?)",
-                [
+                (
                     (site_index, chrom_value, int(pos))
                     for site_index, (chrom, pos) in enumerate(sites)
-                    for chrom_value in chromosome_aliases(str(chrom))
-                ],
+                    for chrom_value in contigs[str(chrom)]
+                ),
             )
             blocks = block_policy(connection)
             for query in (
@@ -191,6 +209,19 @@ def classify_record(
     return {"state": SITE_CALLED, "record_kind": kind}
 
 
+@lru_cache(maxsize=4)
+def _interval_query(alias_count: int) -> str:
+    marks = ", ".join(f":chrom{i}" for i in range(alias_count))
+    return f"""
+        select r.pos, r.end, {_COLUMNS} from records r indexed by records_span_idx
+        where r.chrom in ({marks}) and {covering_sql(":start")}
+        union all
+        select r.pos, r.end, {_COLUMNS} from records r indexed by records_region_idx
+        where r.chrom in ({marks}) and r.pos between :start and :end
+        order by pos
+    """
+
+
 def classify_reference_intervals(
     connection: sqlite3.Connection,
     intervals: Sequence[tuple[str, int, int]],
@@ -205,21 +236,18 @@ def classify_reference_intervals(
     """
     blocks = block_policy(connection)
     masks = EventMasks(connection)
+    queries = {
+        chrom: (_interval_query(len(aliases)), {f"chrom{i}": name for i, name in enumerate(aliases)})
+        for chrom, aliases in _panel_contigs(connection, intervals).items() if aliases
+    }
     results = []
     for chrom, start, end in intervals:
         if start < 1 or end < start:
             raise ValueError("Expected a closed, one-based reference interval")
-        aliases = {f"chrom{i}": name for i, name in enumerate(chromosome_aliases(chrom))}
-        marks = ", ".join(f":{key}" for key in aliases)
-        query = f"""
-            select r.pos, r.end, {_COLUMNS} from records r indexed by records_span_idx
-            where r.chrom in ({marks}) and {covering_sql(":start")}
-            union all
-            select r.pos, r.end, {_COLUMNS} from records r indexed by records_region_idx
-            where r.chrom in ({marks}) and r.pos between :start and :end
-            order by pos
-        """
-        rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks.enabled))
+        rows = ()
+        if str(chrom) in queries:
+            query, aliases = queries[str(chrom)]
+            rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks.enabled))
         through = start - 1
         gap = overlap = False
         worst = {"state": SITE_CALLED, "record_kind": RECORD_KIND_REFERENCE_BLOCK}

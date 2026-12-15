@@ -299,39 +299,6 @@ def _clinvar_snapshot(path: Path, expected: dict[str, Any]) -> Iterator[sqlite3.
         yield connection
 
 
-def _population_cache_identity(connection: sqlite3.Connection) -> dict[str, Any]:
-    rows = [
-        dict(row)
-        for row in connection.execute(
-            """
-            select source, source_version, genome_build, population,
-                   count(*) as records, max(imported_at) as latest_imported_at
-            from population_frequencies
-            group by source, source_version, genome_build, population
-            order by source, source_version, genome_build, population
-            """
-        )
-    ]
-    return {
-        "sources": rows,
-    }
-
-
-def _private_sample_context_identity(connection: sqlite3.Connection) -> dict[str, Any]:
-    tables: dict[str, dict[str, Any]] = {}
-    for table in ("sample_qc", "genotype_support", "region_callability"):
-        row = connection.execute(
-            f"select count(*) as records, max(created_at) as latest_created_at from {table}"
-        ).fetchone()
-        tables[table] = {
-            "records": int(row["records"] or 0),
-            "latest_created_at": row["latest_created_at"],
-        }
-    return {
-        "tables": tables,
-    }
-
-
 def _ensure_schema(connection: sqlite3.Connection) -> None:
     _drop_linked_shared_views(connection)
     if _schema_is_current(connection):

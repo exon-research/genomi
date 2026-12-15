@@ -56,6 +56,15 @@ def test_masked_reference_and_clipped_region_qc(reader):
     assert not qc["can_support_negative_or_reference_claim"]
 
 
+def test_dense_panel_preserves_aliases_gaps_masks_and_input_order(reader):
+    intervals = [("1", 18, 19), ("chr1", 35, 38), ("MT", 12, 13), ("1", 119, 120), ("2", 3, 90)]
+    sites = [span[:2] for span in intervals]
+    single_calls = [reader.classify_site_calls([site])[0] for site in sites]
+    single_spans = [reader.classify_reference_intervals([span])[0] for span in intervals]
+    assert reader.classify_site_calls(sites * 8) == single_calls * 8
+    assert reader.classify_reference_intervals(intervals * 8) == single_spans * 8
+
+
 def test_allow_exact_deletion_without_inferring_other_alleles(reader):
     deletion = reader.resolve_locus_genotype("1", 100, "AT", "A")
     assert deletion["support_status"] == "supported"

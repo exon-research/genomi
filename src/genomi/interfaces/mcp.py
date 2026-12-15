@@ -16,7 +16,7 @@ from ..operations import (
     operation_discovery_payload,
     require_params_in_input_schema,
 )
-from ..runtime import background_jobs, context
+from ..runtime import background_jobs, context, file_digests
 from .presentation import present_error, present_result
 from .evidence_view import job_evidence_view
 
@@ -89,6 +89,7 @@ def handle_request(
             from ..runtime.context.anonymous import begin_anonymous_session
 
             begin_anonymous_session()
+            file_digests.reset_host()
             _FAILED_CALL_COUNTS.clear()
         try:
             from ..lab.agent_runtime import configure_mcp_host
@@ -131,7 +132,8 @@ def handle_request(
         if not isinstance(arguments, dict):
             return _error(request_id, -32602, "tools/call arguments must be an object")
         try:
-            presented = _call_tool(name, dict(arguments), transport=transport)
+            with file_digests.host_scope():
+                presented = _call_tool(name, dict(arguments), transport=transport)
         except OperationError as exc:
             return _tool_error(request_id, name, arguments, exc)
         except Exception as exc:

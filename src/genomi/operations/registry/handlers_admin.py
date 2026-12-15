@@ -591,6 +591,9 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
                 "message": "Explicit session approval is required before searching Active Genome Index metadata.",
             }
         else:
+            from ...runtime.job_context import require_job_revision
+
+            require_job_revision(active)
             private_record = _refresh_active_metadata_index(active)
             result = retrieval_index.search_index(
                 str(private_record["index_path"]),

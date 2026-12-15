@@ -10,6 +10,7 @@ from ..runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, run_output_path
 from ..runtime.sqlite_support import DEFAULT_BUSY_TIMEOUT_SECONDS
 from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
 from .intervals import SPAN_INDEX_SQL
+from .read_scope import check_registered_file
 from .agi_info import merge_info_blocks, pack_info
 from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
 from .vcf import VcfHeader
@@ -99,6 +100,7 @@ def connect(agi_path: str | Path) -> sqlite3.Connection:
 
 def connect_existing(agi_path: str | Path) -> sqlite3.Connection:
     path = Path(agi_path)
+    check_registered_file(path)
     if not path.exists():
         raise FileNotFoundError(f"Active Genome Index not found: {path}; run `genomi call genomi.parse_source` to create it first")
     return connect(path)
@@ -106,6 +108,7 @@ def connect_existing(agi_path: str | Path) -> sqlite3.Connection:
 
 def connect_existing_readonly(agi_path: str | Path) -> sqlite3.Connection:
     path = Path(agi_path)
+    check_registered_file(path)
     if not path.exists():
         raise FileNotFoundError(f"Active Genome Index not found: {path}; run `genomi call genomi.parse_source` to create it first")
     connection = connect_readonly_sqlite(path)

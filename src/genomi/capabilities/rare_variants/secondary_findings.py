@@ -227,22 +227,30 @@ def _listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[obs
     site_specific_genes = [
         gene for gene, definition in acmg.GENES.items() if definition["reporting_rule"] == acmg.HFE_C282Y_TWO_COPIES
     ]
+    truncating_genes = [
+        gene for gene, definition in acmg.GENES.items() if definition["reporting_rule"] == acmg.TRUNCATING_ONE_COPY
+    ]
+    pathogenic_by_label: dict[str | None, bool] = {}
     listed: dict[str, set[observed.Allele]] = {}
     for genes, pathogenic_labelled_only in (
         ([gene for gene in acmg.GENES if gene not in site_specific_genes], True),
         (site_specific_genes, False),
     ):
         for record in clinvar_records.iter_clinvar_records_for_genes(
-            evidence_db, genes, genome_build=clinvar_build, pathogenic_labelled_only=pathogenic_labelled_only
+            evidence_db, genes, genome_build=clinvar_build, pathogenic_labelled_only=pathogenic_labelled_only,
+            info_genes=truncating_genes if pathogenic_labelled_only else site_specific_genes,
         ):
             rule = acmg.GENES[record["gene"]]["reporting_rule"]
-            info = record["info"]
             if rule == acmg.HFE_C282Y_TWO_COPIES:
-                covered = acmg.HFE_C282Y_RSID in observed.rsids(info)
+                covered = acmg.HFE_C282Y_RSID in observed.rsids(record["info"])
             else:
-                covered = observed.classification(record["clinical_significance"], info) == observed.PATHOGENIC
+                # INFO refines conflicting submissions, never a P/LP label.
+                label = record["clinical_significance"]
+                if label not in pathogenic_by_label:
+                    pathogenic_by_label[label] = observed.classification(label, {}) == observed.PATHOGENIC
+                covered = pathogenic_by_label[label]
                 if covered and rule == acmg.TRUNCATING_ONE_COPY:
-                    covered = (observed.consequence(info) or {}).get("class") == observed.LOSS_OF_FUNCTION
+                    covered = (observed.consequence(record["info"]) or {}).get("class") == observed.LOSS_OF_FUNCTION
             if covered:
                 listed.setdefault(record["gene"], set()).add(
                     (str(record["chrom"]), int(record["pos"]), str(record["ref"]), str(record["alt"]))

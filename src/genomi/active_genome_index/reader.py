@@ -39,12 +39,12 @@ from ._agi_schema import connect_existing_readonly, read_header_from_active_geno
 from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
-from .genotype_resolver import resolve_locus_genotype as _resolve_locus_genotype
+from .genotype_resolver import LocusResolver
 from .site_calls import classify_reference_intervals as _classify_reference_intervals
 from .site_calls import callset_scope as _callset_scope
 from .site_calls import classify_site_calls as _classify_site_calls
 from . import read_scope
-from .revisions import verify_immutable_agi_revision
+from .revisions import require_same_revision, revision_fingerprint, verify_immutable_agi_revision
 
 JsonObject = dict[str, Any]
 
@@ -101,6 +101,7 @@ class ActiveGenomeIndexReader:
     genome_build: str | None = None
     verified_artifact_sha256: str | None = None
     verified_snapshot_id: str | None = None
+    _verified_file: tuple[int, ...] | None = field(default=None, repr=False)
 
     # --- parse-state identification -------------------------------------
     @property
@@ -405,6 +406,15 @@ class ActiveGenomeIndexReader:
                 skip_ambiguous_palindromic=skip_ambiguous_palindromic,
             )
 
+    @contextlib.contextmanager
+    def locus_genotypes(self) -> Iterator[LocusResolver]:
+        """Resolve a panel on one connection without retaining results between operations."""
+        if self.need is ActiveGenomeIndexNeed.NONE:
+            ensure_active_genome_index_complete(self.agi_path)
+        with self.connect() as connection:
+            connection.execute("begin")
+            yield LocusResolver(connection)
+
     def resolve_locus_genotype(
         self,
         chrom: str,
@@ -417,17 +427,13 @@ class ActiveGenomeIndexReader:
         min_genotype_quality: int = 20,
     ) -> dict[str, Any]:
         """Return AGI-owned support semantics for one target allele."""
-        self.ensure_ready()
-        return _resolve_locus_genotype(
-            self.agi_path,
-            chrom,
-            pos,
-            ref,
-            alt,
-            reference_fasta=reference_fasta,
-            min_depth=min_depth,
-            min_genotype_quality=min_genotype_quality,
-        )
+        with self.locus_genotypes() as resolver:
+            return resolver.resolve_locus_genotype(
+                chrom, pos, ref, alt,
+                reference_fasta=reference_fasta,
+                min_depth=min_depth,
+                min_genotype_quality=min_genotype_quality,
+            )
 
     def event_masks_for_intervals(self, intervals: Sequence[tuple[str, int, int]]) -> list[str | None]:
         """Check combined-source conflicts and event overlaps in interval order."""
@@ -485,6 +491,8 @@ class ActiveGenomeIndexReader:
         self.ensure_ready()
         connection = connect_existing_readonly(self.agi_path)
         try:
+            if self._verified_file is not None:
+                require_same_revision(self.agi_path, self._verified_file)
             yield connection
         finally:
             connection.close()
@@ -504,8 +512,12 @@ class ActiveGenomeIndexReader:
         ``active_genome_index`` rather than reading through ``connect`` directly.
         They still need the same lifecycle gate at the reader boundary.
         """
+        if self._verified_file is not None:
+            require_same_revision(self.agi_path, self._verified_file)
         if self.need is not ActiveGenomeIndexNeed.NONE:
-            ensure_active_genome_index_complete(self.agi_path)
+            ensure_active_genome_index_complete(
+                self.agi_path, expected_agi_snapshot_id=self.verified_snapshot_id or self.readiness.get("agi_snapshot_id"),
+            )
 
 def open_reader(
     agi_path: str | Path,
@@ -514,6 +526,7 @@ def open_reader(
     genome_build: str | None = None,
     expected_artifact_sha256: str | None = None,
     expected_snapshot_id: str | None = None,
+    agi_verification_scope: tuple | None = None,
 ) -> ActiveGenomeIndexReader:
     """Build an :class:`ActiveGenomeIndexReader` bound to one index path.
 
@@ -526,7 +539,7 @@ def open_reader(
     the lazy gate raises and what gets stamped ``reference_pending`` downstream.
     """
     path = Path(agi_path)
-    before = read_scope.fingerprint(path)
+    before = revision_fingerprint(path) if expected_artifact_sha256 is not None else None
     verified_identity: JsonObject | None = None
     if expected_artifact_sha256 is not None:
         if expected_snapshot_id:
@@ -537,9 +550,11 @@ def open_reader(
             path,
             expected_artifact_sha256=expected_artifact_sha256,
             expected_snapshot_id=expected_snapshot_id,
+            agi_verification_scope=agi_verification_scope,
         )
     readiness = active_genome_index_readiness(path)
     if verified_identity is not None:
+        require_same_revision(path, before)
         read_scope.bind_snapshot(verified_identity.get("agi_snapshot_id"))
         read_scope.remember(path, before, verified_identity, readiness)
     return ActiveGenomeIndexReader(
@@ -547,6 +562,7 @@ def open_reader(
         need=need,
         readiness=readiness,
         genome_build=genome_build,
+        _verified_file=before,
         verified_artifact_sha256=(
             str(verified_identity["agi_artifact_sha256"])
             if verified_identity is not None

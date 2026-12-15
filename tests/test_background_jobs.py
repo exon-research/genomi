@@ -82,6 +82,22 @@ class BackgroundJobTests(GenomiRuntimeTestCase):
         self.assertEqual(completed["job_id"], "newer")
         self.assertEqual(active["job_id"], "running")
 
+    def test_first_lookup_reads_only_relevant_jobs_and_verifies_colliding_prefixes(self) -> None:
+        target = "health_markers.review_genome"
+        same_prefix = "health.markers_review_genome"
+        digest = background_jobs.operation_params_digest(target, {})
+        for operation in ("decode.render_dashboard", same_prefix, target):
+            job_id = background_jobs._new_job_id(operation)
+            background_jobs.write_job(
+                background_jobs.jobs_dir() / f"{job_id}.json",
+                {"operation": operation, "params_digest": digest, "job_id": job_id,
+                 "status": "queued", "created_at": "1" if operation == target else "2"},
+            )
+        with mock.patch.object(background_jobs, "read_job", wraps=background_jobs.read_job) as read:
+            job = background_jobs.find_active_job(target, digest)
+        self.assertEqual((job["operation"], read.call_count), (target, 2))
+        self.assertEqual(background_jobs.find_active_job(same_prefix, digest)["operation"], same_prefix)
+
     def test_active_lookup_refreshes_replaced_files_and_keeps_completed_results_available(self) -> None:
         operation = "genomi.list_resources"
         digest = background_jobs.operation_params_digest(operation, {})

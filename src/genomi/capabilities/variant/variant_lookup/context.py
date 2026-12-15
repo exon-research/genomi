@@ -7,12 +7,12 @@ from typing import Any
 from ....active_genome_index.active_genome_index import (
     ActiveGenomeIndexNeed,
     ActiveGenomeIndexReader,
-    open_reader,
 )
 from ....active_genome_index.observations import observed_alleles_from_record
 from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
 from ....evidence.store.clinvar_release import installed_release, stored_release
+from ....runtime.context.agi_access import open_approved_agi_revision
 from ....runtime.libraries import manager as library_manager
 from ..effect_evidence import effect_evidence_actions
 from .parsing import _chrom_aliases, _dedupe_records
@@ -155,12 +155,10 @@ def _sample_context(
         # variants_ready indexes while still surfacing schema lifecycle errors
         # as operation-level failures instead of silently turning them into an
         # empty sample context.
-        reader = bound_agi_reader or open_reader(
-            Path(str(agi_path)),
+        reader = bound_agi_reader or open_approved_agi_revision(
+            run,
             need=ActiveGenomeIndexNeed.VARIANT,
             genome_build=run.get("genome_build"),
-            expected_artifact_sha256=str(run["agi_artifact_sha256"]),
-            expected_snapshot_id=str(run["agi_snapshot_id"]),
         )
         reader.for_personal_evidence()
         if bound_agi_reader is not None and (
@@ -230,12 +228,10 @@ def _support_context(
         reader_key = str(Path(str(agi_path)).resolve(strict=False))
         reader = bound_agi_reader or (opened_agi_readers or {}).get(reader_key)
         if reader is None:
-            reader = open_reader(
-                Path(str(agi_path)),
+            reader = open_approved_agi_revision(
+                run,
                 need=ActiveGenomeIndexNeed.REFERENCE,
                 genome_build=run.get("genome_build") or genome_build,
-                expected_artifact_sha256=str(run["agi_artifact_sha256"]),
-                expected_snapshot_id=str(run["agi_snapshot_id"]),
             )
         reader.for_personal_evidence()
         if bound_agi_reader is not None and (
@@ -245,20 +241,23 @@ def _support_context(
             raise ValueError(
                 "bound Active Genome Index reader does not match the selected run"
             )
-        for target in targets:
-            if target["target_type"] != "allele":
-                continue
-            try:
-                support = reader.resolve_locus_genotype(
-                    str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"])
-                )
-            except Exception:
-                warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")
-                continue
-            genotype_support.append(_support_row_from_reader(
-                support, run=run, selection=selection, target=target,
-                genome_build=reader.genome_build or genome_build,
-            ))
+        if not any(target["target_type"] == "allele" for target in targets):
+            continue
+        with reader.locus_genotypes() as resolver:
+            for target in targets:
+                if target["target_type"] != "allele":
+                    continue
+                try:
+                    support = resolver.resolve_locus_genotype(
+                        str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"])
+                    )
+                except Exception:
+                    warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")
+                    continue
+                genotype_support.append(_support_row_from_reader(
+                    support, run=run, selection=selection, target=target,
+                    genome_build=reader.genome_build or genome_build,
+                ))
     return {
         "genotype_support": _dedupe_records(
             genotype_support[:limit],

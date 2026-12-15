@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.read_scope import bind_snapshot
+from ...runtime.job_context import require_job_revision
 from ...active_genome_index.source_intake.published import finish_publication
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
@@ -143,6 +144,7 @@ def _with_context(
 
         active = resolve_agi_record(resolved, require_approved=True)
     if active is not None:
+        require_job_revision(active)
         bind_snapshot(active.get("agi_snapshot_id"))
         if db and not resolved.get("db"):
             resolved["db"] = active.get("evidence_db")

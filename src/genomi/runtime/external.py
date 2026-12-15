@@ -132,7 +132,7 @@ def read_manifest(path: str | Path) -> dict[str, Any] | None:
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -143,7 +143,7 @@ def matching_manifest(
     required_paths: list[str | Path] | None = None,
 ) -> dict[str, Any] | None:
     manifest = read_manifest(manifest_path)
-    if manifest is None:
+    if not isinstance(manifest, dict):
         return None
     for key, value in expected.items():
         if manifest.get(key) != value:
