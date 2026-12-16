@@ -37,6 +37,38 @@ Recovery of the original files, alignment with a different genome build and
 discovery elsewhere in the genome require the original reads or a complete
 archive. Genomi does not automatically remove the original files.
 
+## Full-span short repeat evidence
+
+Each FASTQ panel stores CFTR observations under `repeat` and seven additional
+tracts under `short_repeats`, independent of ClinVar. Genomi checks the motif
+against the local assembly and requires both adjacent 21-base flanks to be
+unique across both reference strands for these seven tracts. One read must
+span both exact flanks and the complete tract at Phred 30 or better.
+Mates sharing a tract vote once. Conflicting mates, weak reads and other
+spanning sequences, including interruptions, have separate counts.
+
+| Locus and coordinate source | GRCh37 first base | GRCh38 first base | Forward motif | Reference units |
+|---|---:|---:|---|---:|
+| [UGT1A1](https://ncbi.nlm.nih.gov/clinvar/RCV005240418.2/?cmd=HTOn) | 2:234668881 | 2:233760235 | TA | 6 |
+| [ATXN7](https://stripy.org/database/ATXN7) | 3:63898362 | 3:63912686 | CAG | 10 |
+| [HTT](https://stripy.org/database/HTT) | 4:3076604 | 4:3074877 | CAG | 19 |
+| [C9ORF72](https://stripy.org/database/C9ORF72) | 9:27573527 | 9:27573529 | GGCCCC | 3 |
+| [PABPN1](https://stripy.org/database/PABPN1) | 14:23790682 | 14:23321473 | GCG | 6 |
+| [CACNA1A](https://stripy.org/database/CACNA1A) | 19:13318673 | 19:13207859 | CTG | 13 |
+| [DMPK](https://stripy.org/database/DMPK) | 19:46273463 | 19:45770205 | CAG | 20 |
+
+These are one-based, forward-genome positions. A transcribed motif can have
+a different orientation. UGT1A1 counts follow the
+[A(TA)nTAA promoter convention](https://pmc.ncbi.nlm.nih.gov/articles/PMC13519796/).
+The trailing TAA belongs to the right flank, so six units here correspond
+to seven TA units in genomic HGVS notation.
+
+Only uninterrupted observed tracts up to 128 bases can contribute to these
+histograms. With 150-base reads and two 21-base anchors the practical limit
+is 108 bases. The method favors short tracts and can miss an entire longer
+allele, even with many observations of a shorter one. These counts cannot
+exclude expansions, establish a clinical genotype or determine drug response.
+
 ## One-time review
 
 Supply the local paths explicitly in this session for a new read-only review

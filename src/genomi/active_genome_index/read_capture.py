@@ -38,7 +38,7 @@ class Capture:
         self.db = db
         self.member = member
         self.fingerprint = {}
-        self.repeat = None
+        self.repeats = []
         self.sites = Counter()
         self.dropped = self.size = self.fragments = 0
 
@@ -68,7 +68,8 @@ class Capture:
         report.pop("agi_snapshot_id", None)
         report.update(
             library=library, allele_count=len(rows), state_counts=dict(Counter(r["state"] for r in rows.values())),
-            repeat=self.repeat.result(), retained_pair_links=sum(self.sites.values()),
+            repeat=self.repeats[0].result(), short_repeats=[r.result() for r in self.repeats[1:]],
+            retained_pair_links=sum(self.sites.values()),
             omitted_pair_links=self.dropped, fragment_payload_bytes=self.size,
             max_examples_per_site=_MAX_PER_SITE, max_fragment_payload_bytes=_MAX_BYTES,
         )
@@ -118,6 +119,10 @@ def regional(panel, db, chrom, start, end, limit, allele=None):
     repeat = panel["repeat"]
     if chrom == repeat["chrom"] and start <= repeat["end"] and end >= repeat["pos"]:
         result["repeat"] = repeat
+    nearby = [r for r in panel.get("short_repeats", ())
+              if chrom == r["chrom"] and start <= r["end"] and end >= r["pos"]]
+    if nearby:
+        result["short_repeats"] = nearby
     where = " and ref=? and alt=?" if allele else ""
     sql = ("select chrom,pos,ref,alt,state,reference_pairs,alternate_pairs,other_pairs,ambiguous_pairs "
            "from agi_read_alleles where member=? and chrom=? and pos between ? and ?" + where +
@@ -128,7 +133,7 @@ def regional(panel, db, chrom, start, end, limit, allele=None):
         result["alleles"] = rows[:limit]
         if len(rows) > limit:
             result["truncated"] = True
-    if rows or "repeat" in result:
+    if rows or "repeat" in result or nearby:
         return result
     return None
 
@@ -148,9 +153,9 @@ def inspect(db, member, region, limit):
     key = panel["member"]
     details = regional(panel, db, chrom, start, end, 5000) or {}
     sites = {a["pos"] for a in details.get("alleles", []) if a["state"] in ("observed", "no_informative_pair")}
-    repeat = details.get("repeat")
-    if repeat and repeat["state"] in ("observed", "no_informative_pair"):
-        sites.add(repeat["pos"])
+    for repeat in (details.get("repeat"), *details.get("short_repeats", ())):
+        if repeat and repeat["state"] in ("observed", "no_informative_pair"):
+            sites.add(repeat["pos"])
     rows = []
     seen = set()
     for pos in sorted(sites):
@@ -173,7 +178,7 @@ def _counts(values, maximum):
 
 
 def _check_panel(panel, build):
-    from .repeat_windows import _START, _REFERENCE
+    from . import repeat_windows
     from .paired_windows import WIDTH
 
     total = panel["read_pair_count"]
@@ -193,31 +198,16 @@ def _check_panel(panel, build):
         raise ValueError("invalid_read_panel_library")
     identity = panel["identity_check"]
     if identity != {"relationship": "verified_alignment"}:
-        if (identity["compared_site_count"] < 100 or identity["heterozygous_site_count"] < 20
-                or identity["discordant_site_count"] * 50 > identity["compared_site_count"]):
+        compared = identity["compared_site_count"]
+        heterozygous = identity["heterozygous_site_count"]
+        discordant = identity["discordant_site_count"]
+        control_count = identity["control_site_count"]
+        accounted = [compared, identity["ambiguous_site_count"], identity["insufficient_depth_site_count"]]
+        if (any(type(n) is not int or n < 0 for n in (*accounted, heterozygous, discordant, control_count))
+                or compared < 100 or not 20 <= heterozygous <= compared - 20
+                or discordant * 50 > compared or sum(accounted) != control_count):
             raise ValueError("invalid_read_identity")
-    repeat = panel["repeat"]
-    if (repeat["gene"] != "CFTR" or repeat["chrom"] != "7" or repeat["pos"] != _START[build]
-            or repeat["end"] != repeat["pos"] + len(_REFERENCE) - 1
-            or repeat["state"] not in {"observed", "no_informative_pair", "reference_unavailable",
-                                       "reference_mismatch", "nonunique_flank"}):
-        raise ValueError("invalid_repeat_target")
-    tracts = repeat["tracts"]
-    if bool(tracts) != (repeat["state"] == "observed"):
-        raise ValueError("invalid_repeat_observation")
-    seen = set()
-    counts = [repeat[k] for k in ("low_quality_pairs", "discordant_pairs", "other_pairs")]
-    for row in tracts:
-        tg, t = row["tg"], row["poly_t"]
-        if (type(tg) is not int or type(t) is not int or min(tg, t) < 1 or 2 * tg + t > 128
-                or (tg, t) in seen or not row["pairs"]):
-            raise ValueError("invalid_repeat_observation")
-        seen.add((tg, t))
-        counts.append(row["pairs"])
-    _counts(counts, total)
-    if sum(counts) and repeat["state"] not in {"observed", "no_informative_pair"}:
-        raise ValueError("invalid_repeat_observation")
-    return repeat
+    return repeat_windows.validate(panel, build)
 
 
 def validate(db, tables):
@@ -248,10 +238,10 @@ def _validate(db, tables):
             raise ValueError("read_panel_membership_mismatch")
         if key != mate and pairs.get(key) != pairs.get(mate):
             raise ValueError("read_panel_mate_mismatch")
-        repeat = _check_panel(panel, build)
         sites = Counter()
-        if repeat["state"] in ("observed", "no_informative_pair"):
-            sites[repeat["chrom"], repeat["pos"]] = 0
+        for repeat in _check_panel(panel, build):
+            if repeat["state"] in ("observed", "no_informative_pair"):
+                sites[repeat["chrom"], repeat["pos"]] = 0
         states = Counter()
         for chrom, pos, ref, alt, state, *counts in db.execute(
                 "select chrom,pos,ref,alt,state,reference_pairs,alternate_pairs,other_pairs,ambiguous_pairs "

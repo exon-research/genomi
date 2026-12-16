@@ -106,3 +106,20 @@ def test_indel_and_tandem_repeat_and_repeated_flank(engine, tmp_path):
     with fasta(tmp_path, SEQ+windows.reverse(right)) as f:
         panel, rejects = review._panel(f, [insertion], {})
     assert rejects[insertion] == "nonunique_flank"
+
+
+@pytest.mark.parametrize("build", ["GRCh37", "GRCh38"])
+def test_tandem_tract_requires_matching_build_reference_and_both_unique_flanks(
+        engine, tmp_path, monkeypatch, build):
+    from genomi.active_genome_index import repeat_windows
+    # The requested assembly alone determines which candidate span to use.
+    monkeypatch.setattr(repeat_windows, "_SIMPLE", (("HTT", "1", 61, 201, b"CAG", 19),))
+    start = 60 if build == "GRCh37" else 200
+    sequence = SEQ[:start] + b"CAG"*19 + SEQ[start:]
+    for reference, expected in [(SEQ, "reference_mismatch"), (sequence, "ready"),
+                                (sequence + windows.reverse(SEQ[start:start + 21]), "nonunique_flank")]:
+        with fasta(tmp_path, reference) as f:
+            probes = repeat_windows.prepare(f, build)
+            review._panel(f, [], {}, probes)
+        assert probes[1].state == expected
+        assert probes[1].start == start + 1

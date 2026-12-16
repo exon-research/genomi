@@ -49,19 +49,24 @@ def _window(fasta, names, site, ref=None, alt=None):
     return Window(seq[:WIDTH], center, alt.encode() if alt else b"", seq[-WIDTH:])
 
 
-def _panel(fasta, targets, controls, repeat=None):
+def _panel(fasta, targets, controls, repeats=()):
     names = defaultdict(list)
     for name in fasta.references:
         names[name.removeprefix("chr")].append(name)
     probes = {a: _window(fasta, names, a[:2], *a[2:]) for a in targets}
     probes.update({s: _window(fasta, names, s) for s in controls})
     flanks = {k for w in probes.values() if isinstance(w, Window) for k in (w.left, w.right)}
-    if repeat and repeat.seed:
-        flanks.add(repeat.seed)
+    ready = [r for r in repeats if r.state == "ready"]
+    flanks.update(seed for r in ready for seed in r.seeds)
     valid = windows.unique_flanks(fasta, flanks)
-    if repeat and repeat.seed and repeat.seed not in valid:
-        repeat.state = "nonunique_flank"
     panel = defaultdict(list)
+    for repeat in ready:
+        if all(seed in valid for seed in repeat.seeds):
+            # Dispatch the expensive two-flank check only for pairs that
+            # contain this repeat's first seed, on either strand.
+            panel[repeat.seeds[0]].append((None, repeat))
+        else:
+            repeat.state = "nonunique_flank"
     rejected = {}
     for key, w in probes.items():
         if isinstance(w, str):
@@ -73,13 +78,16 @@ def _panel(fasta, targets, controls, repeat=None):
     return dict(panel), rejected
 
 
-def _observe(seq, quality, panel, observations):
+def _observe(seq, quality, panel, observations, repeat_hits):
     for i in range(len(seq) - 2 * WIDTH):
         j = i + WIDTH
         candidates = panel.get(seq[i:j])
         if not candidates:
             continue
         for key, w in candidates:
+            if key is None:
+                repeat_hits.add(w)
+                continue
             for size in {len(w.ref), len(w.alt)} - {0}:
                 end = j + size
                 if not seq.startswith(w.right, end):
@@ -96,14 +104,16 @@ def _tally(paths, panel, capture=None):
 
     def consume(pair):
         observations = defaultdict(set)
+        repeat_hits = set()
         for seq, qual in (pair[:2], pair[2:]):
             seq = seq.upper()
-            _observe(seq, qual, panel, observations)
-            _observe(reverse(seq), qual[::-1], panel, observations)
+            _observe(seq, qual, panel, observations, repeat_hits)
+            _observe(reverse(seq), qual[::-1], panel, observations, repeat_hits)
         if capture:
             sites = {key[:2] for key in observations if len(key) == 4}
-            if capture.repeat.observe(pair, _MIN_PHRED):
-                sites.add(("7", capture.repeat.start))
+            for repeat in repeat_hits:
+                if repeat.observe(pair, _MIN_PHRED):
+                    sites.add((repeat.chrom, repeat.start))
             if sites:
                 capture.retain(sites, pair)
         for key, seen in observations.items():
@@ -112,10 +122,7 @@ def _tally(paths, panel, capture=None):
             else:
                 ambiguous[key] += 1
 
-    seeds = set(panel)
-    if capture and capture.repeat.state == "ready":
-        seeds.add(capture.repeat.seed)
-    total = windows.stream(paths, seeds, consume)
+    total = windows.stream(paths, set(panel), consume)
     return counts, ambiguous, total
 
 
@@ -127,13 +134,16 @@ def review(reader, targets, paths, reference, *, capture=None, verified_alignmen
     reference = local_file(Path(reference))
     fai = local_file(Path(str(reference) + ".fai"))
     checked = [windows.file_key(p.stat()) for p in (reference, fai, *paths)]
-    controls = {} if verified_alignment else read_controls.controls(reader, {(c.removeprefix("chr"), p) for c, p, _, _ in targets})
     with pysam.FastaFile(str(reference)) as fasta:
-        repeat = None
+        repeats = []
+        excluded = {(c.removeprefix("chr"), p) for c, p, _, _ in targets}
         if capture:
             from .repeat_windows import prepare
-            repeat = capture.repeat = prepare(fasta, reader.genome_build)
-        panel, rejected = _panel(fasta, targets, controls, repeat)
+            repeats = capture.repeats = prepare(fasta, reader.genome_build)
+            for r in repeats:
+                excluded.update((r.chrom, p) for p in range(r.start, r.start + len(r.reference)))
+        controls = {} if verified_alignment else read_controls.controls(reader, excluded)
+        panel, rejected = _panel(fasta, targets, controls, repeats)
     if not verified_alignment and sum(site not in rejected for site in controls) < 100:
         raise ValueError("insufficient_identity_markers")
     counts, ambiguous, total = _tally(paths, panel, capture)

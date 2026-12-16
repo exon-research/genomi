@@ -227,3 +227,58 @@ class TargetedScreenTests(RareVariantTestCase):
         self.assertEqual(panel["allele_count"], 0)
         current = call_operation(SCREEN, {})["read_review"]
         self.assertEqual(current["unretained_target_count"], 1)
+
+    def test_simple_tracts_are_available_offline_without_spanning_shortcuts(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from genomi.active_genome_index import read_capture, repeat_windows
+        from genomi.active_genome_index.paired_windows import reverse
+        from tests.test_agi_extension import selected
+
+        ref = genomi_data_root() / "reference" / "GRCh38" / "hg38.fa"
+        left, right = b"ACGTATACTTTGTGCAGTGCA", b"TAATGCTATGGCCCGATACCG"
+        ref_tract = left + b"TA" * 6 + right
+        other_tract = left + b"TA" * 7 + right
+        interrupted = left + b"TA" * 3 + b"TG" + b"TA" * 2 + right
+        lines = ref.read_bytes().splitlines()
+        index = lines.index(b">chr2") + 1
+        lines[index] = lines[index][:900] + ref_tract
+        ref.write_bytes(b"\n".join(lines) + b"\n")
+        pysam.faidx(str(ref))
+        extra = [(ref_tract, ref_tract), (b"N" * 70, other_tract),
+                 (ref_tract, other_tract), (interrupted, interrupted),
+                 (ref_tract, ref_tract), (other_tract[:-10], other_tract[10:])]
+        for mate, path in enumerate(self.paths):
+            with gzip.open(path, "ab") as out:
+                for i, pair in enumerate(extra):
+                    seq = reverse(pair[1]) if mate else pair[0]
+                    quality = (b"I" if i != 4 else b"!") * len(seq)
+                    out.write(f"@additional{i}/{mate+1}\n".encode() + seq + b"\n+\n" + quality + b"\n")
+        # Keep the coordinate small while checking the A(TA)nTAA convention.
+        tiny = (("UGT1A1", "2", 99, 922, b"TA", 6), *repeat_windows._SIMPLE[1:])
+        with patch.object(repeat_windows, "_SIMPLE", tiny):
+            saved = call_operation("genomi.parse_source", {"source": {
+                "base_agi_snapshot_id": selected(), "members": [{"path": p} for p in self.paths]}})
+            panel, = saved["preservation"]["retained_evidence"]["read_panels"]
+            for path in (*self.paths, ref):
+                Path(path).unlink()
+            snapshot = selected()
+            region = call_operation("active_genome_index.inspect_reads", {
+                "agi_snapshot_id": snapshot, "member": panel["mate"], "region": "chr2:932-932"})
+            tract, = region["panel"]["short_repeats"]
+            self.assertEqual((tract["gene"], tract["motif"], tract["pos"], tract["end"]),
+                             ("UGT1A1", "TA", 922, 933))
+            self.assertEqual(tract["tracts"], [{"units": 6, "pairs": 1}, {"units": 7, "pairs": 1}])
+            self.assertEqual((tract["discordant_pairs"], tract["low_quality_pairs"], tract["other_pairs"]),
+                             (1, 1, 1))
+            self.assertEqual(region["retained_pairs"], 5)
+            check = call_operation("active_genome_index.verify_integrity", {"agi_snapshot_id": snapshot})
+            self.assertEqual(check["integrity"], "verified")
+            altered = deepcopy(panel)
+            altered["identity_check"]["compared_site_count"] += 1
+            with self.assertRaisesRegex(ValueError, "invalid_read_identity"):
+                read_capture._check_panel(altered, "GRCh38")
+            altered = deepcopy(panel)
+            altered["short_repeats"][0]["tracts"][0]["units"] = 65
+            with self.assertRaisesRegex(ValueError, "invalid_repeat_observation"):
+                read_capture._check_panel(altered, "GRCh38")
