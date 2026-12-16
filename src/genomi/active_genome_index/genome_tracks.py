@@ -44,12 +44,27 @@ def summaries(db):
         "select 1 from sqlite_master where type='table' and name='agi_genome_tracks'"
     ).fetchone():
         return []
-    return [
+    reports = [
         dict(json.loads(raw), member=member)
         for member, raw in db.execute(
             "select member,report from agi_genome_tracks order by member"
         )
     ]
+    metadata = db.execute(
+        "select 1 from sqlite_master where type='table' and name='metadata'"
+    ).fetchone()
+    if metadata:
+        row = db.execute("select value from metadata where key='members'").fetchone()
+        members = json.loads(row[0]) if row else []
+        for report in reports:
+            shared = [
+                m["member"]
+                for m in members
+                if m.get("shared_depth_member") == report["member"]
+            ]
+            if shared:
+                report["shared_members"] = shared
+    return reports
 
 
 def _header(member, chrom, pos, end):
@@ -139,6 +154,11 @@ def regions(db, chrom, start, end, limit, *, member=None):
         result.append(
             {
                 "member": key,
+                **(
+                    {"shared_members": panel["shared_members"]}
+                    if "shared_members" in panel
+                    else {}
+                ),
                 "method": panel["method"],
                 "unit": "primary_read",
                 "min_mapping_quality": 20,
@@ -170,7 +190,8 @@ def inspect(db, member, region, limit):
         (
             p
             for p in summaries(db)
-            if p["member"] == member and p["state"] == "observed"
+            if (p["member"] == member or member in p.get("shared_members", ()))
+            and p["state"] == "observed"
         ),
         None,
     )
@@ -188,7 +209,7 @@ def inspect(db, member, region, limit):
     rows = db.execute(
         "select pos,reason,payload from agi_genome_examples where member=? and chrom=? "
         "and pos between ? and ? order by pos,rowid limit ?",
-        (member, chrom, start, end, limit + 1),
+        (panel["member"], chrom, start, end, limit + 1),
     )
     observations = [
         dict(anchor=loc, reason=reason, **_example(payload))

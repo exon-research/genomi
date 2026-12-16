@@ -52,6 +52,49 @@ recover reads that were never supplied. Reference FASTA files, external
 sidecars and installed software are outside the archive. A rerun with a
 different caller version can produce different results.
 
+## Genome-wide observations
+
+See the [retention receipt](agi-retention.md) for each input. A successful
+`genome_tracks` entry describes measured positions, saturated positions,
+exceptions and bounded examples. VCFs, arrays and bundles without reads
+provide no such measurements. Existing observations stay distinct across
+different alignments. Identical inputs can share a track.
+
+For paired short reads with an established callset, Genomi streams a
+separate minimap2 short-read alignment using a sparse index on the local
+reference. This trades some mapping sensitivity for lower memory use.
+It consumes the input again after the identity and targeted pass. The
+projection uses temporary compressed tiles, without constructing a
+coordinate-sorted BAM. An existing BAM/CRAM or the alignment used to
+call standalone reads can supply the same observations directly.
+A missing native projection engine or aligner is explicit in the receipt.
+The reference digest, method and mapping options identify the source.
+
+Use `active_genome_index.classify_region_callability` for per-position
+evidence or `active_genome_index.classify_genotype_support` at the anchor.
+These supplementary counts never override the original calls. Each primary
+read counts independently, including overlapping mates. Secondary,
+supplementary, QC-failed and duplicate-flagged records do not contribute.
+The new alignment does not mark duplicates. Channels cover:
+
+- A, C, G and T split by strand at mapping quality 20 or above (excluding
+  unknown 255) and base quality 20 or above. Depth in the 20–29 base
+  quality band is recorded separately within this sum.
+- Low or unavailable base quality and uncalled bases, low or unavailable
+  mapping quality, inserted events at their left anchor, and deletions.
+  Indel channels require mapping quality but do not infer allele identity.
+- Each channel saturates at 255. A flagged position provides lower bounds.
+  An uncovered or missing position cannot establish a reference call.
+
+`active_genome_index.inspect_reads` returns target examples or sampled
+exceptional reads starting in the interval. Use `region="unmapped"` for
+unplaced examples. Each category retains up to two examples per hashed
+64-kb location bucket and 127 unmapped examples per track, with a combined
+256 MiB compressed payload limit. Long sequences over 2,048 bases and
+CIGARs over 4,096 characters are excluded from examples. Categories can
+overlap. An empty sample cannot establish absence. Raw read names are
+discarded. The counts and examples cannot reconstruct the input.
+
 ## Import and check
 
 For a compact import, supply an approved path to `genomi.parse_source`.

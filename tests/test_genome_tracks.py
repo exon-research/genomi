@@ -137,3 +137,51 @@ def test_unavailable_native_reader_is_explicit(reference, tmp_path, monkeypatch)
             )["covered_positions"]
             == 0
         )
+
+
+def test_paired_projection_matches_reference_in_both_directions(tmp_path):
+    import random
+    from genomi.active_genome_index.paired_windows import reverse
+
+    rng = random.Random(104)
+    seq = "".join(rng.choices("ACGT", k=8192))
+    ref = tmp_path / "ref.fasta"
+    ref.write_text(">chr1\n" + seq + "\n")
+    pysam.faidx(str(ref))
+    pair = [tmp_path / "pair.1.fq", tmp_path / "pair.2.fq"]
+    bases = [seq[100:250], reverse(seq[200:350].encode()).decode()]
+    for i, (file, read) in enumerate(zip(pair, bases, strict=True), 1):
+        file.write_text(f"@synthetic/{i}\n{read}\n+\n{'I' * 150}\n")
+    with closing(sqlite3.connect(":memory:")) as db:
+        projection.project(db, 0, ref, tmp_path, paths=pair, expected=1)
+        for f in [*pair, ref]:
+            f.unlink()
+        tracks.validate(db, tracks.TABLES)
+        (report,) = tracks.summaries(db)
+        assert report["method"] == "minimap2_sr" and report["primary_reads"] == 2
+        assert report["covered_positions"] == 250
+        (row,) = tracks.regions(db, "1", 215, 215, 1)
+        assert row["observations"][0]["base_counts_forward_reverse"] == {
+            seq[214]: [1, 1]
+        }
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 7, 100, 151, 255])
+def test_exact_match_packing_preserves_all_quality_bands(n):
+    import numpy as np
+
+    seq = ("ACGT" * 64)[:n]
+    qual = ("I5!I!5I" * 40)[:n]
+
+    def projection_for(op):
+        data = f"id\t16\tchr1\t1\t60\t{n}{op}\t*\t0\t0\t{seq}\t{qual}\n".encode()
+        bins, _, _ = projection.engine.pack(data, {"chr1": n}, bytearray(655360))
+        m = np.zeros((16, n), dtype=np.uint8)
+        projection.engine.accumulate(bins[0][2], seq.encode(), m)
+        return m
+
+    projected = projection_for("=")
+    assert projected[1].sum() == n - qual.count("!")
+    assert projected[11].sum() == qual.count("5")
+    assert projected[12].sum() == qual.count("!")
+    assert np.array_equal(projected, projection_for("M"))

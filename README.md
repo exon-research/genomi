@@ -379,7 +379,12 @@ Importing paired FASTQs with an established small-variant callset saves
 review CFTR TG/poly-T lengths, matching pairs for secondary findings from
 the installed ClinVar panel, and selected reads with their quality scores
 even after the FASTQs go offline. Check the import receipt for gaps. Future
-whole-genome reanalysis still requires the original reads.
+whole-genome realignment still requires the original reads.
+
+For new regions beyond the panel, Genomi also stores [genome-wide base
+counts](docs/agi-storage.md#genome-wide-observations) when alignment evidence
+is available. The [retention receipt](docs/agi-retention.md) lists what can
+be queried offline for each input, including any missing tracks.
 
 Direct-to-consumer providers are supported natively too. Hand Genomi the
 deliverable straight from your account export and it figures out the rest:

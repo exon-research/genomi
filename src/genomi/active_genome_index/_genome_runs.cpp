@@ -109,7 +109,7 @@ struct Batch {
             if ((consumes && q+n>f[9].n) || (spans && r+n>it->second)) throw std::invalid_argument("span");
             if (code=='I'||code=='D') indel=true;
             if (code=='S'||code=='H') clipped=true;
-            if (aligned || code=='D' || code=='I') {
+            if (aligned || (!poor && (code=='D' || code=='I'))) {
                 unsigned len=code=='I'?1:n;
                 uint64_t start=code=='I' && r ? r-1:r;
                 if (start+len>it->second || len>16777216u) throw std::invalid_argument("length");
@@ -118,15 +118,27 @@ struct Batch {
                     Text &out=tiles[unsigned((start+j)/TILE)];
                     unsigned type=poor?3:code=='I'?1:code=='D'?2:0;
                     little(out,at,3); little(out,count,2);
-                    out.push_back(char(type | ((flag&16)?4:0)));
+                    // Exact matches require only a 2-bit quality band. Literal M/X
+                    // operations retain the base as well until reference comparison.
+                    bool packed=!type && code=='=';
+                    out.push_back(char(type | ((flag&16)?4:0) | (packed?8:0)));
                     if (!type) {
+                        unsigned bands=0;
                         for(unsigned z=0;z<count;z++) {
                             size_t k=q+j+z;
                             int score=noqual?0:int(f[10].p[k])-33;
                             if (score<0 || score>93) throw std::invalid_argument("phred");
-                            int b=code=='='?0:base(f[9].p[k]);
                             if (score<20) weak=true;
-                            out.push_back(char(score<20?16:(score<30?8:0)|b));
+                            unsigned band=score<20?2:score<30?1:0;
+                            if (packed) {
+                                bands |= band << (2*(z&3));
+                                if ((z&3)==3 || z+1==count) {
+                                    out.push_back(char(bands));
+                                    bands=0;
+                                }
+                            } else {
+                                out.push_back(char(band==2?16:(band<<3)|base(f[9].p[k])));
+                            }
                         }
                     }
                     j+=count;
@@ -200,10 +212,25 @@ PyObject *accumulate(PyObject *,PyObject *args) {
         if(end-data<6) {ok=false;break;}
         unsigned at=data[0]+256u*data[1]+65536u*data[2];
         unsigned count=data[3]+256u*data[4],type=data[5]&3,strand=(data[5]>>2)&1;
-        if(data[5]>7 || !count || at+count>width) {ok=false;break;}
+        bool packed=data[5]&8;
+        if(data[5]>15 || (packed && type) || !count || at+count>width) {ok=false;break;}
         data+=6;
         if(type) {
             for(unsigned i=at;i<at+count;i++) add(type+12,i);
+            continue;
+        }
+        if(packed) {
+            unsigned bytes=(count+3)/4;
+            if(end-data<bytes) {ok=false;break;}
+            for(unsigned j=0;j<count;j++) {
+                unsigned band=(data[j/4]>>(2*(j&3)))&3;
+                if(band==3) {ok=false;break;}
+                int b=base(ref[at+j]);
+                if(band==2 || b<1 || b>4) {add(12,at+j); continue;}
+                if(band) add(10+strand,at+j);
+                add(strand,at+j);
+            }
+            data+=bytes;
             continue;
         }
         if(end-data<count) {ok=false;break;}

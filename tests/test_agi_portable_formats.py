@@ -79,6 +79,20 @@ def test_alignments_and_independent_fragment_depth(format_name, tmp_path, monkey
     result = call_operation("active_genome_index.classify_genotype_support",
                             {"chrom": "1", "pos": 111, "ref": "A", "alt": "G"})
     assert result["sample_observation"]["alt_allele_count"] == 2
+    assert "query_retained_position_counts" in receipt["offline_operations"]
+    for track in result["genome_tracks"]:
+        point, = track["observations"]
+        assert point["base_counts_forward_reverse"] == {"G": [24, 0]}
+        assert point["q20_depth"] == 24
+    shared, = result["genome_tracks"]
+    if format_name == "multi":
+        assert len(shared["shared_members"]) == 1
+    observed_examples = call_operation("active_genome_index.inspect_reads", {
+        "agi_snapshot_id":run["agi_snapshot_id"], "member":result["genome_tracks"][0]["member"],
+        "region":"1:1-30", "limit":1,
+    })
+    assert observed_examples["scope"] == "exceptional_read_starts"
+    assert observed_examples["examples"][0]["reason"] in {"low_mapping_quality","low_base_quality","supplementary"}
     if format_name == "multi":
         observation = call_operation("active_genome_index.classify_region_callability", {"region": "1:101-115"})
         depth = observation["combined_evidence"]["alignment_depth"]

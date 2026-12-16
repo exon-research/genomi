@@ -34,6 +34,9 @@ def assessment(agi_reader, fmt, evidence, *, mode, verified_originals):
     """Distinguish data never supplied, data lost in compact mode and a verified archive."""
     panels = {p["member"]: p for p in evidence.get("read_panels", ())}
     tracks = {t["member"]: t for t in evidence.get("genome_tracks", ())}
+    for track in evidence.get("genome_tracks", ()):
+        for member in track.get("shared_members", ()):
+            tracks[member] = track
     if fmt == "multi":
         members = [(m["member"], m["format"], m["role"])
                    for m in agi_reader.agi_member_sources() if m["role"] != "reads_2"]

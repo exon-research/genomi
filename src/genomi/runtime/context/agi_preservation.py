@@ -258,9 +258,11 @@ def inspect_reads(snapshot, member, region, limit, reference):
     with archive.ensure_lease():
         run, reader = selected_reader(snapshot)
         retained = reader.inspect_captured_reads(member, region, limit)
-        if (retained is not None and
-                (retained["scope"] != "exceptional_read_starts" or region == "unmapped"
-                 or run.get("storage_mode") != "complete" or retained.get("panel"))):
+        archived_alignment = run.get("agi_source_format") in ("bam", "cram")
+        if run.get("agi_source_format") == "multi" and run.get("agi_archive_sha256"):
+            archived_alignment = any(row["member"] == member and row["role"] == "alignment"
+                                     for row in reader.agi_member_sources())
+        if retained is not None and (not run.get("agi_archive_sha256") or not archived_alignment or region == "unmapped"):
             _selected(snapshot)
             return {**retained, "member": member, "agi_snapshot_id": snapshot}
         key, _ = require_archive(run)

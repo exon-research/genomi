@@ -4,9 +4,11 @@
 
 Import both mates as members of the [same sample](multi-file-agi.md).
 With a sufficiently informative VCF or gVCF, Genomi checks sample identity
-and captures the evidence below in one targeted pass, without a whole-genome
-alignment. Without a suitable callset, standalone reads need local alignment
-and variant calling. Supplying a pair to a screen alone is read-only.
+and captures the evidence below in a targeted pass. Import also streams
+a [genome-wide observation track](agi-storage.md#genome-wide-observations)
+when the local projection tools are available. Without a suitable callset,
+standalone reads need local alignment and variant calling. Supplying a pair
+to a screen alone is read-only and skips genome-wide alignment.
 
 - The installed, matching ClinVar release supplies the ACMG panel at intake.
   Genomi records eligible allele counts and the reasons for rejected targets.

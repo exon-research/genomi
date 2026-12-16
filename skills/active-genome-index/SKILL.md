@@ -58,9 +58,11 @@ Consult the relevant evidence skill before interpreting health implications.
   Check the available quality fields and reference blocks before claiming coverage.
 - BAM and CRAM alignments need a matching local reference FASTA for calling.
 - Supply both paired FASTQs as group members with a substantial small-variant
-  callset or its approved base snapshot for targeted import. A matching local
-  FASTA is required. Check the preservation receipt for CFTR tract counts,
-  installed ClinVar scope and retained examples. Standalone FASTQ or sparse
+  callset or its approved base snapshot and a matching local FASTA. Check
+  the retention receipt for repeat observations, ClinVar scope, genome-wide
+  base counts and exceptional samples. Query counts with region callability.
+  Read counts may include overlapping mates and cannot replace calls.
+  Standalone FASTQ or sparse
   callsets need local alignment tools (`wgs-alignment`). Supply R1 for
   automatic R2 detection on a standalone import.
 - GRCh37 consumer genotypes from 23andMe, AncestryDNA, MyHeritage,
@@ -263,7 +265,7 @@ Supply the expected digest, the confirmed profile nickname and a backup explicit
 
 ### active_genome_index.inspect_reads
 
-Inspect retained FASTQ evidence at targeted anchors or archived BAM/CRAM reads over up to 1,000 bases.
+Inspect retained target reads, exceptional read starts or archived alignments over up to 1,000 bases. Use region `unmapped` for unplaced examples.
 
 **Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
 

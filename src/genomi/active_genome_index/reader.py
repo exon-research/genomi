@@ -165,6 +165,11 @@ class ActiveGenomeIndexReader:
         with self.connect() as db:
             return regions(db, chrom, pos, pos + len(ref) - 1, 1, (ref.upper(), alt.upper()))
 
+    def position_evidence(self, chrom: str, pos: int) -> list[JsonObject]:
+        from . import genome_tracks
+        with self.connect() as db:
+            return genome_tracks.regions(db, chrom, pos, pos, 1)
+
     def inspect_captured_reads(self, member: int, region: str, limit: int) -> JsonObject | None:
         from .read_capture import inspect
         with self.connect() as db:

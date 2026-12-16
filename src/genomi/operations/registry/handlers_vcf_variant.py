@@ -119,6 +119,8 @@ def _agi_genotype_support(params: JsonObject) -> JsonObject:
         _str(params, "chrom"), _int(params, "pos"), _str(params, "ref"), _str(params, "alt")
     ):
         result["read_panels"] = panels
+    if tracks := reader.position_evidence(_str(params, "chrom"), _int(params, "pos")):
+        result["genome_tracks"] = tracks
     return result
 
 

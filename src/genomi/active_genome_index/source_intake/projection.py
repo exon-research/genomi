@@ -66,14 +66,22 @@ def _sam_batches(stream):
 
 def _stored_batches(source):
     batch = bytearray()
+    # A checked lower bound lets sorted BAM/CRAM retire older tiles immediately.
+    order = {name: i for i, name in enumerate(source.references)}
+    previous = (-1, -1)
     for read in source:
+        if read.reference_id >= 0 and read.reference_start >= 0:
+            position = (read.reference_id, read.reference_start)
+            if position < previous:
+                raise ValueError("unsorted_alignment_projection")
+            previous = position
         batch.extend(read.to_string().encode())
         batch.append(10)
         if len(batch) >= _READ:
-            yield bytes(batch)
+            yield bytes(batch), order, previous
             batch.clear()
     if batch:
-        yield bytes(batch)
+        yield bytes(batch), order, previous
 
 
 @contextmanager
@@ -106,6 +114,7 @@ class Spool:
         self.allowance = 0
         self.total = 0
         self.sizes = Counter()
+        self.serial = 0
 
     def add(self, key, data):
         self.buffers[key].extend(data)
@@ -132,7 +141,8 @@ class Spool:
                 raise SpaceLimit(max(0, self.allowance), len(frame), available)
         self.allowance -= len(frame)
         if key not in self.files:
-            self.files[key] = self.root / str(len(self.files))
+            self.files[key] = self.root / str(self.serial)
+            self.serial += 1
         with self.files[key].open("ab") as f:
             f.write(frame)
         self.sizes[key] += len(frame)
@@ -157,14 +167,20 @@ class Spool:
         return matrix
 
 
-def _blocks(db, member, spool, fasta, report):
-    for key in list(spool.buffers):
+def _blocks(db, member, spool, fasta, report, keys=None):
+    if keys is None:
+        keys = set(spool.buffers) | set(spool.files)
+    if not keys:
+        return
+    for key in keys:
         spool.flush(key)
     check_workspace(db)
-    for chrom, tile in sorted(spool.files):
+    for chrom, tile in sorted(keys):
         start = tile * _TILE
         ref = fasta.fetch(chrom, start, start + _TILE).upper().encode()
         matrix = spool.reduce((chrom, tile), ref)
+        del spool.files[chrom, tile]
+        del spool.sizes[chrom, tile]
         step = tracks.BLOCK
         for j in range(0, len(ref), step):
             counts = matrix[:, j : j + step]
@@ -192,7 +208,7 @@ def _blocks(db, member, spool, fasta, report):
 
 
 def _collect(db, member, report, reference, folder, paths, alignment, expected):
-    # One bounded reservoir per hashed 64-kb interval and exception class.
+    # Keep the first two examples per hash bucket and exception class.
     quotas = bytearray([2]) * (65536 * 10)
     quotas[3] = 127
     counters = Counter()
@@ -208,10 +224,21 @@ def _collect(db, member, report, reference, folder, paths, alignment, expected):
         spool = Spool(Path(tmp))
         with _batches(reference, paths, alignment) as batches:
             for batch in batches:
+                if alignment:
+                    batch, order, watermark = batch
                 bins, examples, stats = engine.pack(batch, sizes, quotas)
                 counters.update(dict(zip(tracks.REASONS, stats, strict=True)))
                 for chrom, tile, runs in bins:
                     spool.add((chrom, tile), runs)
+                if alignment:
+                    completed = {
+                        key
+                        for key in set(spool.files) | set(spool.buffers)
+                        if (order[key[0]], (key[1] + 1) * _TILE) < watermark
+                    }
+                    if completed:
+                        _blocks(db, member, spool, fasta, report, completed)
+                        spool.allowance = 0
                 for reason, name, loc, *fields in examples:
                     data = zlib.compress(
                         json.dumps(fields, separators=(",", ":")).encode(), 1

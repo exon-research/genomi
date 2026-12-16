@@ -198,7 +198,7 @@ Genomi 不挑聊天 app。只要 host 会调 MCP 工具、跑得起本地命令�
 
 可以从一份本地 VCF 或 gVCF 开始，也可以[合并导入同一个人的多份文件](docs/multi-file-agi.md)。比如先导入小变异、CNV 和 SV 三份文件，之后再追加双端 FASTQ 或 BAM、CRAM 比对文件。Genomi 会核对样本是否一致，保留旧版快照供你前后比较。原件默认留在原处，只有你确认后才会在同一文件系统内移动。
 
-双端 FASTQ 和有足够核对位点的小变异文件一起导入，或追加到这类 AGI 时，Genomi 默认保存[定向读段证据](docs/targeted-read-review.md)。即使原件离线，也能查看 CFTR 的 TG 和 poly-T 重复长度、已安装 ClinVar 版本中 ACMG 筛查候选的读段计数，以及部分读段及其质量值。导入回执列出实际保留范围。全基因组重新分析仍需要原始读段。
+双端 FASTQ 和有足够核对位点的小变异文件一起导入，或追加到这类 AGI 时，Genomi 默认保存[定向读段证据](docs/targeted-read-review.md)。即使原件离线，也能查看 CFTR 的 TG 和 poly-T 重复长度、已安装 ClinVar 版本中 ACMG 筛查候选的读段计数，以及部分读段及其质量值。有可用比对数据或本地比对工具时，AGI 还会保存[全基因组逐位点计数](docs/agi-storage.md#genome-wide-observations)，并分区抽样保留异常读段。可用这些证据复核面板之外的位置。[导入回执](docs/agi-retention.md)逐项列出实际保留范围。换参考基因组重新比对仍需要完整读段。
 
 主流的消费级 DTC 厂商也原生支持。账户里导出来什么样，原样递给 Genomi，它自己会认：
 
