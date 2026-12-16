@@ -45,6 +45,11 @@ def test_callsets_arrays_and_genome_bundles(case, fmt, write, tmp_path, monkeypa
     source = write(tmp_path / case)
     run = _round_trip(tmp_path, monkeypatch, str(source), [source], genome_build="GRCh37")
     assert run["agi_source_format"] == fmt
+    receipt = call_operation("active_genome_index.summarize", {})["preservation"]
+    scope = "recorded_calls_and_intervals" if fmt in {"vcf", "gvcf", "genome"} else "assayed_array_sites"
+    assert receipt["input_scope"] == [{"member": 0, "format": fmt, "scope": scope}]
+    assert receipt["not_supplied"] == ["sequencing_reads"]
+    assert receipt["backup"]["export_scope"] == "analysis_only"
     result = call_operation("active_genome_index.classify_genotype_support",
                             {"chrom": "1", "pos": 100, "ref": "A", "alt": "C"})
     assert result["agi_snapshot_id"] == run["agi_snapshot_id"]
@@ -65,6 +70,12 @@ def test_alignments_and_independent_fragment_depth(format_name, tmp_path, monkey
     run = _round_trip(tmp_path, monkeypatch, source, paths, reference_fasta=str(reference), genome_build="GRCh38")
     reference.unlink()
     assert run["agi_source_format"] == format_name
+    receipt = call_operation("active_genome_index.summarize", {})["preservation"]
+    observed = {row["format"] for row in receipt["input_scope"] if row["scope"] == "derived_observations"}
+    assert observed == ({"bam", "cram"} if format_name == "multi" else {format_name})
+    assert "revisit_all_alignment_records" in receipt["requires_external_originals"]
+    if "cram" in observed:
+        assert "decode_cram_alignments" in receipt["requires_reference"]
     result = call_operation("active_genome_index.classify_genotype_support",
                             {"chrom": "1", "pos": 111, "ref": "A", "alt": "G"})
     assert result["sample_observation"]["alt_allele_count"] == 2
@@ -122,6 +133,11 @@ def test_compact_fastq_alignment_survives_publication_and_restore(tmp_path, monk
         source = str(paths[0])
     run = _round_trip(tmp_path, monkeypatch, source, paths, reference_fasta=str(reference), genome_build="GRCh38")
     assert run["agi_source_format"] == ("multi" if grouped else "fastq")
+    receipt = call_operation("active_genome_index.summarize", {})["preservation"]
+    pair, = [r for r in receipt["input_scope"] if r["format"] == "fastq"]
+    assert pair["cftr_repeat"] == "reference_unavailable"
+    assert pair["screen_targets"] == 0
+    assert "inspect_sequences_outside_retained_examples" in receipt["requires_external_originals"]
     result = call_operation("active_genome_index.classify_genotype_support",
                             {"chrom": "1", "pos": 351, "ref": seq[350], "alt": alt})
     assert result["sample_observation"]["alt_allele_count"] == 2

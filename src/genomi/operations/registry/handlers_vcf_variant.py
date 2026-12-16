@@ -68,6 +68,13 @@ def _agi_summary(params: JsonObject) -> JsonObject:
     )
     if reader.agi_path.exists() and (evidence := reader.multi_evidence()):
         result["combined_evidence"] = evidence
+    if reader.verified_snapshot_id:
+        from ...runtime.context.agi_preservation import summary_receipt
+        from .agi_access import resolve_agi_record
+
+        run = resolve_agi_record(params, require_approved=True)
+        if run and run.get("agi_snapshot_id") == reader.verified_snapshot_id:
+            result["preservation"] = summary_receipt(run, reader, result.get("combined_evidence", {}))
     return result
 
 

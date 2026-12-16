@@ -58,6 +58,12 @@ def test_compact_checks_each_original_and_never_promises_byte_recovery():
     assert report["storage_mode"] == "compact"
     assert report["original_bytes"] == "not_retained"
     assert report["original_count"] == 3
+    assert report["integrity"] == "not_checked"
+    assert report["backup"] == {"export_scope": "analysis_only", "verification": "not_checked",
+                                 "verify_with": "active_genome_index.verify_backup"}
+    assert {row["scope"] for row in report["input_scope"]} == {
+        "recorded_calls_and_intervals", "copy_number_events", "structural_events",
+    }
     assert report["retained_evidence"] == {
         "call_records": True, "reference_blocks": True, "no_calls": False,
         "structural_observations": True, "fragment_depth": False, "supplemental_calls": False,
@@ -100,6 +106,14 @@ def test_complete_preserves_exact_bytes_across_sessions_without_reopening_files(
     context.approve_agi_access(agi_id=run["agi_id"])
     check = verify()
     assert check["original_bytes"] == "verified"
+    assert "extract_originals" in check["offline_operations"]
+    assert check["backup"]["export_scope"] == "analysis_and_archive"
+    assert check["backup"]["verification"] == "not_checked"
+    assert check["requires_archive"] == ["byte_exact_recovery", "reparse"]
+    assert check["not_supplied"] == ["sequencing_reads"]
+    summary = call_operation("active_genome_index.summarize", {})["preservation"]
+    assert summary["original_bytes"] == "not_checked"
+    assert summary["input_scope"] == check["input_scope"]
     assert check["intake_source"]["availability"] == "offline"
     assert extract()["verified_source_count"] == len(expected)
     assert files_in("rehydrated") == expected
@@ -306,3 +320,36 @@ def test_implicit_archive_does_not_read_unapproved_parent(monkeypatch):
     with pytest.raises(OperationError) as blocked:
         operation("archive_originals", sources="registered_originals", confirmed_by_user=True)
     assert blocked.value.details["reason"] == "approved_parent_snapshot_required"
+
+
+def test_mixed_read_members_preserve_separate_track_and_panel_scopes():
+    from types import SimpleNamespace
+
+    from genomi.runtime.context.agi_retention import assessment
+
+    members = [
+        {"member": 0, "format": "cram", "role": "alignment"},
+        {"member": 1, "format": "fastq", "role": "reads_1"},
+        {"member": 2, "format": "fastq", "role": "reads_2"},
+    ]
+    reader = SimpleNamespace(readiness={"agi_sample_count": 1}, agi_member_sources=lambda: members)
+    evidence = {
+        "genome_tracks": [
+            {"member": 0, "state": "observed", "covered_positions": 202, "exceptional_examples": 2},
+            {"member": 1, "state": "missing_aligner"},
+        ],
+        "read_panels": [{"member": 1, "mate": 2, "retained_pair_links": 5,
+                         "repeat": {"state": "observed"}, "allele_count": 12}],
+    }
+    report = assessment(reader, "multi", evidence, mode="compact", verified_originals=False)
+    aligned, pair = report["input_scope"]
+    assert aligned["genome_track"] == "observed"
+    assert pair == {
+        "member": 1, "format": "fastq", "scope": "derived_observations",
+        "genome_track": "missing_aligner", "cftr_repeat": "observed",
+        "targeted_reads": "bounded_examples", "screen_targets": 12,
+    }
+    assert {"inspect_reads", "review_retained_targets", "query_retained_position_counts"} <= set(
+        report["offline_operations"]
+    )
+    assert "realign_all_available_reads" in report["requires_external_originals"]

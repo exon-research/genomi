@@ -15,6 +15,7 @@ from ..paths import expand_user_path
 from .agi_access import active_accessible_agi_record
 from .agi_originals import original_digests, placement_status, registered_originals
 from .agi_registry import _register_agi_revision, require_registered_agi_revision
+from .agi_retention import assessment
 from .normalize import _now
 from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
 
@@ -180,12 +181,14 @@ def verify_integrity(snapshot):
         except (archive.ArchiveError, ValueError, OSError) as exc:
             _selected(snapshot)
             raise ArchiveVerificationError(str(exc)) from None
+    facts.update(assessment(reader, run["agi_source_format"], reader.retained_evidence(),
+                            mode="complete" if key else "compact", verified_originals=bool(key)))
     _selected(snapshot)
     return {"status": "completed", "agi_snapshot_id": snapshot, "storage_mode": "complete" if key else "compact",
             "original_bytes": "verified" if key else "not_retained", "intake_source": placement_status(run), **facts}
 
 
-def preservation_receipt(active, seal=None):
+def preservation_receipt(active, seal=None, *, agi_reader=None):
     readiness = active.get("active_genome_index_readiness") or {}
     ready = readiness.get("complete") and readiness.get("agi_record_limit") is None
     mode = active.get("storage_mode", "compact")
@@ -197,20 +200,32 @@ def preservation_receipt(active, seal=None):
     if seal:
         result.update(original_bytes="verified", archive=seal.metrics)
     if ready:
-        reader = open_reader(active["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE,
-                             expected_snapshot_id=active["agi_snapshot_id"],
-                             expected_artifact_sha256=active["agi_artifact_sha256"])
-        result["retained_evidence"] = reader.retained_evidence()
-        result["offline_operations"] = ["query", "verify_integrity"]
-        if result["retained_evidence"].get("read_panels"):
-            result["offline_operations"].extend(["inspect_reads", "review_retained_targets"])
-        if readiness.get("agi_sample_count", 1) == 1:
-            result["offline_operations"].extend(["append", "export_backup"])
-        if mode == "complete" and seal:
-            result["offline_operations"].append("extract_originals")
-    if mode == "compact":
-        result["requires_external_originals"] = ["byte_exact_recovery", "reparse"]
+        reader = agi_reader or open_reader(
+            active["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE,
+            expected_snapshot_id=active["agi_snapshot_id"],
+            expected_artifact_sha256=active["agi_artifact_sha256"],
+        )
+        evidence = reader.retained_evidence()
+        result["retained_evidence"] = evidence
+        result["integrity"] = "not_checked"
+        result.update(assessment(reader, active["agi_source_format"], evidence, mode=mode,
+                                 verified_originals=bool(seal)))
     return result
+
+
+def summary_receipt(run, agi_reader, combined):
+    """Report the pinned revision independently of the location of its original files."""
+    active = {
+        "agi_source_format": run.get("agi_source_format"),
+        "storage_mode": "complete" if run.get("agi_archive_sha256") else "compact",
+        "active_genome_index_readiness": agi_reader.readiness,
+        "intake_source": {"original_count": len(original_digests(run))},
+    }
+    receipt = preservation_receipt(active, agi_reader=agi_reader)
+    # Repeated tables (such as read panels) already have a canonical home in combined_evidence.
+    for key in combined:
+        receipt.get("retained_evidence", {}).pop(key, None)
+    return receipt
 
 
 def _referenced_archives():
