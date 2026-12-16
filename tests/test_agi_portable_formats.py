@@ -94,3 +94,36 @@ def test_fastq_pair_retains_both_content_identities(tmp_path, monkeypatch):
     assert run["agi_mate_digest"] == mate
     assert run["agi_source_format"] == "fastq"
     assert sorted(approved_base(run["agi_snapshot_id"]).digests) == run["agi_member_digests"]
+
+
+@pytest.mark.skipif(not _CALLERS or not shutil.which("minimap2"), reason="native alignment tools")
+@pytest.mark.parametrize("grouped", [False, True])
+def test_compact_fastq_alignment_survives_publication_and_restore(tmp_path, monkeypatch, grouped):
+    from genomi.active_genome_index import alignment
+
+    monkeypatch.setattr(alignment, "_COMPACT_SORT_THRESHOLD", 1)
+    seq = "".join(random.Random(1729).choices("ACGT", k=3000))
+    reference = tmp_path / "reference.fa"
+    reference.write_text(">1\n" + seq + "\n")
+    alt = "A" if seq[350] != "A" else "G"
+    first = seq[300:350] + alt + seq[351:425]
+    second = seq[475:600][::-1].translate(str.maketrans("ACGT", "TGCA"))
+    paths = []
+    for mate, read in enumerate([first, second], 1):
+        path = tmp_path / f"lane_R{mate}.fastq"
+        path.write_text("".join(f"@read{i}/{mate}\n{read}\n+\n{'I' * len(read)}\n" for i in range(100)))
+        paths.append(path)
+    if grouped:
+        calls = vcf("calls.vcf", "1 77 . A G . PASS . GT:DP:GQ 0/1:30:60")
+        source = group(calls, {"path": str(paths[0]), "role": "reads_1", "pair": "lane"},
+                       {"path": str(paths[1]), "role": "reads_2", "pair": "lane"})
+        paths.append(Path(calls["path"]))
+    else:
+        source = str(paths[0])
+    run = _round_trip(tmp_path, monkeypatch, source, paths, reference_fasta=str(reference), genome_build="GRCh38")
+    assert run["agi_source_format"] == ("multi" if grouped else "fastq")
+    result = call_operation("active_genome_index.classify_genotype_support",
+                            {"chrom": "1", "pos": 351, "ref": seq[350], "alt": alt})
+    assert result["sample_observation"]["alt_allele_count"] == 2
+    region = call_operation("active_genome_index.classify_region_callability", {"region": "1:345-355"})
+    assert [d["depth"] for d in region["combined_evidence"]["alignment_depth"]] == [100]

@@ -49,10 +49,10 @@ def test_move_retargets_single_and_combined_rebuilds_preserving_inodes_and_histo
     single = publish(str(paths[0]))["active_genome_index"]["agi_id"]
     result = publish(group(*files))
     public = present_result("genomi.parse_source", result)
-    assert public["storage"] == {
-        "original_file_bytes": sum(p.stat().st_size for p in paths),
-        "agi_snapshot_bytes": Path(context.active_agi_record()["agi_path"]).stat().st_size,
-    }
+    storage = public["storage"]
+    assert storage["original_file_bytes"] == sum(p.stat().st_size for p in paths)
+    assert storage["agi_snapshot_bytes"] == Path(context.active_agi_record()["agi_path"]).stat().st_size
+    assert storage["workspace_peak_bytes"] >= storage["agi_snapshot_bytes"]
     prompt = next(a for a in public["next_actions"]
                   if a.get("operation") == "active_genome_index.move_originals")
     assert prompt["choices"] == ["keep_in_place", "move_to_library"]

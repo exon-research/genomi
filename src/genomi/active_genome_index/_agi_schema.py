@@ -98,6 +98,31 @@ def connect(agi_path: str | Path) -> sqlite3.Connection:
     # to outlast any normal read transaction.
     return connect_sqlite(agi_path, timeout_seconds=DEFAULT_BUSY_TIMEOUT_SECONDS)
 
+
+@contextlib.contextmanager
+def _build_connection(agi_path: Path):
+    """Reclaim only a new, failed single-pass build, never an existing file."""
+    from .import_space import check_workspace
+
+    try:
+        with agi_path.open("xb") as handle:
+            owned = os.fstat(handle.fileno())
+    except FileExistsError:
+        owned = None
+    try:
+        with connect(agi_path) as connection:
+            check_workspace(connection)
+            yield connection
+            check_workspace()
+    except BaseException:
+        if owned is not None:
+            with contextlib.suppress(FileNotFoundError):
+                current = agi_path.lstat()
+                if current.st_nlink == 1 and os.path.samestat(owned, current):
+                    agi_path.unlink()
+        raise
+
+
 def connect_existing(agi_path: str | Path) -> sqlite3.Connection:
     path = Path(agi_path)
     check_registered_file(path)
@@ -174,6 +199,9 @@ def _shard_path(agi_path: Path, shard_index: int) -> Path:
     return agi_path.with_name(f"{agi_path.name}.shard-{shard_index}.sqlite")
 
 def _multiprocessing_context() -> multiprocessing.context.BaseContext:
+    import threading
+    if threading.active_count() > 1:
+        return multiprocessing.get_context("spawn")
     if "fork" in multiprocessing.get_all_start_methods():
         return multiprocessing.get_context("fork")
     return multiprocessing.get_context()
@@ -280,6 +308,7 @@ def _insert_metadata(
     provider: str | None = None,
     genome_build: str = "auto",
     source_content_sha256: str,
+    streamed: bool = False,
 ) -> dict[str, Any]:
     stat = vcf_path.stat()
     snapshot_identity = mint_agi_snapshot_identity(
@@ -290,7 +319,7 @@ def _insert_metadata(
     values = {
         "schema_version": SCHEMA_VERSION,
         **snapshot_identity,
-        "vcf_path": str(vcf_path),
+        **({} if streamed else {"vcf_path": str(vcf_path)}),
         "source_format": source_format,
         "provider": provider,
         "vcf_size_bytes": stat.st_size,

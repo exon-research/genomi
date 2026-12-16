@@ -14,6 +14,7 @@ from ...runtime.paths import ACTIVE_GENOME_INDEX_DB_NAME, genomi_data_root, shar
 from .._agi_build import _guard_agi_rebuild
 from .._agi_readiness import active_genome_index_readiness
 from .._agi_schema import SCHEMA_VERSION, _active_genome_index_build_lock, _upsert_metadata
+from ..import_space import ImportSpace, check_workspace, input_size
 from ..identity import mint_agi_snapshot_identity, source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, open_reader
 from ..revisions import compute_agi_artifact_sha256, immutable_agi_revision_path
@@ -76,6 +77,7 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
         staged = Path(tmp) / target.name
         copy_partition(base.reader if base else parts[0].reader, staged)
         with closing(sqlite3.connect(staged)) as db:
+            check_workspace(db)
             db.row_factory = sqlite3.Row
             db.execute("pragma journal_mode=delete")
             members = write_tracks(db, items, parts, base=base)
@@ -106,6 +108,8 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
         for m in items:
             if source_content_sha256(m.path) != m.digest:
                 raise ValueError("member_changed_during_import")
+        from ..import_space import finish_workspace
+        finish_workspace()
         snapshot_id = identity["agi_snapshot_id"]
         if managed and not target.exists():
             path = publish_staged_group(staged, target, snapshot_id)
@@ -116,7 +120,8 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
 
 
 def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, reference_fasta,
-                auto_reference_fasta, genome_build, force, max_records, parallel_workers, publication_scope):
+                auto_reference_fasta, genome_build, force, max_records, parallel_workers, publication_scope,
+                limit_workspace_to_input=False):
     if max_records is not None:
         raise ValueError("combined_import_requires_uncapped_sources")
     snapshot = source.get("base_agi_snapshot_id")
@@ -164,6 +169,9 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
     with ExitStack() as local:
         (publication_scope or local).enter_context(_active_genome_index_build_lock(target.with_suffix(".intake")))
         managed = publication_scope is not None
+        total = input_size(m.path for m in items)
+        reads = sum(m.path.stat().st_size for m in items if m.role in {"reads_1", "reads_2", "alignment"})
+        space = local.enter_context(ImportSpace(work, total, cap=limit_workspace_to_input or reads >= 64 << 20))
         cached = _cached(target, stamp, digest, confirmed, managed=managed, force=force, slug=slug)
         if cached:
             members, checks, path, snapshot_id = cached
@@ -176,6 +184,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
                 return {k: v for k, v in exc.result.items() if k in {
                     "status", "missing_library", "missing_libraries", "library", "ask_user", "install_command"
                 }}
+            check_workspace()
             members, path, snapshot_id = _compose(
                 target, parts, items, checks, build, digest, manifest, managed=managed, base=base, ref_digest=ref_digest,
             )
@@ -198,7 +207,8 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
         shared = Path(shared_evidence_db) if shared_evidence_db else shared_evidence_db_path()
         _init_source_evidence_db(db, manifest, source_format="multi",
                                  source_evidence_db=source_evidence_db, shared_evidence_db=shared)
-        storage = {"agi_snapshot_bytes": path.stat().st_size}
+        space.measure()
+        storage = {"agi_snapshot_bytes": path.stat().st_size, "workspace_peak_bytes": space.peak}
         if all(m.path.is_file() for m in items):
             storage["added_file_bytes" if base else "original_file_bytes"] = sum(m.path.stat().st_size for m in items)
         return {

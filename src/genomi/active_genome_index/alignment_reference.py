@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pysam
-
-from ..runtime.external import file_metadata, matching_manifest, write_manifest
 
 
 def local_file(path: Path) -> Path:
@@ -78,26 +75,24 @@ def checked_reference(reference: Path, header: dict[str, Any], *, cram: bool) ->
     return reference
 
 
-def decode_cram(path: Path, reference: Path, work: Path, *, force: bool = False) -> Path:
-    """Only decode against a complete, verified local reference, never an inferred URI."""
+def is_cram(path: Path) -> bool:
+    """A grouped, archived or restored alignment may not have a format suffix."""
+    with local_file(path).open("rb") as stream:
+        return stream.read(4) == b"CRAM"
+
+
+def open_alignment(path: Path, reference: Path | None) -> pysam.AlignmentFile:
+    """Stream the original file sequentially, without building a derivative or a sidecar."""
     path = local_file(path)
-    header = alignment_header(path, cram=True)
-    sample_name(header)
-    reference = checked_reference(reference, header, cram=True)
-    work.mkdir(parents=True, exist_ok=True)
-    bam = work / "decoded.bam"
-    manifest = work / "decoded.bam.genomi-manifest.json"
-    inputs = {"cram": file_metadata(path), "reference_fasta": file_metadata(reference)}
-    if not force and bam.is_file() and matching_manifest(manifest, {**inputs, "bam": file_metadata(bam)}):
-        return bam
-    try:
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            pending = Path(tmp) / "decoded.bam"
-            # -T binds the full verified FASTA before any record is decoded.
-            pysam.view("-b", "-T", str(reference), "-o", str(pending), str(path), catch_stdout=False)
-            pysam.quickcheck(str(pending))
-            pending.replace(bam)
-            write_manifest(manifest, {**inputs, "bam": file_metadata(bam)})
-    except (OSError, pysam.SamtoolsError):
-        raise ValueError("Cannot decode CRAM against the verified local reference.") from None
-    return bam
+    if is_cram(path):
+        if reference is None:
+            raise ValueError("CRAM requires a verified local reference FASTA.")
+        header = alignment_header(path, cram=True)
+        sample_name(header)
+        fasta = checked_reference(reference, header, cram=True)
+        return pysam.AlignmentFile(str(path), "rc", reference_filename=str(fasta))
+    stream = pysam.AlignmentFile(str(path), "rb")
+    if not stream.is_bam:
+        stream.close()
+        raise ValueError("Expected a BAM or CRAM alignment.")
+    return stream

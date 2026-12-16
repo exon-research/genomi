@@ -308,7 +308,7 @@ AGIs. The original intake source and shared evidence database are not deleted.
 
 Import a local path or combine files from the same individual into one Active Genome Index. Supply only the paths approved for this session. Use the known profile nickname when importing into an existing profile.
 
-**Params**: `source` (string or object, required); `db` (path); `shared_db` (path); `storage_mode` (string, one of compact | complete, default compact); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
+**Params**: `source` (string or object, required); `db` (path); `shared_db` (path); `limit_workspace_to_input` (boolean, default false); `storage_mode` (string, one of compact | complete, default compact); `source_evidence_db` (path); `reference_fasta` (path); `auto_reference_fasta` (boolean, default true); `genome_build` (string, default auto); `max_records` (integer); `parallel_workers` (integer); `force` (boolean, default false); `user_nickname` (string, session); `set_default_user` (boolean, default false).
 
 For a single file, pass `{"source":"/data/calls.vcf.gz"}`. For several files, pass a group such as
 

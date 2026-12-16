@@ -183,10 +183,31 @@ protect against disk loss.
   count shared objects. Already compressed reads may require roughly their
   original size again, plus overhead. Different encodings of the same reads
   need different blocks even if analytical depth can be shared.
-- **Peak workspace** can include decompressed containers, sorted alignments,
-  canonical callsets, partitions, staged revisions, recovered originals and
-  backup verification files. Leave room for them. Input size alone cannot
-  predict peak space or final database size.
+- **Peak workspace** is reported as `storage.workspace_peak_bytes` for
+  managed imports. It samples growth in the import work directory and
+  includes the staged database and resumable partitions. It excludes
+  existing snapshots, external reference indexes, system swap, separate
+  archives, and later background reference work. Short-lived files may
+  appear between samples. The final snapshot can exceed a compressed input.
+
+Genomi streams ordinary callsets and arrays into a database, opens bundle
+partitions individually and reads CRAM against the checked local reference.
+At 64 MiB or more of FASTQ, BAM or CRAM inputs, Genomi budgets the
+workspace against the combined input size. Set `limit_workspace_to_input=true`
+on `genomi.parse_source` to apply the same budget to every format and size.
+This includes the new database and space for publishing a separate SQLite
+revision where necessary. Small inputs may not fit the database header.
+For bounded gVCF imports the reference pass runs in the same import. On append only the added files count
+toward that budget. Compressed sort runs share the budget with the merged
+alignment. When a write cannot fit, `insufficient_import_space` stops the
+import before selection. Space checks during external commands and database
+writes are periodic. The budget does not impose a filesystem quota.
+
+A preliminary FASTQ comparison can reject clear mismatches before alignment.
+The full sample checks still apply. When retrying the same multi-file import,
+Genomi can reuse a completed compressed alignment or derived callset after
+checking its contents and inputs. An interrupted sort restarts from the
+original reads. Keep both mates available through publication.
 
 For two compressed FASTQs of 22 GB each, compact mode adds no permanent
 44 GB read archive. The analytical database and working space are separate

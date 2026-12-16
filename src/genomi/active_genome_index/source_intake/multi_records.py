@@ -236,7 +236,7 @@ def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
             if item.mixed:
                 count += events(db, item)
             if part.alignment and item.shared_depth_member is None:
-                store_depth(db, item.ordinal, iter_depth_tiles(part.alignment))
+                store_depth(db, item.ordinal, iter_depth_tiles(part.alignment, part.reference))
         elif item.role in {"structural", "copy_number"}:
             count = events(db, item)
         store_identity(db, item)

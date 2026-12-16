@@ -354,21 +354,25 @@ def read_header(path: str | Path) -> VcfHeader:
     # tools and the parse path can share a single header-reading helper.
     if Path(str(path) + ".gzi").exists():
         return read_header_bgzf(path)
-    meta: list[str] = []
     with open_vcf_binary(path) as handle:
-        while True:
-            line = handle.readline()
-            if not line:
-                raise ValueError("VCF header line beginning with #CHROM was not found")
-            text = line.decode("utf-8", errors="replace").rstrip("\r\n")
-            if text.startswith("##"):
-                meta.append(text)
-                continue
-            if text.startswith("#CHROM"):
-                columns = text.split("\t")
-                _validate_columns(columns)
-                return VcfHeader(meta=meta, columns=columns)
-            raise ValueError(f"Unexpected line before VCF header: {text[:80]}")
+        return read_stream_header(handle)
+
+
+def read_stream_header(handle: BinaryIO) -> VcfHeader:
+    meta: list[str] = []
+    while True:
+        line = handle.readline()
+        if not line:
+            raise ValueError("VCF header line beginning with #CHROM was not found")
+        text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if text.startswith("##"):
+            meta.append(text)
+            continue
+        if text.startswith("#CHROM"):
+            columns = text.split("\t")
+            _validate_columns(columns)
+            return VcfHeader(meta=meta, columns=columns)
+        raise ValueError(f"Unexpected line before VCF header: {text[:80]}")
 
 
 def read_header_lines(path: str | Path) -> list[str]:

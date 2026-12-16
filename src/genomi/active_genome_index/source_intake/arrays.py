@@ -19,10 +19,9 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from .._agi_schema import _create_query_indexes, _insert_record_batch
+from .._agi_schema import _build_connection, _create_query_indexes, _insert_record_batch
 from ..array_genotypes import ARRAY_NO_CALLS, SUPPORTED_ARRAY_BASES
 from ..active_genome_index import SCHEMA_VERSION, _chrom_sort
-from ..active_genome_index import connect as connect_active_genome_index
 from ..revisions import require_mutable_agi_build_path
 from .agi_store import (
     JsonObject,
@@ -290,7 +289,7 @@ def _build_consumer_array_active_genome_index(
         if cached is not None:
             return cached
     agi_path.parent.mkdir(parents=True, exist_ok=True)
-    with connect_active_genome_index(agi_path) as connection:
+    with _build_connection(agi_path) as connection:
         _reset_source_active_genome_index_schema(connection)
         snapshot_identity = _insert_source_active_genome_index_metadata(
             connection,

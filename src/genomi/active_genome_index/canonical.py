@@ -21,6 +21,7 @@ import lzma
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -113,15 +114,23 @@ def build_canonical_bgzip(
             "On Linux, the tabix package commonly provides bgzip."
         )
 
-    # Stage to a temp path and rename so a crashed parse never leaves a
-    # half-written canonical that the schema_version check would mistake
-    # for a complete Active Genome Index.
-    tmp_canonical = canonical_path.with_suffix(canonical_path.suffix + ".tmp")
-    tmp_gzi = gzi_path.with_suffix(gzi_path.suffix + ".tmp")
-    for stale in (tmp_canonical, tmp_gzi):
-        if stale.is_symlink() or stale.exists():
-            stale.unlink()
+    # Keep unfinished compression and offset files private to this attempt.
+    with tempfile.TemporaryDirectory(dir=canonical_path.parent) as tmp:
+        tmp_canonical = Path(tmp) / CANONICAL_VCF_FILENAME
+        tmp_gzi = Path(tmp) / CANONICAL_GZI_FILENAME
+        _write_canonical(intake_path, tmp_canonical, tmp_gzi, bgzip_exe, native)
+        tmp_canonical.replace(canonical_path)
+        tmp_gzi.replace(gzi_path)
+    return {
+        "status": "completed",
+        "canonical_path": str(canonical_path),
+        "gzi_path": str(gzi_path),
+    }
 
+
+def _write_canonical(
+    intake_path: Path, tmp_canonical: Path, tmp_gzi: Path, bgzip_exe: str, native: bool,
+) -> None:
     threads = _bgzip_threads()
 
     if native:
@@ -134,13 +143,7 @@ def build_canonical_bgzip(
         if proc.returncode != 0:
             raise RuntimeError(f"bgzip --reindex exited with rc={proc.returncode}")
         tmp_canonical.symlink_to(intake_path)
-        tmp_canonical.replace(canonical_path)
-        tmp_gzi.replace(gzi_path)
-        return {
-            "status": "completed",
-            "canonical_path": str(canonical_path),
-            "gzi_path": str(gzi_path),
-        }
+        return
 
     bgzip_cmd = [bgzip_exe, "-@", str(threads), "-c", "-i", "-I", str(tmp_gzi)]
     if _looks_like_gzip(intake_path):
@@ -203,15 +206,6 @@ def build_canonical_bgzip(
             proc = subprocess.run(bgzip_cmd, stdin=source, stdout=out, check=False)
             if proc.returncode != 0:
                 raise RuntimeError(f"bgzip exited with rc={proc.returncode}")
-
-    tmp_canonical.replace(canonical_path)
-    tmp_gzi.replace(gzi_path)
-
-    return {
-        "status": "completed",
-        "canonical_path": str(canonical_path),
-        "gzi_path": str(gzi_path),
-    }
 
 
 def _looks_like_gzip(path: Path) -> bool:

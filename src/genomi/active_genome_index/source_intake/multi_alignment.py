@@ -13,7 +13,7 @@ from ..alignment import (
     normalize_alignment_genome_build,
 )
 from ..alignment_depth import iter_depth_tiles as iter_depth_tiles
-from ..alignment_reference import alignment_header, checked_reference, decode_cram, local_file, sample_name
+from ..alignment_reference import alignment_header, checked_reference, is_cram, local_file, sample_name
 from .detection import detect_source
 from .read_identity import validate_fastq_pair as validate_fastq_pair
 from .reference import installed_reference_fasta
@@ -33,8 +33,10 @@ def prepare_alignment(
     mate: Path | None,
     work: Path,
     genome_build: str,
+    evidence=(),
+    expected_reads: dict | None = None,
 ) -> tuple[Path, Path, str | None]:
-    """Use a supplied alignment directly, or materialize a sorted BAM from paired reads."""
+    """Use a supplied alignment directly, or materialize a sorted alignment from paired reads."""
     path = local_file(path)
     detection = detect_source(path)
     fmt = detection.source_format
@@ -51,7 +53,10 @@ def prepare_alignment(
             path, mate = _resolve_fastq_pair(path, detection=detection, work_dir=work, force=True)
         elif detection.member_name is not None:
             raise ValueError("A paired FASTQ archive already includes both mates.")
-        validate_fastq_pair(path, mate)
+        if reference_fasta and evidence:
+            from .fastq_preflight import preflight_fastq
+            preflight_fastq(path, mate, reference_fasta, evidence)
+        reads = validate_fastq_pair(path, mate)
     else:
         raise ValueError("Expected BAM, CRAM or paired FASTQ.")
     build = normalize_alignment_genome_build(genome_build, inferred)
@@ -63,15 +68,15 @@ def prepare_alignment(
             raise AlignmentDependencyError(dependency)
         reference_fasta = Path(dependency["reference_fasta"])
     reference = local_file(reference_fasta)
-    if fmt == "cram":
-        return decode_cram(path, reference, work), reference, sample_name(header)
     if fmt == "fastq":
         assert mate is not None
         bam = work / "aligned.bam"
         result = align_fastq_to_bam(path, mate, reference, bam)
         if result["status"] == "requires_library_install":
             raise AlignmentDependencyError(result)
-        path = bam
-        header = alignment_header(path, cram=False)
-    checked_reference(reference, header, cram=False)
+        path = local_file(Path(result["output"]))
+        if expected_reads is not None and is_cram(path):
+            expected_reads.update(reads.signature())
+        header = alignment_header(path, cram=is_cram(path))
+    checked_reference(reference, header, cram=is_cram(path))
     return path, reference, sample_name(header)

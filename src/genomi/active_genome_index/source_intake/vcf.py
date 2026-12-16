@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +24,15 @@ from ..active_genome_index import (
 from .._agi_schema import _upsert_metadata
 from .._agi_build import _cached_active_genome_index_if_usable
 from .published import published_cache, release_completed_build, vcf_publication
-from ..canonical import build_canonical_bgzip
+from ..canonical import _is_bgzip, build_canonical_bgzip
+from ..vcf import read_stream_header
+from .vcf_stream import VcfStream
+from ..import_space import bounded_workspace
 from ..identity import read_agi_snapshot_identity, source_content_sha256
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
-from .text_io import open_genomic_binary
+from .text_io import _compression_of, _read_head, open_genomic_binary
 
 
 def _parse_vcf_active_genome_index(
@@ -95,14 +97,16 @@ def _parse_vcf_active_genome_index(
         }
         reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
     else:
-        intake_for_canonical = _materialize_vcf_intake_for_canonical(source_path, detection=detection, work_dir=work_dir, force=force)
-        try:
-            canonical_result = build_canonical_bgzip(intake_for_canonical, work_dir, force=force)
-        finally:
-            if intake_for_canonical != source_path:
-                with contextlib.suppress(FileNotFoundError):
-                    intake_for_canonical.unlink()
-        canonical_path = Path(canonical_result["canonical_path"])
+        # Defer native BGZF and plain gVCF, whose seekable copies are a
+        # link and a compressed stream respectively. Read archives and other
+        # compressed inputs once without reblocking them to disk.
+        defer = (not bounded_workspace() and max_records is None and detection.source_format == "gvcf"
+                 and not detection.member_name
+                 and (_is_bgzip(source_path) or not _compression_of(_read_head(source_path))))
+        if defer:
+            canonical_path = Path(build_canonical_bgzip(source_path, work_dir, force=force)["canonical_path"])
+        else:
+            canonical_path = source_path
         cache = None
         if managed:
             cache = published_cache(
@@ -115,36 +119,33 @@ def _parse_vcf_active_genome_index(
             source_format=effective_agi_source_format, provider=detection.provider,
             genome_build=effective_build, source_content_sha256=intake_content_sha256,
         ) if cache else None
-        agi_result = cached or create_active_genome_index(
-            canonical_path,
-            agi_path,
-            include_reference=True,
-            max_records=max_records,
-            parallel_workers=parallel_workers,
-            reuse_existing=not force,
-            defer_reference=max_records is None and detection.source_format == "gvcf",
-            source_format=effective_agi_source_format,
-            provider=detection.provider,
-            genome_build=effective_build,
-            source_content_sha256=intake_content_sha256,
-        )
-        # The canonical the index adopted as its source of record
-        # (metadata.vcf_path) must outlive this call: a deferred reference pass
-        # (Phase B) reads it, and every resume reuses it. So drop only a
-        # *redundant* work-dir copy — present when create_active_genome_index
-        # materialized its own separate per-index canonical (a different path).
-        # When the index adopted this very file, keep it: Phase B reclaims it
-        # once the reference tail lands. A single-phase complete build has no
-        # later reader, so its canonical is disposable right away.
-        index_canonical = Path(str(agi_result.get("vcf_path") or ""))
+        try:
+            with contextlib.ExitStack() as stack:
+                stream = None
+                if not defer and not cached:
+                    bgzf = not detection.member_name and _is_bgzip(source_path)
+                    if bgzf:
+                        from pysam import BGZFile
+
+                        handle = stack.enter_context(BGZFile(str(source_path), "rb"))
+                    else:
+                        handle = stack.enter_context(open_genomic_binary(source_path, member_name=detection.member_name))
+                    stream = VcfStream(handle, read_stream_header(handle), bgzf=bgzf)
+                agi_result = cached or create_active_genome_index(
+                    canonical_path, agi_path, include_reference=True, max_records=max_records,
+                    parallel_workers=parallel_workers, reuse_existing=not force, defer_reference=defer,
+                    source_format=effective_agi_source_format, provider=detection.provider,
+                    genome_build=effective_build, source_content_sha256=intake_content_sha256,
+                    stream=stream,
+                )
+        except BaseException:
+            if defer and not active_genome_index_readiness(agi_path).get("variants_ready"):
+                _discard_canonical(canonical_path)
+            raise
         if agi_result.get("status") == "variants_ready":
-            _discard_canonical(canonical_path, keep=index_canonical)
             reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
-        else:
-            _discard_canonical(canonical_path, keep=None)
-            from ..canonical import canonical_paths_for_active_genome_index
-            if index_canonical == canonical_paths_for_active_genome_index(agi_path)[0]:
-                _discard_canonical(index_canonical, keep=None)
+        elif defer:
+            _discard_canonical(canonical_path)
     outputs: dict[str, Any] = {"agi_path": agi_result["agi_path"]}
     if reference_job is not None:
         outputs["reference_pass_job_id"] = reference_job.get("job_id")
@@ -182,51 +183,10 @@ def _parse_vcf_active_genome_index(
     }
 
 
-def _discard_canonical(path: Path, *, keep: Path | None) -> None:
-    """Unlink a canonical bgzip (and its .gzi) unless it is the file to keep.
-
-    `keep` is the canonical the index adopted as metadata.vcf_path; never delete
-    that one here — Phase B (or a resume) still needs it.
-    """
-    if path == Path(""):
-        return
-    try:
-        if keep is not None and path.resolve() == keep.resolve():
-            return
-    except OSError:
-        if keep is not None and str(path) == str(keep):
-            return
-    for stale in (path, Path(str(path) + ".gzi")):
-        with contextlib.suppress(FileNotFoundError):
-            stale.unlink()
-
-
-def _materialize_vcf_intake_for_canonical(
-    source_path: Path,
-    *,
-    detection: SourceDetection,
-    work_dir: Path,
-    force: bool,
-) -> Path:
-    """Return a VCF-like file path that `build_canonical_bgzip` can read.
-
-    Detection peels zip/tar archives to classify their genomic member. The
-    canonical builder works on bare files, so archive-backed VCF/gVCF sources
-    need the selected member streamed to a temporary plain VCF first. Bare
-    gzip/bzip2/xz VCFs stay on the fast path and are handled by the canonical
-    builder's compression sniffing.
-    """
-    if detection.member_name is None:
-        return source_path
-    extracted = work_dir / "source" / "selected-archive-member.vcf"
-    if extracted.exists() and not force:
-        return extracted
-    extracted.parent.mkdir(parents=True, exist_ok=True)
-    tmp = extracted.with_suffix(extracted.suffix + ".tmp")
-    with open_genomic_binary(source_path, member_name=detection.member_name) as source, tmp.open("wb") as output:
-        shutil.copyfileobj(source, output)
-    tmp.replace(extracted)
-    return extracted
+def _discard_canonical(path: Path) -> None:
+    """Release only the two private names created for a deferred gVCF."""
+    path.unlink(missing_ok=True)
+    Path(str(path) + ".gzi").unlink(missing_ok=True)
 
 
 def finish_reference_pass(agi_path: Path, parallel_workers: int | None) -> tuple[JsonObject, str | None]:

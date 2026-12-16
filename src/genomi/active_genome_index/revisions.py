@@ -170,6 +170,10 @@ def materialize_immutable_agi_revision(agi_build_path: str | Path) -> dict[str, 
         )
         try:
             with connect_existing_readonly(source_path) as source_connection:
+                from .import_space import reserve_revision
+
+                pages = source_connection.execute("pragma page_count").fetchone()[0]
+                reserve_revision(pages * source_connection.execute("pragma page_size").fetchone()[0])
                 destination = sqlite3.connect(temporary_path)
                 try:
                     source_connection.backup(destination)

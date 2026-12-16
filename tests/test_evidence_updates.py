@@ -368,7 +368,7 @@ class SnapshotScopeTests(EvidenceUpdateTestCase):
             call_operation(COMPARE, {"finding_snapshot_id": recorded["finding_snapshot"]["finding_snapshot_id"]})
         self.assertEqual(raised.exception.code, "needs_input")
         first_store = snapshot_store.store_path(first_genome["work_dir"])
-        self.assertTrue(first_store.is_relative_to(self.genomi_home / first_genome["agi_id"]))
+        self.assertTrue(first_store.resolve().is_relative_to(self.genomi_home.resolve() / first_genome["agi_id"]))
         self.assertEqual(len(snapshot_store.list_snapshots(first_store, "clinvar")), 1)
         self.assertEqual(snapshot_store.list_snapshots(snapshot_store.store_path(second_genome["work_dir"]), "clinvar"), [])
 

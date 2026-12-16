@@ -188,8 +188,8 @@ class GenomiRuntimeSequencingIntakeTests(GenomiRuntimeTestCase):
                 self.assertEqual(result["source_format"], "fastq")
                 r1_arg, r2_arg = (Path(value) for value in align.call_args.args[:2])
                 self.assertNotEqual(r1_arg.parent, archive.parent)
-                self.assertEqual(r1_arg.read_text(encoding="utf-8"), r1_record.decode())
-                self.assertEqual(r2_arg.read_text(encoding="utf-8"), r2_record.decode())
+                self.assertEqual(gzip.decompress(r1_arg.read_bytes()), r1_record)
+                self.assertEqual(gzip.decompress(r2_arg.read_bytes()), r2_record)
                 self.assertEqual(Path(result["fastq"]["r1"]), r1_arg)
                 self.assertEqual(Path(result["fastq"]["r2"]), r2_arg)
             finally:

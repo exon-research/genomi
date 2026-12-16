@@ -8,6 +8,7 @@ from pathlib import Path
 import pysam
 import pytest
 
+from genomi.active_genome_index.alignment import materialize_bam_variant_vcf
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
 from genomi.active_genome_index.source_intake import detect_source, parse_source
 from genomi.active_genome_index.source_intake.multi_alignment import (
@@ -80,10 +81,11 @@ def test_bam_cram_and_archive_produce_identical_filtered_fragment_depth(tmp_path
         result, fasta, sample = prepare(original, reference, work)
         assert sample == "synthetic"
         assert fasta == reference.resolve()
-        assert list(iter_depth_tiles(result)) == [("1", 11, 40, 1), ("1", 101, 120, 24)]
-        if original == cram:
-            timestamp = result.stat().st_mtime_ns
-            assert prepare(original, reference, work)[0].stat().st_mtime_ns == timestamp
+        assert list(iter_depth_tiles(result, reference)) == [("1", 11, 40, 1), ("1", 101, 120, 24)]
+        if original == archive:
+            assert result.read_bytes() == cram.read_bytes()
+        else:
+            assert result.samefile(original)
 
 
 def test_alignment_requires_matching_local_reference_and_single_sample(tmp_path):
@@ -92,6 +94,10 @@ def test_alignment_requires_matching_local_reference_and_single_sample(tmp_path)
     wrong.write_text(">1\n" + "C" * 300 + "\n")
     with pytest.raises(ValueError, match="M5"):
         prepare(cram, wrong, tmp_path / "work")
+    with pytest.raises(ValueError, match="verified local reference"):
+        list(iter_depth_tiles(cram))
+    with pytest.raises(ValueError, match="M5"):
+        list(iter_depth_tiles(cram, wrong))
     with pytest.raises(ValueError, match="local regular file"):
         prepare(cram, Path("https://example.invalid/fa"), tmp_path / "work")
     with pytest.raises(AlignmentDependencyError) as exc:
@@ -127,6 +133,24 @@ def test_cram_single_file_calls_variants_and_indexes_them(tmp_path):
     reader = open_reader(result["outputs"]["agi_path"], need=ActiveGenomeIndexNeed.VARIANT)
     assert reader.summary()["metadata"]["source_format"] == "cram"
     assert reader.query_variant("1", 111, "A", "G")[0]["genotype"] == "1/1"
+
+
+@pytest.mark.skipif(not (shutil.which("samtools") and shutil.which("bcftools")), reason="local variant caller")
+@pytest.mark.parametrize("fmt", ["bam", "cram"])
+def test_streaming_calls_use_relocated_reference_and_bgzf(tmp_path, fmt):
+    reference, bam, cram = alignments(tmp_path)
+    alignment = cram if fmt == "cram" else bam
+    # CRAM's embedded URI no longer points at a file. All consumers must
+    # use the local FASTA supplied to this import, even without a suffix.
+    relocated = reference.rename(tmp_path / "relocated.fa")
+    path = tmp_path / "work" / "calls.vcf.gz"
+    called = materialize_bam_variant_vcf(alignment, relocated, path)
+    assert called["source_format"] == fmt
+    assert Path(called["commands"][0][-1]).samefile(alignment)
+    with pysam.BGZFile(str(path), "rb") as stream:
+        sites = [row.split(b"\t") for row in stream if not row.startswith(b"#")]
+    assert any(row[1] == b"111" and row[4] == b"G" for row in sites)
+    assert list(iter_depth_tiles(alignment, relocated))[-1] == ("1", 101, 120, 24)
 
 
 def test_depth_splits_on_insertions_skips_low_bases_and_mate_gaps(tmp_path):
@@ -170,6 +194,35 @@ def test_real_paired_fastq_alignment_reuses_sorted_bam(tmp_path):
         left, mate=right, reference_fasta=reference, work=tmp_path / "work", genome_build="GRCh38",
     )
     assert sample is None
-    assert list(iter_depth_tiles(result)) == [("1", 301, 425, 1), ("1", 476, 600, 1)]
+    assert list(iter_depth_tiles(result, reference)) == [("1", 301, 425, 1), ("1", 476, 600, 1)]
     timestamp = result.stat().st_mtime_ns
     assert prepare(left, reference, tmp_path / "work")[0].stat().st_mtime_ns == timestamp
+
+
+@pytest.mark.skipif(not (shutil.which("samtools") and shutil.which("bcftools")), reason="local variant caller")
+def test_variant_checkpoint_revalidates_inputs_and_output_bytes(tmp_path):
+    import os
+
+    reference, _, cram = alignments(tmp_path)
+    output = tmp_path / "derived.vcf.gz"
+
+    def derive():
+        return materialize_bam_variant_vcf(cram, reference, output)
+
+    original = derive()
+    assert original["status"] == "completed"
+    assert derive()["status"] == "cached"
+    # Preserve size and mtime while modifying the callset.
+    before = output.stat()
+    output.write_bytes(bytes(before.st_size))
+    os.utime(output, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert derive()["status"] == "completed"
+    with pysam.BGZFile(str(output), "rb") as stream:
+        assert b"\t111\t" in stream.read()
+    manifest = Path(original["manifest_path"])
+    manifest.write_bytes(b'{"incomplete":')
+    assert derive()["status"] == "completed"
+    assert derive()["status"] == "cached"
+    reference.write_text(">1\n" + "T" * 300 + "\n")
+    with pytest.raises(ValueError, match="M5"):
+        derive()

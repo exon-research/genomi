@@ -4,8 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ...runtime.paths import expand_user_path, genomi_data_root
-from ...runtime.private_storage import ensure_private_directory
+from ...runtime.paths import expand_user_path
 from .._agi_schema import _active_genome_index_build_lock, default_agi_path
 from .agi_store import JsonObject
 from .arrays import (
@@ -43,6 +42,7 @@ def parse_source(
     max_records: int | None = None,
     parallel_workers: int | None = None,
     publication_scope: ExitStack | None = None,
+    limit_workspace_to_input: bool = False,
 ) -> JsonObject:
     if isinstance(source, dict):
         from .multi import parse_multi
@@ -51,6 +51,7 @@ def parse_source(
             shared_evidence_db=shared_evidence_db, reference_fasta=reference_fasta,
             auto_reference_fasta=auto_reference_fasta, genome_build=genome_build, force=force,
             max_records=max_records, parallel_workers=parallel_workers, publication_scope=publication_scope,
+            limit_workspace_to_input=limit_workspace_to_input,
         )
     source_path = expand_user_path(source)
     detection = detect_source(source_path)
@@ -65,6 +66,16 @@ def parse_source(
         publication_scope.enter_context(hold_originals(paths))
         if not source_path.exists():
             raise ValueError("original_unavailable")
+        from ..import_space import ImportSpace, input_size
+        from ...runtime.paths import run_work_dir_for_source
+
+        work = run_work_dir_for_source(source_path, source_format=detection.source_format)
+        work.mkdir(parents=True, exist_ok=True, mode=0o700)
+        size = input_size(paths)
+        sequencing = detection.source_format in SUPPORTED_SEQUENCING_SOURCE_FORMATS
+        publication_scope.enter_context(ImportSpace(
+            work, size, cap=limit_workspace_to_input or (sequencing and size >= 64 << 20),
+        ))
     if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
         # Hold the same content-specific lock through publication and
         # registration. Direct callers retain their own mutable database.
@@ -94,14 +105,9 @@ def parse_source(
     # Limit extracted members to this publication, even if the caller aborts.
     archive_workspace = None
     if publication_scope is not None:
-        from ...runtime.paths import run_work_dir_for_source
-        work = run_work_dir_for_source(source_path, source_format=detection.source_format)
         publication_scope.enter_context(_active_genome_index_build_lock(work / "source.intake"))
     if publication_scope is not None and detection.source_format in SUPPORTED_SEQUENCING_SOURCE_FORMATS:
         archive_workspace = Path(publication_scope.enter_context(TemporaryDirectory(dir=work)))
-    elif publication_scope is not None and source_path.is_file() and detection.source_format == "genome":
-        home = ensure_private_directory(genomi_data_root())
-        archive_workspace = Path(publication_scope.enter_context(TemporaryDirectory(dir=home)))
     if detection.source_format in {"bam", "cram"}:
         return parse_bam_source(
             source_path,
@@ -133,7 +139,6 @@ def parse_source(
         return parse_genome_bundle_source(
             source_path,
             managed=publication_scope is not None,
-            archive_workspace=archive_workspace,
             detection=detection,
             evidence_db=evidence_db,
             source_evidence_db=source_evidence_db,

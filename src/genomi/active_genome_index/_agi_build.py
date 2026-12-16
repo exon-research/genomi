@@ -7,7 +7,7 @@ from .vcf import read_header
 from .vcf import sample_count_from_parts
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 import contextlib
 import json
 import os
@@ -17,11 +17,16 @@ from ._agi_readiness import (
     ensure_active_genome_index_complete,
     guard_agi_rebuild,
 )
-from ._agi_schema import ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _merge_records, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
+from ._agi_schema import _ROW_FILTER, ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _merge_records, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
 from .identity import agi_snapshot_identity_from_metadata, mint_agi_snapshot_identity, source_content_sha256 as _source_content_sha256
 from .record_kinds import RECORD_KIND_NO_CALL
+from ._agi_schema import _build_connection
 from .revisions import require_mutable_agi_build_path
 from ..runtime.sqlite_support import enable_wal
+
+
+if TYPE_CHECKING:
+    from .source_intake.vcf_stream import VcfStream
 
 
 def create_active_genome_index(
@@ -40,6 +45,7 @@ def create_active_genome_index(
     provider: str | None = None,
     genome_build: str = "auto",
     source_content_sha256: str | None = None,
+    stream: VcfStream | None = None,
 ) -> dict[str, Any]:
     vcf_path = Path(vcf_path)
     effective_source_content_sha256 = source_content_sha256 or _source_content_sha256(vcf_path)
@@ -59,7 +65,9 @@ def create_active_genome_index(
         per_active_genome_index_canonical.absolute(),
     }
     already_canonical = Path(str(vcf_path) + ".gzi").exists() and vcf_path.absolute() in owned_canonicals
-    if not already_canonical:
+    if stream and defer_reference:
+        raise ValueError("reference_pass_requires_seekable_input")
+    if not stream and not already_canonical:
         # Per-Active-Genome-Index canonical so two Active Genome Index files that share a parent dir
         # (e.g. test_genotype_support_classifies_supported_and_weak_calls)
         # keep their own bgzip canonicals instead of stomping each other.
@@ -106,9 +114,10 @@ def create_active_genome_index(
             )
             if cached is not None:
                 return cached
-        header = read_header(vcf_path)
-        workers = _resolved_parallel_workers(vcf_path, parallel_workers=parallel_workers, max_records=max_records)
-        if workers > 1:
+        header = stream.header if stream else read_header(vcf_path)
+        workers = (stream.workers(vcf_path, parallel_workers, max_records) if stream else
+                   _resolved_parallel_workers(vcf_path, parallel_workers=parallel_workers, max_records=max_records))
+        if workers > 1 and not stream:
             return _create_active_genome_index_parallel(
                 vcf_path,
                 agi_path,
@@ -131,8 +140,7 @@ def create_active_genome_index(
         # to defer (include_reference); otherwise it is a complete variant-only index.
         defer_now = defer_reference and include_reference
         agi_path.unlink(missing_ok=True)
-        connection = connect(agi_path)
-        try:
+        with _build_connection(agi_path) as connection:
             _reset_schema(connection)
             snapshot_identity = _insert_metadata(
                 connection,
@@ -144,6 +152,7 @@ def create_active_genome_index(
                 provider=provider,
                 genome_build=genome_build,
                 source_content_sha256=effective_source_content_sha256,
+                streamed=stream is not None,
             )
             stats = _populate_records(
                 connection,
@@ -153,6 +162,7 @@ def create_active_genome_index(
                 max_records=max_records,
                 progress_every=progress_every,
                 progress=progress,
+                stream=stream, workers=workers,
             )
             _create_query_indexes(connection)
             _insert_stat_rows(connection, stats)
@@ -169,16 +179,15 @@ def create_active_genome_index(
                 "active_genome_index_complete": not defer_now,
                 "variants_ready": True,
                 "reference_pending": defer_now,
-                "vcf_path": str(vcf_path),
+                **({} if stream else {"vcf_path": str(vcf_path)}),
                 "agi_path": str(agi_path),
                 "schema_version": SCHEMA_VERSION,
                 "include_reference": include_reference,
-                "parallel_workers": 1,
+                "parallel_workers": workers,
                 "stats": stats.to_dict(),
                 "header": header.to_dict(),
             }
-        finally:
-            connection.close()
+
 
 def _has_reference_tail(stats: ActiveGenomeIndexStats) -> bool:
     """Whether the variants pass left non-variant rows for the reference pass.
@@ -219,7 +228,9 @@ def _cached_active_genome_index_if_usable(
     stat = vcf_path.stat()
     if not readiness["complete"]:
         return None
-    if metadata.get("vcf_path") != str(vcf_path):
+    # Streamed intakes have no retained seekable source. Only their exact
+    # digest can permit reusing the same complete AGI after a rename.
+    if metadata.get("vcf_path") != str(vcf_path) and (metadata.get("vcf_path") or not source_content_sha256):
         return None
     if source_format is not None and metadata.get("source_format") != source_format:
         return None
@@ -241,7 +252,7 @@ def _cached_active_genome_index_if_usable(
         **agi_snapshot_identity_from_metadata(metadata),
         "status": "cached",
         "active_genome_index_complete": True,
-        "vcf_path": str(vcf_path),
+        **({"vcf_path": str(vcf_path)} if metadata.get("vcf_path") else {}),
         "agi_path": str(agi_path),
         "schema_version": SCHEMA_VERSION,
         "include_reference": include_reference,
@@ -687,6 +698,8 @@ def _populate_records(
     max_records: int | None,
     progress_every: int | None,
     progress: Callable[[int, int], None] | None,
+    stream: VcfStream | None = None,
+    workers: int = 1,
 ) -> ActiveGenomeIndexStats:
     total = 0
     variant = 0
@@ -704,38 +717,40 @@ def _populate_records(
             connection.commit()
             batch.clear()
 
-    for record in iter_sample_records(vcf_path, limit=max_records):
-        total += 1
-        row = _record_row(record)
-        is_variant = bool(row[_ROW_IS_VARIANT])
-        is_no_call = row[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL
-        if is_variant:
-            variant += 1
-        elif is_no_call:
-            no_call += 1
-        else:
-            reference += 1
-        if record.filter == "PASS":
-            pass_count += 1
-        elif record.filter == "FAIL":
-            fail_count += 1
-        if not include_reference and not is_variant:
-            continue
-        # Coalesce contiguous reference blocks with the same FILTER, DP and GQ
-        # into a single stored row. Fine-grained gVCFs emit short (sometimes
-        # near-per-base) reference blocks; storing each as its own row is what
-        # blows the index up to tens of GB. A merged row spans pos..end exactly
-        # like the large reference blocks gVCFs already produce, so every
-        # downstream reader treats it identically — no schema or reader change.
-        if is_variant or is_no_call:
-            for flushed in coalescer.flush():
-                _emit(flushed)
-            _emit(row)
-        else:
-            for flushed in coalescer.add(row):
-                _emit(flushed)
-        if progress is not None and progress_every is not None and total % progress_every == 0:
-            progress(total, variant)
+    rows = (stream.rows(workers, max_records) if stream else
+            (_record_row(record) for record in iter_sample_records(vcf_path, limit=max_records)))
+    with contextlib.closing(rows):
+        for row in rows:
+            total += 1
+            is_variant = bool(row[_ROW_IS_VARIANT])
+            is_no_call = row[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL
+            if is_variant:
+                variant += 1
+            elif is_no_call:
+                no_call += 1
+            else:
+                reference += 1
+            if row[_ROW_FILTER] == "PASS":
+                pass_count += 1
+            elif row[_ROW_FILTER] == "FAIL":
+                fail_count += 1
+            if not include_reference and not is_variant:
+                continue
+            # Coalesce contiguous reference blocks with the same FILTER, DP and GQ
+            # into a single stored row. Fine-grained gVCFs emit short (sometimes
+            # near-per-base) reference blocks; storing each as its own row is what
+            # blows the index up to tens of GB. A merged row spans pos..end exactly
+            # like the large reference blocks gVCFs already produce, so every
+            # downstream reader treats it identically — no schema or reader change.
+            if is_variant or is_no_call:
+                for flushed in coalescer.flush():
+                    _emit(flushed)
+                _emit(row)
+            else:
+                for flushed in coalescer.add(row):
+                    _emit(flushed)
+            if progress is not None and progress_every is not None and total % progress_every == 0:
+                progress(total, variant)
 
     for flushed in coalescer.flush():
         _emit(flushed)

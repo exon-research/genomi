@@ -386,9 +386,11 @@ deliverable straight from your account export and it figures out the rest:
   deliverables are recognized and tagged with the originating provider.
 - **Nebula / Dante / Sequencing.com FASTQ** — paired-end raw reads are
   aligned locally from sibling R1/R2 files or a zip/tar archive containing
-  the pair (minimap2 for long reads, bwa-mem2 for short reads), sorted, and
-  then fed into the same BAM → derived-VCF path. The `wgs-alignment`
-  install purpose pulls down both aligners.
+  the pair. Large pairs use compressed CRAM sorting runs. For short reads
+  Genomi usually uses bwa-mem2. When its reference index is missing, large
+  pairs can use minimap2 to avoid building that index. Long reads use
+  minimap2. The `wgs-alignment` install purpose provides both aligners.
+  See [import space and recovery](docs/agi-storage.md#disk-space).
 
 ### No DNA file yet? Try a public one
 

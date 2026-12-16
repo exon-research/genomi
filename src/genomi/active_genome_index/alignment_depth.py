@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pysam
 
-from .alignment_reference import local_file
+from .alignment_reference import open_alignment
 
 _PASSING_BASES = re.compile(r"[5-~]+")  # Phred + 33, at least Q20
 _UNCALLED_BASES = re.compile("[^ACGT]")
@@ -83,11 +83,9 @@ def _changes_with_watermark(reads: Iterator[pysam.AlignedSegment]) -> Iterator[t
     yield 0, 0, 1 << 63  # Flush all remaining boundaries at contig end.
 
 
-def iter_depth_tiles(bam: Path) -> Iterator[tuple[str, int, int, int]]:
+def iter_depth_tiles(path: Path, reference: Path | None = None) -> Iterator[tuple[str, int, int, int]]:
     """Yield 1-based closed runs of positive depth. No allele or genotype is inferred."""
-    with pysam.AlignmentFile(str(local_file(bam)), "rb") as stream:
-        if not stream.is_bam:
-            raise ValueError("Depth requires a verified local BAM.")
+    with open_alignment(path, reference) as stream:
         reads = (r for r in stream if not r.flag & _SKIP_FLAGS and 20 <= r.mapping_quality < 255)
         last_id = -1
         for ref_id, group in groupby(reads, key=lambda r: r.reference_id):

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
+import zlib
 from pathlib import Path
 
 from ...runtime.paths import (
@@ -22,7 +24,8 @@ from ..alignment import (
     paired_fastq_r1_name,
     paired_fastq_r2_name,
 )
-from ..alignment_reference import alignment_header, decode_cram
+from ..alignment_reference import alignment_header, is_cram
+from ..import_space import SpaceLimit, _RESERVE, remaining
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
@@ -45,6 +48,7 @@ def parse_bam_source(
     max_records: int | None = None,
     parallel_workers: int | None = None,
     agi_source_format: str | None = None,
+    expected_reads: dict | None = None,
 ) -> JsonObject:
     source_path = Path(source)
     detection = detection or SourceDetection(source_format="bam", source_kind="alignment_reads")
@@ -142,11 +146,8 @@ def parse_bam_source(
         if cached:
             return _cached_sequencing(source_path, detection, cached, resolved_reference_fasta,
                                       db_path, shared_db, steps)
-    if fmt == "cram":
-        bam_path = decode_cram(bam_path, resolved_reference_fasta, archive_workspace or work_dir, force=force)
-        steps.append({"name": "decode-cram", "result": {"status": "completed", "output": str(bam_path)}})
 
-    derived_vcf = (archive_workspace or work_dir) / "derived.variants.vcf"
+    derived_vcf = (archive_workspace or work_dir) / "derived.variants.vcf.gz"
     materialized = materialize_bam_variant_vcf(
         bam_path,
         resolved_reference_fasta,
@@ -155,7 +156,7 @@ def parse_bam_source(
     )
     steps.append(
         {
-            "name": "materialize-variants-from-bam",
+            "name": f"materialize-variants-from-{fmt}",
             "result": materialized,
             "reason": "The read alignment is transformed into a local variant callset before Genomi builds Active Genome Index sample evidence.",
         }
@@ -206,7 +207,7 @@ def parse_bam_source(
     outputs = dict(agi_result.get("outputs") or {})
     if archive_workspace:
         from .alignment_tracks import add_alignment_tracks
-        add_alignment_tracks(Path(outputs["agi_path"]), bam_path, resolved_reference_fasta)
+        add_alignment_tracks(Path(outputs["agi_path"]), bam_path, resolved_reference_fasta, expected_reads)
     else:
         outputs["derived_vcf"] = str(derived_vcf)
         outputs["bam_variant_call_manifest"] = materialized.get("manifest_path")
@@ -248,7 +249,6 @@ def _materialize_bam_intake_if_needed(
         detection.member_name,
         output,
         force=force,
-        preserve_container=True,
     )
 
 
@@ -291,12 +291,23 @@ def _resolve_fastq_pair(
             f"FASTQ archive must contain an R2 member paired with {r1_member}; expected {r2_member}."
         )
     pair_dir = work_dir / "source" / "fastq-pair"
-    r1_output = pair_dir / _decompressed_fastq_name(r1_member)
-    r2_output = pair_dir / _decompressed_fastq_name(r2_member)
-    return (
-        _materialize_archive_member(source_path, r1_member, r1_output, force=force),
-        _materialize_archive_member(source_path, r2_member, r2_output, force=force),
-    )
+    pair_dir.mkdir(parents=True, exist_ok=True)
+    outputs = pair_dir / "reads_1.fq.gz", pair_dir / "reads_2.fq.gz"
+    if not force and all(path.is_file() for path in outputs):
+        return outputs
+    # Keep nested gzip/BGZF byte-for-byte. Compress plain archive members
+    # as they stream, so the two expanded FASTQs never accumulate on disk.
+    with tempfile.TemporaryDirectory(dir=pair_dir) as tmp:
+        staged = []
+        for member, dest in zip((r1_member, r2_member), outputs, strict=True):
+            staged.append(_materialize_archive_member(
+                source_path, member, Path(tmp) / dest.name, force=True,
+                compress=not member.lower().endswith((".gz", ".bgz")),
+                charged=sum(p.stat().st_size for p in staged),
+            ))
+        for src, dest in zip(staged, outputs, strict=True):
+            src.replace(dest)
+    return outputs
 
 
 def _materialize_archive_member(
@@ -305,29 +316,36 @@ def _materialize_archive_member(
     output_path: Path,
     *,
     force: bool,
-    preserve_container: bool = False,
+    compress: bool = False,
+    charged: int = 0,
 ) -> Path:
     if output_path.exists() and not force:
         return output_path
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = output_path.with_suffix(output_path.suffix + ".tmp")
-    opener = open_archive_member_raw if preserve_container else open_genomic_binary
-    with opener(source_path, member_name=member_name) as source, tmp.open("wb") as output:
-        shutil.copyfileobj(source, output)
-    tmp.replace(output_path)
+    budget = source_path.stat().st_size
+    # Tiny compressed containers can compress even the alignment header.
+    # Any explicit aggregate cap still applies to these small files.
+    allowed = remaining(max(1 << 20, budget) - charged)
+    opener = open_genomic_binary if compress else open_archive_member_raw
+    encoder = zlib.compressobj(wbits=31) if compress else None
+    with tempfile.TemporaryDirectory(dir=output_path.parent) as tmp:
+        staged = Path(tmp) / output_path.name
+        with opener(source_path, member_name=member_name) as source, staged.open("wb") as output:
+            while True:
+                data = source.read(1 << 20)
+                if encoder:
+                    chunk = encoder.compress(data) if data else encoder.flush()
+                else:
+                    chunk = data
+                free = shutil.disk_usage(staged.parent).free
+                if len(chunk) > allowed or free < _RESERVE + len(chunk):
+                    raise SpaceLimit(budget, charged + output.tell(), free)
+                output.write(chunk)
+                allowed -= len(chunk)
+                if not data:
+                    break
+        staged.replace(output_path)
     return output_path
-
-
-def _decompressed_fastq_name(member_name: str) -> str:
-    name = Path(member_name).name
-    lowered = name.lower()
-    for suffix in (".gz", ".bgz", ".bz2", ".xz"):
-        if lowered.endswith(suffix):
-            name = name[: -len(suffix)]
-            break
-    if not name.lower().endswith((".fastq", ".fq")):
-        name = f"{name}.fastq"
-    return name
 
 
 def parse_fastq_source(
@@ -345,13 +363,7 @@ def parse_fastq_source(
     max_records: int | None = None,
     parallel_workers: int | None = None,
 ) -> JsonObject:
-    """Align a paired-end FASTQ deliverable, then digitize the derived BAM.
-
-    Accepts the R1 path; the R2 sibling is resolved with the standard
-    ``_R1_`` / ``_R2_`` (or ``_1`` / ``_2``) suffix convention. The chosen
-    aligner is decided at runtime from the median read length sniffed from
-    R1: ≤200 bp picks bwa-mem2 (short-read), >200 bp picks minimap2.
-    """
+    """Align both mates locally and digitize the resulting BAM or CRAM."""
 
     source_path = Path(source)
     detection = detection or SourceDetection(source_format="fastq", source_kind="paired_reads_input")
@@ -444,7 +456,7 @@ def parse_fastq_source(
             return {**_cached_sequencing(source_path, detection, cached, resolved_reference_fasta,
                                          db_path, shared_db, steps),
                     "fastq": {"r1": str(r1_path), "r2": str(r2_path)}}
-    validate_fastq_pair(r1_path, r2_path)
+    reads = validate_fastq_pair(r1_path, r2_path)
     derived_bam = (archive_workspace or work_dir) / "derived.aligned.bam"
     alignment_result = align_fastq_to_bam(
         r1_path,
@@ -457,7 +469,7 @@ def parse_fastq_source(
         {
             "name": "align-fastq-to-bam",
             "result": alignment_result,
-            "reason": "Paired-end reads are aligned to the reference and sorted into a BAM before BAM-style variant calling.",
+            "reason": "Paired reads are aligned and coordinate-sorted before variant calling.",
         }
     )
     if alignment_result.get("status") == "requires_library_install":
@@ -482,14 +494,13 @@ def parse_fastq_source(
             "steps": steps,
         }
 
-    # Hand the sorted BAM off to the existing BAM → derived VCF → Active Genome Index path so
-    # FASTQ deliverables produce the same Active Genome Index artifacts as a
-    # user-uploaded BAM.
+    derived_bam = Path(alignment_result["output"])
+    aligned_format = "cram" if is_cram(derived_bam) else "bam"
     bam_parse = parse_bam_source(
         derived_bam,
         archive_workspace=archive_workspace,
         detection=SourceDetection(
-            source_format="bam",
+            source_format=aligned_format,
             source_kind="alignment_reads",
             reference_build=effective_build,
         ),
@@ -503,12 +514,13 @@ def parse_fastq_source(
         max_records=max_records,
         parallel_workers=parallel_workers,
         agi_source_format="fastq",
+        expected_reads=reads.signature() if aligned_format == "cram" else None,
     )
     steps.append(
         {
-            "name": "digitize-derived-bam",
+            "name": f"digitize-derived-{aligned_format}",
             "result": bam_parse,
-            "reason": "The aligned BAM is digitized via the existing BAM path so downstream tools see the same Active Genome Index.",
+            "reason": "The sorted alignment is digitized via the existing alignment path so downstream tools see the same Active Genome Index.",
         }
     )
 
@@ -516,7 +528,7 @@ def parse_fastq_source(
         return {**bam_parse, "source": str(source_path), "source_format": "fastq", "steps": steps}
     outputs = dict(bam_parse.get("outputs") or {})
     if not archive_workspace:
-        outputs["aligned_bam"] = str(derived_bam)
+        outputs[f"aligned_{aligned_format}"] = str(derived_bam)
         outputs["fastq_alignment_manifest"] = alignment_result.get("manifest_path")
 
     return {

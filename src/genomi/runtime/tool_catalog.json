@@ -255,6 +255,11 @@
             "then": {"properties": {"members": {"minItems": 2}}},
             "additionalProperties": false
           },
+          "limit_workspace_to_input": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply the input-size workspace budget even to small files and non-sequencing formats."
+          },
           "storage_mode": {
             "type": "string",
             "enum": ["compact", "complete"],

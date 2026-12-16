@@ -28,7 +28,10 @@ def fixture(tmp_path):
                 row.cigarstring = "4M"
                 row.query_qualities = pysam.qualitystring_to_array("ABCD")
                 stream.write(row)
-    return SimpleNamespace(alignment=bam, member=SimpleNamespace(ordinal=17, read_signature=alignment_signature(bam)))
+    return SimpleNamespace(
+        alignment=bam, reference=None,
+        member=SimpleNamespace(ordinal=17, read_signature=alignment_signature(bam)),
+    )
 
 
 def lane(tmp_path, *, count=514, altered=None):
@@ -63,8 +66,18 @@ def test_quality_direction_order_and_multiplicity_are_part_of_full_comparison(tm
 
 
 @pytest.mark.parametrize("threshold", [4, 65536])
-def test_lane_only_claims_a_verified_subset(tmp_path, monkeypatch, threshold):
+@pytest.mark.parametrize("fmt", ["bam", "cram"])
+def test_lane_only_claims_a_verified_subset(tmp_path, monkeypatch, threshold, fmt):
     part = fixture(tmp_path)
+    if fmt == "cram":
+        reference = tmp_path / "sample.fa"
+        reference.write_text(">1\n" + "A" * 300 + "\n")
+        pysam.faidx(str(reference))
+        cram = tmp_path / "reads.cram"
+        pysam.view("-C", "-T", str(reference), "-o", str(cram), str(part.alignment), catch_stdout=False)
+        part.alignment = cram
+        part.reference = reference.rename(tmp_path / "verified-reference.fa")
+        assert alignment_signature(cram, part.reference) == part.member.read_signature
     monkeypatch.setattr(read_identity, "_SMALL", threshold)
     assert check(tmp_path, part, count=513)["relationship"] == "verified_subset"
     with pytest.raises(ValueError, match="aligned_read_sequence_mismatch"):

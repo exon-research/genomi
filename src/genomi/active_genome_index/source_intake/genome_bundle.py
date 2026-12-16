@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
-import tarfile
-import zipfile
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from ...runtime.external import file_metadata
 from ...runtime.paths import (
     ACTIVE_GENOME_INDEX_DB_NAME,
     run_evidence_db_path_for_source,
@@ -21,9 +18,8 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from .._agi_schema import SCHEMA_VERSION, _create_query_indexes, _insert_record_batch
+from .._agi_schema import _build_connection, SCHEMA_VERSION, _create_query_indexes, _insert_record_batch
 from ..active_genome_index import _chrom_sort
-from ..active_genome_index import connect as connect_active_genome_index
 from ..observations import normalize_allele, normalize_alt, vcf_call
 from ..record_kinds import (
     RECORD_KIND_NO_CALL,
@@ -41,6 +37,7 @@ from .agi_store import (
     _mark_source_active_genome_index_completed,
     _reset_source_active_genome_index_schema,
 )
+from .bundle_files import BundleFiles
 from .detection import SourceDetection, detect_source
 
 
@@ -48,7 +45,6 @@ def parse_genome_bundle_source(
     source: str | Path,
     *,
     managed: bool = False,
-    archive_workspace: Path | None = None,
     detection: SourceDetection | None = None,
     evidence_db: str | Path | None = None,
     source_evidence_db: str | Path | None = None,
@@ -77,8 +73,8 @@ def parse_genome_bundle_source(
     evidence_dir.mkdir(parents=True, exist_ok=True)
     reference_dir.mkdir(parents=True, exist_ok=True)
 
-    bundle_dir = _materialize_genome_bundle(source_path, detection=detection, work_dir=archive_workspace or work_dir, force=force)
-    manifest = _read_manifest(bundle_dir)
+    bundle = BundleFiles(source_path, detection.member_name)
+    manifest = _read_manifest(bundle)
     effective_build = _effective_genome_build(genome_build, manifest.get("genome_build"), detection.reference_build)
 
     _init_source_evidence_db(
@@ -94,7 +90,7 @@ def parse_genome_bundle_source(
     ) if managed else None
     agi_result = cache or _build_genome_bundle_active_genome_index(
         source_path,
-        bundle_dir,
+        bundle,
         agi_path,
         detection=detection,
         genome_build=effective_build,
@@ -118,7 +114,7 @@ def parse_genome_bundle_source(
         "work_dir": str(work_dir),
         "evidence_dir": str(evidence_dir),
         "reference_dir": str(reference_dir),
-        "outputs": {"agi_path": agi_result["agi_path"], **({} if managed else {"bundle_dir": str(bundle_dir)})},
+        "outputs": {"agi_path": agi_result["agi_path"], **({"bundle_dir": str(source_path)} if not managed and source_path.is_dir() else {})},
         "steps": [
             {
                 "name": "build-active-genome-index",
@@ -131,7 +127,7 @@ def parse_genome_bundle_source(
 
 def _build_genome_bundle_active_genome_index(
     source_path: Path,
-    bundle_dir: Path,
+    bundle: BundleFiles,
     agi_path: Path,
     *,
     detection: SourceDetection,
@@ -153,7 +149,7 @@ def _build_genome_bundle_active_genome_index(
         if cached is not None:
             return cached
     agi_path.parent.mkdir(parents=True, exist_ok=True)
-    with connect_active_genome_index(agi_path) as connection:
+    with _build_connection(agi_path) as connection:
         _reset_source_active_genome_index_schema(connection)
         snapshot_identity = _insert_source_active_genome_index_metadata(
             connection,
@@ -165,7 +161,8 @@ def _build_genome_bundle_active_genome_index(
         _insert_genome_bundle_header_lines(connection, manifest=manifest)
         stats, chromosome_counts = _populate_genome_bundle_records(
             connection,
-            bundle_dir,
+            bundle,
+            work=agi_path.parent,
             max_records=max_records,
         )
         _create_query_indexes(connection)
@@ -189,25 +186,13 @@ def _build_genome_bundle_active_genome_index(
 
 def _populate_genome_bundle_records(
     connection: sqlite3.Connection,
-    bundle_dir: Path,
+    bundle: BundleFiles,
     *,
+    work: Path,
     max_records: int | None,
 ) -> tuple[JsonObject, Counter[str]]:
     duckdb = _duckdb_module()
-    variants_dir = bundle_dir / "variants.parquet"
-    if not variants_dir.exists():
-        raise ValueError(f".genome bundle is missing variants.parquet: {bundle_dir}")
-    parquet_files = sorted(
-        str(path)
-        for path in variants_dir.rglob("*.parquet")
-        if not path.name.startswith(".") and not any(part.startswith("__MACOSX") for part in path.parts)
-    )
-    if not parquet_files:
-        raise ValueError(f".genome bundle has no readable variants parquet files: {variants_dir}")
     limit_clause = "" if max_records is None else " limit ?"
-    params: list[Any] = [parquet_files]
-    if max_records is not None:
-        params.append(max_records)
     query = f"""
         select
             chrom,
@@ -232,33 +217,40 @@ def _populate_genome_bundle_records(
     no_call_records = 0
     batch: list[tuple[Any, ...]] = []
     chrom_counts: Counter[str] = Counter()
-    con = duckdb.connect()
-    try:
-        cursor = con.execute(query, params)
-        while True:
-            rows = cursor.fetchmany(50_000)
-            if not rows:
-                break
-            for row in rows:
-                total += 1
-                record = _genome_bundle_record_row(row, row_index=total)
-                chrom = str(record[0])
-                chrom_counts[chrom] += 1
-                if record[21] == RECORD_KIND_NO_CALL:
-                    no_call_records += 1
-                    fail_records += 1
-                else:
-                    pass_records += 1
-                    if record[21] == RECORD_KIND_REFERENCE_BLOCK:
-                        reference_records += 1
+    with closing(bundle.parquet(work)) as partitions, duckdb.connect() as con:
+        found = False
+        for path in partitions:
+            found = True
+            params: list[Any] = [[str(path)]]
+            if max_records is not None:
+                params.append(max_records - total)
+            cursor = con.execute(query, params)
+            while True:
+                rows = cursor.fetchmany(50_000)
+                if not rows:
+                    break
+                for row in rows:
+                    total += 1
+                    record = _genome_bundle_record_row(row, row_index=total)
+                    chrom = str(record[0])
+                    chrom_counts[chrom] += 1
+                    if record[21] == RECORD_KIND_NO_CALL:
+                        no_call_records += 1
+                        fail_records += 1
                     else:
-                        variant_records += 1
-                batch.append(record)
-            _insert_record_batch(connection, batch)
-            connection.commit()
-            batch.clear()
-    finally:
-        con.close()
+                        pass_records += 1
+                        if record[21] == RECORD_KIND_REFERENCE_BLOCK:
+                            reference_records += 1
+                        else:
+                            variant_records += 1
+                    batch.append(record)
+                _insert_record_batch(connection, batch)
+                connection.commit()
+                batch.clear()
+            if max_records is not None and total >= max_records:
+                break
+        if not found:
+            raise ValueError(".genome bundle has no readable variants parquet files")
     stats = {
         "total_records": total,
         "variant_records": variant_records,
@@ -318,81 +310,13 @@ def _genotype_string(gt: Any, *, phased: bool) -> str:
     return separator.join("." if item is None else str(int(item)) for item in gt)
 
 
-def _materialize_genome_bundle(source_path: Path, *, detection: SourceDetection, work_dir: Path, force: bool) -> Path:
-    if source_path.is_dir():
-        return source_path
-    target_root = work_dir / "source-bundle"
-    marker = target_root / ".source-metadata.json"
-    expected_metadata = file_metadata(source_path)
-    if not force and marker.is_file():
-        try:
-            if json.loads(marker.read_text(encoding="utf-8")) == expected_metadata:
-                existing = _single_bundle_dir(target_root)
-                if existing is not None:
-                    return existing
-        except (OSError, json.JSONDecodeError):
-            pass
-    if target_root.exists():
-        shutil.rmtree(target_root)
-    target_root.mkdir(parents=True, exist_ok=True)
-    if zipfile.is_zipfile(source_path):
-        with zipfile.ZipFile(source_path) as archive:
-            _safe_extract_zip(archive, target_root)
-    elif tarfile.is_tarfile(source_path):
-        with tarfile.open(source_path) as archive:
-            _safe_extract_tar(archive, target_root)
-    else:
-        raise ValueError(f".genome source is not a directory or archive: {source_path}")
-    marker.write_text(json.dumps(expected_metadata, sort_keys=True), encoding="utf-8")
-    bundle_dir = target_root / str(detection.member_name or "")
-    if not bundle_dir.is_dir():
-        bundle_dir = _single_bundle_dir(target_root) or bundle_dir
-    if not bundle_dir.is_dir() and _is_bundle_dir(target_root):
-        bundle_dir = target_root
-    if not bundle_dir.is_dir():
-        raise ValueError(f"extracted .genome bundle directory was not found in {source_path}")
-    return bundle_dir
-
-
-def _single_bundle_dir(root: Path) -> Path | None:
-    bundles = [path for path in root.iterdir() if path.is_dir() and path.name.endswith(".genome")]
-    return bundles[0] if len(bundles) == 1 else None
-
-
-def _is_bundle_dir(path: Path) -> bool:
-    return (path / "manifest.json").is_file() and (path / "schema.json").is_file() and (path / "variants.parquet").is_dir()
-
-
-def _safe_extract_tar(archive: tarfile.TarFile, target_root: Path) -> None:
-    resolved_root = target_root.resolve()
-    for member in archive.getmembers():
-        if member.issym() or member.islnk() or member.isdev() or member.isfifo():
-            raise ValueError(f"unsafe tar member type in .genome bundle: {member.name}")
-        target = (target_root / member.name).resolve()
-        if target != resolved_root and not str(target).startswith(str(resolved_root) + "/"):
-            raise ValueError(f"unsafe tar member path in .genome bundle: {member.name}")
+def _read_manifest(bundle: BundleFiles) -> JsonObject:
     try:
-        archive.extractall(target_root, filter="data")
-    except TypeError:
-        archive.extractall(target_root)
-
-
-def _safe_extract_zip(archive: zipfile.ZipFile, target_root: Path) -> None:
-    for member in archive.infolist():
-        target = (target_root / member.filename).resolve()
-        if not str(target).startswith(str(target_root.resolve()) + "/"):
-            raise ValueError(f"unsafe zip member path in .genome bundle: {member.filename}")
-    archive.extractall(target_root)
-
-
-def _read_manifest(bundle_dir: Path) -> JsonObject:
-    manifest_path = bundle_dir / "manifest.json"
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(bundle.manifest())
     except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f".genome bundle manifest could not be read: {manifest_path}") from exc
+        raise ValueError(f".genome bundle manifest could not be read: {bundle.source}") from exc
     if not isinstance(manifest, dict):
-        raise ValueError(f".genome bundle manifest is not an object: {manifest_path}")
+        raise ValueError(f".genome bundle manifest is not an object: {bundle.source}")
     schema_version = str(manifest.get("schema_version") or "")
     if not schema_version.startswith("1."):
         raise ValueError(f"unsupported .genome schema_version: {schema_version or '<missing>'}")

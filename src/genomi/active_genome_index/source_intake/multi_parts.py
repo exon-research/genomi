@@ -10,14 +10,17 @@ import shutil
 
 from .._agi_build import create_active_genome_index
 from ..alignment import materialize_bam_variant_vcf
+from ..import_space import check_workspace
 from ..identity import source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, ActiveGenomeIndexReader, open_reader
 from .arrays import _CONSUMER_ARRAY_SPECS, _build_consumer_array_active_genome_index
-from .genome_bundle import _build_genome_bundle_active_genome_index, _materialize_genome_bundle, _read_manifest
-from .multi_plan import Member, record_role
+from .bundle_files import BundleFiles
+from .genome_bundle import _build_genome_bundle_active_genome_index, _read_manifest
+from .multi_plan import Member
 from .text_io import open_genomic_binary
 from .sample_identity import SampleEvidence, fingerprint_from_agi, validate_samples
-from .vcf import _materialize_vcf_intake_for_canonical
+from .vcf_stream import VcfStream
+from ..vcf import read_stream_header
 
 
 @dataclass(repr=False)
@@ -26,15 +29,6 @@ class Partition:
     reader: ActiveGenomeIndexReader
     alignment: Path | None = None
     reference: Path | None = None
-
-
-def _split_calls(item, folder):
-    path = folder / "small.vcf"
-    with open_genomic_binary(item.path, member_name=item.detection.member_name) as stream, path.open("wb") as out:
-        for raw in stream:
-            if raw.startswith(b"#") or (raw.strip() and record_role(raw) == "small_calls"):
-                out.write(raw)
-    return path
 
 
 def _approved_member(item, build):
@@ -55,7 +49,7 @@ def _approved_member(item, build):
     return reader if reader.complete and reader.readiness.get("agi_record_limit") is None else None
 
 
-def _build_partition(item, items, folder, build, reference, workers, force):
+def _build_partition(item, items, folder, build, reference, workers, force, evidence=()):
     if item.role == "small_calls" and not item.mixed and not force:
         approved = _approved_member(item, build)
         if approved:
@@ -65,10 +59,11 @@ def _build_partition(item, items, folder, build, reference, workers, force):
     fmt = item.detection.source_format
     bam = fasta = None
     ready = folder / "verified.json"
-    if not force and ready.exists() and target.is_file():
-        attestation = json.loads(ready.read_text())
-        if (attestation["digest"] == source_content_sha256(target)
-                and item.role not in {"alignment", "reads_1"}):
+    if not force and item.role not in {"alignment", "reads_1"} and ready.is_file() and target.is_file():
+        from ...runtime.external import read_manifest
+
+        attestation = read_manifest(ready)
+        if isinstance(attestation, dict) and attestation.get("digest") == source_content_sha256(target):
             reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
             if reader.complete:
                 return Partition(item, reader)
@@ -78,21 +73,22 @@ def _build_partition(item, items, folder, build, reference, workers, force):
             genome_build=build, max_records=None, force=True,
         )
     elif item.role == "genome":
-        directory = _materialize_genome_bundle(item.path, detection=item.detection, work_dir=folder, force=True)
+        bundle = BundleFiles(item.path, item.detection.member_name)
         _build_genome_bundle_active_genome_index(
-            item.path, directory, target, detection=item.detection, genome_build=build,
-            manifest=_read_manifest(directory), max_records=None, force=True,
+            item.path, bundle, target, detection=item.detection, genome_build=build,
+            manifest=_read_manifest(bundle), max_records=None, force=True,
         )
     else:
         if item.role in {"alignment", "reads_1"}:
             from .multi_alignment import prepare_alignment, AlignmentDependencyError
             mate = next((m.path for m in items if m.role == "reads_2" and m.pair == item.pair), None)
+            expected = {}
             bam, fasta, item.sample = prepare_alignment(
                 item.path, mate=mate if item.role == "reads_1" else None,
-                work=folder, genome_build=build, reference_fasta=reference,
+                work=folder, genome_build=build, reference_fasta=reference, evidence=evidence, expected_reads=expected,
             )
-            from ..alignment_reference import alignment_header
-            for contig in alignment_header(bam, cram=False).get("SQ", ()):
+            from ..alignment_reference import alignment_header, is_cram
+            for contig in alignment_header(bam, cram=is_cram(bam)).get("SQ", ()):
                 name = contig["SN"].removeprefix("chr")
                 signature = (contig["LN"], contig.get("M5", "").lower())
                 for other in items:
@@ -100,23 +96,26 @@ def _build_partition(item, items, folder, build, reference, workers, force):
                     if length != signature[0] or (md5 and signature[1] and md5 != signature[1]):
                         raise ValueError("contig_dictionary_mismatch")
                 item.contigs[name] = signature
-            vcf = folder / "derived.vcf"
-            result = materialize_bam_variant_vcf(bam, fasta, vcf, force=True)
+            if expected:
+                from .read_identity import checked_signature
+                item.read_signature = checked_signature(bam, fasta, expected)
+            check_workspace()
+            vcf = folder / "derived.vcf.gz"
+            result = materialize_bam_variant_vcf(bam, fasta, vcf, force=force)
             if result["status"] == "requires_library_install":
                 raise AlignmentDependencyError(result)
             if result["status"] not in {"completed", "cached"}:
                 raise ValueError("alignment_calling_failed")
-        elif item.mixed:
-            vcf = _split_calls(item, folder)
         else:
-            vcf = _materialize_vcf_intake_for_canonical(
-                item.path, detection=item.detection, work_dir=folder, force=True
+            vcf = item.path
+        member = item.detection.member_name if vcf == item.path else None
+        with open_genomic_binary(vcf, member_name=member) as handle:
+            stream = VcfStream(handle, read_stream_header(handle), mixed=item.mixed)
+            create_active_genome_index(
+                vcf, target, include_reference=True, defer_reference=False, reuse_existing=False,
+                source_format=fmt, provider=item.detection.provider, genome_build=build,
+                source_content_sha256=item.digest, parallel_workers=workers, stream=stream,
             )
-        create_active_genome_index(
-            vcf, target, include_reference=True, defer_reference=False, reuse_existing=False,
-            source_format=fmt, provider=item.detection.provider, genome_build=build,
-            source_content_sha256=item.digest, parallel_workers=workers,
-        )
     reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
     reader.for_personal_evidence()
     if not reader.complete:
@@ -170,7 +169,7 @@ def partitions(items: list[Member], folder, build, reference, workers, confirmed
     evidence = list(prior)
     aligned = any(m.role == "alignment" for m in items)
     signatures = dict(base.read_signatures) if base else {}
-    for m in items:
+    for m in sorted(items, key=lambda item: item.role.startswith("reads_")):
         if m.role in {"structural", "copy_number"}:
             evidence.append(SampleEvidence(m.sample, m.role))
         elif m.role == "reads_2":
@@ -183,24 +182,23 @@ def partitions(items: list[Member], folder, build, reference, workers, confirmed
                 continue
         if m.role in {"structural", "copy_number"}:
             continue
-        part = _build_partition(m, items, folder / m.digest, build, reference, workers, force)
+        part = _build_partition(m, items, folder / m.digest, build, reference, workers, force, evidence)
+        check_workspace()
         if part.alignment:
-            m.read_signature = alignment_signature(part.alignment)
+            if "alignment" not in m.read_signature:
+                m.read_signature = alignment_signature(part.alignment, part.reference)
             for prior_id, signature in signatures.items():
                 if signature.get("alignment") == m.read_signature["alignment"]:
                     m.shared_depth_member = int(prior_id)
                     break
             signatures[str(m.ordinal)] = m.read_signature
+        m.fingerprint = fingerprint_from_agi(part.reader)
+        evidence.append(SampleEvidence(m.sample, m.role, m.fingerprint))
         parts.append(part)
     if not parts and not base:
         raise ValueError("a_genotype_source_is_required")
     if base:
         base.validate(items)
-    for part in parts:
-        m = part.member
-        # Structural-only supplements contain no SNPs to compare.
-        m.fingerprint = fingerprint_from_agi(part.reader)
-        evidence.append(SampleEvidence(m.sample, m.role, m.fingerprint))
     if len(evidence) == 1:
         checks = {"sample_count": 1}
         if evidence[0].role == "reads_1":

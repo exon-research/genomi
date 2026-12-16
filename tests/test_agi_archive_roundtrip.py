@@ -89,7 +89,7 @@ def test_alignment_and_reference_restore_together_for_offline_queries(tmp_path):
     for path in [bam, cram]:
         result, _, sample = prepare(path, reference, tmp_path / path.stem)
         assert sample == "synthetic"
-        assert list(iter_depth_tiles(result)) == [("1", 11, 40, 1), ("1", 101, 120, 24)]
+        assert list(iter_depth_tiles(result, reference)) == [("1", 11, 40, 1), ("1", 101, 120, 24)]
 
 
 @pytest.mark.parametrize("compression", [True, False])

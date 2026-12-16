@@ -119,7 +119,7 @@ def _replace_output_paths(value, build, revision):
     """Nested alignment and FASTQ build steps also expose the AGI output."""
     if not isinstance(value, dict):
         return
-    if value.get("agi_path") == str(build):
+    if value.get("agi_path") and Path(value["agi_path"]).resolve() == build:
         value["agi_path"] = str(revision)
     if isinstance(value.get("outputs"), dict):
         _replace_output_paths(value["outputs"], build, revision)
@@ -134,7 +134,8 @@ def finish_publication(source: Path, result: dict[str, Any], run: dict[str, Any]
         return
     build = Path(run["agi_build_path"])
     published = Path(run["agi_path"])
-    if (result.get("outputs") or {}).get("agi_path") not in (str(build), str(published)):
+    output = (result.get("outputs") or {}).get("agi_path")
+    if not output or Path(output).resolve() not in (build, published):
         return
     if source.resolve() == build.resolve():
         return

@@ -27,6 +27,7 @@ JsonObject = dict[str, Any]
 # handles long reads (PacBio HiFi, ONT) with much better gap modelling.
 _SHORT_READ_LENGTH_CEILING = 200
 _READ_LENGTH_SNIFF_COUNT = 200
+_COMPACT_SORT_THRESHOLD = 64 << 20
 
 _FASTQ_PAIR_TOKEN = re.compile(
     r"^(?P<stem>.+?)(?P<sep>[_.])(?P<marker>R?[12])(?P<suffix>(?:[_.][^/]*)?\.(?:fastq|fq)(?:\.gz|\.bgz)?)$",
@@ -134,14 +135,9 @@ def align_fastq_to_bam(
     threads: int = 4,
     force: bool = False,
 ) -> JsonObject:
-    """Align a paired-end FASTQ to a sorted+indexed BAM using minimap2 or bwa-mem2.
-
-    The chosen aligner depends on the median read length in *r1* unless
-    ``aligner`` is set explicitly to ``"minimap2"`` or ``"bwa-mem2"``.
-    Subprocess output (SAM on stdout) is piped to ``samtools sort`` for the
-    final BAM. The function leaves a sidecar manifest at ``<output_bam>.genomi-manifest.json``
-    so a re-run with the same inputs is cached.
-    """
+    """Produce a coordinate-sorted alignment. Large pairs use compressed CRAM runs."""
+    from .cram_sort import checkpoint_inputs, compact_sort, reusable
+    from .identity import source_content_sha256
 
     r1_path = Path(r1)
     r2_path = Path(r2)
@@ -150,6 +146,10 @@ def align_fastq_to_bam(
     for required in (r1_path, r2_path, reference_path):
         if not required.exists():
             raise FileNotFoundError(required)
+    input_bytes = r1_path.stat().st_size + r2_path.stat().st_size
+    compact = input_bytes >= _COMPACT_SORT_THRESHOLD
+    if compact:
+        output_path = output_path.with_suffix(".cram")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path = output_path.with_suffix(output_path.suffix + ".genomi-manifest.json")
 
@@ -158,6 +158,11 @@ def align_fastq_to_bam(
     if chosen not in {"minimap2", "bwa-mem2"}:
         raise ValueError(f"unsupported aligner: {chosen}")
 
+    # Avoid creating a persistent, multi-GB BWT index in an otherwise read-only reference.
+    if (compact and aligner == "auto" and chosen == "bwa-mem2"
+            and not Path(f"{reference_path}.bwt.2bit.64").exists()
+            and resolve_aligner_binary("minimap2")):
+        chosen = "minimap2"
     aligner_path = resolve_aligner_binary(chosen)
     samtools_path = shutil.which("samtools")
     missing: list[str] = []
@@ -191,8 +196,11 @@ def align_fastq_to_bam(
         "reference_fasta": file_metadata(reference_path),
         "output": str(output_path),
     }
-    cached = matching_manifest(manifest_path, expected, required_paths=[output_path])
-    if cached is not None and not force:
+    try:
+        cached = matching_manifest(manifest_path, expected, required_paths=[output_path])
+    except (ValueError, UnicodeError):
+        cached = None
+    if not compact and cached is not None and not force:
         return {
             "status": "cached",
             "aligner": chosen,
@@ -231,6 +239,19 @@ def align_fastq_to_bam(
             str(r2_path),
         ]
 
+    if compact:
+        inputs = checkpoint_inputs((r1_path, r2_path, reference_path), align_command)
+        if not force and reusable(output_path, cached, inputs):
+            return {**cached, "status": "cached"}
+        profile = compact_sort(align_command, samtools_path, reference_path, output_path, threads, input_bytes)
+        payload = {
+            **expected, **profile, "status": "completed", "checkpoint": inputs,
+            "alignment_sha256": source_content_sha256(output_path),
+            "file": file_metadata(output_path), "alignment_format": "cram",
+        }
+        write_manifest(manifest_path, payload)
+        return payload
+
     sort_command = [samtools_path, "sort", "-@", str(threads), "-o", str(output_path), "-"]
     aligner_proc = subprocess.Popen(align_command, stdout=subprocess.PIPE)
     try:
@@ -246,7 +267,6 @@ def align_fastq_to_bam(
         if aligner_proc.poll() is None:
             aligner_proc.kill()
 
-    index_result = ensure_bam_index(output_path)
     payload = {
         **expected,
         "status": "completed",
@@ -255,7 +275,6 @@ def align_fastq_to_bam(
         "samtools_path": samtools_path,
         "align_command": align_command,
         "sort_command": sort_command,
-        "bam_index": index_result,
         "file": file_metadata(output_path),
     }
     write_manifest(manifest_path, payload)
@@ -265,7 +284,6 @@ def align_fastq_to_bam(
         "median_read_length": median_read_length,
         "output": str(output_path),
         "manifest_path": str(manifest_path),
-        "bam_index": index_result,
         "file": payload["file"],
     }
 
@@ -285,7 +303,7 @@ def build_bam_variant_call_commands(
     reference_fasta: str | Path,
     output_vcf: str | Path,
 ) -> list[list[str]]:
-    """Return the deterministic bcftools commands used to derive variants from a BAM."""
+    """Derive variants from BAM or CRAM by streaming against the supplied FASTA."""
 
     return [
         [
@@ -303,11 +321,38 @@ def build_bam_variant_call_commands(
             "--multiallelic-caller",
             "--variants-only",
             "--output-type",
-            "v",
+            "z" if str(output_vcf).endswith((".gz", ".bgz")) else "v",
             "--output",
             str(output_vcf),
         ],
     ]
+
+
+def _stream_variant_calls(mpileup_command: list[str], call_command: list[str]) -> None:
+    """Reap both processes if the workspace limit interrupts a long call."""
+    from .import_space import check_workspace
+
+    with subprocess.Popen(mpileup_command, stdout=subprocess.PIPE) as mpileup:
+        try:
+            assert mpileup.stdout is not None
+            with subprocess.Popen(call_command, stdin=mpileup.stdout) as caller:
+                mpileup.stdout.close()
+                try:
+                    while caller.poll() is None:
+                        try:
+                            caller.wait(timeout=0.5)
+                        except subprocess.TimeoutExpired:
+                            check_workspace()
+                    if caller.returncode:
+                        raise RuntimeError(f"bcftools call failed with exit code {caller.returncode}")
+                finally:
+                    if caller.poll() is None:
+                        caller.kill()
+            if mpileup.wait():
+                raise RuntimeError(f"bcftools mpileup failed with exit code {mpileup.returncode}")
+        finally:
+            if mpileup.poll() is None:
+                mpileup.kill()
 
 
 def materialize_bam_variant_vcf(
@@ -318,6 +363,11 @@ def materialize_bam_variant_vcf(
     force: bool = False,
 ) -> JsonObject:
     """Call observed variants from an alignment file into a VCF for Active Genome Index creation."""
+    from tempfile import TemporaryDirectory
+
+    from .alignment_reference import is_cram, local_file
+    from .identity import source_content_sha256
+    from .import_space import check_workspace
 
     bam_path = Path(bam)
     reference_path = Path(reference_fasta)
@@ -326,23 +376,32 @@ def materialize_bam_variant_vcf(
         raise FileNotFoundError(bam_path)
     if not reference_path.exists():
         raise FileNotFoundError(reference_path)
+    bam_path, reference_path = local_file(bam_path), local_file(reference_path)
+    cram = is_cram(bam_path)
+    fmt = "cram" if cram else "bam"
+    header = alignment_header(bam_path, cram=cram)
+    sample_name(header)
+    checked_reference(reference_path, header, cram=cram)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path = output_path.with_suffix(output_path.suffix + ".genomi-manifest.json")
+    if manifest_path.is_symlink() or output_path.is_symlink():
+        raise ValueError("unsafe_alignment_checkpoint")
     commands = build_bam_variant_call_commands(bam_path, reference_path, output_path)
     expected = {
         "dependency": "bam_derived_variant_vcf",
-        "source_format": "bam",
-        "bam": file_metadata(bam_path),
-        "reference_fasta": file_metadata(reference_path),
+        "source_format": fmt,
+        "alignment_sha256": source_content_sha256(bam_path),
+        "reference_sha256": source_content_sha256(reference_path),
         "output": str(output_path),
         "commands": commands,
     }
-    cached = matching_manifest(manifest_path, expected, required_paths=[output_path])
-    if cached is not None and not force:
+    cached = matching_manifest(manifest_path, {**expected, "status": "completed"}, required_paths=[output_path])
+    if (not force and cached and output_path.is_file()
+            and cached.get("vcf_sha256") == source_content_sha256(output_path)):
         return {
             "status": "cached",
             "dependency": "bam_derived_variant_vcf",
-            "source_format": "bam",
+            "source_format": fmt,
             "output": str(output_path),
             "manifest_path": str(manifest_path),
             "commands": commands,
@@ -355,75 +414,47 @@ def materialize_bam_variant_vcf(
         return {
             "status": "requires_library_install",
             "dependency": "bam_derived_variant_vcf",
-            "source_format": "bam",
+            "source_format": fmt,
             "missing_libraries": [
                 {"binary": name, "install_library": name}
                 for name in missing
             ],
             "message": (
-                "BAM-derived variant calling requires "
+                "Alignment-derived variant calling requires "
                 + ", ".join(missing)
                 + ". Install the alignment/variant-calling tools or place the binaries on PATH."
             ),
             "tools": [check.to_dict() for check in checks],
         }
-    header = alignment_header(bam_path, cram=False)
-    sample_name(header)
-    checked_reference(reference_path, header, cram=False)
     quickcheck = run_command(["samtools", "quickcheck", "-v", str(bam_path)])
     check_returncode(quickcheck)
-    index_result = ensure_bam_index(bam_path)
-    temp_output = output_path.with_suffix(output_path.suffix + ".tmp")
-    if temp_output.exists():
-        temp_output.unlink()
-    mpileup_command, call_command = build_bam_variant_call_commands(bam_path, reference_path, temp_output)
-    mpileup = subprocess.Popen(mpileup_command, stdout=subprocess.PIPE)
-    try:
-        assert mpileup.stdout is not None
-        called = subprocess.run(call_command, stdin=mpileup.stdout, check=False)
-        mpileup.stdout.close()
-        mpileup_returncode = mpileup.wait()
-        if mpileup_returncode != 0:
-            raise RuntimeError(f"command failed with exit code {mpileup_returncode}: {' '.join(mpileup_command)}")
-        if called.returncode != 0:
-            raise RuntimeError(f"command failed with exit code {called.returncode}: {' '.join(call_command)}")
+    # A sequential mpileup requires no BAI/CRAI and must not write beside the input.
+    with TemporaryDirectory(dir=output_path.parent) as tmp:
+        temp_output = Path(tmp) / output_path.name
+        pipeline = build_bam_variant_call_commands(bam_path, reference_path, temp_output)
+        _stream_variant_calls(*pipeline)
+        check_workspace()
         temp_output.replace(output_path)
-    finally:
-        if mpileup.poll() is None:
-            mpileup.kill()
-        if temp_output.exists():
-            temp_output.unlink()
-
-    payload = {
-        **expected,
-        "status": "completed",
-        "created_at_utc": utc_now(),
-        "bam_index": index_result,
-        "tools": [check.to_dict() for check in checks],
-        "file": file_metadata(output_path),
-    }
-    write_manifest(manifest_path, payload)
+        payload = {
+            **expected,
+            "status": "completed",
+            "created_at_utc": utc_now(),
+            "tools": [check.to_dict() for check in checks],
+            "file": file_metadata(output_path),
+            "vcf_sha256": source_content_sha256(output_path),
+        }
+        pending = Path(tmp) / manifest_path.name
+        write_manifest(pending, payload)
+        pending.replace(manifest_path)
     return {
         "status": "completed",
         "dependency": "bam_derived_variant_vcf",
-        "source_format": "bam",
+        "source_format": fmt,
         "output": str(output_path),
         "manifest_path": str(manifest_path),
         "commands": commands,
-        "bam_index": index_result,
         "file": payload["file"],
     }
-
-
-def ensure_bam_index(bam: str | Path) -> JsonObject:
-    bam_path = Path(bam)
-    existing = _existing_bam_index(bam_path)
-    if existing is not None:
-        return {"status": "cached", "output": str(existing), "file": file_metadata(existing)}
-    output = Path(f"{bam_path}.bai")
-    result = run_command(["samtools", "index", str(bam_path), str(output)])
-    check_returncode(result)
-    return {"status": "completed", "output": str(output), "file": file_metadata(output), "command": result["command"]}
 
 
 def infer_genome_build_from_bam(bam: str | Path) -> str | None:
@@ -474,11 +505,3 @@ def normalize_alignment_genome_build(requested: str | None, inferred: str | None
     if lowered in {"grch38", "hg38", "b38"}:
         return "GRCh38"
     raise ValueError(f"unsupported genome build: {requested}")
-
-
-def _existing_bam_index(bam_path: Path) -> Path | None:
-    candidates = [Path(f"{bam_path}.bai"), bam_path.with_suffix(".bai")]
-    for candidate in candidates:
-        if candidate.exists() and candidate.stat().st_mtime_ns >= bam_path.stat().st_mtime_ns:
-            return candidate
-    return None

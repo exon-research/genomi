@@ -79,6 +79,17 @@ def _unusable_genome_source(source: Path | None) -> OperationError:
 
 
 def _genomi_parse_source(params: JsonObject) -> JsonObject:
+    from ...active_genome_index.import_space import SpaceLimit
+    try:
+        return _parse_request(params)
+    except SpaceLimit as exc:
+        raise OperationError("insufficient_import_space", "Import workspace limit reached.", details={
+            **exc.details, "next_actions": [{"action": "retry_import", "operation": "genomi.parse_source"}],
+        }) from None
+
+
+def _parse_request(params: JsonObject) -> JsonObject:
+    from ...active_genome_index.import_space import SpaceLimit
     mode = params.get("storage_mode", "compact")
     if mode not in ("compact", "complete") or (mode == "complete" and params.get("max_records") is not None):
         raise OperationError("invalid_params", "Select compact or an uncapped complete import.")
@@ -91,7 +102,7 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
             return _parse_and_publish(params, source)
         try:
             return _parse_and_publish(params, source)
-        except OperationError:
+        except (OperationError, SpaceLimit):
             raise
         except (OSError, ValueError) as exc:
             from .handlers_preservation import preservation_error
@@ -101,7 +112,7 @@ def _genomi_parse_source(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("genomi.parse_source", params)
     try:
         return _parse_and_publish(params, group)
-    except (ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
+    except (SpaceLimit, ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
         raise
     except Exception as exc:
         # File readers and external callers can put sample names and paths into
@@ -130,6 +141,7 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
         result = source_intake.parse_source(
             source,
             publication_scope=publication_scope,
+            limit_workspace_to_input=_bool(params, "limit_workspace_to_input"),
             evidence_db=_optional_path(params, "db"),
             source_evidence_db=_optional_path(params, "source_evidence_db"),
             shared_evidence_db=_optional_path(params, "shared_db"),
@@ -150,6 +162,8 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
             intake_path = Path(result["source"])
         else:
             intake_path = source
+        from ...active_genome_index.import_space import finish_workspace
+        finish_workspace()
         seal = retain(result) if retain else None
         parsed = _remember_source_result(
             intake_path,
@@ -158,6 +172,9 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
             set_default_user=set_default_user,
             archive_seal=seal,
         )
+        peak = finish_workspace()
+        if peak is not None and "storage" in parsed:
+            parsed["storage"]["workspace_peak_bytes"] = peak
         parsed["preservation"] = preservation_receipt(parsed.get("active_genome_index") or {}, seal)
     build_status = ""
     steps = result.get("steps")

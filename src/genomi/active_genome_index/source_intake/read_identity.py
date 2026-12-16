@@ -14,7 +14,7 @@ import tempfile
 
 import pysam
 
-from ..alignment_reference import local_file
+from ..alignment_reference import local_file, open_alignment
 
 _PHRED_ASCII = re.compile(rb"[!-~]+")
 _SMALL = 65536
@@ -85,8 +85,8 @@ def validate_fastq_pair(path: Path, mate: Path) -> Reads:
     return reads
 
 
-def _aligned(path, alignment=None):
-    with pysam.AlignmentFile(str(local_file(path)), "rb") as stream:
+def _aligned(path, reference, alignment=None):
+    with open_alignment(path, reference) as stream:
         for read in stream:
             if alignment is not None:
                 # Only share an analytical depth track after checking all
@@ -113,11 +113,11 @@ def _aligned(path, alignment=None):
                        forward.encode("ascii"))[1]
 
 
-def alignment_signature(path):
+def alignment_signature(path, reference=None):
     reads = Reads()
     incomplete = 0
     alignment = sha256()
-    for key in _aligned(path, alignment):
+    for key in _aligned(path, reference, alignment):
         if key is None:
             incomplete += 1
         else:
@@ -131,10 +131,18 @@ def same_reads(a, b):
             and not a.get("other_primary_count") and not b.get("other_primary_count"))
 
 
-def _contained(pair, reads, path, folder):
+def checked_signature(path, reference, expected):
+    """A syntactically complete CRAM can still contain a valid prefix only."""
+    signature = alignment_signature(path, reference)
+    if expected and not same_reads(expected, signature):
+        raise ValueError("aligned_read_content_mismatch")
+    return signature
+
+
+def _contained(pair, reads, path, reference, folder):
     if reads.retained is not None:
         remaining = reads.retained.copy()
-        for key in _aligned(path):
+        for key in _aligned(path, reference):
             if remaining.get(key):
                 remaining[key] -= 1
                 if not remaining[key]:
@@ -149,7 +157,7 @@ def _contained(pair, reads, path, folder):
         db.execute("create table remaining(key blob primary key,n integer) without rowid")
         db.executemany("insert into remaining values (?,1) on conflict(key) do update set n=n+1",
                        ((key,) for key in _pairs(*pair)))
-        db.executemany("update remaining set n=n-1 where key=? and n>0", ((k,) for k in _aligned(path) if k))
+        db.executemany("update remaining set n=n-1 where key=? and n>0", ((k,) for k in _aligned(path, reference) if k))
         return db.execute("select 1 from remaining where n>0 limit 1").fetchone() is None
 
 
@@ -159,7 +167,7 @@ def verify_read_origin(pair, reads, parts, folder):
             continue
         signature = part.member.read_signature
         equal = same_reads(reads.signature(), signature)
-        if equal or (reads.count <= signature["count"] and _contained(pair, reads, part.alignment, folder)):
+        if equal or (reads.count <= signature["count"] and _contained(pair, reads, part.alignment, part.reference, folder)):
             return {"relationship": "same_reads" if equal else "verified_subset", "member": part.member.ordinal,
                     "compared_read_count": reads.count}
     raise ValueError("aligned_read_sequence_mismatch")
