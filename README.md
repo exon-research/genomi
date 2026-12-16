@@ -374,6 +374,11 @@ FASTQs or a BAM/CRAM alignment later. Genomi checks for sample mismatches
 and keeps the previous snapshot available for comparison. Originals stay
 in place unless you approve a move on the same filesystem.
 
+Already have an AGI and want to check gaps in the secondary-findings screen?
+Provide the paired FASTQs for a [targeted review](docs/targeted-read-review.md).
+Genomi scans the pair once and reports matching fragments for unassessed
+candidates. This leaves the snapshot and strict screening counts unchanged.
+
 Direct-to-consumer providers are supported natively too. Hand Genomi the
 deliverable straight from your account export and it figures out the rest:
 

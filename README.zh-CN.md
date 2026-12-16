@@ -198,6 +198,8 @@ Genomi 不挑聊天 app。只要 host 会调 MCP 工具、跑得起本地命令�
 
 可以从一份本地 VCF 或 gVCF 开始，也可以[合并导入同一个人的多份文件](docs/multi-file-agi.md)。比如先导入小变异、CNV 和 SV 三份文件，之后再追加双端 FASTQ 或 BAM、CRAM 比对文件。Genomi 会核对样本是否一致，保留旧版快照供你前后比较。原件默认留在原处，只有你确认后才会在同一文件系统内移动。
 
+已有 AGI 时，可用双端 FASTQ [定向复核](docs/targeted-read-review.md)遗传病筛查中未评估的候选变异。Genomi 顺序扫描一次文件，分别报告支持参考序列和候选变异的读段对数。无需全基因组比对，原快照和严格筛查结果保持不变。
+
 主流的消费级 DTC 厂商也原生支持。账户里导出来什么样，原样递给 Genomi，它自己会认：
 
 - **23andMe**、**AncestryDNA**、**MyHeritage**、**FamilyTreeDNA**（Family Finder）、**Living DNA**——厂商导出的原始基因型文本/CSV、gzip/bzip2/xz 压缩文件、zip/tar 归档都行。

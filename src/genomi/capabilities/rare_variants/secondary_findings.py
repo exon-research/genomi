@@ -60,6 +60,7 @@ def screen_secondary_findings(
     matches_path: Path,
     evidence_db: Path,
     genome_build: str,
+    fastq_pair: list[str] | None = None,
 ) -> JsonObject:
     """Report listed variants this genome carries and, per gene, what was assessable."""
 
@@ -169,6 +170,23 @@ def screen_secondary_findings(
     }
     guidance = []
     next_actions: list[JsonObject] = []
+    if fastq_pair is not None:
+        from .read_review import supplement
+
+        review = supplement(reader, fastq_pair, listed, reasons, genome_build, clinvar_build)
+        if review["status"] == "requires_library_install":
+            return review
+        result["read_review"] = review
+        if review["status"] == "completed":
+            coverage["consulted_sources"].append("paired_fastq")
+            coverage["read_review_state_counts"] = review["state_counts"]
+            envelope_fields["observations"]["candidates_with_alternate_read_support"] = sum(
+                (x.get("alternate_pairs") or 0) > 0 for x in review["rows"]
+            )
+            guidance.append("targeted_read_support_only:do_not_infer_genotype_or_variant_absence")
+    elif not_assessed_total:
+        next_actions.append({"action": "review_unassessed_alleles_with_approved_fastq_pair",
+                             "operation": SCREEN_OPERATION, "param": "fastq_pair"})
     if coverage["not_assessed_reasons"].get(LIMITED_REFERENCE):
         guidance.append("limited_reference_block_depth:do_not_infer_site_depth_or_variant_absence")
     if not_assessed_total:

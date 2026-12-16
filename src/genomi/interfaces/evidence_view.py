@@ -32,6 +32,7 @@ _CONTAINERS = frozenset(
         "clinvar",
         "candidates_by_evidence_group",
         "sample_context",
+        "read_review",
         "score_terms",
     }
 )

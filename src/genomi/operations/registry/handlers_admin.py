@@ -351,8 +351,7 @@ def _git_pull_runtime_step() -> JsonObject:
     return result
 
 
-# Files that declare the runtime's dependencies. A pull that touches none of
-# these can't have changed deps, so no reinstall is attempted.
+# Rebuild editable installs when dependencies or native extension sources change.
 _DEPENDENCY_MANIFESTS = (
     "pyproject.toml",
     "uv.lock",
@@ -360,6 +359,7 @@ _DEPENDENCY_MANIFESTS = (
     "requirements.txt",
     "setup.cfg",
     "setup.py",
+    "src/genomi/active_genome_index/_read_seeds.c",
 )
 
 

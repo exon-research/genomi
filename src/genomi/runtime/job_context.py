@@ -86,6 +86,13 @@ def _context_state(operation: str, params: JsonObject) -> JsonObject:
     state = {"context_scope": runtime_context.context_scope(), "active_agi_id": None}
     if isinstance(run, dict):
         state.update(_revision_state(run, context))
+    if operation == "rare_variants.screen_secondary_findings" and state.get("approved") and "fastq_pair" in params:
+        from ..active_genome_index.paired_windows import file_key, local_pair
+
+        try:
+            state["fastq_file_keys"] = [list(file_key(p.stat())) for p in local_pair(params["fastq_pair"])]
+        except (ValueError, OSError):
+            state["fastq_file_keys"] = []
     if params.get("include_known_active_genome_indexes"):
         state["approved_indexes"] = [
             _revision_state(record, context)

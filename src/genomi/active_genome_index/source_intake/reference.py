@@ -7,6 +7,7 @@ from .agi_store import JsonObject
 def installed_reference_fasta(
     genome_build: str,
     *,
+    operation: str = "genomi.parse_source",
     intent: str = "reference FASTA for sequencing source parsing",
 ) -> JsonObject:
     library = f"reference-{genome_build.lower()}"
@@ -15,7 +16,7 @@ def installed_reference_fasta(
         request = library_manager.missing_request(
             library,
             intent=intent,
-            operation="genomi.parse_source",
+            operation=operation,
             genome_build=genome_build,
         )
         return {

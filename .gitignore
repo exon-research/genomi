@@ -42,3 +42,7 @@ pgp_genetics_collection/
 # Local MCP server config and runtime logs.
 .mcp.json
 *.log
+
+# Optional read-scanning accelerator built by editable installs
+/src/genomi/active_genome_index/_read_seeds*.so
+/src/genomi/active_genome_index/_read_seeds*.pyd

@@ -67,12 +67,29 @@ def _rare_variants_screen_secondary_findings(params: JsonObject) -> JsonObject:
     )
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
-    return secondary_findings.screen_secondary_findings(
-        agi_reader,
-        matches_path=Path(str(materialized["output"])),
-        evidence_db=_path(resolved, "db"),
-        genome_build=_str(resolved, "genome_build", "GRCh38"),
-    )
+    inputs = dict(matches_path=Path(str(materialized["output"])), evidence_db=_path(resolved, "db"),
+                  genome_build=_str(resolved, "genome_build", "GRCh38"))
+    if "fastq_pair" not in params:
+        return secondary_findings.screen_secondary_findings(agi_reader, **inputs)
+    from ...active_genome_index.paired_windows import local_pair
+
+    try:
+        local_pair(params["fastq_pair"])
+        result = secondary_findings.screen_secondary_findings(agi_reader, fastq_pair=params["fastq_pair"], **inputs)
+    except OperationError:
+        raise
+    except Exception as exc:
+        import re
+
+        reason = str(exc) if isinstance(exc, ValueError) else ""
+        if not re.fullmatch(r"[a-z][a-z_]{1,80}", reason):
+            reason = "invalid_review_input"
+        raise OperationError("read_review_failed", "Unable to verify targeted read support.",
+                             details={"reason": reason}) from None
+    current = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="returning read support", params=params)
+    if current.verified_snapshot_id != agi_reader.verified_snapshot_id:
+        raise OperationError("background_job_context_changed", "The approved snapshot changed.")
+    return result
 
 
 def _rare_variants_list_secondary_findings_genes(_: JsonObject) -> JsonObject:
