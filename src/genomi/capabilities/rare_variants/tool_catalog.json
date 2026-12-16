@@ -92,7 +92,7 @@
     "rare_variants.screen_secondary_findings": {
       "capability": "rare-variants",
       "namespace": "rare_variants",
-      "description": "Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in the ACMG secondary-findings genes, and optionally review unassessed alleles against a supplied FASTQ pair.",
+      "description": "Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.",
       "input_schema": {
         "type": "object",
         "properties": {

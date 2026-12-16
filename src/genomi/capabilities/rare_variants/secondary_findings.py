@@ -72,7 +72,7 @@ def screen_secondary_findings(
         if acmg.GENES.keys() & set(observed.gene_symbols(match["clinvar"].get("gene_info"))):
             matches.append(match)
     clinvar_build = str(clinvar_build or release["genome_build"] or genome_build)
-    listed = _listed_variants(evidence_db, clinvar_build)
+    listed = listed_variants(evidence_db, clinvar_build)
     listed_alleles = set().union(*listed.values())
     matches = [match for match in matches if observed.clinvar_allele(match) in listed_alleles]
     info_by_allele = clinvar_records.clinvar_info_for_alleles(
@@ -170,20 +170,30 @@ def screen_secondary_findings(
     }
     guidance = []
     next_actions: list[JsonObject] = []
+    from .read_review import retained, supplement
     if fastq_pair is not None:
-        from .read_review import supplement
-
         review = supplement(reader, fastq_pair, listed, reasons, genome_build, clinvar_build)
         if review["status"] == "requires_library_install":
             return review
-        result["read_review"] = review
-        if review["status"] == "completed":
-            coverage["consulted_sources"].append("paired_fastq")
-            coverage["read_review_state_counts"] = review["state_counts"]
-            envelope_fields["observations"]["candidates_with_alternate_read_support"] = sum(
-                (x.get("alternate_pairs") or 0) > 0 for x in review["rows"]
-            )
+        reviews = [review]
+    else:
+        reviews = retained(reader, listed, reasons, genome_build, clinvar_build)
+    if reviews:
+        if len(reviews) == 1:
+            result["read_review"] = reviews[0]
+        else:
+            result["read_reviews"] = reviews
+        if reviews[0]["status"] == "completed":
+            coverage["consulted_sources"].append("paired_fastq" if fastq_pair else "agi_read_panels")
+            if len(reviews) == 1:
+                coverage["read_review_state_counts"] = reviews[0]["state_counts"]
+            envelope_fields["observations"]["candidates_with_alternate_read_support"] = len({
+                (x["gene"], x["chrom"], x["pos"], x["ref"], x["alt"])
+                for item in reviews for x in item["rows"] if (x.get("alternate_pairs") or 0) > 0
+            })
             guidance.append("targeted_read_support_only:do_not_infer_genotype_or_variant_absence")
+            if any(item.get("unretained_target_count") for item in reviews):
+                guidance.append("targets_outside_retained_panel:do_not_infer_read_absence")
     elif not_assessed_total:
         next_actions.append({"action": "review_unassessed_alleles_with_approved_fastq_pair",
                              "operation": SCREEN_OPERATION, "param": "fastq_pair"})
@@ -239,7 +249,7 @@ def screen_secondary_findings(
     return result
 
 
-def _listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[observed.Allele]]:
+def listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[observed.Allele]]:
     """The ClinVar alleles each gene's reporting rule covers."""
 
     site_specific_genes = [

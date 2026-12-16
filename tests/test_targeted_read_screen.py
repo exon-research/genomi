@@ -75,3 +75,155 @@ class TargetedScreenTests(RareVariantTestCase):
         with self.assertRaises(OperationError) as caught:
             call_operation(SCREEN, params)
         self.assertEqual(caught.exception.code, "read_review_failed")
+
+    def test_append_preserves_target_observations_without_originals(self):
+        from tests.test_agi_extension import selected
+        before = call_operation(SCREEN, {})
+        parent = selected()
+        result = call_operation("genomi.parse_source", {"source": {
+            "base_agi_snapshot_id": parent, "members": [{"path": p} for p in self.paths]}})
+        self.assertEqual(result["status"], "completed")
+        for path in self.paths:
+            Path(path).unlink()
+        snapshot = selected()
+        current = call_operation(SCREEN, {})
+        self.assertEqual(current["genes"], before["genes"])
+        report = current["read_review"]
+        self.assertEqual(report["agi_snapshot_id"], snapshot)
+        self.assertEqual(report["identity_check"]["compared_site_count"], 176)
+        row, = report["rows"]
+        self.assertEqual((row["reference_pairs"], row["alternate_pairs"]), (12, 4))
+        facts = call_operation("active_genome_index.verify_integrity", {"agi_snapshot_id": snapshot})
+        self.assertEqual(facts["integrity"], "verified")
+        examples = call_operation("active_genome_index.inspect_reads", {
+            "agi_snapshot_id": snapshot, "member": report["member"], "region": "X:500-500", "limit": 3,
+        })
+        self.assertEqual(examples["retained_pairs"], 16)
+        self.assertEqual(len(examples["examples"]), 3)
+        self.assertEqual(examples["panel"]["alleles"][0]["alternate_pairs"], 4)
+        params = {k: row[k] for k in ("chrom", "pos", "ref", "alt")}
+        support = call_operation("active_genome_index.classify_genotype_support", params)
+        self.assertEqual(support["read_panels"][0]["alleles"][0]["reference_pairs"], 12)
+        from genomi.runtime import context
+        from genomi.active_genome_index.migration import agi_migration_needed
+        from genomi.active_genome_index._agi_schema import SCHEMA_VERSION
+        from tests.test_agi_portable import _export, _restore
+        import os
+        import shutil
+        from unittest.mock import patch
+        run = context.active_accessible_agi_record()
+        self.assertFalse(agi_migration_needed(run["agi_path"], SCHEMA_VERSION))
+        saved = _export(run)
+        replacement = Path.cwd() / "replacement"
+        shutil.copytree(genomi_data_root() / "resources", replacement / "resources")
+        with patch.dict(os.environ, GENOMI_HOME=str(replacement)):
+            restored = _restore(saved)
+            backed = call_operation(SCREEN, {})["read_review"]
+            self.assertEqual(backed["rows"], report["rows"])
+            self.assertEqual(backed["agi_snapshot_id"], restored["agi_snapshot_id"])
+
+    def test_same_sample_confirmation_cannot_override_a_discordant_pair(self):
+        from tests.test_agi_extension import selected
+        parent = selected()
+        for path in self.paths:
+            with gzip.open(path, "rt") as f:
+                lines = f.readlines()
+            # Exchange homozygous and heterozygous sites by removing one
+            # allele at all heterozygotes. Leave names and both mates valid.
+            for i in range(0, 176, 2):
+                for j in range(10, 20):
+                    lines[(20*i + j)*4+1] = lines[20*i*4+1]
+            with gzip.open(path, "wt") as f:
+                f.writelines(lines)
+        with self.assertRaises(OperationError) as error:
+            call_operation("genomi.parse_source", {"source": {
+                "base_agi_snapshot_id": parent, "confirm_same_sample": True,
+                "members": [{"path": p} for p in self.paths]}})
+        self.assertEqual(error.exception.details["reason"], "sample_fingerprint_mismatch")
+        self.assertEqual(selected(), parent)
+
+    def test_fresh_import_offline_repeat_tract_and_locus_scope(self):
+        from genomi.active_genome_index import repeat_windows
+        from genomi.active_genome_index.paired_windows import reverse
+        from tests.test_agi_extension import selected
+        from unittest.mock import patch
+        ref = genomi_data_root() / "reference" / "GRCh38" / "hg38.fa"
+        left = b"TACGAGAGCGATCGAACATCGACTATGA"
+        right = b"AGTATGAGTTACGGTGTACGA"
+        def tract(tg, t):
+            return left + b"TG"*tg + b"T"*t + right
+        lines = ref.read_bytes().splitlines()
+        i = lines.index(b">chr7") + 1
+        lines[i] = lines[i][:900] + tract(11, 7)
+        ref.write_bytes(b"\n".join(lines) + b"\n")
+        pysam.faidx(str(ref))
+        a, b = tract(11, 7), tract(12, 5)
+        for mate, path in enumerate(self.paths):
+            with gzip.open(path, "ab") as out:
+                for i, pair in enumerate([(a,a), (b,b), (a,b), (a,a)]):
+                    seq = reverse(pair[1]) if mate else pair[0]
+                    qual = (b"I" if i < 3 else b"!") * len(seq)
+                    out.write(f"@extra{i}/{mate+1}\n".encode() + seq + b"\n+\n" + qual + b"\n")
+        with patch.dict(repeat_windows._START, GRCh38=901+len(left)):
+            result = call_operation("genomi.parse_source", {"source": {"members": [
+                {"path": p} for p in ("test.g.vcf", *self.paths)]}, "genome_build":"GRCh38"})
+            report, = result["preservation"]["retained_evidence"]["read_panels"]
+            repeat = report["repeat"]
+            self.assertEqual(repeat["tracts"], [{"tg":11, "poly_t":7, "pairs":1},
+                                                {"tg":12, "poly_t":5, "pairs":1}])
+            self.assertEqual((repeat["discordant_pairs"], repeat["low_quality_pairs"]), (1, 1))
+            for path in (*self.paths, ref, "test.g.vcf"):
+                Path(path).unlink()
+            params = {"agi_snapshot_id": selected(), "member": report["member"]}
+            obs = call_operation("active_genome_index.inspect_reads", dict(params, region="7:945-945"))
+            self.assertEqual(obs["retained_pairs"], 4)
+            self.assertEqual(obs["panel"]["repeat"], repeat)
+            other = call_operation("active_genome_index.inspect_reads", dict(params, region="4:45-45"))
+            self.assertEqual(other["coverage_state"], "out_of_scope_for_input")
+            self.assertEqual(other["panel"], {})
+            locus = call_operation("active_genome_index.classify_genotype_support",
+                                   dict(chrom="7", pos=945, ref="T", alt="G"))
+            self.assertEqual(locus["read_panels"][0]["repeat"], repeat)
+            self.assertEqual(locus["support_status"], "unknown")
+
+    def test_example_limit_preserves_counts_and_checks_payload_integrity(self):
+        from contextlib import closing
+        import sqlite3
+        from genomi.active_genome_index import read_capture
+        from genomi.runtime import context
+        from tests.test_agi_extension import selected
+
+        for path in self.paths:
+            with gzip.open(path, "rt") as f:
+                seq = f.readlines()[-3].strip()
+            with gzip.open(path, "at") as f:
+                for j in range(125):
+                    f.write(f"@additional{j}/{path.split('.')[1]}\n{seq}\n+\n{'I'*len(seq)}\n")
+        result = call_operation("genomi.parse_source", {"source": {
+            "base_agi_snapshot_id": selected(), "members": [{"path": p} for p in self.paths]}})
+        panel, = result["preservation"]["retained_evidence"]["read_panels"]
+        self.assertEqual((panel["retained_pair_links"], panel["omitted_pair_links"]), (128, 13))
+        row, = call_operation(SCREEN, {})["read_review"]["rows"]
+        self.assertEqual((row["reference_pairs"], row["alternate_pairs"]), (137, 4))
+        run = context.active_accessible_agi_record()
+        with closing(sqlite3.connect(":memory:")) as db:
+            with closing(sqlite3.connect(run["agi_path"])) as source:
+                source.backup(db)
+            tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+            read_capture.validate(db, tables)
+            db.execute("update agi_read_pairs set payload=x'00' where fragment=1")
+            with self.assertRaisesRegex(ValueError, "invalid_retained_fragment"):
+                read_capture.validate(db, tables)
+
+    def test_absent_public_library_keeps_repeat_status_separate(self):
+        from tests.test_agi_extension import selected
+        from unittest.mock import patch
+        with patch("genomi.runtime.libraries.manager.installed_clinvar_digest", return_value=None):
+            result = call_operation("genomi.parse_source", {"source": {
+                "base_agi_snapshot_id": selected(), "members": [{"path": p} for p in self.paths]}})
+        panel, = result["preservation"]["retained_evidence"]["read_panels"]
+        self.assertEqual(panel["library"]["state"], "missing")
+        self.assertEqual(panel["repeat"]["state"], "reference_unavailable")
+        self.assertEqual(panel["allele_count"], 0)
+        current = call_operation(SCREEN, {})["read_review"]
+        self.assertEqual(current["unretained_target_count"], 1)

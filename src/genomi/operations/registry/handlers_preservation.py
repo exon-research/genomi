@@ -67,8 +67,26 @@ def _agi_collect_archive(params: JsonObject) -> JsonObject:
 
 
 def _agi_inspect_reads(params: JsonObject) -> JsonObject:
-    return _perform(agi_preservation.inspect_reads, params.get("agi_snapshot_id"), params.get("member"),
-                    params.get("region"), params.get("limit", 50), params.get("reference_fasta"))
+    from ...evidence import envelope as env
+    result = _perform(agi_preservation.inspect_reads, params.get("agi_snapshot_id"), params.get("member"),
+                      params.get("region"), params.get("limit", 50), params.get("reference_fasta"))
+    if result.get("scope") == "retained_target_anchors":
+        fields = {
+            "operation": "active_genome_index.inspect_reads",
+            "personal_context": env._personal_context(uses_personal_dna=True, source="active_genome_index"),
+            "query_scope": {"region": params["region"], "member": params["member"], "scope": result["scope"]},
+            "coverage": {"consulted_sources": ["agi_read_panels"], "coverage_state": result["coverage_state"]},
+            "observations": {"retained_pairs": result["retained_pairs"]},
+            "guidance": ["targeted_read_support_only:do_not_infer_genotype_or_variant_absence"],
+        }
+        if result["coverage_state"] == "out_of_scope_for_input":
+            envelope = env.not_assessed(reason="outside_retained_read_scope", **fields)
+        elif result["coverage_state"] == "in_scope_empty":
+            envelope = env.empty_consulted_scope(**fields)
+        else:
+            envelope = env.evidence_present(answer_readiness=env.SCOPED_ANSWER_ONLY, **fields)
+        result["evidence_envelope"] = envelope
+    return result
 
 
 def _agi_reanalyze(params: JsonObject) -> JsonObject:

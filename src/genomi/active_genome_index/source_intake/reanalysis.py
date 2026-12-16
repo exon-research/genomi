@@ -64,7 +64,11 @@ def rebuild(agi_run, agi_reader, digests, paths, folder: Path, reference: Path |
         part = _build_partition(primary, items, folder / "partition", build, reference, None, True)
         copy_partition(part.reader, result)
         if part.alignment:
-            add_alignment_tracks(result, part.alignment, reference)
+            pair = None
+            if fmt == "fastq":
+                from .targeted import mates
+                pair, _ = mates(primary, items, folder / "partition")
+            add_alignment_tracks(result, part.alignment, reference, fastq_paths=pair, build=build)
     if reference and ref_digest != source_content_sha256(reference):
         raise ValueError("reference_changed_during_import")
     for m in items:

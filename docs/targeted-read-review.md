@@ -1,10 +1,46 @@
 # Targeted FASTQ review
 
-The secondary-findings screen can check the original sequencing evidence for
-listed alleles that the approved AGI could not assess. Supply both local
-paths explicitly in the current session. No separate import, whole-genome
-alignment or new AGI is needed. Without the pair, the screen uses the AGI
-alone. A full FASTQ import remains a separate operation.
+## What stays in a compact AGI
+
+Import both mates as members of the [same sample](multi-file-agi.md).
+With a sufficiently informative VCF or gVCF, Genomi checks sample identity
+and captures the evidence below in one targeted pass, without a whole-genome
+alignment. Without a suitable callset, standalone reads need local alignment
+and variant calling. Supplying a pair to a screen alone is read-only.
+
+- The installed, matching ClinVar release supplies the ACMG panel at intake.
+  Genomi records eligible allele counts and the reasons for rejected targets.
+  Later screens automatically reuse exact chromosome, position, REF and ALT
+  matches within the same assembly, independently for each read pair file set.
+  New targets outside that release have no retained count. A missing library
+  is reported separately and leaves this portion of the panel unavailable.
+- CFTR TG/poly-T observations are independent of ClinVar. Each observation
+  requires one read spanning the whole tract and both flanks. The upstream
+  21-base seed must be unique on the supplied reference. Both the entire
+  28-base left and 21-base right flanks must match, and the spanning sequence
+  must pass Phred 30. The two lengths are counted together, once per pair.
+  Disagreements, low quality and other sequence patterns are reported separately.
+  A tract histogram does not establish a clinical diplotype. See the
+  [ACMG CFTR technical standard](https://www.nature.com/articles/s41436-020-0822-5).
+- Matching sequence and quality examples are compressed without read names.
+  Each input pair of files has a 256 MiB compressed example budget and
+  a maximum of 128 examples per anchor. Counts continue after these caps.
+  The budget excludes SQLite overhead and the rest of the AGI. Protect
+  examples as private genetic data.
+
+Before taking the originals offline, check `preservation.retained_evidence.read_panels`
+and verify the snapshot with `active_genome_index.verify_integrity`. Check the
+reference, library state, rejected targets, repeat observations and omitted
+examples. Use `active_genome_index.inspect_reads` for an approved member and
+target interval. A portable compact backup includes this evidence.
+Recovery of the original files, alignment with a different genome build and
+discovery elsewhere in the genome require the original reads or a complete
+archive. Genomi does not automatically remove the original files.
+
+## One-time review
+
+Supply the local paths explicitly in this session for a new read-only review
+without making a new snapshot.
 
 ```json
 {

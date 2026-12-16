@@ -88,7 +88,7 @@ def controls(reader: ActiveGenomeIndexReader, excluded: set[Site]) -> Fingerprin
 
 
 def verify(controls: Fingerprint, counts: dict[Site, Counter[str]],
-           conflicts: Counter[Site] | None = None) -> dict[str, int]:
+           conflicts: Counter[Site] | None = None, *, verified=None) -> dict[str, int]:
     """Compare independently called, quality-filtered fragment counts to the AGI."""
     observed: Fingerprint = {}
     ambiguous = disputed = informative = 0
@@ -132,6 +132,8 @@ def verify(controls: Fingerprint, counts: dict[Site, Counter[str]],
         if str(exc) == "sample_identity_confirmation_required":
             raise ValueError("insufficient_read_controls") from exc
         raise
+    if verified is not None:
+        verified.update(observed)
     return {
         **stats,
         "control_site_count": len(controls),

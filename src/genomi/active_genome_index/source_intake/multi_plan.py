@@ -33,6 +33,7 @@ class Member:
     read_comparison: dict = field(default_factory=dict)
     read_signature: dict = field(default_factory=dict)
     shared_depth_member: int | None = None
+    read_panel: Path | None = None
 
     def key(self):
         return self.role, self.digest, self.pair, self.detection.source_format
@@ -185,10 +186,15 @@ def plan(source, requested, *, prior_build=None, reanalysis=False):
     return items, builds.pop()
 
 
-def manifest_digest(items, build, reference_digest, *, base_snapshot=None):
+def manifest_digest(items, build, reference_digest, *, base_snapshot=None, read_panel=None):
     key = [build, reference_digest, [m.key() for m in items]]
     if base_snapshot:
         key.append(base_snapshot)
+    if read_panel:
+        # Manifests are reserialized with sorted keys when originals move.
+        key.append({k: read_panel[k] for k in ("cftr", "secondary_findings", "clinvar")})
+        if len(read_panel) != len(key[-1]):
+            raise ValueError("invalid_read_panel_key")
     return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -202,7 +208,8 @@ def load_multi_source(path: Path) -> dict:
     source = doc["source"]
     parent = source.get("base_agi_snapshot_id")
     items, build = plan(source, doc["build"], prior_build=doc["build"] if parent else None)
-    key = manifest_digest(items, build, doc.get("reference_digest"), base_snapshot=parent)
+    key = manifest_digest(items, build, doc.get("reference_digest"), base_snapshot=parent,
+                          read_panel=doc.get("read_panel"))
     if "multi-sha256-" + key != path.parent.name:
         raise ValueError("manifest_identity_changed")
     return source

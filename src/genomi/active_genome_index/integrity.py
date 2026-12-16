@@ -77,6 +77,8 @@ def verify_evidence(db: sqlite3.Connection, digests):
         raise ValueError("agi_database_integrity_failed")
     tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
     validate_tracks(db, tables)
+    from .read_capture import validate
+    validate(db, tables)
     calls = _counts(db, "records")
     if not retained_counts_valid(db, counts=calls):
         raise ValueError("record_count_mismatch")

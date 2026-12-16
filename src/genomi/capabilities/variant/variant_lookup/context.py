@@ -254,10 +254,13 @@ def _support_context(
                 except Exception:
                     warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")
                     continue
-                genotype_support.append(_support_row_from_reader(
+                row = _support_row_from_reader(
                     support, run=run, selection=selection, target=target,
                     genome_build=reader.genome_build or genome_build,
-                ))
+                )
+                if panels := reader.allele_read_evidence(row["chrom"], row["pos"], row["ref"], row["alt"]):
+                    row["read_panels"] = panels
+                genotype_support.append(row)
     return {
         "genotype_support": _dedupe_records(
             genotype_support[:limit],

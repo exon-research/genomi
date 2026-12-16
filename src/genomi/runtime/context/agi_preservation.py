@@ -202,6 +202,8 @@ def preservation_receipt(active, seal=None):
                              expected_artifact_sha256=active["agi_artifact_sha256"])
         result["retained_evidence"] = reader.retained_evidence()
         result["offline_operations"] = ["query", "verify_integrity"]
+        if result["retained_evidence"].get("read_panels"):
+            result["offline_operations"].extend(["inspect_reads", "review_retained_targets"])
         if readiness.get("agi_sample_count", 1) == 1:
             result["offline_operations"].extend(["append", "export_backup"])
         if mode == "complete" and seal:
@@ -240,6 +242,10 @@ def inspect_reads(snapshot, member, region, limit, reference):
     from ...active_genome_index.archived_alignment import inspect
     with archive.ensure_lease():
         run, reader = selected_reader(snapshot)
+        retained = reader.inspect_captured_reads(member, region, limit)
+        if retained is not None:
+            _selected(snapshot)
+            return {**retained, "member": member, "agi_snapshot_id": snapshot}
         key, _ = require_archive(run)
         fmt = run["agi_source_format"]
         digests = original_digests(run)

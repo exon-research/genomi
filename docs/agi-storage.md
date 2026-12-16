@@ -33,12 +33,15 @@ a region outside the assay and a low-quality observation are different gaps.
   event intervals, uncertainty and source metrics. Overlaps can restrict
   conclusions about a smaller variant. Neutral copy number gives no SNP
   genotype.
-- **BAM, CRAM and paired FASTQ** contribute derived calls, compressed fragment
-  depth where available, and signatures for read comparison. The compact
-  snapshot omits individual read sequences, base qualities, read names and
-  complete alignment records. It cannot reconstruct a FASTQ or call a new
-  kind of variant from those reads. Derived alignment and call files are
-  temporary in a managed import.
+- **BAM and CRAM** contribute derived calls, compressed fragment depth where
+  available, and signatures for read comparison. Managed imports retire
+  temporary alignments and call files.
+- **Paired FASTQ** imports retain [targeted read evidence](targeted-read-review.md)
+  including bounded sequence and quality examples without read names. With
+  an established VCF, read matching leaves the existing callset and measured
+  depth unchanged. Standalone alignment adds derived calls and depth too.
+  Compact storage cannot reconstruct the original reads or repeat a genome-wide
+  analysis.
 - **Consumer arrays and genome.computer bundles** retain the imported calls
   and available no-call and quality information. Unassayed positions remain
   unknown. Recovery of the original text layout, compressed stream, Parquet
@@ -136,7 +139,7 @@ user has approved.
 
 Read inspection can scan the entire alignment. Its primary-read base counts
 include duplicates and reads failing QC. Filtered fragment depth in an AGI
-has different semantics. FASTQ needs alignment before regional inspection.
+has different semantics. For FASTQ members, inspection is limited to captured target anchors.
 The archive preserves input bytes so further analyses can use other tools
 after explicit extraction.
 

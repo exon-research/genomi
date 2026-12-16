@@ -119,6 +119,12 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
         return members, path, snapshot_id
 
 
+def _clear_staged_panels(items):
+    for item in items:
+        if item.read_panel:
+            item.read_panel.unlink(missing_ok=True)
+
+
 def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, reference_fasta,
                 auto_reference_fasta, genome_build, force, max_records, parallel_workers, publication_scope,
                 limit_workspace_to_input=False):
@@ -146,18 +152,23 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
             raise ValueError("original_unavailable")
     confirmed = source.get("confirm_same_sample", False)
     reference = Path(reference_fasta).resolve(strict=True) if reference_fasta else None
-    if not reference and needs_reference(items, base):
-        if not auto_reference_fasta:
+    if not reference:
+        required = needs_reference(items, base)
+        if required and not auto_reference_fasta:
             raise ValueError("local_reference_required")
-        from .reference import installed_reference_fasta
-        dependency = installed_reference_fasta(build)
-        if dependency["status"] != "installed":
-            return dependency
-        reference = Path(dependency["reference_fasta"])
+        if auto_reference_fasta and (required or any(m.role == "reads_1" for m in items)):
+            from .reference import installed_reference_fasta
+            dependency = installed_reference_fasta(build)
+            if dependency["status"] == "installed":
+                reference = Path(dependency["reference_fasta"])
+            elif required:
+                return dependency
     ref_digest = source_content_sha256(reference) if reference else None
     if base and ref_digest and base.reference_digest and ref_digest != base.reference_digest:
         raise ValueError("reference_digest_mismatch")
-    digest = manifest_digest(items, build, ref_digest, base_snapshot=snapshot)
+    from .targeted import panel_key
+    panel = panel_key(build) if any(m.role == "reads_1" for m in items) else None
+    digest = manifest_digest(items, build, ref_digest, base_snapshot=snapshot, read_panel=panel)
     slug = "multi-sha256-" + digest
     project = genomi_data_root() / slug
     work = project / "work"
@@ -178,6 +189,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
         else:
             checkpoints = work / "partitions"
             checkpoints.mkdir(mode=0o700, exist_ok=True)
+            local.callback(_clear_staged_panels, items)
             try:
                 parts, checks = partitions(items, checkpoints, build, reference, parallel_workers, confirmed, force, base=base)
             except AlignmentDependencyError as exc:
@@ -185,6 +197,8 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
                     "status", "missing_library", "missing_libraries", "library", "ask_user", "install_command"
                 }}
             check_workspace()
+            if panel and panel_key(build) != panel:
+                raise ValueError("read_panel_release_changed")
             members, path, snapshot_id = _compose(
                 target, parts, items, checks, build, digest, manifest, managed=managed, base=base, ref_digest=ref_digest,
             )
@@ -200,6 +214,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
             "source": {"members": [m.descriptor() for m in items], "confirm_same_sample": confirmed, **lineage},
             **({"inherited_digests": base.digests} if base else {}),
             "build": build, "reference_digest": ref_digest,
+            **({"read_panel": panel} if panel else {}),
             "digests": [m.digest for m in items],
         })
         db = Path(evidence_db) if evidence_db else project / "evidence" / "evidence.sqlite"
@@ -220,6 +235,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
             "reference_fasta": str(reference) if reference else None,
             "evidence_db": str(db), "shared_evidence_db": str(shared),
             "members": members, "identity_check": checks, "outputs": {"agi_path": str(path)},
+            **({"read_panel_state": "missing_reference"} if panel and not reference else {}),
             "steps": [{"step": "combine_genome_files", "result": {
                 "status": "cached" if cached else "completed",
                 "agi_snapshot_id": snapshot_id, "active_genome_index_complete": True,

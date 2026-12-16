@@ -29,7 +29,7 @@ If the result requests sample confirmation, ask the user whether the listed file
 | VCF or gVCF | `small_calls` | Small variants, explicit calls and reference blocks where present. Structural records in a mixed callset are separated. |
 | CNV or SV VCF | `copy_number`, `structural` | Event intervals, uncertainty and sample metrics. Include a genotype source with a matching meaningful sample identifier. |
 | BAM or CRAM | `alignment` | Derived calls and per-file filtered fragment depth. Supply a matching local `reference_fasta` or install the managed reference for the assembly. CRAM requires matching M5 digests. |
-| Paired FASTQ | `reads_1`, `reads_2` | Give each lane a distinct shared `pair` label. The pair is aligned locally when there is no alignment file. |
+| Paired FASTQ | `reads_1`, `reads_2` | Give each lane a distinct shared `pair` label. An established small-variant callset enables [targeted retention](targeted-read-review.md) without realigning the genome. Standalone reads and sparse callsets use local alignment. |
 | Consumer array export | `array` | Assayed positions from 23andMe, AncestryDNA, MyHeritage, FamilyTreeDNA or Living DNA. |
 | genome.computer directory or archive | `genome` | Calls with their recorded quality fields. |
 

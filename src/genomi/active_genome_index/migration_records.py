@@ -135,10 +135,19 @@ def _decoded_tracks(target, members):
             yield member, chrom, pos, right, depth
 
 
-def _depth_tracks(agi, target, tables):
-    members = {row[0] for row in target.execute(
+def depth_members(db, tables):
+    members = {row[0] for row in db.execute(
         "select member from agi_members where role in ('alignment','reads_1')"
     )}
+    if "agi_read_panels" in tables:
+        members.difference_update(r[0] for r in db.execute(
+            "select p.member from agi_read_panels p join agi_members m using(member) "
+            "where m.role='reads_1' and m.evidence_count=0"))
+    return members
+
+
+def _depth_tracks(agi, target, tables):
+    members = depth_members(target, tables)
     legacy = "agi_depth" in tables and agi.execute("select 1 from agi_depth limit 1").fetchone()
     if "agi_depth_blocks" in tables:
         if legacy:
@@ -186,6 +195,11 @@ def transfer_evidence(agi, target, agi_path, tables, version):
         _validate_info(target, "records")
     else:
         count = _repack_records(agi, target, version)
+    from . import read_capture
+    if read_capture.TABLES & tables:
+        read_capture.initialize(target)
+        for name in sorted(read_capture.TABLES):
+            _copy_table(agi, target, name)
     tracks = 0
     if "agi_members" in tables:
         multi_records.initialize(target)

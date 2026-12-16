@@ -57,9 +57,12 @@ Consult the relevant evidence skill before interpreting health implications.
 - VCF/gVCF callsets, including Nebula, Dante Labs and Sequencing.com.
   Check the available quality fields and reference blocks before claiming coverage.
 - BAM and CRAM alignments need a matching local reference FASTA for calling.
-- Paired FASTQ needs the same reference and local alignment tools
-  (`wgs-alignment`). Supply R1 for automatic R2 detection. If a dependency
-  is missing, follow the returned installation request.
+- Supply both paired FASTQs as group members with a substantial small-variant
+  callset or its approved base snapshot for targeted import. A matching local
+  FASTA is required. Check the preservation receipt for CFTR tract counts,
+  installed ClinVar scope and retained examples. Standalone FASTQ or sparse
+  callsets need local alignment tools (`wgs-alignment`). Supply R1 for
+  automatic R2 detection on a standalone import.
 - GRCh37 consumer genotypes from 23andMe, AncestryDNA, MyHeritage,
   FamilyTreeDNA Family Finder and Living DNA. Keep the original header and
   provider filename, including the Family Finder build marker.
@@ -260,11 +263,11 @@ Supply the expected digest, the confirmed profile nickname and a backup explicit
 
 ### active_genome_index.inspect_reads
 
-Inspect primary reads over up to 1,000 bases of an approved archived BAM or CRAM. Use member 0 for a single alignment and supply the local FASTA for CRAM.
+Inspect retained FASTQ evidence at targeted anchors or archived BAM/CRAM reads over up to 1,000 bases.
 
 **Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
 
-Use a 1-based inclusive region. The limit bounds example observations. Counts cover primary alignments including duplicates and failed QC. Compare them separately with filtered fragment depth. Plain alignments are streamed and containers may need private temporary disk space.
+Use a 1-based inclusive region and the member in the approved snapshot summary (0 for a single input). FASTQ returns counts and bounded examples at retained target anchors. The two mates share one vote. Examine the CFTR TG and poly-T lengths together on each spanning read. For archived alignments, supply the local FASTA for CRAM. Primary alignment counts include duplicates and failed QC. Neither measure establishes a clinical genotype.
 
 ### active_genome_index.reanalyze
 

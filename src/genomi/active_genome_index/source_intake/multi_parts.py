@@ -157,6 +157,12 @@ def needs_reference(items, base):
     return any(not m.read_comparison for m in pairs)
 
 
+def _can_anchor(fingerprint):
+    from .sample_identity import _compare
+    # Even perfect coverage must be able to meet the identity requirements.
+    return len(fingerprint) >= 100 and _compare(fingerprint, fingerprint)[2]
+
+
 def partitions(items: list[Member], folder, build, reference, workers, confirmed, force, *, base=None):
     from .read_identity import alignment_signature
 
@@ -178,10 +184,31 @@ def partitions(items: list[Member], folder, build, reference, workers, confirmed
             if not m.read_signature:
                 _compare_reads(m, items, folder, signatures, parts if aligned else ())
             if m.read_comparison:
+                if reference:
+                    from .targeted import partition
+                    owner = base.reader if base else parts[0].reader
+                    partition(m, items, folder / m.digest, owner, reference, verified_alignment=True)
                 evidence.append(SampleEvidence(None, m.role))
                 continue
         if m.role in {"structural", "copy_number"}:
             continue
+        if m.role == "reads_1":
+            # Sparse VCFs cannot anchor an independent identity check. They
+            # still need the ordinary alignment and variant discovery path.
+            primary = next((p.reader for p in parts if p.member.role == "small_calls"
+                            and _can_anchor(p.member.fingerprint)), None)
+            # A grouped primary can have millions of calls without a
+            # member fingerprint. The independent controls are selected
+            # from the reader, never assigned back to the primary member.
+            if base and any(x.primary and x.role == "small_calls" and x.count >= 100 and
+                            (not x.fingerprint or _can_anchor(x.fingerprint)) for x in base.members):
+                primary = base.reader
+            if primary is not None:
+                # A comparison attempt alone cannot attest to aligned read content.
+                m.read_signature = {}
+                from .targeted import partition
+                evidence.append(partition(m, items, folder / m.digest, primary, reference))
+                continue
         part = _build_partition(m, items, folder / m.digest, build, reference, workers, force, evidence)
         check_workspace()
         if part.alignment:
@@ -192,6 +219,9 @@ def partitions(items: list[Member], folder, build, reference, workers, confirmed
                     m.shared_depth_member = int(prior_id)
                     break
             signatures[str(m.ordinal)] = m.read_signature
+        if m.role == "reads_1":
+            from .targeted import partition
+            partition(m, items, folder / m.digest, part.reader, reference, verified_alignment=True)
         m.fingerprint = fingerprint_from_agi(part.reader)
         evidence.append(SampleEvidence(m.sample, m.role, m.fingerprint))
         parts.append(part)

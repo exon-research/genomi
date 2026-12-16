@@ -108,6 +108,10 @@ def _agi_genotype_support(params: JsonObject) -> JsonObject:
     )
     if reader.verified_snapshot_id:
         result["agi_snapshot_id"] = reader.verified_snapshot_id
+    if panels := reader.allele_read_evidence(
+        _str(params, "chrom"), _int(params, "pos"), _str(params, "ref"), _str(params, "alt")
+    ):
+        result["read_panels"] = panels
     return result
 
 

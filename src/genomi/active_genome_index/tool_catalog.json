@@ -1199,7 +1199,7 @@
     "active_genome_index.inspect_reads": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Inspect primary reads over up to 1,000 bases of an approved archived BAM or CRAM. Use member 0 for a single alignment and supply the local FASTA for CRAM.",
+      "description": "Inspect retained FASTQ evidence at targeted anchors or archived BAM/CRAM reads over up to 1,000 bases.",
       "input_schema": {
         "type": "object",
         "properties": {

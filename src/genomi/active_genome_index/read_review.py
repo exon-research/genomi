@@ -49,14 +49,18 @@ def _window(fasta, names, site, ref=None, alt=None):
     return Window(seq[:WIDTH], center, alt.encode() if alt else b"", seq[-WIDTH:])
 
 
-def _panel(fasta, targets, controls):
+def _panel(fasta, targets, controls, repeat=None):
     names = defaultdict(list)
     for name in fasta.references:
         names[name.removeprefix("chr")].append(name)
     probes = {a: _window(fasta, names, a[:2], *a[2:]) for a in targets}
     probes.update({s: _window(fasta, names, s) for s in controls})
     flanks = {k for w in probes.values() if isinstance(w, Window) for k in (w.left, w.right)}
+    if repeat and repeat.seed:
+        flanks.add(repeat.seed)
     valid = windows.unique_flanks(fasta, flanks)
+    if repeat and repeat.seed and repeat.seed not in valid:
+        repeat.state = "nonunique_flank"
     panel = defaultdict(list)
     rejected = {}
     for key, w in probes.items():
@@ -86,7 +90,7 @@ def _observe(seq, quality, panel, observations):
                 observations[key].add(center)
 
 
-def _tally(paths, panel):
+def _tally(paths, panel, capture=None):
     counts = defaultdict(Counter)
     ambiguous = Counter()
 
@@ -96,17 +100,26 @@ def _tally(paths, panel):
             seq = seq.upper()
             _observe(seq, qual, panel, observations)
             _observe(reverse(seq), qual[::-1], panel, observations)
+        if capture:
+            sites = {key[:2] for key in observations if len(key) == 4}
+            if capture.repeat.observe(pair, _MIN_PHRED):
+                sites.add(("7", capture.repeat.start))
+            if sites:
+                capture.retain(sites, pair)
         for key, seen in observations.items():
             if len(seen) == 1:
                 counts[key][seen.pop().decode()] += 1
             else:
                 ambiguous[key] += 1
 
-    total = windows.stream(paths, set(panel), consume)
+    seeds = set(panel)
+    if capture and capture.repeat.state == "ready":
+        seeds.add(capture.repeat.seed)
+    total = windows.stream(paths, seeds, consume)
     return counts, ambiguous, total
 
 
-def review(reader, targets, paths, reference):
+def review(reader, targets, paths, reference, *, capture=None, verified_alignment=False):
     """Collect one vote per pair and allele. Check identity before releasing any counts."""
     from . import read_controls
 
@@ -114,15 +127,20 @@ def review(reader, targets, paths, reference):
     reference = local_file(Path(reference))
     fai = local_file(Path(str(reference) + ".fai"))
     checked = [windows.file_key(p.stat()) for p in (reference, fai, *paths)]
-    controls = read_controls.controls(reader, {(c.removeprefix("chr"), p) for c, p, _, _ in targets})
+    controls = {} if verified_alignment else read_controls.controls(reader, {(c.removeprefix("chr"), p) for c, p, _, _ in targets})
     with pysam.FastaFile(str(reference)) as fasta:
-        panel, rejected = _panel(fasta, targets, controls)
-    if sum(site not in rejected for site in controls) < 100:
+        repeat = None
+        if capture:
+            from .repeat_windows import prepare
+            repeat = capture.repeat = prepare(fasta, reader.genome_build)
+        panel, rejected = _panel(fasta, targets, controls, repeat)
+    if not verified_alignment and sum(site not in rejected for site in controls) < 100:
         raise ValueError("insufficient_identity_markers")
-    counts, ambiguous, total = _tally(paths, panel)
+    counts, ambiguous, total = _tally(paths, panel, capture)
     if checked != [windows.file_key(p.stat()) for p in (reference, fai, *paths)]:
         raise ValueError("review_input_changed")
-    identity = read_controls.verify(controls, counts, ambiguous)
+    identity = ({"relationship": "verified_alignment"} if verified_alignment else
+                read_controls.verify(controls, counts, ambiguous, verified=capture.fingerprint if capture else None))
     reader.ensure_ready()
     reader.for_personal_evidence()
     rows = {}

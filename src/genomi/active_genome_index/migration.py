@@ -49,7 +49,8 @@ def _plan(agi, state, target_version):
         raise MigrationBlocked("incomplete_array_no_call_evidence", reimport=True)
     tables = {name for kind, name in state["objects"] if kind == "table" and not name.startswith("sqlite_")}
     required = set(CORE_TABLES)
-    optional = set()
+    from .read_capture import TABLES
+    optional = set(TABLES)
     if version == 12:
         required.add("info_blocks")
     if version in (9, 10):
@@ -65,9 +66,8 @@ def _plan(agi, state, target_version):
     if (not state["stats"] or state["missing_metadata"]
             or not agi.execute("select 1 from source_header_lines limit 1").fetchone()):
         raise MigrationBlocked("incomplete_agi_evidence", reimport=True)
-    if grouped and not tables.intersection({"agi_depth", "agi_depth_blocks"}) and agi.execute(
-        "select 1 from agi_members where role in ('alignment','reads_1') limit 1"
-    ).fetchone():
+    from .migration_records import depth_members
+    if grouped and not tables.intersection({"agi_depth", "agi_depth_blocks"}) and depth_members(agi, tables):
         raise MigrationBlocked("missing_agi_depth_track", reimport=True)
     return bool(version < target_version or state["missing_objects"] or requires_depth_rebuild(agi))
 

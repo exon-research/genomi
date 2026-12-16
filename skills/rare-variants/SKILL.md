@@ -140,7 +140,7 @@ List the rare, potentially functional variants in an approved Active Genome Inde
 
 ### rare_variants.screen_secondary_findings
 
-Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in the ACMG secondary-findings genes and optionally review unassessed alleles against a supplied FASTQ pair.
+Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.
 
 **Params**: `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
 
@@ -152,7 +152,9 @@ Screen an approved Active Genome Index for ClinVar pathogenic and likely pathoge
 
 **Result semantics**: A finding is a ClinVar-classified variant observed in this genome and needs clinical confirmation. A gene with no finding is clear only for its assessed variants; the per-gene counts say how many that was.
 
-When the user supplies or approves both local FASTQ paths for a read review,
+Omit `fastq_pair` to reuse the approved snapshot's captured read evidence.
+Inspect each lane separately and check `unretained_target_count` when ClinVar changes.
+When the user supplies or approves both local FASTQ paths for a fresh review,
 pass them in R1, R2 order as `fastq_pair`. The screen automatically checks
 unassessed candidates in one pass. It needs the matching local reference
 and sufficient independent sample markers. The review leaves the AGI

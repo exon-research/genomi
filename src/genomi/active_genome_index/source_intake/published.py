@@ -103,6 +103,12 @@ def cached_single_build(source, detection, work_dir, *, build, limit, force, ref
         return None
     with closing(connect_existing_readonly(path)) as db:
         readiness = _active_genome_index_readiness_from_connection(db)
+        if fmt == "fastq" and limit is None:
+            from ..read_capture import summaries
+            from .targeted import panel_key
+            panels = summaries(db)
+            if not panels or panels[0].get("panel_key") != panel_key(build):
+                return None
     metadata = readiness.get("metadata", {})
     if (not readiness.get("complete") or metadata.get("max_records") != limit
             or metadata.get("source_format") != fmt or metadata.get("genome_build") != build

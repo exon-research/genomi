@@ -37,6 +37,9 @@ def _initialize(db: sqlite3.Connection, tables: set[str]) -> None:
             db.execute(f"drop table {table}")
     if "agi_depth_blocks" in tables:
         store_depth(db, 0, ())
+    from .. import read_capture
+    if read_capture.TABLES & tables:
+        read_capture.initialize(db)
     require(_tables(db) == tables, "unsupported_backup_tables")
 
 

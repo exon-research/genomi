@@ -341,6 +341,7 @@ def _present_active_genome_index_parse(result: JsonObject) -> JsonObject:
         "reason": result.get("reason"),
         "member_index": result.get("member_index"),
         "identity_check": result.get("identity_check"),
+        "read_panel_state": result.get("read_panel_state"),
         "storage": result.get("storage"),
         "preservation": result.get("preservation"),
         "agi_parent_snapshot_id": result.get("agi_parent_snapshot_id"),

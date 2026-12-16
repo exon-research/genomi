@@ -14,15 +14,20 @@ def tracks(db, chrom=None, start=None, end=None, *, limit=100):
     tables = {row[0] for row in db.execute(
         "select name from sqlite_master where type='table' and name in ('agi_members','agi_depth_blocks')"
     )}
+    from .read_capture import summaries, regions
     if not tables:
         return {}
     data = {key: json.loads(value) for key, value in db.execute(
         "select key, value from metadata where key in ('members','identity_check')"
     )}
     if chrom is None:
+        if panels := summaries(db):
+            data["read_panels"] = panels
         return data
     if not start or start < 1 or end < start or not 1 <= limit <= 5000:
         raise ValueError("invalid_evidence_interval")
+    if panels := regions(db, chrom, start, end, limit):
+        data["read_panels"] = panels
     names = chromosome_aliases(chrom)
     args = (*names, end, start, limit + 1)
     where = f"where chrom in ({','.join('?' for _ in names)}) and pos<=? and end>=? order by pos,member limit ?"

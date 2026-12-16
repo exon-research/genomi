@@ -154,15 +154,34 @@ class ActiveGenomeIndexReader:
                         "select member,role,format,digest from agi_members order by member"
                     )]
 
+    def read_panels(self, targets: set[tuple[str, int, str, str]]):
+        """Exact, build-local allele keys only. No combining votes across lanes."""
+        from .read_capture import alleles
+        with self.connect() as db:
+            return alleles(db, targets)
+
+    def allele_read_evidence(self, chrom: str, pos: int, ref: str, alt: str) -> list[JsonObject]:
+        from .read_capture import regions
+        with self.connect() as db:
+            return regions(db, chrom, pos, pos + len(ref) - 1, 1, (ref.upper(), alt.upper()))
+
+    def inspect_captured_reads(self, member: int, region: str, limit: int) -> JsonObject | None:
+        from .read_capture import inspect
+        with self.connect() as db:
+            return inspect(db, member, region, limit)
+
     def retained_evidence(self) -> JsonObject:
         """Cheap inventory for a completed import. Do not scan all WGS records."""
         with self.connect() as db:
+            from .read_capture import summaries
+            panels = summaries(db)
             tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
             stats = {key: int(n) for key, n in db.execute("select key,value from stats")}
             ref = db.execute("select value from metadata where key='include_reference'").fetchone()
             calls = bool(stats.get("total_records"))
             includes_reference = not ref or json.loads(ref[0]) is not False
             return {
+                **({"read_panels": panels} if panels else {}),
                 "call_records": calls if includes_reference else bool(stats.get("variant_records")),
                 "reference_blocks": includes_reference and bool(stats.get("reference_records")),
                 "no_calls": includes_reference and bool(stats.get("no_call_records")),

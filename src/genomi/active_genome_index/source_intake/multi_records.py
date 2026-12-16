@@ -239,6 +239,9 @@ def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
                 store_depth(db, item.ordinal, iter_depth_tiles(part.alignment, part.reference))
         elif item.role in {"structural", "copy_number"}:
             count = events(db, item)
+        if item.read_panel:
+            from .targeted import transfer
+            transfer(db, item)
         store_identity(db, item)
         primary = not base and item is parts[0].member
         db.execute("insert into agi_members values (?,?,?,?,?,?)",

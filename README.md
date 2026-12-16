@@ -374,10 +374,12 @@ FASTQs or a BAM/CRAM alignment later. Genomi checks for sample mismatches
 and keeps the previous snapshot available for comparison. Originals stay
 in place unless you approve a move on the same filesystem.
 
-Already have an AGI and want to check gaps in the secondary-findings screen?
-Provide the paired FASTQs for a [targeted review](docs/targeted-read-review.md).
-Genomi scans the pair once and reports matching fragments for unassessed
-candidates. This leaves the snapshot and strict screening counts unchanged.
+Importing paired FASTQs with an established small-variant callset saves
+[targeted read evidence](docs/targeted-read-review.md) in the AGI. You can
+review CFTR TG/poly-T lengths, matching pairs for secondary findings from
+the installed ClinVar panel, and selected reads with their quality scores
+even after the FASTQs go offline. Check the import receipt for gaps. Future
+whole-genome reanalysis still requires the original reads.
 
 Direct-to-consumer providers are supported natively too. Hand Genomi the
 deliverable straight from your account export and it figures out the rest:
@@ -389,7 +391,7 @@ deliverable straight from your account export and it figures out the rest:
   `schema.json`, and partitioned `variants.parquet` records.
 - **Nebula Genomics**, **Dante Labs**, and **Sequencing.com** — their VCF
   deliverables are recognized and tagged with the originating provider.
-- **Nebula / Dante / Sequencing.com FASTQ** — paired-end raw reads are
+- **Nebula / Dante / Sequencing.com FASTQ** — standalone paired-end raw reads are
   aligned locally from sibling R1/R2 files or a zip/tar archive containing
   the pair. Large pairs use compressed CRAM sorting runs. For short reads
   Genomi usually uses bwa-mem2. When its reference index is missing, large

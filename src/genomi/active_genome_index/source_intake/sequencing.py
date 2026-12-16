@@ -49,6 +49,7 @@ def parse_bam_source(
     parallel_workers: int | None = None,
     agi_source_format: str | None = None,
     expected_reads: dict | None = None,
+    fastq_paths: tuple[Path, Path] | None = None,
 ) -> JsonObject:
     source_path = Path(source)
     detection = detection or SourceDetection(source_format="bam", source_kind="alignment_reads")
@@ -207,7 +208,8 @@ def parse_bam_source(
     outputs = dict(agi_result.get("outputs") or {})
     if archive_workspace:
         from .alignment_tracks import add_alignment_tracks
-        add_alignment_tracks(Path(outputs["agi_path"]), bam_path, resolved_reference_fasta, expected_reads)
+        add_alignment_tracks(Path(outputs["agi_path"]), bam_path, resolved_reference_fasta, expected_reads,
+                             fastq_paths=fastq_paths if max_records is None else None, build=effective_build)
     else:
         outputs["derived_vcf"] = str(derived_vcf)
         outputs["bam_variant_call_manifest"] = materialized.get("manifest_path")
@@ -515,6 +517,7 @@ def parse_fastq_source(
         parallel_workers=parallel_workers,
         agi_source_format="fastq",
         expected_reads=reads.signature() if aligned_format == "cram" else None,
+        fastq_paths=(r1_path, r2_path),
     )
     steps.append(
         {
