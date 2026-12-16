@@ -72,7 +72,7 @@ def _cached(target, stamp, digest, confirmed, *, managed, force, slug):
     return data["members"], check, path, data["agi_snapshot_id"]
 
 
-def _compose(target, parts, items, checks, build, digest, manifest, *, managed, base, ref_digest):
+def _compose(target, parts, items, checks, build, digest, manifest, *, managed, base, ref_digest, reference=None):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         staged = Path(tmp) / target.name
         copy_partition(base.reader if base else parts[0].reader, staged)
@@ -81,6 +81,8 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
             db.row_factory = sqlite3.Row
             db.execute("pragma journal_mode=delete")
             members = write_tracks(db, items, parts, base=base)
+            from .projection import project_members
+            project_members(db, items, parts, reference, Path(tmp))
             identity = mint_agi_snapshot_identity(
                 source_content_sha256=digest, genome_build=build, schema_version=SCHEMA_VERSION
             )
@@ -167,7 +169,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
     if base and ref_digest and base.reference_digest and ref_digest != base.reference_digest:
         raise ValueError("reference_digest_mismatch")
     from .targeted import panel_key
-    panel = panel_key(build) if any(m.role == "reads_1" for m in items) else None
+    panel = panel_key(build) if any(m.role in ("reads_1", "alignment") for m in items) else None
     digest = manifest_digest(items, build, ref_digest, base_snapshot=snapshot, read_panel=panel)
     slug = "multi-sha256-" + digest
     project = genomi_data_root() / slug
@@ -200,7 +202,7 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
             if panel and panel_key(build) != panel:
                 raise ValueError("read_panel_release_changed")
             members, path, snapshot_id = _compose(
-                target, parts, items, checks, build, digest, manifest, managed=managed, base=base, ref_digest=ref_digest,
+                target, parts, items, checks, build, digest, manifest, managed=managed, base=base, ref_digest=ref_digest, reference=reference,
             )
             recovery = {"artifact": compute_agi_artifact_sha256(path)}
             if path != target:

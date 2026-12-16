@@ -193,6 +193,8 @@ def manifest_digest(items, build, reference_digest, *, base_snapshot=None, read_
     if read_panel:
         # Manifests are reserialized with sorted keys when originals move.
         key.append({k: read_panel[k] for k in ("cftr", "secondary_findings", "clinvar")})
+        if "projection" in read_panel:
+            key[-1]["projection"] = read_panel["projection"]
         if len(read_panel) != len(key[-1]):
             raise ValueError("invalid_read_panel_key")
     return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()

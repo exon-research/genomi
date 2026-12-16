@@ -54,7 +54,7 @@ def rebuild(agi_run, agi_reader, digests, paths, folder: Path, reference: Path |
         # concordance and pair checks against the newly decoded records.
         parts, checks = partitions(items, folder, build, reference, None, True, True)
         _compose(result, parts, items, checks, build, agi_run["source_content_sha256"], None,
-                 managed=False, base=None, ref_digest=ref_digest)
+                 managed=False, base=None, ref_digest=ref_digest, reference=reference)
     else:
         primary = next(m for m in items if m.role != "reads_2")
         if primary.detection.source_format != fmt:

@@ -50,7 +50,8 @@ def _plan(agi, state, target_version):
     tables = {name for kind, name in state["objects"] if kind == "table" and not name.startswith("sqlite_")}
     required = set(CORE_TABLES)
     from .read_capture import TABLES
-    optional = set(TABLES)
+    from . import genome_tracks
+    optional = TABLES | genome_tracks.TABLES
     if version == 12:
         required.add("info_blocks")
     if version in (9, 10):

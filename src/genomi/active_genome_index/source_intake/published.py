@@ -103,6 +103,11 @@ def cached_single_build(source, detection, work_dir, *, build, limit, force, ref
         return None
     with closing(connect_existing_readonly(path)) as db:
         readiness = _active_genome_index_readiness_from_connection(db)
+        if fmt in ("fastq", "bam", "cram") and limit is None:
+            from .. import genome_tracks
+            reports = genome_tracks.summaries(db)
+            if not reports or reports[0]["state"] != "observed":
+                return None
         if fmt == "fastq" and limit is None:
             from ..read_capture import summaries
             from .targeted import panel_key

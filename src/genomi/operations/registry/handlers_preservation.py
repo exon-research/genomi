@@ -70,13 +70,15 @@ def _agi_inspect_reads(params: JsonObject) -> JsonObject:
     from ...evidence import envelope as env
     result = _perform(agi_preservation.inspect_reads, params.get("agi_snapshot_id"), params.get("member"),
                       params.get("region"), params.get("limit", 50), params.get("reference_fasta"))
-    if result.get("scope") == "retained_target_anchors":
+    if result.get("scope") in ("retained_target_anchors", "exceptional_read_starts"):
+        exceptional = result["scope"] == "exceptional_read_starts"
         fields = {
             "operation": "active_genome_index.inspect_reads",
             "personal_context": env._personal_context(uses_personal_dna=True, source="active_genome_index"),
             "query_scope": {"region": params["region"], "member": params["member"], "scope": result["scope"]},
-            "coverage": {"consulted_sources": ["agi_read_panels"], "coverage_state": result["coverage_state"]},
-            "observations": {"retained_pairs": result["retained_pairs"]},
+            "coverage": {"consulted_sources": ["agi_genome_examples" if exceptional else "agi_read_panels"], "coverage_state": result["coverage_state"]},
+            "observations": ({"example_count": len(result["examples"])} if exceptional else
+                             {"retained_pairs": result["retained_pairs"]}),
             "guidance": ["targeted_read_support_only:do_not_infer_genotype_or_variant_absence"],
         }
         if result["coverage_state"] == "out_of_scope_for_input":

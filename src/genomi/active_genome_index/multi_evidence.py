@@ -15,12 +15,15 @@ def tracks(db, chrom=None, start=None, end=None, *, limit=100):
         "select name from sqlite_master where type='table' and name in ('agi_members','agi_depth_blocks')"
     )}
     from .read_capture import summaries, regions
+    from . import genome_tracks
     if not tables:
         return {}
     data = {key: json.loads(value) for key, value in db.execute(
         "select key, value from metadata where key in ('members','identity_check')"
     )}
     if chrom is None:
+        if reports := genome_tracks.summaries(db):
+            data['genome_tracks'] = reports
         if panels := summaries(db):
             data["read_panels"] = panels
         return data
@@ -28,6 +31,8 @@ def tracks(db, chrom=None, start=None, end=None, *, limit=100):
         raise ValueError("invalid_evidence_interval")
     if panels := regions(db, chrom, start, end, limit):
         data["read_panels"] = panels
+    if tracks := genome_tracks.regions(db, chrom, start, end, limit):
+        data["genome_tracks"] = tracks
     names = chromosome_aliases(chrom)
     args = (*names, end, start, limit + 1)
     where = f"where chrom in ({','.join('?' for _ in names)}) and pos<=? and end>=? order by pos,member limit ?"

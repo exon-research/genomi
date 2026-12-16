@@ -168,12 +168,23 @@ class ActiveGenomeIndexReader:
     def inspect_captured_reads(self, member: int, region: str, limit: int) -> JsonObject | None:
         from .read_capture import inspect
         with self.connect() as db:
-            return inspect(db, member, region, limit)
+            from . import genome_tracks
+            captured = None if region == "unmapped" else inspect(db, member, region, limit)
+            extra = genome_tracks.inspect(db, member, region, limit)
+            if captured and captured["coverage_state"] != "out_of_scope_for_input":
+                if extra and extra["examples"]:
+                    captured["exceptional_reads"] = extra
+                return captured
+            if captured and not (extra and extra["examples"]):
+                return captured
+            return extra
 
     def retained_evidence(self) -> JsonObject:
         """Cheap inventory for a completed import. Do not scan all WGS records."""
         with self.connect() as db:
             from .read_capture import summaries
+            from . import genome_tracks
+            reports = genome_tracks.summaries(db)
             panels = summaries(db)
             tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
             stats = {key: int(n) for key, n in db.execute("select key,value from stats")}
@@ -181,6 +192,7 @@ class ActiveGenomeIndexReader:
             calls = bool(stats.get("total_records"))
             includes_reference = not ref or json.loads(ref[0]) is not False
             return {
+                **({"genome_tracks": reports} if reports else {}),
                 **({"read_panels": panels} if panels else {}),
                 "call_records": calls if includes_reference else bool(stats.get("variant_records")),
                 "reference_blocks": includes_reference and bool(stats.get("reference_records")),

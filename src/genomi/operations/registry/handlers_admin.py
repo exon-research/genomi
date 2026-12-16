@@ -360,6 +360,7 @@ _DEPENDENCY_MANIFESTS = (
     "setup.cfg",
     "setup.py",
     "src/genomi/active_genome_index/_read_seeds.c",
+    "src/genomi/active_genome_index/_genome_runs.cpp",
 )
 
 

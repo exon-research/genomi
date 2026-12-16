@@ -200,6 +200,11 @@ def transfer_evidence(agi, target, agi_path, tables, version):
         read_capture.initialize(target)
         for name in sorted(read_capture.TABLES):
             _copy_table(agi, target, name)
+    from . import genome_tracks
+    if genome_tracks.TABLES & tables:
+        genome_tracks.initialize(target)
+        for name in sorted(genome_tracks.TABLES):
+            _copy_table(agi, target, name)
     tracks = 0
     if "agi_members" in tables:
         multi_records.initialize(target)

@@ -40,6 +40,9 @@ def _initialize(db: sqlite3.Connection, tables: set[str]) -> None:
     from .. import read_capture
     if read_capture.TABLES & tables:
         read_capture.initialize(db)
+    from .. import genome_tracks
+    if genome_tracks.TABLES & tables:
+        genome_tracks.initialize(db)
     require(_tables(db) == tables, "unsupported_backup_tables")
 
 

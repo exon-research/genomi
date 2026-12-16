@@ -243,7 +243,9 @@ def inspect_reads(snapshot, member, region, limit, reference):
     with archive.ensure_lease():
         run, reader = selected_reader(snapshot)
         retained = reader.inspect_captured_reads(member, region, limit)
-        if retained is not None:
+        if (retained is not None and
+                (retained["scope"] != "exceptional_read_starts" or region == "unmapped"
+                 or run.get("storage_mode") != "complete" or retained.get("panel"))):
             _selected(snapshot)
             return {**retained, "member": member, "agi_snapshot_id": snapshot}
         key, _ = require_archive(run)

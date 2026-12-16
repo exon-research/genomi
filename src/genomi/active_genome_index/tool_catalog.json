@@ -1199,7 +1199,7 @@
     "active_genome_index.inspect_reads": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Inspect retained FASTQ evidence at targeted anchors or archived BAM/CRAM reads over up to 1,000 bases.",
+      "description": "Inspect retained target reads, bounded exceptional read starts, or archived alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
       "input_schema": {
         "type": "object",
         "properties": {

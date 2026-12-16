@@ -13,7 +13,8 @@ from .sample_identity import SampleEvidence
 
 def panel_key(build):
     from ...capabilities.rare_variants import acmg_secondary_findings
-    return {"cftr": "tg_poly_t", "secondary_findings": acmg_secondary_findings.LIST_VERSION,
+    from .projection import method
+    return {"projection": method(), "cftr": "tg_poly_t", "secondary_findings": acmg_secondary_findings.LIST_VERSION,
             "clinvar": manager.installed_clinvar_digest(build)}
 
 

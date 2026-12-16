@@ -44,5 +44,7 @@ pgp_genetics_collection/
 *.log
 
 # Optional read-scanning accelerator built by editable installs
+/src/genomi/active_genome_index/_genome_runs*.so
+/src/genomi/active_genome_index/_genome_runs*.pyd
 /src/genomi/active_genome_index/_read_seeds*.so
 /src/genomi/active_genome_index/_read_seeds*.pyd

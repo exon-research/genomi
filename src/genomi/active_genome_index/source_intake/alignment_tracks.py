@@ -32,6 +32,11 @@ def add_alignment_tracks(path: Path, alignment: Path, reference: Path, expected_
                     db.execute(f"drop table if exists {name}")
                 collect(db, 0, 0, list(map(str, fastq_paths)), reader, reference, path.parent,
                         verified_alignment=True)
+            from .. import genome_tracks
+            from .projection import project
+            for name in genome_tracks.TABLES:
+                db.execute(f"drop table if exists {name}")
+            project(db, 0, reference, path.parent, alignment=alignment)
             db.execute("drop table if exists agi_depth_blocks")
             store_depth(db, 0, iter_depth_tiles(alignment, reference))
             _upsert_metadata(db, "agi_read_signatures", {"0": signature})

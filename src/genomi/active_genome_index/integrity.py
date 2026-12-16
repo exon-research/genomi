@@ -79,6 +79,8 @@ def verify_evidence(db: sqlite3.Connection, digests):
     validate_tracks(db, tables)
     from .read_capture import validate
     validate(db, tables)
+    from . import genome_tracks
+    genome_tracks.validate(db, tables)
     calls = _counts(db, "records")
     if not retained_counts_valid(db, counts=calls):
         raise ValueError("record_count_mismatch")
