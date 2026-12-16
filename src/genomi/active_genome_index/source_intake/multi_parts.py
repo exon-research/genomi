@@ -10,7 +10,7 @@ import shutil
 
 from .._agi_build import create_active_genome_index
 from ..alignment import materialize_bam_variant_vcf
-from ..import_space import check_workspace
+from ..import_space import check_workspace, require_capacity
 from ..identity import source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, ActiveGenomeIndexReader, open_reader
 from .arrays import _CONSUMER_ARRAY_SPECS, _build_consumer_array_active_genome_index
@@ -246,6 +246,7 @@ def copy_partition(reader, destination):
     # where supported. Mutable staged partitions may have a WAL.
     if reader.verified_artifact_sha256:
         reader.ensure_ready()
+        require_capacity(reader.agi_path.stat().st_size)
         shutil.copyfile(reader.agi_path, destination)
         os.chmod(destination, 0o600)
         if source_content_sha256(destination) != reader.verified_artifact_sha256:
@@ -254,4 +255,6 @@ def copy_partition(reader, destination):
         import sqlite3
         from contextlib import closing
         with reader.connect() as db, closing(sqlite3.connect(destination)) as target:
+            pages = db.execute("pragma page_count").fetchone()[0]
+            require_capacity(pages * db.execute("pragma page_size").fetchone()[0])
             db.backup(target)

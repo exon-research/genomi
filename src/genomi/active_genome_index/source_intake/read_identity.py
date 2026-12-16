@@ -15,6 +15,7 @@ import tempfile
 import pysam
 
 from ..alignment_reference import local_file, open_alignment
+from ..import_space import check_workspace
 
 _PHRED_ASCII = re.compile(rb"[!-~]+")
 _SMALL = 65536
@@ -151,6 +152,7 @@ def _contained(pair, reads, path, reference, folder):
     # The usual full-delivery comparison needs only constant space. For a
     # strictly smaller lane, prove containment with a private disk counter.
     with tempfile.TemporaryDirectory(dir=folder) as tmp, closing(sqlite3.connect(Path(tmp) / "counts.db")) as db:
+        check_workspace(db)
         db.execute("pragma journal_mode=off")
         db.execute("pragma synchronous=off")
         db.execute("pragma cache_size=-32768")
@@ -158,6 +160,8 @@ def _contained(pair, reads, path, reference, folder):
         db.executemany("insert into remaining values (?,1) on conflict(key) do update set n=n+1",
                        ((key,) for key in _pairs(*pair)))
         db.executemany("update remaining set n=n-1 where key=? and n>0", ((k,) for k in _aligned(path, reference) if k))
+        db.commit()
+        check_workspace()
         return db.execute("select 1 from remaining where n>0 limit 1").fetchone() is None
 
 

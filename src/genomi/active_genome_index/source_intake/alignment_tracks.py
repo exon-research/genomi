@@ -10,6 +10,7 @@ from ..alignment_depth import iter_depth_tiles
 from ..alignment_reference import alignment_header, is_cram, sample_name
 from ..depth_storage import store_depth
 from ..identity import source_content_sha256
+from ..import_space import check_workspace
 from .read_identity import checked_signature
 
 
@@ -25,6 +26,7 @@ def add_alignment_tracks(path: Path, alignment: Path, reference: Path, expected_
         reader = open_reader(path, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
     with _active_genome_index_build_lock(path), closing(connect_existing(path)) as db:
         with db:
+            check_workspace(db)
             if fastq_paths:
                 from ..read_capture import TABLES
                 from .targeted import collect

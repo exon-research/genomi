@@ -78,9 +78,12 @@ class ImportSpace:
         return self
 
     def __exit__(self, *exc):
+        finished = self.stop.is_set()
         self.stop.set()
         self.worker.join()
         _current.reset(self.token)
+        if not finished and exc[1] is None:
+            self.measure()
         if (self.cap and isinstance(exc[1], sqlite3.Error)
                 and getattr(exc[1], "sqlite_errorcode", None) == sqlite3.SQLITE_FULL):
             self.error = SpaceLimit(self.limit, self.peak, shutil.disk_usage(self.root).free)
@@ -120,11 +123,18 @@ def check_workspace(db=None):
             db.set_progress_handler(scope.interrupt, 100000)
             if scope.cap:
                 page = db.execute("pragma page_size").fetchone()[0]
-                pages = db.execute("pragma page_count").fetchone()[0]
-                maximum = pages + remaining(scope.limit) // page
+                # Only bytes already on disk were included in measure().
+                # page_count can include dirty pages still in SQLite's cache.
+                path = db.execute("pragma database_list").fetchone()[2]
+                if not path:
+                    return
+                allocated = Path(path).stat().st_size
+                maximum = (allocated + remaining(scope.limit)) // page
                 if not maximum:
                     raise SpaceLimit(scope.limit, scope.peak, shutil.disk_usage(scope.root).free)
-                db.execute(f"pragma max_page_count={maximum}")
+                applied = db.execute(f"pragma max_page_count={maximum}").fetchone()[0]
+                if applied > maximum:
+                    raise SpaceLimit(scope.limit, scope.peak, shutil.disk_usage(scope.root).free)
 
 
 def record_peak(value):
@@ -147,13 +157,21 @@ def bounded_workspace():
     return bool(scope and scope.cap)
 
 
+def require_capacity(size):
+    """Check known output sizes before copying bytes, including a resumed workspace."""
+    if size < 0:
+        raise ValueError("invalid_output_size")
+    scope = _current.get()
+    if not scope:
+        return 0
+    used = scope.measure()
+    scope.check()
+    free = shutil.disk_usage(scope.root).free
+    if free < _RESERVE + size or (scope.cap and used + size > scope.limit):
+        raise SpaceLimit(scope.limit, used, free)
+    return used
+
+
 def reserve_revision(size):
     """SQLite backup has to coexist with the build until the registry pins it."""
-    scope = _current.get()
-    if scope:
-        used = scope.measure()
-        free = shutil.disk_usage(scope.root).free
-        if free < _RESERVE + size or (scope.cap and used + size > scope.limit):
-            raise SpaceLimit(scope.limit, used, free)
-        scope.check()
-        record_peak(used + size)
+    record_peak(require_capacity(size) + size)

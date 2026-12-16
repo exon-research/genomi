@@ -11,6 +11,7 @@ import tempfile
 from typing import Iterator
 import zipfile
 
+from ..import_space import require_capacity
 from .detection import _normalized_archive_member_name
 
 
@@ -77,6 +78,7 @@ class BundleFiles:
                 # create a wildcard that DuckDB could interpret as a file list.
                 if any(any(c in part for c in ":*?[") for part in relative.parts):
                     raise ValueError("invalid_genome_partition_name")
+                require_capacity(entry.size if isinstance(entry, tarfile.TarInfo) else entry.file_size)
                 target = Path(tmp) / relative
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with read(entry) as stream, target.open("xb") as out:

@@ -33,6 +33,7 @@ import time
 
 # Annotations share independently compressed blocks in the same snapshot.
 SCHEMA_VERSION = 12
+AGI_PAGE_BYTES = 16384
 
 # Only reviewed, evidence-preserving conversions may enter the offline migrator.
 MIGRATABLE_SCHEMA_VERSIONS = frozenset({9, 10, 11, 12})
@@ -111,7 +112,7 @@ def _build_connection(agi_path: Path):
         owned = None
     try:
         with connect(agi_path) as connection:
-            check_workspace(connection)
+            check_workspace()
             yield connection
             check_workspace()
     except BaseException:
@@ -214,9 +215,13 @@ def _reset_schema(connection: sqlite3.Connection) -> None:
     # "database is locked" while one process is parsing. The advisory file
     # lock in create_active_genome_index already serializes builders; SQLite-level
     # exclusive locking is redundant and only hurts readers.
+    from .import_space import check_workspace
+    # max_page_count is a count of pages, not bytes. Set the final page
+    # size before computing it, including on a brand-new empty database.
+    connection.execute(f"pragma page_size = {AGI_PAGE_BYTES}")
+    check_workspace(connection)
     connection.executescript(
         """
-        pragma page_size = 16384;
         pragma journal_mode = off;
         pragma synchronous = off;
         pragma temp_store = memory;

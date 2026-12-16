@@ -55,111 +55,61 @@ def parse_source(
         )
     source_path = expand_user_path(source)
     detection = detect_source(source_path)
-    if publication_scope is not None:
-        from .originals import hold_originals
-        from ..alignment import paired_fastq_r2_name
+    fmt = detection.source_format
+    common = dict(detection=detection, evidence_db=evidence_db, source_evidence_db=source_evidence_db,
+                  shared_evidence_db=shared_evidence_db, genome_build=genome_build, force=force,
+                  max_records=max_records)
+    sequencing = dict(reference_fasta=reference_fasta, auto_reference_fasta=auto_reference_fasta,
+                      parallel_workers=parallel_workers)
+    managed = publication_scope is not None
+    with ExitStack() as local:
+        archive_workspace = None
+        if managed or limit_workspace_to_input:
+            stack = publication_scope if managed else local
+            work = _single_workspace(stack, source_path, detection, limit_workspace_to_input)
+            if fmt in SUPPORTED_SEQUENCING_SOURCE_FORMATS:
+                archive_workspace = Path(stack.enter_context(TemporaryDirectory(dir=work)))
+        if fmt in SUPPORTED_VARIANT_CALLSET_FORMATS:
+            result = _parse_vcf_active_genome_index(source_path, managed=managed, **common, **sequencing)
+            result.update(source_format=fmt, source_kind=detection.source_kind, source=str(source_path))
+            return result
+        if fmt in SUPPORTED_CONSUMER_ARRAY_FORMATS:
+            return parse_consumer_array_source(source_path, managed=managed, **common)
+        if fmt in SUPPORTED_GENOME_BUNDLE_FORMATS:
+            return parse_genome_bundle_source(source_path, managed=managed, **common)
+        if fmt in SUPPORTED_SEQUENCING_SOURCE_FORMATS:
+            parse = parse_fastq_source if fmt == "fastq" else parse_bam_source
+            return parse(source_path, archive_workspace=archive_workspace, **common, **sequencing)
+        raise ValueError(f"unsupported source format: {fmt}")
 
-        paths = [source_path]
-        if detection.source_format == "fastq" and detection.member_name is None:
-            if mate := paired_fastq_r2_name(source_path.name):
-                paths.append(source_path.with_name(mate))
-        publication_scope.enter_context(hold_originals(paths))
-        if not source_path.exists():
-            raise ValueError("original_unavailable")
-        from ..import_space import ImportSpace, input_size
-        from ...runtime.paths import run_work_dir_for_source
 
-        work = run_work_dir_for_source(source_path, source_format=detection.source_format)
-        work.mkdir(parents=True, exist_ok=True, mode=0o700)
-        size = input_size(paths)
-        sequencing = detection.source_format in SUPPORTED_SEQUENCING_SOURCE_FORMATS
-        publication_scope.enter_context(ImportSpace(
-            work, size, cap=limit_workspace_to_input or (sequencing and size >= 64 << 20),
-        ))
-    if detection.source_format in SUPPORTED_VARIANT_CALLSET_FORMATS:
-        # Hold the same content-specific lock through publication and
-        # registration. Direct callers retain their own mutable database.
-        managed = publication_scope is not None
-        if managed:
-            build = default_agi_path(source_path)
-            publication_scope.enter_context(vcf_publication(build))
-        result = _parse_vcf_active_genome_index(
-            source_path,
-            managed=managed,
-            detection=detection,
-            evidence_db=evidence_db,
-            source_evidence_db=source_evidence_db,
-            shared_evidence_db=shared_evidence_db,
-            reference_fasta=reference_fasta,
-            auto_reference_fasta=auto_reference_fasta,
-            genome_build=genome_build,
-            force=force,
-            max_records=max_records,
-            parallel_workers=parallel_workers,
-        )
-        result["source_format"] = detection.source_format
-        result["source_kind"] = detection.source_kind
-        result["source"] = str(source_path)
-        return result
-    # Standalone archives can expand to much more than their on-disk size.
-    # Limit extracted members to this publication, even if the caller aborts.
-    archive_workspace = None
-    if publication_scope is not None:
-        publication_scope.enter_context(_active_genome_index_build_lock(work / "source.intake"))
-    if publication_scope is not None and detection.source_format in SUPPORTED_SEQUENCING_SOURCE_FORMATS:
-        archive_workspace = Path(publication_scope.enter_context(TemporaryDirectory(dir=work)))
-    if detection.source_format in {"bam", "cram"}:
-        return parse_bam_source(
-            source_path,
-            archive_workspace=archive_workspace,
-            detection=detection,
-            evidence_db=evidence_db,
-            source_evidence_db=source_evidence_db,
-            shared_evidence_db=shared_evidence_db,
-            reference_fasta=reference_fasta,
-            auto_reference_fasta=auto_reference_fasta,
-            genome_build=genome_build,
-            force=force,
-            max_records=max_records,
-            parallel_workers=parallel_workers,
-        )
-    if detection.source_format in SUPPORTED_CONSUMER_ARRAY_FORMATS:
-        return parse_consumer_array_source(
-            source_path,
-            managed=publication_scope is not None,
-            detection=detection,
-            evidence_db=evidence_db,
-            source_evidence_db=source_evidence_db,
-            shared_evidence_db=shared_evidence_db,
-            genome_build=genome_build,
-            force=force,
-            max_records=max_records,
-        )
-    if detection.source_format in SUPPORTED_GENOME_BUNDLE_FORMATS:
-        return parse_genome_bundle_source(
-            source_path,
-            managed=publication_scope is not None,
-            detection=detection,
-            evidence_db=evidence_db,
-            source_evidence_db=source_evidence_db,
-            shared_evidence_db=shared_evidence_db,
-            genome_build=genome_build,
-            force=force,
-            max_records=max_records,
-        )
-    if detection.source_format == "fastq":
-        return parse_fastq_source(
-            source_path,
-            archive_workspace=archive_workspace,
-            detection=detection,
-            evidence_db=evidence_db,
-            source_evidence_db=source_evidence_db,
-            shared_evidence_db=shared_evidence_db,
-            reference_fasta=reference_fasta,
-            auto_reference_fasta=auto_reference_fasta,
-            genome_build=genome_build,
-            force=force,
-            max_records=max_records,
-            parallel_workers=parallel_workers,
-        )
-    raise ValueError(f"unsupported source format: {detection.source_format}")
+def _single_workspace(stack, source_path, detection, limit_workspace_to_input):
+    from ...runtime.paths import run_work_dir_for_source
+    from ..alignment import paired_fastq_r2_name
+    from .._agi_schema import AGI_PAGE_BYTES
+    from ..import_space import ImportSpace, input_size, require_capacity
+    from .originals import hold_originals
+
+    fmt = detection.source_format
+    paths = [source_path]
+    if fmt == "fastq" and detection.member_name is None:
+        if mate := paired_fastq_r2_name(source_path.name):
+            paths.append(source_path.with_name(mate))
+    stack.enter_context(hold_originals(paths))
+    if not source_path.exists():
+        raise ValueError("original_unavailable")
+    work = run_work_dir_for_source(source_path, source_format=fmt)
+    work.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Take the baseline under the same lock that protects the publication.
+    if fmt in SUPPORTED_VARIANT_CALLSET_FORMATS:
+        stack.enter_context(vcf_publication(default_agi_path(source_path)))
+    else:
+        stack.enter_context(_active_genome_index_build_lock(work / "source.intake"))
+    size = input_size(paths)
+    cap = limit_workspace_to_input or (fmt in SUPPORTED_SEQUENCING_SOURCE_FORMATS and size >= 64 << 20)
+    stack.enter_context(ImportSpace(work, size, cap=cap))
+    # A cache hit can be smaller than one database page. A new build cannot.
+    # Reject before creating supporting databases or starting external tools.
+    if cap and size < AGI_PAGE_BYTES and not any(work.rglob("*.sqlite")):
+        require_capacity(AGI_PAGE_BYTES)
+    return work

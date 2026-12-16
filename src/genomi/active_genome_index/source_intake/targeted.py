@@ -70,6 +70,8 @@ def partition(item, items, folder, reader, reference, *, verified_alignment=Fals
         item.read_panel = Path(stage.name)
     try:
         with closing(sqlite3.connect(item.read_panel)) as db, db:
+            check_workspace(db)
+            db.execute("pragma journal_mode=off")
             observed = collect(db, item.ordinal, mate, paths, reader, reference, folder,
                                verified_alignment=verified_alignment)
             if not verified_alignment:

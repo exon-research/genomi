@@ -20,6 +20,7 @@ from ...runtime.paths import (
 )
 from .._agi_schema import _build_connection, SCHEMA_VERSION, _create_query_indexes, _insert_record_batch
 from ..active_genome_index import _chrom_sort
+from ..import_space import check_workspace
 from ..observations import normalize_allele, normalize_alt, vcf_call
 from ..record_kinds import (
     RECORD_KIND_NO_CALL,
@@ -165,6 +166,7 @@ def _build_genome_bundle_active_genome_index(
             work=agi_path.parent,
             max_records=max_records,
         )
+        check_workspace(connection)
         _create_query_indexes(connection)
         _insert_source_stat_rows(connection, stats)
         _mark_source_active_genome_index_completed(connection)
@@ -220,6 +222,8 @@ def _populate_genome_bundle_records(
     with closing(bundle.parquet(work)) as partitions, duckdb.connect() as con:
         found = False
         for path in partitions:
+            # Recompute the database allowance while this member occupies disk.
+            check_workspace(connection)
             found = True
             params: list[Any] = [[str(path)]]
             if max_records is not None:

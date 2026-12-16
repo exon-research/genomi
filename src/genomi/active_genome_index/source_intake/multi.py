@@ -79,7 +79,10 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
         with closing(sqlite3.connect(staged)) as db:
             check_workspace(db)
             db.row_factory = sqlite3.Row
-            db.execute("pragma journal_mode=delete")
+            # Only this disposable stage is mutable. A rollback journal
+            # could duplicate an entire parent during a large update.
+            db.execute("pragma journal_mode=off")
+            db.execute("pragma temp_store=memory")
             members = write_tracks(db, items, parts, base=base)
             from .projection import project_members
             project_members(db, items, parts, reference, Path(tmp))

@@ -137,6 +137,7 @@ def align_fastq_to_bam(
 ) -> JsonObject:
     """Produce a coordinate-sorted alignment. Large pairs use compressed CRAM runs."""
     from .cram_sort import checkpoint_inputs, compact_sort, reusable
+    from .import_space import bounded_workspace
     from .identity import source_content_sha256
 
     r1_path = Path(r1)
@@ -147,7 +148,7 @@ def align_fastq_to_bam(
         if not required.exists():
             raise FileNotFoundError(required)
     input_bytes = r1_path.stat().st_size + r2_path.stat().st_size
-    compact = input_bytes >= _COMPACT_SORT_THRESHOLD
+    compact = bounded_workspace() or input_bytes >= _COMPACT_SORT_THRESHOLD
     if compact:
         output_path = output_path.with_suffix(".cram")
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +162,7 @@ def align_fastq_to_bam(
     # Avoid creating a persistent, multi-GB BWT index in an otherwise read-only reference.
     if (compact and aligner == "auto" and chosen == "bwa-mem2"
             and not Path(f"{reference_path}.bwt.2bit.64").exists()
-            and resolve_aligner_binary("minimap2")):
+            and (bounded_workspace() or resolve_aligner_binary("minimap2"))):
         chosen = "minimap2"
     aligner_path = resolve_aligner_binary(chosen)
     samtools_path = shutil.which("samtools")
@@ -329,21 +330,25 @@ def build_bam_variant_call_commands(
 
 
 def _stream_variant_calls(mpileup_command: list[str], call_command: list[str]) -> None:
-    """Reap both processes if the workspace limit interrupts a long call."""
-    from .import_space import check_workspace
+    """Pipe the caller through a bounded writer. Reap both processes on interruption."""
+    from .import_space import require_capacity
 
+    command = list(call_command)
+    index = command.index("--output") + 1
+    target = Path(command[index])
+    command[index] = "-"
     with subprocess.Popen(mpileup_command, stdout=subprocess.PIPE) as mpileup:
         try:
             assert mpileup.stdout is not None
-            with subprocess.Popen(call_command, stdin=mpileup.stdout) as caller:
+            with subprocess.Popen(command, stdin=mpileup.stdout, stdout=subprocess.PIPE) as caller:
                 mpileup.stdout.close()
                 try:
-                    while caller.poll() is None:
-                        try:
-                            caller.wait(timeout=0.5)
-                        except subprocess.TimeoutExpired:
-                            check_workspace()
-                    if caller.returncode:
+                    assert caller.stdout is not None
+                    with target.open("xb") as stream:
+                        while chunk := caller.stdout.read(1 << 20):
+                            require_capacity(len(chunk))
+                            stream.write(chunk)
+                    if caller.wait():
                         raise RuntimeError(f"bcftools call failed with exit code {caller.returncode}")
                 finally:
                     if caller.poll() is None:
