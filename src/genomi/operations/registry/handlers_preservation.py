@@ -83,6 +83,9 @@ def _agi_inspect_reads(params: JsonObject) -> JsonObject:
         }
         if not exceptional and ("repeat" in result["panel"] or "short_repeats" in result["panel"]):
             fields["guidance"].append("fully_spanning_repeats_only:do_not_exclude_expansions")
+        if "repeat_review" in result:
+            fields["coverage"]["consulted_sources"].append("agi_genome_tracks")
+            fields["observations"]["repeat_review_state"] = result["repeat_review"]["state"]
         if result["coverage_state"] == "out_of_scope_for_input":
             envelope = env.not_assessed(reason="outside_retained_read_scope", **fields)
         elif result["coverage_state"] == "in_scope_empty":

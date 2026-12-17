@@ -16,6 +16,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...evidence.store import clinvar_records
 from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
+from ...runtime.research_parameters import BLOCK_DEPTH
 from .assessability import allele_reasons
 from . import acmg_secondary_findings as acmg
 from . import observed_variants as observed
@@ -157,6 +158,20 @@ def screen_secondary_findings(
             "gene_screen_state_counts": dict(state_counts),
         }
     )
+    if BLOCK_DEPTH.value() != observed.MIN_DEPTH:
+        projected = allele_reasons(
+            reader, listed_alleles, best, callset_scope, clinvar_build, genome_build,
+            min_block_depth=BLOCK_DEPTH.value(),
+        )
+        for gene_row in genes:
+            alleles = listed.get(gene_row["gene"], ())
+            gene_row["block_depth_sensitivity"] = {
+                "assessed_variant_count": sum(projected[allele] is None for allele in alleles)
+            }
+        coverage["block_depth_sensitivity"] = {
+            "min_block_depth": BLOCK_DEPTH.value(),
+            "assessed_variant_count": sum(g["block_depth_sensitivity"]["assessed_variant_count"] for g in genes),
+        }
     envelope_fields: JsonObject = {
         "operation": SCREEN_OPERATION,
         "query_scope": {"genome_build": genome_build, "gene_list": acmg.LIST_VERSION, "gene_count": len(acmg.GENES)},
@@ -169,8 +184,10 @@ def screen_secondary_findings(
         },
     }
     guidance = []
+    if "block_depth_sensitivity" in coverage:
+        guidance.append("hypothetical_block_depth:do_not_infer_clinical_genotype_or_disease_exclusion")
     next_actions: list[JsonObject] = []
-    from .read_review import retained, supplement
+    from .read_review import retained, supplement, technical_assessment
     if fastq_pair is not None:
         review = supplement(reader, fastq_pair, listed, reasons, genome_build, clinvar_build)
         if review["status"] == "requires_library_install":
@@ -178,6 +195,8 @@ def screen_secondary_findings(
         reviews = [review]
     else:
         reviews = retained(reader, listed, reasons, genome_build, clinvar_build)
+        if technical_assessment(reader, reviews, genes, coverage, best):
+            guidance.append("technical_read_assessment:do_not_infer_clinical_genotype_or_disease_exclusion")
     if reviews:
         if len(reviews) == 1:
             result["read_review"] = reviews[0]

@@ -193,7 +193,8 @@ def assess_genotype_support_from_agi(
     if extra_payload and extra_payload.get("agi_intake_source_path"):
         inputs.append(Path(extra_payload["agi_intake_source_path"]))
     before = [fingerprint(path.resolve(strict=True)) for path in inputs]
-    reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE)
+    effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
+    reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=effective_build)
     reader.ensure_ready()
     identity = read_agi_snapshot_identity(agi_path)
     if len(inputs) > 1:
@@ -210,7 +211,6 @@ def assess_genotype_support_from_agi(
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
     )
-    effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
     payload = {
         "workflow_area": "static",
         "status": "completed",
@@ -240,6 +240,8 @@ def assess_genotype_support_from_agi(
             reason="Genotype support is classified; intent research can decide whether this allele may be interpreted, downgraded, or excluded from claims.",
         ),
     }
+    if assessment := reader.retained_allele_assessment(chrom, pos, ref, alt):
+        payload["retained_assessment"] = assessment
     if extra_payload:
         payload.update(extra_payload)
     db_path = Path(evidence_db) if evidence_db is not None else _default_agi_evidence_path(agi_path)

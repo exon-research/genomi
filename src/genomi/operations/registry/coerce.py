@@ -153,7 +153,9 @@ def _with_context(
         if shared_db and not resolved.get("shared_db"):
             resolved["shared_db"] = active.get("shared_evidence_db")
         if reference_fasta and not resolved.get("reference_fasta"):
-            resolved["reference_fasta"] = active.get("reference_fasta")
+            inferred = _optional_path(active, "reference_fasta")
+            if inferred is not None and inferred.is_file():
+                resolved["reference_fasta"] = active["reference_fasta"]
         if genome_build and (actual := _run_genome_build(active)):
             resolved["genome_build"] = require_agi_build(resolved.get("genome_build"), actual)
     if db and allow_shared_db_without_vcf and not resolved.get("db"):

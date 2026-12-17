@@ -142,7 +142,7 @@ List the rare, potentially functional variants in an approved Active Genome Inde
 
 Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.
 
-**Params**: `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer, default 10, at least 1, at most 255); `min_reference_pairs` (integer, default 5, at least 1, at most 128); `min_reads_per_direction` (integer, default 2, at least 1, at most 255); `min_block_depth` (integer, default 10, at least 1, at most 255); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
@@ -152,16 +152,13 @@ Screen an approved Active Genome Index for ClinVar pathogenic and likely pathoge
 
 **Result semantics**: A finding is a ClinVar-classified variant observed in this genome and needs clinical confirmation. A gene with no finding is clear only for its assessed variants; the per-gene counts say how many that was.
 
-Omit `fastq_pair` to reuse the approved snapshot's captured read evidence.
-Inspect each lane separately and check `unretained_target_count` when ClinVar changes.
-When the user supplies or approves both local FASTQ paths for a fresh review,
-pass them in R1, R2 order as `fastq_pair`. The screen automatically checks
-unassessed candidates in one pass. It needs the matching local reference
-and sufficient independent sample markers. The review leaves the AGI
-and strict screening counts unchanged. Report pair counts separately.
-Exact sequence matches cannot establish genotypes, site depth or absence.
-Keep ambiguous, unsupported and unobserved alleles unresolved. Check the
-returned job ID for long scans.
+Omit `fastq_pair` to reuse retained evidence. Check each lane and
+`unretained_target_count`. Only single-base `reference_supported` rows
+add to `technical_assessment`. Inspect `retained_assessment` for reasons.
+Short events still require review. For fresh scans, supply approved R1
+and R2 paths in order. A matching reference and identity markers are
+required. Poll the returned job. Report pair counts separately. They do
+not establish depth, genotype or absence. Strict counts stay unchanged.
 
 ### rare_variants.list_secondary_findings_genes
 

@@ -33,12 +33,19 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
         scope = {
             k: result[k] for k in ("genome_build", "variant", "region") if k in result
         }
+        sources = ["active_genome_index"]
+        if assessment := result.get("retained_assessment"):
+            facts["retained_assessment_state"] = assessment["state"]
+            if "panel_member" in assessment:
+                sources.append("agi_read_panels")
+            if "track_member" in assessment:
+                sources.append("agi_genome_tracks")
         context = dict(
             operation=operation,
             observations=facts,
             query_scope=scope,
             personal_context=env._personal_context(uses_personal_dna=True),
-            coverage=env._coverage(consulted_sources=["active_genome_index"]),
+            coverage=env._coverage(consulted_sources=sources),
         )
         if result.get("reference_pending"):
             return env.not_assessed(

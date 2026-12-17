@@ -74,10 +74,7 @@ Consult the relevant evidence skill before interpreting health implications.
 
 ## Cross-Capability Synthesis
 
-A scope-limited result from this capability is not a final user-facing answer
-when other Genomi capabilities can contribute orthogonal evidence to the same
-question. Returning "cannot answer" while applicable capabilities remain
-unexamined is a host-agent failure mode.
+Consult relevant complementary evidence before concluding a question is unresolved.
 
 ## Tools
 
@@ -111,7 +108,7 @@ Clear active user and Active Genome Index selection for this session. Shared pub
 
 Classify whether one exact allele has enough sample support to be used in a personal interpretation.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer, default 10, at least 1, at most 255); `min_reference_pairs` (integer, default 5, at least 1, at most 128); `min_reads_per_direction` (integer, default 2, at least 1, at most 255); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
@@ -267,9 +264,9 @@ Supply the expected digest, the confirmed profile nickname and a backup explicit
 
 Inspect retained target reads, exceptional read starts or archived alignments over up to 1,000 bases. Use region `unmapped` for unplaced examples.
 
-**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
+**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `min_pairs_per_tract` (integer, default 3, at least 1, at most 128); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
 
-Use a 1-based inclusive region and the member in the approved snapshot summary (0 for a single input). FASTQ returns counts and bounded examples at retained target anchors. The two mates share one vote. Examine the CFTR TG and poly-T lengths together on each spanning read. For archived alignments, supply the local FASTA for CRAM. Primary alignment counts include duplicates and failed QC. Neither measure establishes a clinical genotype.
+Use 1-based inclusive coordinates and the approved member (0 for single inputs). FASTQ mates vote once. CFTR `repeat_review` checks all retained spanning pairs across quality windows regardless of example limit. Supply local FASTA for archived CRAM. Primary alignment counts include duplicates and failed QC. Confirm genotypes clinically.
 
 ### active_genome_index.reanalyze
 
@@ -380,30 +377,14 @@ Set the default user/profile for this GENOMI_HOME.
 
 ## Selection Notes
 
-- Use `genomi.describe_context` to inspect selected session context.
-- If the user supplied a source file and the answer needs sample evidence, first
-  inspect whether the same source or a known complete Active Genome Index is
-  already selected. Use the existing complete Active Genome Index when available; call
-  `genomi.parse_source --params '{"source":"<path>"}'` only when no complete
-  matching Active Genome Index exists or Genomi reports the Active Genome Index is incomplete.
-- If `genomi.parse_source` returns `status="in_progress"` with a
-  `job_id`, keep polling `genomi.check_background_job` for that job. Do not
-  switch to a capped parse or raw text scan as a substitute for the full active
-  Active Genome Index unless the user explicitly asks for a temporary fallback.
-- Do not add `max_records` for user-facing inspection when a complete Active Genome Index may
-  already exist. A capped parse is only an explicit sampling/debug choice, not
-  the normal path for "anything notable?".
-- If a focused evidence tool returns
-  `status="requires_library_install"`, explain what the named library enables
-  for the user's intent and ask whether they want it installed. Do not treat
-  missing library data as negative evidence.
-- If the user supplied a known `agi_id`, call
-  `active_genome_index.approve_access --params '{"approved_by_user":true,"agi_id":"..."}'`
-  only after explicit approval for this session.
-- If the user supplied a user nickname, call `active_genome_index.select_user` for metadata
-  selection, then call `active_genome_index.approve_access` if sample evidence is needed
-  for that user's selected Active Genome Index.
-- For interpretation work, load the matching focused capability skill and call its capability tools through `genomi.invoke`.
+- Inspect session metadata with `genomi.describe_context`. For a nickname,
+  call `active_genome_index.select_user`. Get session approval before reading
+  an imported index, then call `active_genome_index.approve_access`.
+- Reuse the complete matching index. Call `genomi.parse_source` for new
+  sources or incomplete indexes. Reserve `max_records` for explicit sampling.
+- Poll `in_progress` jobs by ID with `genomi.check_background_job`.
+  For `requires_library_install`, explain the missing scope and ask first.
+- Load the relevant skill and use `genomi.invoke` for interpretation.
 
 ## Boundaries
 
@@ -495,11 +476,3 @@ of date and they need to upgrade Genomi.
 
 Continue with what's available; surface honest "Not gathered" notes in any
 downstream artifacts. Do not silently substitute mock or placeholder data.
-
-## Context Checks
-
-- Select the Active Genome Index from the session's source path, approved `agi_id`, or default-user metadata; approve any previously imported Active Genome Index before reading it.
-- Use an existing Active Genome Index when it answers the question.
-- Use `variant.resolve` for rsID, allele, locus, or region checks after parsing.
-- Treat broad candidate inventories as triage inputs.
-- Keep raw genome source content and broad match files local.

@@ -1,0 +1,481 @@
+{
+  "CFTR_additional_controls": {
+    "HG002_AVITI_GRCh38": {
+      "ambiguous_placement_pairs": 0,
+      "candidate_pair": [
+        {
+          "poly_t": 7,
+          "tg": 10
+        },
+        {
+          "poly_t": 7,
+          "tg": 12
+        }
+      ],
+      "criteria": {
+        "min_combined_fraction": 0.75,
+        "min_fraction_per_tract": 0.25,
+        "min_pairs_per_tract": 3,
+        "require_separate_forward_and_reverse_pairs": true
+      },
+      "duplicate_sequence_pairs": 0,
+      "min_phred": 30,
+      "reference_member": 1,
+      "spanning_pairs": 14,
+      "state": "candidate_pair",
+      "windows": [
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 6,
+          "other_pairs": 0,
+          "quality_window": "full",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 1,
+              "pairs": 5,
+              "poly_t": 7,
+              "reverse_only_pairs": 4,
+              "tg": 10
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 2,
+              "pairs": 3,
+              "poly_t": 7,
+              "reverse_only_pairs": 1,
+              "tg": 12
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 3,
+          "other_pairs": 0,
+          "quality_window": "boundary_5",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 4,
+              "pairs": 6,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 1,
+              "pairs": 5,
+              "poly_t": 7,
+              "reverse_only_pairs": 4,
+              "tg": 10
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 3,
+          "other_pairs": 0,
+          "quality_window": "boundary_1",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 4,
+              "pairs": 6,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 1,
+              "pairs": 5,
+              "poly_t": 7,
+              "reverse_only_pairs": 4,
+              "tg": 10
+            }
+          ]
+        }
+      ]
+    },
+    "HG002_Illumina50x_GRCh37": {
+      "ambiguous_placement_pairs": 0,
+      "criteria": {
+        "min_combined_fraction": 0.75,
+        "min_fraction_per_tract": 0.25,
+        "min_pairs_per_tract": 3,
+        "require_separate_forward_and_reverse_pairs": true
+      },
+      "duplicate_sequence_pairs": 0,
+      "min_phred": 30,
+      "reason": "insufficient_pair_support",
+      "reference_member": 1,
+      "spanning_pairs": 21,
+      "state": "unresolved",
+      "windows": [
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 17,
+          "other_pairs": 0,
+          "quality_window": "full",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 1,
+              "pairs": 2,
+              "poly_t": 7,
+              "reverse_only_pairs": 1,
+              "tg": 10
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 0,
+              "pairs": 2,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 12
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 10,
+          "other_pairs": 0,
+          "quality_window": "boundary_5",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 3,
+              "pairs": 6,
+              "poly_t": 7,
+              "reverse_only_pairs": 3,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 3,
+              "pairs": 5,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 10
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 8,
+          "other_pairs": 0,
+          "quality_window": "boundary_1",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 4,
+              "pairs": 7,
+              "poly_t": 7,
+              "reverse_only_pairs": 3,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 4,
+              "pairs": 6,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 10
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "HG001_GRCh37_chr20": {
+    "alternate_short": {
+      "alternate_evidence": 17,
+      "conflicting_evidence": 7
+    },
+    "alternate_snv": {
+      "alternate_evidence": 163
+    },
+    "min_read_depth_10": {
+      "alternate_probes": 187,
+      "alternate_probes_depth_8_or_9": 2,
+      "false_reference": 0,
+      "reference_snv_probes": 328,
+      "reference_snv_supported": 309
+    },
+    "min_read_depth_8": {
+      "alternate_probes": 187,
+      "alternate_probes_depth_8_or_9": 2,
+      "false_reference": 0,
+      "reference_snv_probes": 328,
+      "reference_snv_supported": 309
+    },
+    "min_read_depth_9": {
+      "alternate_probes": 187,
+      "alternate_probes_depth_8_or_9": 2,
+      "false_reference": 0,
+      "reference_snv_probes": 328,
+      "reference_snv_supported": 309
+    },
+    "reference_short": {
+      "conflicting_evidence": 6,
+      "insufficient_evidence": 16,
+      "local_sequence_supported": 306
+    },
+    "reference_snv": {
+      "alternate_evidence": 1,
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 16,
+      "reference_supported": 309
+    }
+  },
+  "HG002_GRCh38_chr20": {
+    "alternate_short": {
+      "alternate_evidence": 22,
+      "conflicting_evidence": 9
+    },
+    "alternate_snv": {
+      "alternate_evidence": 202
+    },
+    "min_read_depth_10": {
+      "alternate_probes": 233,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 306,
+      "reference_snv_supported": 297
+    },
+    "min_read_depth_8": {
+      "alternate_probes": 233,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 306,
+      "reference_snv_supported": 297
+    },
+    "min_read_depth_9": {
+      "alternate_probes": 233,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 306,
+      "reference_snv_supported": 297
+    },
+    "reference_short": {
+      "conflicting_evidence": 4,
+      "insufficient_evidence": 7,
+      "local_sequence_supported": 295
+    },
+    "reference_snv": {
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 7,
+      "reference_supported": 297
+    }
+  },
+  "HG002_GRCh38_chr7": {
+    "CFTR": {
+      "ambiguous_placement_pairs": 0,
+      "criteria": {
+        "min_combined_fraction": 0.75,
+        "min_fraction_per_tract": 0.25,
+        "min_pairs_per_tract": 3,
+        "require_separate_forward_and_reverse_pairs": true
+      },
+      "duplicate_sequence_pairs": 0,
+      "min_phred": 30,
+      "reason": "insufficient_pair_support",
+      "reference_member": 1,
+      "spanning_pairs": 17,
+      "state": "unresolved",
+      "windows": [
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 15,
+          "other_pairs": 0,
+          "quality_window": "full",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 0,
+              "pairs": 1,
+              "poly_t": 7,
+              "reverse_only_pairs": 1,
+              "tg": 10
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 0,
+              "pairs": 1,
+              "poly_t": 7,
+              "reverse_only_pairs": 1,
+              "tg": 12
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 11,
+          "other_pairs": 0,
+          "quality_window": "boundary_5",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 1,
+              "pairs": 4,
+              "poly_t": 7,
+              "reverse_only_pairs": 3,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 0,
+              "pairs": 2,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 10
+            }
+          ]
+        },
+        {
+          "discordant_pairs": 0,
+          "low_quality_pairs": 9,
+          "other_pairs": 0,
+          "quality_window": "boundary_1",
+          "tracts": [
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 3,
+              "pairs": 6,
+              "poly_t": 7,
+              "reverse_only_pairs": 3,
+              "tg": 12
+            },
+            {
+              "both_orientations_pairs": 0,
+              "forward_only_pairs": 0,
+              "pairs": 2,
+              "poly_t": 7,
+              "reverse_only_pairs": 2,
+              "tg": 10
+            }
+          ]
+        }
+      ]
+    },
+    "alternate_short": {
+      "alternate_evidence": 20,
+      "conflicting_evidence": 19
+    },
+    "alternate_snv": {
+      "alternate_evidence": 131,
+      "insufficient_evidence": 4
+    },
+    "min_read_depth_10": {
+      "alternate_probes": 174,
+      "alternate_probes_depth_8_or_9": 1,
+      "false_reference": 0,
+      "reference_snv_probes": 327,
+      "reference_snv_supported": 303
+    },
+    "min_read_depth_8": {
+      "alternate_probes": 174,
+      "alternate_probes_depth_8_or_9": 1,
+      "false_reference": 0,
+      "reference_snv_probes": 327,
+      "reference_snv_supported": 303
+    },
+    "min_read_depth_9": {
+      "alternate_probes": 174,
+      "alternate_probes_depth_8_or_9": 1,
+      "false_reference": 0,
+      "reference_snv_probes": 327,
+      "reference_snv_supported": 303
+    },
+    "reference_short": {
+      "conflicting_evidence": 5,
+      "insufficient_evidence": 21,
+      "local_sequence_supported": 301
+    },
+    "reference_snv": {
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 22,
+      "reference_supported": 303
+    }
+  },
+  "HG002_GRCh38_chrX": {
+    "alternate_short": {
+      "alternate_evidence": 7,
+      "conflicting_evidence": 9
+    },
+    "alternate_snv": {
+      "alternate_evidence": 47
+    },
+    "min_read_depth_10": {
+      "alternate_probes": 63,
+      "alternate_probes_depth_8_or_9": 4,
+      "false_reference": 0,
+      "reference_snv_probes": 368,
+      "reference_snv_supported": 308
+    },
+    "min_read_depth_8": {
+      "alternate_probes": 63,
+      "alternate_probes_depth_8_or_9": 4,
+      "false_reference": 0,
+      "reference_snv_probes": 368,
+      "reference_snv_supported": 314
+    },
+    "min_read_depth_9": {
+      "alternate_probes": 63,
+      "alternate_probes_depth_8_or_9": 4,
+      "false_reference": 0,
+      "reference_snv_probes": 368,
+      "reference_snv_supported": 311
+    },
+    "reference_short": {
+      "conflicting_evidence": 4,
+      "insufficient_evidence": 61,
+      "local_sequence_supported": 303
+    },
+    "reference_snv": {
+      "alternate_evidence": 1,
+      "conflicting_evidence": 1,
+      "insufficient_evidence": 58,
+      "reference_supported": 308
+    }
+  },
+  "HG003_GRCh38_chr20": {
+    "alternate_short": {
+      "alternate_evidence": 24,
+      "conflicting_evidence": 10
+    },
+    "alternate_snv": {
+      "alternate_evidence": 206
+    },
+    "min_read_depth_10": {
+      "alternate_probes": 240,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 307,
+      "reference_snv_supported": 303
+    },
+    "min_read_depth_8": {
+      "alternate_probes": 240,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 307,
+      "reference_snv_supported": 303
+    },
+    "min_read_depth_9": {
+      "alternate_probes": 240,
+      "alternate_probes_depth_8_or_9": 0,
+      "false_reference": 0,
+      "reference_snv_probes": 307,
+      "reference_snv_supported": 303
+    },
+    "reference_short": {
+      "insufficient_evidence": 4,
+      "local_sequence_supported": 303
+    },
+    "reference_snv": {
+      "insufficient_evidence": 4,
+      "reference_supported": 303
+    }
+  }
+}

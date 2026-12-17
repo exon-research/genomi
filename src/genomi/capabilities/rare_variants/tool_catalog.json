@@ -95,6 +95,10 @@
       "description": "Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": [
+          "retained_reads",
+          "block_sensitivity"
+        ],
         "properties": {
           "fastq_pair": {
             "type": "array",

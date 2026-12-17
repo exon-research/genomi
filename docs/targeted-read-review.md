@@ -39,6 +39,25 @@ Recovery of the original files, alignment with a different genome build and
 discovery elsewhere in the genome require the original reads or a complete
 archive. Genomi does not automatically remove the original files.
 
+## CFTR retained-pair review
+
+When inspecting the CFTR tract on a FASTQ panel, `repeat_review` replays
+the full retained anchor against the matching AGI reference blocks, even
+when the requested example limit is smaller. The exact flanks remain
+28 and 21 bases throughout. The three windows apply Phred 30 to the whole
+match, then the tract plus five bases on each side, then the tract plus
+one base on each side. The same fragments contribute to all three windows.
+
+The two most frequent tracts are research candidates only when the same
+two lead in every window. Each must have at least three pairs, at least a
+quarter of the usable votes and separate forward-only and reverse-only
+pairs. Together they must account for at least three quarters of the usable
+votes. Ties for the second slot, conflicting or interrupted tracts,
+duplicate pair sequences, ambiguous placement, missing reference or an
+incomplete replay leave the result unresolved. The intake counts remain
+available in `panel.repeat`. These exploratory thresholds have no calibrated
+genotyping error model and cannot establish a clinical diplotype.
+
 ## Full-span short repeat evidence
 
 Each FASTQ panel stores CFTR observations under `repeat` and seven additional
@@ -101,6 +120,47 @@ without making a new snapshot.
   filenames. Treat the job record and all results as private genetic data.
   Keep paths and individual results on the user's machine.
 
+## Technical assessment from a retained panel
+
+The secondary findings screen publishes two denominators. The original
+callset assessment uses calls and reference blocks. The technical assessment
+also includes single-base targets with concordant reference support. Both
+count gene–allele rows, so one coordinate can contribute multiple rows.
+The latter is a research measurement, without a clinical negative inference.
+Each row keeps its original reason and the new decision and measurements.
+The same reader serves single-allele support and lookup. A fresh ad hoc FASTQ
+scan has no matching stored projection and contributes counts only.
+
+Only a depth-limited block (minimum 8 or 9) is eligible. The entire reference
+span and 21 flanking bases on each side must have contiguous PASS reference
+blocks of consistent ploidy without overlapping calls, no-calls or event
+masks. Autosomes require diploid reference calls. X accepts one or two
+copies and Y accepts one outside the
+[pseudoautosomal regions](https://useast.ensembl.org/info/genome/genebuild/human_PARS.html).
+Mitochondrial observations report an allele fraction without a diploid call.
+
+The same read library must supply both the exact target panel and a
+genome-wide track. An alignment with verified identical reads may own the
+track. Distinct libraries are never pooled. Require at least five reference
+pairs, no alternate, other or ambiguous pairs and at least ten Q20 reads
+per position, including two reference observations in each direction.
+Any other base, insertion, deletion, saturation, low or unknown mapping
+quality at the target prevents reference support. Quality and mapping
+thresholds are independent of the source's genotype quality.
+
+Short non-SNVs require additional replay of spanning mates against the two
+anchored haplotypes, including a check for other lengths. Five distinct
+reference pair sequences and complete capture are required. Their support
+stays separate from single-base coverage because retention is selective.
+Long reference spans through 100,000 bases report coverage including missing
+positions, structural observations and reported copy counts where available.
+Neither breakpoint resolution nor a copy-number genotype follows from depth.
+
+VCFs, arrays, alignment files and archives retain their native scope.
+Without both tracks, ordinary callset assessment continues. No original
+files are reopened for retained review. See the
+[public validation cases, exclusions and limitations](../evals/retained_truth/README.md).
+
 ## Reading the evidence
 
 Each row identifies the listed allele, original blocking reason, and review
@@ -135,3 +195,35 @@ The method draws on unique sequence matching described in
 [FastGT](https://pmc.ncbi.nlm.nih.gov/articles/PMC5451431/) and
 [KAGE](https://doi.org/10.1186/s13059-022-02771-2). Their published
 genotyping performance does not transfer to this evidence counter.
+
+## Comparing research cutoffs
+
+Hold the approved snapshot and ClinVar release constant. Change one
+parameter per call to measure its effect. For example, use
+`genomi.invoke` with the following input and compare with empty `params`.
+
+```json
+{"tool":"rare_variants.screen_secondary_findings","params":{"min_read_depth":8}}
+```
+
+| Parameter | Default | Applies to |
+| --- | ---: | --- |
+| `min_block_depth` | 10 | Screening only. A different floor on recorded gVCF MIN_DP yields separate `block_depth_sensitivity` counts across the same alleles. |
+| `min_read_depth` | 10 | Minimum retained Q20 depth over the reference span. |
+| `min_reference_pairs` | 5 | Matching pairs, also required as distinct spanning sequences for short events. |
+| `min_reads_per_direction` | 2 | Reference observations required on each strand at each base. |
+| `min_pairs_per_tract` | 3 | CFTR candidate support in each window of `active_genome_index.inspect_reads`. |
+
+The three retained read settings apply to screening from the index,
+`active_genome_index.classify_genotype_support` and `variant.resolve`.
+The original genotype thresholds stay separate. [GVCF MIN_DP](https://gatk.broadinstitute.org/hc/en-us/articles/360035531812-GVCF-Genomic-Variant-Call-Format)
+records the lowest depth in the block. It cannot identify the depth of a
+particular base. The two sensitivity counts may overlap and must never be
+added. Only a retained assessment with the requisite observations can
+change technical coverage. A relaxed floor cannot restore omitted reads
+or bypass conflicts, ambiguous mapping, masks or missing data.
+
+The schema declares each operation's ranges and defaults. Omitted inputs
+appear in `defaults_applied`. Check effective `criteria` in the result.
+Overrides expire after the call. Reuse the same parameters for comparisons.
+Sensitivity runs use the same evidence and provide no independent confirmation.

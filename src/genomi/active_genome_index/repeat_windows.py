@@ -10,6 +10,7 @@ _START = {"GRCh38": 117548607, "GRCh37": 117188661}
 _REFERENCE = b"TG" * 11 + b"T" * 7
 _PATTERN = re.compile(rb"((?:TG)+)(T+)")
 _MAX_TRACT = 128
+CFTR_LEFT = WIDTH + 7
 
 # One-based, forward reference. See docs/targeted-read-review.md for the
 # coordinates, reference checks, and limitations of the exact-window method.
@@ -46,25 +47,30 @@ class Repeat:
         # upstream seed and a continuous match to both complete flanks.
         return (self.left, self.right) if self.motif else (self.left[:WIDTH],)
 
-    def observe(self, pair, min_phred):
-        if self.state != "ready":
-            return False
-        found = weak = False
-        seen = set()
-        for seq, qual in (pair[:2], pair[2:]):
+    def spanning_reads(self, pair):
+        """Yield the joint tract and aligned quality window on each complete match."""
+        for mate, (seq, qual) in enumerate((pair[:2], pair[2:])):
             seq = seq.upper()
-            for bases, scores in ((seq, qual), (reverse(seq), qual[::-1])):
+            for strand, (bases, scores) in enumerate(((seq, qual), (reverse(seq), qual[::-1]))):
                 i = bases.find(self.left)
                 while i >= 0:
                     start = i + len(self.left)
                     end = bases.find(self.right, start)
                     if start < end <= start + _MAX_TRACT:
-                        found = True
-                        if min(scores[i:end + len(self.right)]) >= 33 + min_phred:
-                            seen.add(bases[start:end])
-                        else:
-                            weak = True
+                        yield mate, strand, bases[start:end], scores[i:end + len(self.right)]
                     i = bases.find(self.left, i + 1)
+
+    def observe(self, pair, min_phred):
+        if self.state != "ready":
+            return False
+        found = weak = False
+        seen = set()
+        for _, _, tract, scores in self.spanning_reads(pair):
+            found = True
+            if min(scores) >= 33 + min_phred:
+                seen.add(tract)
+            else:
+                weak = True
         if len(seen) > 1:
             self.conflicts += 1
         elif seen:
@@ -116,7 +122,7 @@ def prepare(fasta, build):
         contigs = [name for name in fasta.references if name.removeprefix("chr") == repeat.chrom]
         i = repeat.start - 1
         end = i + len(repeat.reference)
-        left = WIDTH if repeat.motif else WIDTH + 7
+        left = WIDTH if repeat.motif else CFTR_LEFT
         if len(contigs) != 1 or i < left or fasta.get_reference_length(contigs[0]) < end + WIDTH:
             continue
         seq = fasta.fetch(contigs[0], i - left, end + WIDTH).upper().encode()

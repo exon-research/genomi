@@ -9,6 +9,7 @@ import shutil
 import pytest
 
 from genomi.active_genome_index.identity import source_content_sha256
+from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
 from genomi.active_genome_index.source_intake.extension import approved_base
 from genomi.operations import call_operation
 from genomi.runtime import context
@@ -37,6 +38,12 @@ def _round_trip(tmp_path, monkeypatch, source, originals, **options):
     selected = context.active_accessible_agi_record()
     assert restored["agi_snapshot_id"] == selected["agi_snapshot_id"]
     assert selected["agi_member_digests"] == expected
+    # These fixtures supply direct calls, an array, alignments, or FASTQ
+    # observations with no retained targets. None can corroborate a gap using
+    # paired fragments plus corresponding genome counts at this allele.
+    agi_reader = open_reader(selected["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE,
+                             genome_build=options["genome_build"])
+    assert agi_reader.retained_assessments([("1", 111, "A", "G")]) == {}
     return selected
 
 

@@ -157,7 +157,8 @@
         "additionalProperties": false,
         "x_genomi_property_groups": [
           "storage_db_pair",
-          "variant_locus"
+          "variant_locus",
+          "retained_reads"
         ],
         "anyOf": [
           {

@@ -27,6 +27,7 @@ from ...lab.research_artifact_contract import (
     sequence_substitution_verification_input_schema,
 )
 from ...runtime.context.agi_access import AgiApprovalRequired
+from ...runtime.research_parameters import InvalidResearchParameter, research_parameters
 from ...runtime.job_context import requires_single_snapshot
 from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
 from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
@@ -517,7 +518,10 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
             from .agi_access import require_artifact_access
 
             require_artifact_access(safe_params)
-        result = operation.handler(safe_params)
+        with research_parameters(operation.input_schema.get('properties', {}), safe_params):
+            result = operation.handler(safe_params)
+    except InvalidResearchParameter as exc:
+        raise OperationError('invalid_params', str(exc)) from exc
     except OperationError:
         # Already structured — pass through so MCP/job_worker emits a clean
         # error envelope instead of background_job_exception.

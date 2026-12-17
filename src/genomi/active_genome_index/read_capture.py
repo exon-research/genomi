@@ -88,7 +88,14 @@ def alleles(db, targets):
     reports = []
     for panel in summaries(db):
         rows = {}
-        for row in db.execute("select * from agi_read_alleles where member=?", (panel["member"],)):
+        if len(targets) == 1:
+            cursor = db.execute(
+                "select * from agi_read_alleles where member=? and chrom=? and pos=? and ref=? and alt=?",
+                (panel["member"], *next(iter(targets))),
+            )
+        else:
+            cursor = db.execute("select * from agi_read_alleles where member=?", (panel["member"],))
+        for row in cursor:
             key = tuple(row[1:5])
             if key in targets:
                 rows[key] = dict(zip(("state", "reference_pairs", "alternate_pairs", "other_pairs",

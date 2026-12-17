@@ -37,6 +37,8 @@ def allele_reasons(
     scope: str,
     clinvar_build: str,
     agi_build: str,
+    *,
+    min_block_depth: int | None = None,
 ) -> dict[observed.Allele, str | None]:
     """Check anchors once, then require the entire REF span for reference inference.
 
@@ -47,6 +49,8 @@ def allele_reasons(
     mapped = _map_spans(spans, clinvar_build, agi_build)
     sites = sorted({span[:2] for span in mapped.values() if span})
     floors = dict(min_depth=observed.MIN_DEPTH, min_genotype_quality=observed.MIN_GENOTYPE_QUALITY)
+    if min_block_depth is not None:
+        floors["min_block_depth"] = min_block_depth
     calls = dict(zip(sites, reader.classify_site_calls(sites, **floors), strict=True))
     targets = [span for span in mapped.values() if span]
     masks = dict(zip(targets, reader.event_masks_for_intervals(targets), strict=True))

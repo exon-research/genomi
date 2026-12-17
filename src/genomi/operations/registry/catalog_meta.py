@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from ...runtime.research_parameters import parameter_groups
 from ..catalog import TOOL_CATALOG_FILENAME, load_tool_catalog
 from .errors import JsonObject
 
@@ -285,6 +286,7 @@ def _expand_schema_property_groups(schema: JsonObject) -> JsonObject:
     property_groups = fragments.get("property_groups") or {}
     if not isinstance(property_groups, dict):
         raise RuntimeError(f"{TOOL_CATALOG_FILENAME} schema_fragments.property_groups must be an object")
+    property_groups = {**property_groups, **parameter_groups()}
     grouped_properties: JsonObject = {}
     for name in group_names:
         group_name = str(name)

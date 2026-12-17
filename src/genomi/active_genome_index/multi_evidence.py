@@ -53,16 +53,21 @@ def tracks(db, chrom=None, start=None, end=None, *, limit=100):
                 break
             item = dict(row)
             if key == "structural_observations":
-                raw = json.loads(item.pop("observation"))
-                sample = parse_sample(raw["format"], raw["sample"])
-                item.update({k: raw[k] for k in ("id", "ref", "alt", "filter")})
-                item["metrics"] = {k: sample[k] for k in ("CN", "GT", "FT", "GQ", "QS") if k in sample}
-                item["event_info"] = {k: v for field in raw["info"].split(";") if "=" in field
-                                      for k, v in [field.split("=", 1)]
-                                      if k in {"CIPOS", "CIEND", "MATEID", "EVENT", "SVLEN", "CN"}}
+                item = describe_event(item)
             elif key == "supplemental_calls":
                 item["info"] = decoder(item["info"])
             rows.append(item)
         if rows:
             data[key] = rows
     return data
+
+
+def describe_event(item):
+    raw = json.loads(item.pop("observation"))
+    sample = parse_sample(raw["format"], raw["sample"])
+    item.update({k: raw[k] for k in ("id", "ref", "alt", "filter")})
+    item["metrics"] = {k: sample[k] for k in ("CN", "GT", "FT", "GQ", "QS") if k in sample}
+    item["event_info"] = {k: v for field in raw["info"].split(";") if "=" in field
+                          for k, v in [field.split("=", 1)]
+                          if k in {"CIPOS", "CIEND", "MATEID", "EVENT", "SVLEN", "CN"}}
+    return item

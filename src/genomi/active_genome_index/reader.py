@@ -160,6 +160,34 @@ class ActiveGenomeIndexReader:
         with self.connect() as db:
             return alleles(db, targets)
 
+    def retained_assessments(
+        self, alleles: Sequence[tuple[str, int, str, str]]
+    ) -> dict[tuple[str, int, str, str], JsonObject]:
+        """Assess matching retained observations without changing source genotypes."""
+        from .retained_review import assessments
+        if not self.complete:
+            return {}
+        self.for_personal_evidence()
+        with self.connect() as db:
+            return assessments(db, alleles, self.genome_build)
+
+    def retained_allele_assessment(self, chrom: str, pos: int, ref: str, alt: str) -> JsonObject | None:
+        from .retained_assessment import MAX_LENGTH, criteria
+        from .retained_review import track_review
+        # The source resolver can describe multi-sample records individually.
+        # A retained panel cannot attribute those reads to a specific sample.
+        if self.readiness.get("agi_sample_count", 1) > 1 or self.readiness.get("agi_record_limit") is not None:
+            return None
+        allele = (chrom, pos, ref, alt)
+        assessment = self.retained_assessments([allele]).get(allele)
+        if assessment:
+            return dict(assessment, criteria=criteria())
+        if self.complete and (chrom.removeprefix("chr") in ("M", "MT")
+                              or max(len(ref), len(alt)) > MAX_LENGTH):
+            with self.connect() as db:
+                return track_review(db, allele)
+        return None
+
     def allele_read_evidence(self, chrom: str, pos: int, ref: str, alt: str) -> list[JsonObject]:
         from .read_capture import regions
         with self.connect() as db:
@@ -177,6 +205,9 @@ class ActiveGenomeIndexReader:
             captured = None if region == "unmapped" else inspect(db, member, region, limit)
             extra = genome_tracks.inspect(db, member, region, limit)
             if captured and captured["coverage_state"] != "out_of_scope_for_input":
+                if "repeat" in captured["panel"]:
+                    from .repeat_review import review
+                    captured["repeat_review"] = review(db, captured["panel"])
                 if extra and extra["examples"]:
                     captured["exceptional_reads"] = extra
                 return captured
@@ -483,13 +514,14 @@ class ActiveGenomeIndexReader:
         *,
         min_depth: int = 10,
         min_genotype_quality: int = 20,
+        min_block_depth: int | None = None,
     ) -> list[dict[str, Any]]:
         """Return, per ``(chrom, pos)``, whether this index holds a call over the position."""
         with self.connect() as connection:
             return _classify_site_calls(
                 connection,
                 sites,
-                min_depth=min_depth,
+                min_depth=min_depth, min_block_depth=min_block_depth,
                 min_genotype_quality=min_genotype_quality,
             )
 
@@ -499,11 +531,13 @@ class ActiveGenomeIndexReader:
         *,
         min_depth: int = 10,
         min_genotype_quality: int = 20,
+        min_block_depth: int | None = None,
     ) -> list[JsonObject]:
         """Assess whole closed spans for reference inference in input order."""
         with self.connect() as connection:
             return _classify_reference_intervals(
-                connection, intervals, min_depth=min_depth, min_genotype_quality=min_genotype_quality
+                connection, intervals, min_depth=min_depth, min_block_depth=min_block_depth,
+                min_genotype_quality=min_genotype_quality,
             )
 
     def callset_scope(self) -> str:

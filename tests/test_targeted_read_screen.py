@@ -2,6 +2,8 @@
 import gzip
 from pathlib import Path
 import random
+import shutil
+import unittest
 
 import pysam
 
@@ -55,6 +57,20 @@ class TargetedScreenTests(RareVariantTestCase):
                 for i, read in enumerate(reads):
                     out.write(f"@read{i}/{mate}\n{read}\n+\n{'I'*len(read)}\n")
 
+    def test_block_minimum_projection_keeps_screen_intact(self):
+        baseline = call_operation(SCREEN, {})
+        defaults = {d["parameter"]: d["value"] for d in baseline["defaults_applied"]}
+        self.assertEqual((defaults["min_block_depth"], defaults["min_read_depth"]), (10, 10))
+        for floor, expected in [(8, 1), (9, 0)]:
+            result = call_operation("genomi.invoke", {"tool": SCREEN, "params": {"min_block_depth": floor}})
+            coverage = result["evidence_envelope"]["coverage"]
+            self.assertEqual(coverage["assessed_variant_count"], 0)
+            projection = coverage["block_depth_sensitivity"]
+            self.assertEqual(projection, {"min_block_depth": floor, "assessed_variant_count": expected})
+            gene = next(g for g in result["genes"] if g["gene"] == "GLA")
+            self.assertEqual(gene["block_depth_sensitivity"]["assessed_variant_count"], expected)
+            self.assertEqual(result["findings"], baseline["findings"])
+
     def test_read_evidence_preserves_screen_and_replay_checks_input_pair(self):
         before = call_operation(SCREEN, {})
         params = {"fastq_pair": self.paths}
@@ -87,7 +103,8 @@ class TargetedScreenTests(RareVariantTestCase):
             Path(path).unlink()
         snapshot = selected()
         current = call_operation(SCREEN, {})
-        self.assertEqual(current["genes"], before["genes"])
+        for original, reviewed in zip(before["genes"], current["genes"], strict=True):
+            self.assertEqual({key: reviewed[key] for key in original}, original)
         report = current["read_review"]
         self.assertEqual(report["agi_snapshot_id"], snapshot)
         self.assertEqual(report["identity_check"]["compared_site_count"], 176)
@@ -104,12 +121,19 @@ class TargetedScreenTests(RareVariantTestCase):
         params = {k: row[k] for k in ("chrom", "pos", "ref", "alt")}
         support = call_operation("active_genome_index.classify_genotype_support", params)
         self.assertEqual(support["read_panels"][0]["alleles"][0]["reference_pairs"], 12)
+        if shutil.which("minimap2"):
+            # The short fragments may not produce usable alignments.
+            # Regardless, their conflicting votes must keep the gap open.
+            assessment = row["retained_assessment"]
+            self.assertIn(assessment["state"], {"alternate_evidence", "insufficient_evidence"})
+            self.assertEqual(support["retained_assessment"]["state"], assessment["state"])
+            gene = next(g for g in current["genes"] if g["gene"] == "GLA")
+            self.assertEqual(gene["technical_assessment"]["not_assessed_variant_count"], 1)
         from genomi.runtime import context
         from genomi.active_genome_index.migration import agi_migration_needed
         from genomi.active_genome_index._agi_schema import SCHEMA_VERSION
         from tests.test_agi_portable import _export, _restore
         import os
-        import shutil
         from unittest.mock import patch
         run = context.active_accessible_agi_record()
         self.assertFalse(agi_migration_needed(run["agi_path"], SCHEMA_VERSION))
@@ -121,6 +145,88 @@ class TargetedScreenTests(RareVariantTestCase):
             backed = call_operation(SCREEN, {})["read_review"]
             self.assertEqual(backed["rows"], report["rows"])
             self.assertEqual(backed["agi_snapshot_id"], restored["agi_snapshot_id"])
+
+    @unittest.skipUnless(shutil.which("minimap2"), "native FASTQ aligner")
+    def test_haploid_reference_and_nearby_variant_after_originals_retired(self):
+        from genomi.active_genome_index.paired_windows import reverse
+        from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
+        from genomi.runtime import context
+
+        home = genomi_data_root()
+        ref = home / "reference" / "GRCh38" / "hg38.fa"
+        with pysam.FastaFile(str(ref)) as fasta:
+            seq = fasta.fetch("chrX")
+
+        def change(pos):
+            return next(base for base in "ACGT" if base != seq[pos - 1])
+
+        # Place the synthetic target in the GRCh38 non-pseudoautosomal X interval.
+        offset = 3_000_000
+        ref.write_text(ref.read_text().replace(">chrX\n", ">chrX\n" + "N" * offset))
+        pysam.faidx(str(ref))
+        # All targets have concordant reference reads. The last target's
+        # exact-match window crosses a called variant in the supplied gVCF.
+        targets = [
+            ("X", offset + 500, seq[499], change(500)),
+            ("X", offset + 510, seq[509:511], seq[509]),
+            ("X", offset + 550, seq[549], change(550)),
+        ]
+        calls = Path("blocks.g.vcf")
+        autosomes = [r for r in Path("test.g.vcf").read_text().splitlines() if not r.startswith("X\t")]
+        calls.write_text("\n".join(autosomes) + "\n" +
+                         f"X\t{offset + 450}\t.\t{seq[449]}\t<NON_REF>\t.\tPASS\tEND={offset + 559}\tGT:DP:GQ:MIN_DP\t0:18:55:8\n"
+                         f"X\t{offset + 560}\t.\t{seq[559]}\t{change(560)}\t.\tPASS\t.\tGT:DP:GQ\t1:25:60\n"
+                         f"X\t{offset + 561}\t.\t{seq[560]}\t<NON_REF>\t.\tPASS\tEND={offset + 600}\tGT:DP:GQ:MIN_DP\t0:18:55:8\n")
+        cv = home / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
+        with gzip.open(cv, "rt") as stream:
+            header = [line for line in stream if line.startswith("#")]
+        with gzip.open(cv, "wt") as out:
+            out.writelines(header)
+            for i, (chrom, pos, base, alt) in enumerate(targets, 1):
+                out.write(_clinvar_row(chrom, pos, i, base, alt, "Pathogenic", SINGLE, "GLA",
+                                        "SO:0001583|missense_variant" if len(base) == 1 else
+                                        "SO:0001589|frameshift_variant") + "\n")
+        for mate, path in enumerate(self.paths, 1):
+            with gzip.open(path, "rt") as stream:
+                # Keep all identity controls, replace only the 16 X-target pairs.
+                records = stream.readlines()[:-16 * 4]
+            with gzip.open(path, "wt") as stream:
+                stream.writelines(records)
+                for i, start in enumerate([*range(271, 279), *range(431, 439)]):
+                    read = seq[start:start+150] if mate == 1 else reverse(seq[start+150:start+300].encode()).decode()
+                    stream.write(f"@fragment{i}/{mate}\n{read}\n+\n{'I'*150}\n")
+        parsed = call_operation("genomi.parse_source", {"source": {
+            "members": [{"path": str(p)} for p in (calls, *self.paths)]},
+            "genome_build": "GRCh38", "user_nickname": "Synthetic case"})
+        self.assertEqual(parsed["status"], "completed")
+        for original in (calls, ref, *self.paths):
+            Path(original).unlink()
+        run = context.active_accessible_agi_record()
+        agi_reader = open_reader(run["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE, genome_build="GRCh38")
+        report = call_operation(SCREEN, {})
+        gene = next(row for row in report["genes"] if row["gene"] == "GLA")
+        self.assertEqual(gene["not_assessed_reasons"], {"limited_reference_block_depth": 3})
+        rows = report["read_review"]["rows"]
+        self.assertEqual([(r["pos"], r["reference_pairs"]) for r in rows], [(a[1], 16) for a in targets])
+        for allele in targets:
+            panel, = agi_reader.position_evidence(*allele[:2])
+            point, = panel["observations"]
+            self.assertEqual(point["base_counts_forward_reverse"], {allele[2][0]: [8, 8]})
+        assessed = agi_reader.retained_assessments(targets)
+        self.assertEqual([r["retained_assessment"] for r in rows], [assessed[a] for a in targets])
+        self.assertEqual(assessed[targets[0]]["state"], "reference_supported")
+        self.assertEqual(assessed[targets[1]]["state"], "local_sequence_supported")
+        self.assertEqual(assessed[targets[1]]["spanning_pairs"]["distinct_sequences"], 16)
+        self.assertEqual(assessed[targets[2]]["state"], "insufficient_evidence")
+        self.assertEqual(gene["technical_assessment"]["assessed_variant_count"], 1)
+        coverage = report["evidence_envelope"]["coverage"]["technical_assessment"]
+        self.assertEqual(coverage["not_assessed_variant_count"], 2)
+        for chrom, pos, base, alt in targets:
+            support = call_operation("active_genome_index.classify_genotype_support", {
+                "chrom": "chr" + chrom, "pos": pos, "ref": base, "alt": alt,
+            })
+            self.assertEqual(support["retained_assessment"]["state"], assessed[chrom, pos, base, alt]["state"])
+            self.assertEqual(support["retained_assessment"]["criteria"], coverage["criteria"])
 
     def test_same_sample_confirmation_cannot_override_a_discordant_pair(self):
         from tests.test_agi_extension import selected
@@ -282,3 +388,52 @@ class TargetedScreenTests(RareVariantTestCase):
             altered["short_repeats"][0]["tracts"][0]["units"] = 65
             with self.assertRaisesRegex(ValueError, "invalid_repeat_observation"):
                 read_capture._check_panel(altered, "GRCh38")
+
+    def test_cftr_offline_pair_ranking_uses_full_anchor_for_both_mates(self):
+        from unittest.mock import patch
+        from genomi.active_genome_index import repeat_windows
+        from genomi.active_genome_index.paired_windows import reverse
+        from tests.test_agi_extension import selected
+
+        ref = genomi_data_root() / "reference" / "GRCh38" / "hg38.fa"
+        lines = ref.read_bytes().splitlines()
+        index = lines.index(b">chr7") + 1
+        chrom = lines[index]
+        lines[index] = chrom[:900] + b"TG"*11 + b"T"*7 + chrom[929:]
+        ref.write_bytes(b"\n".join(lines) + b"\n")
+        pysam.faidx(str(ref))
+        for mate, path in enumerate(self.paths):
+            with gzip.open(path, "ab") as out:
+                for i in range(9):
+                    core = b"TG"*12 + b"T"*5 if i % 2 == 0 else b"TG"*11 + b"T"*7
+                    read = chrom[790+i:900] + core + chrom[929:980]
+                    qual = bytearray(b"I"*len(read))
+                    if i == 7:
+                        qual[110-i-8] = 33
+                    if i == 8:
+                        qual[110-i-3] = 33
+                    if i % 4 < 2:
+                        read, qual = reverse(read), qual[::-1]
+                    if mate:
+                        read = chrom[700+i:830+i]
+                        qual = b"I"*len(read)
+                    out.write(f"@repeat{i}/{mate+1}\n".encode()+read+b"\n+\n"+qual+b"\n")
+
+        with patch.dict(repeat_windows._START, GRCh38=901):
+            result = call_operation("genomi.parse_source", {"source": {"members": [
+                {"path": p} for p in ("test.g.vcf", *self.paths)]}, "genome_build":"GRCh38"})
+            panel, = result["preservation"]["retained_evidence"]["read_panels"]
+            for path in (*self.paths, ref, "test.g.vcf"):
+                Path(path).unlink()
+            name = "active_genome_index.inspect_reads"
+            params = dict(agi_snapshot_id=selected(), region="chr7:920-920", limit=1)
+            observed = call_operation(name, dict(params, member=panel["mate"]))
+            self.assertEqual(len(observed["examples"]), 1)
+            self.assertTrue(observed["truncated"])
+            self.assertEqual(observed["panel"]["repeat"], panel["repeat"])
+            review = observed["repeat_review"]
+            self.assertEqual(review["state"], "candidate_pair", review)
+            self.assertEqual(review["candidate_pair"], [{"tg":12,"poly_t":5},{"tg":11,"poly_t":7}])
+            self.assertEqual([sum(t["pairs"] for t in w["tracts"]) for w in review["windows"]], [7,8,9])
+            self.assertEqual(review, present_result(name, observed)["repeat_review"])
+            self.assertEqual(review, call_operation(name, dict(params, member=panel["member"]))["repeat_review"])

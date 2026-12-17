@@ -200,7 +200,8 @@
         ],
         "additionalProperties": false,
         "x_genomi_property_groups": [
-          "variant_locus"
+          "variant_locus",
+          "retained_reads"
         ]
       },
       "skill": "skills/active-genome-index/SKILL.md",
@@ -1202,6 +1203,9 @@
       "description": "Inspect retained target reads, bounded exceptional read starts, or archived alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": [
+          "repeat_support"
+        ],
         "properties": {
           "agi_snapshot_id": {
             "type": "string",

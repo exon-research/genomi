@@ -99,6 +99,7 @@ def classify_site_calls(
     *,
     min_depth: int,
     min_genotype_quality: int,
+    min_block_depth: int | None = None,
 ) -> list[JsonObject]:
     """Report state, record kind and any quality issue in input order.
 
@@ -143,7 +144,10 @@ def classify_site_calls(
                     if row["interior"] and row["record_kind"] == RECORD_KIND_VARIANT_CALL:
                         spanning_variants.add(site_index)
                         continue
-                    candidate = classify_record(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+                    candidate = classify_record(
+                        row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
+                        min_block_depth=min_block_depth,
+                    )
                     state = candidate["state"]
                     if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
                         alleles = row["observed_alleles"]
@@ -187,7 +191,8 @@ def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:
 
 
 def classify_record(
-    row: sqlite3.Row, sequencing_blocks: BlockPolicy, *, min_depth: int, min_genotype_quality: int
+    row: sqlite3.Row, sequencing_blocks: BlockPolicy, *, min_depth: int, min_genotype_quality: int,
+    min_block_depth: int | None = None,
 ) -> JsonObject:
     kind = row["record_kind"]
     if kind in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} or _is_no_call_genotype(row["genotype"]):
@@ -200,6 +205,10 @@ def classify_record(
         issue = reference_issue(record, min_depth=None, min_genotype_quality=None)
     else:
         block = kind == RECORD_KIND_REFERENCE_BLOCK
+        if block and min_block_depth is not None:
+            minimum = str(record["sample"].get("MIN_DP", ""))
+            if minimum.isdecimal() and int(minimum) == record.get("depth"):
+                min_depth = min_block_depth
         issue = reference_issue(
             record, min_depth=min_depth if block or min_depth > 0 else None,
             min_genotype_quality=min_genotype_quality if block or min_genotype_quality > 0 else None,
@@ -228,6 +237,7 @@ def classify_reference_intervals(
     *,
     min_depth: int,
     min_genotype_quality: int,
+    min_block_depth: int | None = None,
 ) -> list[JsonObject]:
     """Require uninterrupted reference evidence, including interior blockers.
 
@@ -252,7 +262,10 @@ def classify_reference_intervals(
         gap = overlap = False
         worst = {"state": SITE_CALLED, "record_kind": RECORD_KIND_REFERENCE_BLOCK}
         for row in rows:
-            call = classify_record(row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+            call = classify_record(
+                row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
+                min_block_depth=min_block_depth,
+            )
             if call["state"] == SITE_NO_CALL:
                 worst = call
                 break

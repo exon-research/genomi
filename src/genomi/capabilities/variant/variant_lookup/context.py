@@ -260,6 +260,8 @@ def _support_context(
                 )
                 if panels := reader.allele_read_evidence(row["chrom"], row["pos"], row["ref"], row["alt"]):
                     row["read_panels"] = panels
+                if assessment := reader.retained_allele_assessment(row["chrom"], row["pos"], row["ref"], row["alt"]):
+                    row["retained_assessment"] = assessment
                 genotype_support.append(row)
     return {
         "genotype_support": _dedupe_records(
