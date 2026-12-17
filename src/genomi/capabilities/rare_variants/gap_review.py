@@ -26,7 +26,7 @@ def _counts(entry, states):
     }
 
 
-def _profiles(entries, genes, coverage):
+def _profiles(entries, genes, coverage, comparable):
     comparisons = []
     for name, thresholds in READ_PROFILES.items():
         groups = defaultdict(Counter)
@@ -36,14 +36,14 @@ def _profiles(entries, genes, coverage):
         comparisons.append(dict(
             name=name, thresholds=dict(thresholds), **_counts(coverage, total),
             genes=[dict(gene=g["gene"], **_counts(g, groups[g["gene"]]))
-                   for g in genes if groups.get(g["gene"])],
+                   for g in genes],
         ))
     changes = []
     for row, outcomes in entries:
         if len({v["state"] for v in outcomes.values()}) > 1:
             key = {k: row[k] for k in ("gene", "chrom", "pos", "ref", "alt")}
             changes.append(dict(**key, outcomes=outcomes))
-    return dict(state="compared" if entries else "no_comparable_read_evidence",
+    return dict(state="compared" if comparable else "no_comparable_read_evidence",
                 profiles=comparisons, changes=changes)
 
 
@@ -79,6 +79,7 @@ def assess_gaps(reader, reviews, result, coverage, listed, reasons, matched, *, 
     evidence = reader.retained_assessments(targets, compare=compare) if targets else {}
     groups = defaultdict(Counter)
     entries = []
+    comparable = False
     for row, allele in zip(rows, targets, strict=True):
         if allele not in evidence:
             continue
@@ -88,10 +89,15 @@ def assess_gaps(reader, reviews, result, coverage, listed, reasons, matched, *, 
         assessment = _checked(assessment, conflict)
         row["retained_assessment"] = assessment
         groups[row["gene"]][assessment["state"]] += 1
-        if outcomes:
+        if compare:
+            comparable |= bool(outcomes)
+            # Specialized reviews are unchanged by the three short-read presets.
+            if not outcomes:
+                fixed = {k: assessment[k] for k in ("state", "reason")}
+                outcomes = dict.fromkeys(READ_PROFILES, fixed)
             entries.append((row, {k: _checked(v, conflict) for k, v in outcomes.items()}))
     if compare:
-        result["sensitivity"] = _profiles(entries, genes, coverage)
+        result["sensitivity"] = _profiles(entries, genes, coverage, comparable)
     if same_build:
         _long_deletions(reader, result, listed, reasons, evidence, coverage)
         _depth_review(reader, result, reasons, coverage)

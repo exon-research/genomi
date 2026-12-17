@@ -532,6 +532,10 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         ordered["headline"] = headline
     if envelope:
         ordered["evidence_envelope"] = envelope
+    if operation == "rare_variants.screen_secondary_findings" and "sensitivity" in projected:
+        # Each profile owns a bounded gene table, even when nested below a comparison.
+        profiles = projected["sensitivity"]["profiles"]
+        body["sensitivity"]["profiles"] = [_compact_generic_value(p) for p in profiles]
     if operation == "genomi.list_resources":
         # Workers persist sorted JSON. Restore discovery before the inventory.
         for key in ("context_policy", "toolset_disclosure"):

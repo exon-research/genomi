@@ -47,3 +47,23 @@ def test_profile_changes_are_per_allele_and_respect_callset_conflict():
     assert rows[1]["retained_assessment"] == dict(state="conflicting_evidence", reason="callset_conflict")
     assert [p["assessed_variant_count"] for p in result["sensitivity"]["profiles"]] == [4, 4, 3]
     assert {row["alt"] for row in result["sensitivity"]["changes"]} == {"AG", "AC"}
+
+
+def test_mcp_preserves_every_gene_and_invariant_specialized_gap():
+    from genomi.interfaces.presentation import present_result
+
+    class Evidence:
+        def retained_assessments(self, targets, *, compare):
+            return {targets[0]: {"state": "specialized_analysis_required", "reason": "outside_short_allele_scope"}}
+
+    genes = [dict(gene=f"GENE{i}", listed_clinvar_variant_count=1, assessed_variant_count=0,
+                  not_assessed_variant_count=1) for i in range(84)]
+    result = {"genes": genes, "dispatched_tool": SCREEN}
+    coverage = dict(assessed_variant_count=0, not_assessed_variant_count=84, consulted_sources=[])
+    row = dict(gene="GENE83", chrom="1", pos=123, ref="A" * 32, alt="A", not_assessed_reason="no_call_at_position")
+    assess_gaps(Evidence(), [{"member": 1, "rows": [row]}], result, coverage, {}, {}, {}, same_build=False)
+    presented = present_result("genomi.invoke", result)
+    for profile in presented["sensitivity"]["profiles"]:
+        assert [g["gene"] for g in profile["genes"]] == [g["gene"] for g in genes]
+        assert profile["genes"][-1]["state_counts"] == {"specialized_analysis_required": 1}
+        assert profile["state_counts"] == coverage["technical_assessment"]["state_counts"]
