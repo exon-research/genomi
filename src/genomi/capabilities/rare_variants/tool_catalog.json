@@ -23,6 +23,9 @@
       "namespace": "rare_variants",
       "description": "List the rare, potentially functional variants in an approved Active Genome Index as ranked rows that each carry their own evidence: rarity, consequence, ClinVar state, gene constraint, inheritance fit, and phenotype match.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality"
+        ],
         "type": "object",
         "properties": {
           "agi_path": {
@@ -97,7 +100,8 @@
         "type": "object",
         "x_genomi_property_groups": [
           "retained_reads",
-          "block_sensitivity"
+          "block_sensitivity",
+          "genotype_quality"
         ],
         "properties": {
           "fastq_pair": {

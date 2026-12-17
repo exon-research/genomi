@@ -366,6 +366,11 @@ variant-only VCF leaves that question open.
   and keep [archives and backups](docs/agi-storage.md) on protected storage.
   Both are unencrypted.
 
+To check how sensitive a result is to a cutoff, rerun the same query with
+one [research parameter](docs/research-parameters.md) changed. For example,
+`min_read_depth` adjusts the depth required for retained reads. The next
+call uses the default again, and the AGI stays unchanged.
+
 ### Bringing your own genome
 
 Point Genomi at a local VCF or gVCF, or [combine files for one sample](docs/multi-file-agi.md).

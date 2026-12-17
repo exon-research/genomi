@@ -96,7 +96,7 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
   assessed from a confident direct match or sufficient evidence across the
   full reference span. A gap, overlapping variant or no-call blocks reference
-  inference. The screen uses depth ≥10 and genotype quality ≥20 where
+  inference. Defaults require depth ≥10 and genotype quality ≥20 where
   applicable. `limited_reference_block_depth` means otherwise qualifying
   reference blocks have a minimum of 8–9. This is an unassessed subset.
   The minimum does not measure depth at each target. Other reasons distinguish
@@ -126,11 +126,9 @@ variants.
 
 ### rare_variants.triage_candidates
 
-List the rare, potentially functional variants in an approved Active Genome Index as ranked rows that each carry their own evidence: rarity, consequence, ClinVar state, gene constraint, inheritance fit, and phenotype match.
-
-**Params**: `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
-
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
+
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Not for**: Common-variant markers (`health_markers.scan_markers`), polygenic scores, medication response, the full ClinVar inventory including benign and drug-response rows (`clinvar.scan_candidates`), or naming a diagnosis.
 
@@ -140,11 +138,9 @@ List the rare, potentially functional variants in an approved Active Genome Inde
 
 ### rare_variants.screen_secondary_findings
 
-Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.
-
-**Params**: `min_read_depth` (integer, default 10, at least 1, at most 255); `min_reference_pairs` (integer, default 5, at least 1, at most 128); `min_reads_per_direction` (integer, default 2, at least 1, at most 255); `min_block_depth` (integer, default 10, at least 1, at most 255); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
-
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
+
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 
@@ -162,11 +158,9 @@ not establish depth, genotype or absence. Strict counts stay unchanged.
 
 ### rare_variants.list_secondary_findings_genes
 
-List the ACMG secondary-findings genes with each gene's condition, inheritance, and reporting rule, the list version and citation, and what a screen of the list does not cover.
+**Use when**: The user asks which genes the secondary-findings screen covers, or before describing the screen's scope.
 
 **Params**: none.
-
-**Use when**: The user asks which genes the secondary-findings screen covers, or before describing the screen's scope.
 
 **Not for**: Reading a personal genome.
 

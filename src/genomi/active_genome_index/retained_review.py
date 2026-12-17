@@ -8,7 +8,7 @@ from .event_masks import EventMasks
 from .multi_evidence import describe_event, tracks
 from .reference_coverage import LIMITED_REFERENCE, reference_issue
 from .reference_quality import block_policy
-from ..runtime.research_parameters import REFERENCE_PAIRS
+from ..runtime.parameters.observations import BLOCK_DEPTH, GQ, REFERENCE_PAIRS
 from .paired_windows import WIDTH
 from .retained_assessment import MAX_LENGTH, assess_observations
 from .retained_windows import ProjectedWindow
@@ -39,7 +39,7 @@ def _block_context(db, blocks, masks, build, allele):
                 or max(row["pos"], left) != cursor):
             return None, "nonreference_or_discontinuous_window"
         cursor = row["end"] + 1
-        issue = reference_issue(row, min_depth=10, min_genotype_quality=20)
+        issue = reference_issue(row, min_depth=BLOCK_DEPTH.default, min_genotype_quality=GQ.value())
         if issue not in (None, LIMITED_REFERENCE):
             return None, issue
         if row["pos"] <= end and row["end"] >= pos:

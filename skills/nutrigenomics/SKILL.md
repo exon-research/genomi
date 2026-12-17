@@ -114,13 +114,9 @@ unexamined is a host-agent failure mode.
 
 ### nutrigenomics.build_source_context
 
-Explain nutrigenomic catalogue provenance, domain definitions, evidence-tier meanings, method limitations, and the non-prescription boundary.
-
-**Params**: none.
-
 **Use when**: The user or agent asks what the nutrigenomics catalogue is, where the records come from, what evidence tiers mean, or why the capability refuses diet prescriptions.
 
-**Why necessary**: Nutrigenomic language is easy to overstate. Explicit source context grounds the agent in the boundary before it interprets records.
+**Params**: none.
 
 **Not for**: Returning marker records; use nutrigenomics.retrieve_domain_markers or nutrigenomics.retrieve_variant_records.
 
@@ -130,13 +126,9 @@ Explain nutrigenomic catalogue provenance, domain definitions, evidence-tier mea
 
 ### nutrigenomics.list_domains
 
-List declared nutrigenomic domains with evidence-tier coverage and explicit out-of-scope-by-construction notes.
-
-**Params**: none.
-
 **Use when**: The user asks what nutrigenomic domains Genomi covers, or the host agent needs to validate that a domain is in scope before retrieving markers.
 
-**Why necessary**: Nutrigenomics is a pseudoscience-prone domain. Listing declared domains and explicit out-of-scope-by-construction items lets the agent refuse out-of-scope questions before reaching for marker records.
+**Params**: none.
 
 **Not for**: Returning specific marker records; use nutrigenomics.retrieve_domain_markers. Diet prescriptions, supplement dosing, weight-loss prediction.
 
@@ -146,13 +138,9 @@ List declared nutrigenomic domains with evidence-tier coverage and explicit out-
 
 ### nutrigenomics.retrieve_domain_markers
 
-Retrieve curated single-marker records for a declared nutrigenomic domain, filtered by minimum evidence tier.
-
-**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established, session); `semantic_context` (object).
-
 **Use when**: The host agent needs curated single-marker evidence for a declared domain (folate_metabolism, lactose_tolerance, iron_storage, vitamin_d_status, lipid_diet_response, obesity_predisposition).
 
-**Why necessary**: Returns evidence-tiered records with explicit out_of_scope_claims so the agent can ground a nutrient/tolerance discussion without propagating pseudoscience claims about the variant.
+**Params**: `domain_id` (string, required); `min_evidence_tier` (string, one of established | probable | emerging, default established, session); `semantic_context` (object).
 
 **Not for**: Diet prescriptions, supplement dosing, weight-loss prediction. Polygenic risk scoring; this is single-marker evidence only. Genome scanning; compose with active_genome_index.classify_genotype_support using the variant coordinates from each record. Population-stratified allele frequencies; use gnomad.fetch_population_frequency. Primary GWAS effect sizes; use gwas.compare_variant_associations with the gwas_catalog_id from downstream_traits_with_gwas.
 
@@ -162,13 +150,9 @@ Retrieve curated single-marker records for a declared nutrigenomic domain, filte
 
 ### nutrigenomics.retrieve_variant_records
 
-Retrieve any nutrigenomic catalogue records referencing a specific rsID.
-
-**Params**: `rsid` (string, required).
-
 **Use when**: The host agent has a specific variant identifier and wants to know whether the nutrigenomic catalogue carries any records for it.
 
-**Why necessary**: A variant may participate in more than one declared domain. Variant-anchored lookup surfaces all matching curated records at once.
+**Params**: `rsid` (string, required).
 
 **Not for**: Variant resolution from coordinate to rsID; use variant.resolve first. Variants outside declared nutrigenomic domains; in_scope_empty indicates the catalogue does not cover the variant.
 

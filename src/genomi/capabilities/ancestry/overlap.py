@@ -9,16 +9,6 @@ from ...evidence import envelope as evidence_envelope
 from . import policy, projection, reference_panels, source_context
 
 JsonObject = dict[str, Any]
-# Overlap is graded purely as a fraction of the loaded panel. The
-# 1000G-30x-GRCh38 panel is deliberately compact (~20k LD-pruned,
-# MAF-filtered, ancestry-informative SNPs per genomi-ancestry-panel/
-# docs/filters.md — "ancestry PCA on 3,202 samples stabilizes well below
-# 10,000 informative markers"). Small-by-design ≠ low quality, so there
-# is no absolute marker-count floor; what matters is how much of the
-# chosen panel the sample's AGI actually covers.
-HIGH_OVERLAP_FRACTION = policy.HIGH_OVERLAP_FRACTION
-MODERATE_OVERLAP_FRACTION = policy.MODERATE_OVERLAP_FRACTION
-LOW_OVERLAP_FRACTION = policy.LOW_OVERLAP_FRACTION
 
 
 def check_sample_overlap(
@@ -175,19 +165,16 @@ def collect_sample_genotypes(
 
     usable_marker_ids = [str(marker["marker_id"]) for marker in markers if str(marker["marker_id"]) in dosages]
     usable_marker_count = len(usable_marker_ids)
-    fraction = _overlap_fraction(usable_marker_count, panel_marker_count)
-    sample_qc = _sample_qc(
-        marker_count=panel_marker_count,
-        usable_marker_count=usable_marker_count,
-        missing_marker_count=len(missing_marker_ids),
-        genome_build=normalized_build,
-        overlap_status=_overlap_status(fraction),
-        projection_allowed=fraction >= LOW_OVERLAP_FRACTION,
-        marker_overlap_quality=_marker_overlap_quality(fraction),
-        note=_overlap_note(fraction),
-        missing_marker_reasons=missing_marker_reasons,
-        missing_marker_examples=missing_marker_examples,
-    )
+    sample_qc = {
+        "genome_build": normalized_build,
+        "supported_genome_builds": list(reference_panels.SUPPORTED_BUILDS),
+        "panel_marker_count": panel_marker_count,
+        "usable_marker_count": usable_marker_count,
+        "missing_marker_count": len(missing_marker_ids),
+        "missing_marker_reasons": missing_marker_reasons,
+        "missing_marker_examples": missing_marker_examples,
+        **policy.assess_overlap(usable_marker_count / panel_marker_count if panel_marker_count else 0.0),
+    }
     scores = None
     if sample_qc["projection_allowed"] and "loadings" in panel_payload:
         scores, rank = projection.fit_components(panel_payload, dosages)
@@ -287,52 +274,6 @@ def _record_basis(record: JsonObject) -> str | None:
     if record_kind == "variant_call":
         return "exact_genotype"
     return None
-
-
-def _sample_qc(
-    *,
-    marker_count: int,
-    usable_marker_count: int,
-    missing_marker_count: int,
-    genome_build: str,
-    overlap_status: str,
-    projection_allowed: bool,
-    marker_overlap_quality: str,
-    note: str,
-    missing_marker_reasons: dict[str, int] | None = None,
-    missing_marker_examples: list[JsonObject] | None = None,
-) -> JsonObject:
-    return {
-        "genome_build": genome_build,
-        "supported_genome_builds": list(reference_panels.SUPPORTED_BUILDS),
-        "panel_marker_count": marker_count,
-        "usable_marker_count": usable_marker_count,
-        "missing_marker_count": missing_marker_count,
-        "missing_marker_reasons": dict(missing_marker_reasons or {}),
-        "missing_marker_examples": list(missing_marker_examples or []),
-        "overlap_fraction": usable_marker_count / marker_count if marker_count else 0.0,
-        "overlap_status": overlap_status,
-        "projection_allowed": projection_allowed,
-        "marker_overlap_quality": marker_overlap_quality,
-        "thresholds": policy.overlap_thresholds(),
-        "note": note,
-    }
-
-
-def _overlap_fraction(usable_marker_count: int, panel_marker_count: int) -> float:
-    return usable_marker_count / panel_marker_count if panel_marker_count else 0.0
-
-
-def _overlap_status(fraction: float) -> str:
-    return policy.overlap_status(fraction)
-
-
-def _marker_overlap_quality(fraction: float) -> str:
-    return policy.marker_overlap_quality(fraction)
-
-
-def _overlap_note(fraction: float) -> str:
-    return policy.overlap_note(fraction)
 
 
 def _overlap_next_actions(sample_qc: JsonObject) -> list[JsonObject]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..runtime.parameters.observations import BLOCK_DEPTH
 from .filtering import is_passing_call
 from .reference_quality import SEQUENCING_MIN_DP
 from .record_kinds import is_reference_block_record
@@ -29,7 +30,7 @@ def reference_issue(
                 return "low_depth"
             # A block minimum is a bound, not a measurement at each site.
             # Report limited evidence only if all other quality checks pass.
-            if not LIMITED_MINIMUM <= depth < 10:
+            if not LIMITED_MINIMUM <= depth < BLOCK_DEPTH.default:
                 return "low_block_minimum_depth"
             limited = True
     if min_genotype_quality is not None and record.get("reference_quality_basis") != SEQUENCING_MIN_DP:

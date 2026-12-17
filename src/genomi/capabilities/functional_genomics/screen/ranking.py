@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.parameters.evidence import SCREEN_CONTEXT, SCREEN_TOKENS
 from ....evidence.candidate_evidence import (
     DIRECT_SOURCE_MATCH,
     EXACT_TRAIT_MATCH,
@@ -236,15 +237,15 @@ def _score_record(gene: str, query: dict[str, str], record: dict[str, Any]) -> d
     token_overlap = _context_token_overlap(query, text)
     matched_text = record.get("finding") or record.get("text") or record.get("title") or ""
     gene_is_verified = verified_gene_match(gene, record)
-    if gene_match and gene_is_verified and source_family == "functional_genomics_perturbation_source" and exact_context:
+    if gene_match and gene_is_verified and source_family == "functional_genomics_perturbation_source" and len(exact_context) >= SCREEN_CONTEXT.value():
         score = SCREEN_GENE_RETRIEVAL.ranking_weights[DIRECT_SOURCE_MATCH]
         evidence_lane = DIRECT_SOURCE_MATCH
         reason = "candidate gene and requested perturbation context are source-verified in a functional-genomics record"
-    elif gene_match and gene_is_verified and exact_context:
+    elif gene_match and gene_is_verified and len(exact_context) >= SCREEN_CONTEXT.value():
         score = SCREEN_GENE_RETRIEVAL.ranking_weights[EXACT_TRAIT_MATCH]
         evidence_lane = EXACT_TRAIT_MATCH
         reason = "candidate gene and requested context are source-verified, but the source is not a direct perturbation record"
-    elif gene_match and token_overlap:
+    elif gene_match and len(token_overlap) >= SCREEN_TOKENS.value():
         score = SCREEN_GENE_RETRIEVAL.ranking_weights[NEARBY_TRAIT_MATCH]
         evidence_lane = NEARBY_TRAIT_MATCH
         reason = "candidate gene appears in a source record with nearby unverified context-token overlap"

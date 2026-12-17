@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ...runtime.parameters.evidence import EXPANSION_WEIGHT
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, resources, skill_assets
 from ...runtime.libraries import manager as library_manager
@@ -648,7 +649,7 @@ def _metadata_retrieval_queries(*, query: str | None, semantic: retrieval_semant
     if semantic.raw_query and semantic.raw_query != query:
         queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
     for index, text in enumerate(retrieval_semantic.search_terms(semantic), start=1):
-        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=f"semantic:host_term:{index}", weight=0.7))
+        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=f"semantic:host_term:{index}", weight=EXPANSION_WEIGHT.value()))
     return queries
 
 

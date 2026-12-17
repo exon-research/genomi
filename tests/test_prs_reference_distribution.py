@@ -169,12 +169,14 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         panel = self.world.use_local_reference_panel()
         panel.start()
         self.addCleanup(panel.stop)
-        thresholds = self._tiny_thresholds(min_variants=5)
-        thresholds.start()
-        self.addCleanup(thresholds.stop)
         scoring_file = self.world.write_scoring_file()
         imported = call_operation("prs.import_scoring_file", {"pgs_id": PGS_ID, "scoring_file": str(scoring_file)})
         self.score_dir = imported["score_cache"]["score_dir"]
+
+    def _calculate(self, **overrides) -> dict:
+        return call_operation("prs.calculate_score", {
+            "pgs_id": PGS_ID, "min_score_variants": 5, "min_compared_variants": 5, **overrides
+        })
 
     def _use_person(self, name: str = "person.vcf", **kwargs: object) -> None:
         self._select_approved_agi(self.world.write_person_vcf(name, **kwargs))
@@ -186,7 +188,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.world.install_ancestry_panel()
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person(f"person_{like_group}.vcf", like_group=like_group)
-        return call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        return self._calculate()
 
     def test_score_is_placed_among_reference_samples_scored_on_the_same_variants(self) -> None:
         result = self._ready()
@@ -231,6 +233,27 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertGreater(reference["percentile"], 0.0)
         self.assertLess(reference["percentile"], 100.0)
 
+    def test_reference_controls_rescore_one_cached_panel_without_changing_raw_score(self) -> None:
+        baseline = self._ready()["score_result"]
+
+        def compare(**overrides):
+            score = self._calculate(**overrides)["score_result"]
+            self.assertEqual(score["raw_weighted_score"], baseline["raw_weighted_score"])
+            return score["reference_distribution"]
+
+        self.assertEqual(compare(min_compared_variants=9)["status"], "insufficient_compared_variants")
+        strict = compare(min_reference_samples=121)
+        self.assertEqual(strict["status"], "insufficient_reference_samples")
+        self.assertEqual(strict["minimum_reference_sample_count"], 121)
+        subgroup = compare(min_reference_group_samples=41)
+        self.assertEqual(subgroup["status"], "completed")
+        self.assertEqual(subgroup["nearest_reference_group"]["status"], "insufficient_reference_group_samples")
+        self.assertEqual(subgroup["nearest_reference_group"]["reference_sample_count"], 40)
+        reduced = compare(reference_samples_per_component=61)
+        self.assertEqual(reduced["adjustment"]["principal_component_count"], 1)
+        self.assertEqual(compare(reference_samples_per_component=121)["status"], "insufficient_reference_samples")
+        self.assertEqual(compare(), baseline["reference_distribution"])
+
     def test_completed_envelope_carries_the_percentile_and_its_limits(self) -> None:
         result = self._ready()
 
@@ -254,7 +277,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
     def test_same_genotypes_read_against_the_persons_own_ancestry(self) -> None:
         european = self._ready(like_group="EUR")["score_result"]["reference_distribution"]
         self._use_person("person_AFR_second.vcf", like_group="AFR")
-        african = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"]
+        african = self._calculate()["score_result"]["reference_distribution"]
 
         scores = self.world.expected_reference_scores()
         self.assertEqual(european["compared_variants"]["person_score"], african["compared_variants"]["person_score"])
@@ -267,7 +290,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
     def test_distance_from_development_population_is_reported_beside_the_percentile(self) -> None:
         european = self._ready(like_group="EUR")["score_result"]["reference_distribution"]["development_population_distance"]
         self._use_person("person_AFR_second.vcf", like_group="AFR")
-        african = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"][
+        african = self._calculate()["score_result"]["reference_distribution"][
             "development_population_distance"
         ]
 
@@ -283,7 +306,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person()
 
-        reference = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})["score_result"]["reference_distribution"]
+        reference = self._calculate()["score_result"]["reference_distribution"]
 
         self.assertEqual(reference["status"], "completed")
         self.assertEqual(reference["development_population_distance"], {"status": "development_ancestry_not_reported"})
@@ -306,7 +329,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.world.install_ancestry_panel()
         self._use_person()
 
-        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        result = self._calculate()
 
         self.assertEqual(result["status"], "completed")
         self.assertAlmostEqual(result["score_result"]["raw_weighted_score"], 2.45)
@@ -326,7 +349,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person()
 
-        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        result = self._calculate()
 
         reference = result["score_result"]["reference_distribution"]
         self.assertEqual(reference["status"], "requires_library_install")
@@ -347,7 +370,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person("variants_only.vcf", reference_calls=False)
 
-        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        result = self._calculate()
 
         reference = result["score_result"]["reference_distribution"]
         self.assertEqual(
@@ -383,7 +406,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
             self.assertEqual(result["status"], "insufficient_component_rank")
             self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
 
-        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        result = self._calculate()
         reference = result["score_result"]["reference_distribution"]
         self.assertEqual(reference["status"], "ancestry_placement_unavailable")
         self.assertEqual(reference["ancestry_placement"]["status"], "insufficient_component_rank")
@@ -399,7 +422,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person("few_markers.vcf", ancestry_marker_count=2)
 
-        result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+        result = self._calculate()
 
         reference = result["score_result"]["reference_distribution"]
         self.assertEqual(reference["status"], "ancestry_placement_unavailable")
@@ -413,7 +436,7 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self._use_person()
 
         with mock.patch.object(panel_genotypes, "VARIANT_LIMIT", 5):
-            result = call_operation("prs.calculate_score", {"pgs_id": PGS_ID})
+            result = self._calculate()
 
         reference = result["score_result"]["reference_distribution"]
         self.assertEqual(reference["status"], "outside_reference_retrieval_limit")

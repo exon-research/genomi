@@ -8,6 +8,7 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
+from ...runtime.parameters import prs as policy
 from . import accounting, harmonize, score_builds, scoring_files, source_context
 
 JsonObject = dict[str, Any]
@@ -23,10 +24,6 @@ REFERENCE_GUIDANCE = {
     ),
     "outside_reference_retrieval_limit": "out_of_scope_for_input:choose_score_within_reference_retrieval_limit",
 }
-MIN_SCORE_VARIANTS = 10
-MIN_OVERLAP_FRACTION = 0.10
-MODERATE_OVERLAP_FRACTION = 0.50
-HIGH_OVERLAP_FRACTION = 0.90
 
 
 def check_score_overlap(
@@ -108,7 +105,7 @@ def calculate_score(
         matched=collected["matched_variants"],
         missing=collected["missing_variants"],
         genome_build=sample_qc["genome_build"],
-        min_compared_variants=MIN_SCORE_VARIANTS,
+        min_compared_variants=policy.MIN_COMPARED_VARIANTS.value(),
     )
     score_result = _score_result(collected["matched_variants"], reference)
     score_result["unresolved_contribution_bounds"] = accounting.unresolved_bounds(collected)
@@ -137,6 +134,7 @@ def collect_score_context(
     skip_ambiguous_palindromic: bool = True,
     operation: str = "prs.calculate_score",
 ) -> JsonObject:
+    policy.validate()
     normalized_build = score_builds.normalize_build(genome_build)
     if normalized_build not in score_builds.SUPPORTED_GENOME_BUILDS:
         result = scoring_files.unsupported_genome_build_result(normalized_build)
@@ -246,7 +244,6 @@ def collect_score_context(
         matched=matched,
         missing=missing,
         excluded=excluded,
-        note=_overlap_note(len(matched), original_variant_count),
         liftover=lift_summary,
     )
     sample_qc["absolute_weight_coverage"] = accounting.weight_coverage(
@@ -272,7 +269,6 @@ def _sample_qc(
     matched: list[JsonObject],
     missing: list[JsonObject],
     excluded: list[JsonObject],
-    note: str,
     liftover: JsonObject | None = None,
 ) -> JsonObject:
     matched_count = len(matched)
@@ -281,6 +277,7 @@ def _sample_qc(
     accounted_count = matched_count + missing_count + excluded_count
     denominator = score_variant_count or 1
     overlap_fraction = matched_count / denominator
+    status = _overlap_status(matched_count, overlap_fraction)
     payload: JsonObject = {
         "genome_build": genome_build,
         "score_genome_build": score_build,
@@ -293,12 +290,12 @@ def _sample_qc(
         "overaccounted_variant_count": max(accounted_count - score_variant_count, 0),
         "accounting_complete": accounted_count == score_variant_count,
         "overlap_fraction": overlap_fraction,
-        "overlap_status": _overlap_status(matched_count, overlap_fraction),
-        "calculation_allowed": matched_count >= MIN_SCORE_VARIANTS and overlap_fraction >= MIN_OVERLAP_FRACTION,
+        "overlap_status": status,
+        "calculation_allowed": status != "insufficient_overlap",
         "overlap_quality": _overlap_quality(overlap_fraction),
         "missing_reasons": dict(Counter(str(item.get("reason") or "missing") for item in missing)),
         "excluded_reasons": dict(Counter(str(item.get("reason") or "excluded") for item in excluded)),
-        "note": note,
+        "note": _overlap_note(status, score_variant_count),
     }
     if liftover is not None:
         payload["liftover"] = liftover
@@ -392,30 +389,29 @@ def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> Jso
 
 
 def _overlap_status(matched_count: int, overlap_fraction: float) -> str:
-    if matched_count < MIN_SCORE_VARIANTS or overlap_fraction < MIN_OVERLAP_FRACTION:
+    if matched_count < policy.MIN_SCORE_VARIANTS.value() or overlap_fraction < policy.MIN_OVERLAP.value():
         return "insufficient_overlap"
-    if overlap_fraction < MODERATE_OVERLAP_FRACTION:
+    if overlap_fraction < policy.MODERATE_OVERLAP.value():
         return "low_overlap"
     return "score_ready"
 
 
 def _overlap_quality(overlap_fraction: float) -> str:
-    if overlap_fraction >= HIGH_OVERLAP_FRACTION:
+    if overlap_fraction < policy.MIN_OVERLAP.value():
+        return "insufficient"
+    if overlap_fraction >= policy.HIGH_OVERLAP.value():
         return "high"
-    if overlap_fraction >= MODERATE_OVERLAP_FRACTION:
+    if overlap_fraction >= policy.MODERATE_OVERLAP.value():
         return "moderate"
-    if overlap_fraction >= MIN_OVERLAP_FRACTION:
-        return "low"
-    return "insufficient"
+    return "low"
 
 
-def _overlap_note(matched_count: int, total_count: int) -> str:
+def _overlap_note(status: str, total_count: int) -> str:
     if total_count <= 0:
         return "The imported score contains no usable variants."
-    fraction = matched_count / total_count
-    if matched_count < MIN_SCORE_VARIANTS or fraction < MIN_OVERLAP_FRACTION:
+    if status == "insufficient_overlap":
         return "Too few score variants were observed for a usable raw PRS calculation."
-    if fraction < MODERATE_OVERLAP_FRACTION:
+    if status == "low_overlap":
         return "A raw score can be calculated, but overlap is low and interpretation should be cautious."
     return "The sample has enough direct overlap for a raw score calculation."
 

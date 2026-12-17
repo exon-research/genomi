@@ -249,6 +249,9 @@
       "namespace": "research",
       "description": "Token-search reviewed research findings stored in local evidence storage.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "search_ranking"
+        ],
         "type": "object",
         "properties": {
           "db": {

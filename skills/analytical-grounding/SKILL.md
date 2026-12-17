@@ -71,37 +71,25 @@ unexamined is a host-agent failure mode.
 
 ### cell_type.retrieve_markers
 
-Retrieve canonical marker genes for a controlled cell-type source entity.
-
-**Params**: `cell_type_id_or_name` (string); `cell_type_id` (string); `cell_type_name` (string); `source` (string, one of hpa | cellmarker | panglaodb | encode); `species` (string); `marker_table` (path); `hpa_api_base` (string, default https://www.proteinatlas.org/api); `limit` (integer, default 100); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: cell_type_id_or_name; cell_type_id; cell_type_name.
-
 **Use when**: Returns source-declared marker genes for HPA single-cell records or supplied CellMarker, PanglaoDB, or ENCODE marker tables.
 
-**Why necessary**: Cell-type identity questions need marker records, not disease genetics or GWAS evidence.
+**Params**: `cell_type_id_or_name` (string); `cell_type_id` (string); `cell_type_name` (string); `source` (string, one of hpa | cellmarker | panglaodb | encode); `species` (string); `marker_table` (path); `hpa_api_base` (string, default https://www.proteinatlas.org/api); `limit` (integer, default 100); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: cell_type_id_or_name; cell_type_id; cell_type_name.
 
 **Result semantics**: Returns marker records only; it does not annotate clusters, assign cell identities, rank cell types, or interpret cell states. Free-text cluster IDs and hypothetical cell-state labels are out of scope.
 
 ### pathway.retrieve_members
 
-Retrieve canonical member genes for a controlled pathway or gene-set source entity.
-
-**Params**: `pathway_id_or_name` (string); `pathway_id` (string); `pathway_name` (string); `source` (string, one of reactome | kegg | msigdb_hallmark); `species` (string); `reactome_api_base` (string, default https://reactome.org/ContentService); `kegg_api_base` (string, default https://rest.kegg.jp); `msigdb_gmt` (path); `msigdb_gmt_url` (string); `msigdb_version` (string); `limit` (integer, default 500); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: pathway_id_or_name; pathway_id; pathway_name.
-
 **Use when**: Returns source-declared member genes for Reactome pathways, KEGG human pathways, or supplied MSigDB Hallmark GMT gene sets.
 
-**Why necessary**: Pathway membership is a grounding fact and should be retrieved separately from disease or variant claims.
+**Params**: `pathway_id_or_name` (string); `pathway_id` (string); `pathway_name` (string); `source` (string, one of reactome | kegg | msigdb_hallmark); `species` (string); `reactome_api_base` (string, default https://reactome.org/ContentService); `kegg_api_base` (string, default https://rest.kegg.jp); `msigdb_gmt` (path); `msigdb_gmt_url` (string); `msigdb_version` (string); `limit` (integer, default 500); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: pathway_id_or_name; pathway_id; pathway_name.
 
 **Result semantics**: Returns pathway membership records only; it does not infer pathway activity, choose genes, or summarize pathway biology. Free-text pathway names should include source unless the identifier prefix implies a declared source.
 
 ### region.retrieve_features
 
-Retrieve genomic-region feature annotations from supplied or installed GENCODE and ENCODE annotation files.
-
-**Params**: `assembly` (string, required, one of GRCh37 | GRCh38); `chrom` (string); `start` (integer, at least 1); `end` (integer, at least 1); `region` (string); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100). Supply exactly one group (region or chrom, start, end).
-
 **Use when**: The user or an upstream tool supplies a genomic interval and the agent needs transcript or regulatory-feature overlaps for an explicit GRCh37 or GRCh38 assembly.
 
-**Why necessary**: Genomic coordinates need gene and regulatory feature context before they can be biologically discussed.
+**Params**: `assembly` (string, required, one of GRCh37 | GRCh38); `min_overlap_bp` (integer [1, 1000000000] = 1); `chrom` (string); `start` (integer, at least 1); `end` (integer, at least 1); `region` (string); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100). Supply exactly one group (region or chrom, start, end).
 
 **Result semantics**: Returns source-declared interval overlaps for the assembly shown in query. Empty results mean no overlap in declared files, not biological absence outside declared coverage.
 

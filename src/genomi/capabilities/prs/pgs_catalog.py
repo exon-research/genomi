@@ -9,6 +9,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
+from ...runtime.parameters.evidence import EXPANSION_WEIGHT
+from ...runtime.parameters.prs import TRAIT_WEIGHT
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
@@ -379,7 +381,7 @@ def _prs_retrieval_queries(
     if query and query.strip():
         queries.append(retrieval_hybrid.RetrievalQuery(text=query.strip(), stream="query", weight=1.0))
     if trait and trait.strip():
-        queries.append(retrieval_hybrid.RetrievalQuery(text=trait.strip(), stream="trait", weight=1.3))
+        queries.append(retrieval_hybrid.RetrievalQuery(text=trait.strip(), stream="trait", weight=TRAIT_WEIGHT.value()))
     if semantic is not None:
         if semantic.raw_query and semantic.raw_query != query and semantic.raw_query != trait:
             queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
@@ -390,7 +392,7 @@ def _prs_retrieval_queries(
             start=1,
         ):
             stream = f"semantic:host_term:{index}"
-            queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=stream, weight=0.7))
+            queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=stream, weight=EXPANSION_WEIGHT.value()))
             host_terms.append({"text": text, "stream": stream})
     return queries, {
         "strategy": "host_semantic_terms",

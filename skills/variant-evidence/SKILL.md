@@ -74,25 +74,17 @@ unexamined is a host-agent failure mode.
 
 ### variant.gather_allele_context
 
-Gather existing sample, static, population, and reviewed research evidence for one allele.
-
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
-
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
-**Why necessary**: Variant reports need sample, static, population, and reviewed-research evidence gathered without recomputing unrelated evidence.
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Result semantics**: Combines stored sample/static/population/research evidence; missing sections are facts for the agent to interpret.
 
 ### variant.gather_gene_context
 
-Gather existing sample, ClinVar, and reviewed research evidence for one gene.
-
-**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
-
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
-**Why necessary**: Gene-level interpretation needs gene-scoped context, which is different from one exact variant lookup.
+**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Result semantics**: Combines stored gene-scoped sample, static, and reviewed research evidence; absence of a section is not negative evidence by itself.
 
@@ -101,15 +93,11 @@ Gather existing sample, ClinVar, and reviewed research evidence for one gene.
 Find passing variant records in an approved Active Genome Index that overlap
 managed GENCODE gene intervals for 1–10 candidate genes.
 
-**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `per_gene_limit` (integer, default 100, at least 1, at most 200).
+**Params**: `genes` (array of string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `per_gene_limit` (integer [1, 200] = 100).
 
 **Use when**: A public-evidence or phenotype investigation has produced a
 small, explicit candidate-gene set and the user has authorized access to the
 selected Active Genome Index.
-
-**Why necessary**: A source VCF may not carry gene annotations. This operation
-resolves exact symbols through the matching-build GENCODE library, then reads
-only those bounded intervals through the Active Genome Index reader.
 
 **Not for**: discovering or ranking candidate genes, interpreting pathogenicity,
 consumer genotype-array indexes that lack ref/alt variant records, or claiming
@@ -124,13 +112,9 @@ genome result.
 
 ### variant.fetch_rsid_coordinates
 
-Fetch the chromosome, position, and alleles of one rsID in a genome build from the Ensembl Variation API.
-
-**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session).
-
 **Use when**: `variant.resolve` reports `rsid_coordinates: unresolved` — the rsID is not in the installed public evidence and the selected genome does not label its records with rsIDs, so it can only be read by position.
 
-**Why necessary**: A VCF or gVCF often carries no rsID labels. Without coordinates in the genome's own build, an rsID lookup misses a variant the genome does carry.
+**Params**: `rsid` (string, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session).
 
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
@@ -138,13 +122,9 @@ Fetch the chromosome, position, and alleles of one rsID in a genome build from t
 
 ### variant.fetch_effect_predictions
 
-Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.
-
-**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
-
 **Use when**: A variant has no ClinVar record and no curated marker, and the question is what it might do. `variant.resolve` names this tool in `next_actions` for such a variant. One call scores a short list of variants.
 
-**Why necessary**: Most rare variants have no catalogue record. A model score with its stated scope is the only effect evidence there is for them.
+**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
 
 **Not for**: clinical classification or diagnosis; concluding that a variant is harmless; reading the genome. It sends each variant's rsID, or its chromosome, position, and alleles, to the Ensembl REST service, and the affected genes' Ensembl identifiers to the gnomAD API. No sample, genotype, or user detail is sent.
 
@@ -160,13 +140,9 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 ### variant.resolve
 
-Resolve one variant target and return deterministic public, local sample, and stored evidence facts.
-
-**Params**: `db` (path, session); `shared_db` (path, session); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `min_read_depth` (integer, default 10, at least 1, at most 255); `min_reference_pairs` (integer, default 5, at least 1, at most 128); `min_reads_per_direction` (integer, default 2, at least 1, at most 255); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20). Input constraint: provide at least one of these requirement groups: query; region; rsid; chrom, pos.
-
 **Use when**: The user gives an rsID, chromosome coordinate, allele string, locus, region, or mixed variant text and needs deterministic facts before interpretation. The agent wants one lookup that can check the selected Active Genome Index and optionally approved previously parsed Active Genome Index records.
 
-**Why necessary**: Precise variant questions need deterministic target resolution before public or personal evidence can be interpreted.
+**Params**: `db` (path, session); `shared_db` (path, session); `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `query` (string); `rsid` (string); `region` (string); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_fail` (boolean, default false); `limit` (integer, default 20). Input constraint: provide at least one of these requirement groups: query; region; rsid; chrom, pos.
 
 **Not for**: ranking population-trait candidate rsIDs; use gwas.compare_variant_associations for that task.
 

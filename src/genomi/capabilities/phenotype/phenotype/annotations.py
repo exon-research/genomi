@@ -147,6 +147,7 @@ def _hpo_disease_annotation_context(
     hpo_disease_file: str | Path | None,
     use_primary_gene_disease: bool,
     gencc_file: str | Path | None,
+    classifications: Iterable[str] | None = None,
     limit: int,
 ) -> dict[str, Any]:
     if not use_hpo_annotations:
@@ -169,6 +170,7 @@ def _hpo_disease_annotation_context(
             query.get("genes") or [],
             use_primary_gene_disease=use_primary_gene_disease,
             gencc_file=gencc_file,
+            classifications=classifications,
             limit=max(1, int(limit or 25)),
         ) if needs_primary_gene_disease else {
             "status": "not_applicable_supplied_candidates" if query.get("candidate_diseases") else "not_applicable_no_genes",
@@ -295,6 +297,7 @@ def _primary_gene_disease_context(
     *,
     use_primary_gene_disease: bool,
     gencc_file: str | Path | None,
+    classifications: Iterable[str] | None = None,
     limit: int,
 ) -> dict[str, Any]:
     if not use_primary_gene_disease:
@@ -311,6 +314,7 @@ def _primary_gene_disease_context(
     return retrieve_primary_gene_disease_associations(
         genes=genes,
         gencc_file=gencc_file,
+        classifications=classifications,
         limit=limit,
     )
 

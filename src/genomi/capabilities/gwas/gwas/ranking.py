@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.parameters.evidence import HIGH_P, MEDIUM_P
 from ....evidence.candidate_evidence import (
     DIRECT_SOURCE_MATCH,
     EXACT_TRAIT_MATCH,
@@ -409,9 +410,9 @@ def _variant_support_axes(best_record: dict[str, Any] | None, best_lane: str | N
 
 def _pvalue_support_level(value: Any) -> str:
     numeric = _pvalue_sort_value(value)
-    if numeric <= _pvalue_sort_value(5e-8):
+    if numeric <= _pvalue_sort_value(HIGH_P.value()):
         return "high"
-    if numeric <= _pvalue_sort_value(1e-5):
+    if numeric <= _pvalue_sort_value(MEDIUM_P.value()):
         return "medium"
     if numeric < float("inf"):
         return "low"

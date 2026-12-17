@@ -198,13 +198,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 ### prs.calculate_score
 
-Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.
-
-**Params**: `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true).
-
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
-**Why necessary**: A raw weighted score has no scale a person can read. This keeps Active Genome Index local, applies only selected published weights, compares the score with reference samples scored on the same variants, and reports what the percentile depends on.
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `min_compared_variants` (integer [1, 2147483647] = 10); `min_reference_samples` (integer [40, 2147483647] = 40); `min_reference_group_samples` (integer [20, 2147483647] = 20); `reference_samples_per_component` (integer [20, 2147483647] = 20); `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Training a new PRS model. Diagnosis, monogenic disease interpretation, medication response, absolute-risk prediction, or clinical risk categories. Ancestry or identity inference.
 
@@ -214,13 +210,9 @@ Apply a published polygenic score to an approved Active Genome Index and place i
 
 ### prs.check_score_overlap
 
-Audit coverage and inspect matched, missing or excluded score terms in an approved Active Genome Index.
-
-**Params**: `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `skip_ambiguous_palindromic` (boolean, default true); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer, default 10, at least 1, at most 25).
-
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Why necessary**: A PRS score can be misleading with low variant overlap, build mismatch, unharmonized palindromic alleles, or missing genotype records.
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
@@ -230,13 +222,9 @@ Audit coverage and inspect matched, missing or excluded score terms in an approv
 
 ### prs.fetch_score_metadata
 
-Fetch detailed public PGS Catalog metadata for one score ID, including scoring-file URLs and source publication context.
-
-**Params**: `pgs_id` (string, required).
-
 **Use when**: The agent needs the exact PGS Catalog record context — trait, build, variant count, source publication, cohort, ancestry/evaluation, licensing — before explaining or applying a score.
 
-**Why necessary**: The score metadata carries build, trait, source publication, cohort, ancestry/evaluation, and licensing context that determines whether applying a score is appropriate.
+**Params**: `pgs_id` (string, required).
 
 **Not for**: Calculating a personal score; use prs.calculate_score with the chosen pgs_id.
 
@@ -246,13 +234,9 @@ Fetch detailed public PGS Catalog metadata for one score ID, including scoring-f
 
 ### prs.import_reference_genotypes
 
-Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.
-
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
-
 **Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
 
-**Why necessary**: A percentile is only meaningful against reference samples scored on the same variants; the installed ancestry panel holds PCA markers, not genotypes at a score's variants.
+**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
 
@@ -262,13 +246,9 @@ Fetch 1000 Genomes reference-sample genotypes at one imported score's variants i
 
 ### prs.import_scoring_file
 
-Import a PGS Catalog or local scoring file into Genomi's local PRS score cache for a declared genome build.
-
-**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
-
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
-**Why necessary**: Private genotype scoring must run against local score artifacts rather than uploading genotypes to external services.
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Not for**: Reading Active Genome Index; import is public/local score materialization only. Interpreting the score as risk; use prs.calculate_score and preserve its limitations.
 
@@ -278,13 +258,9 @@ Import a PGS Catalog or local scoring file into Genomi's local PRS score cache f
 
 ### prs.list_imported_scores
 
-List polygenic scores available locally for use without reading Active Genome Index.
-
-**Params**: none.
-
 **Use when**: The user asks which polygenic scores are available locally.
 
-**Why necessary**: Knowing which scores are already available locally helps the agent pick a matching genome build and avoid re-fetching.
+**Params**: none.
 
 **Not for**: Calculating personal PRS values; use prs.calculate_score after approval.
 
@@ -294,13 +270,9 @@ List polygenic scores available locally for use without reading Active Genome In
 
 ### prs.search_scores
 
-Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.
-
-**Params**: `query` (string, session); `trait` (string, session); `pgs_id` (string, session); `efo_id` (string, session); `semantic_context` (object); `limit` (integer, default 20).
-
 **Use when**: The user asks which published PGS/PRS scores exist for a trait or provides a PGS Catalog score ID.
 
-**Why necessary**: Score selection is source-specific and must expose trait, build, variant count, publication, evaluation, and licensing context before using a score on Active Genome Index.
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `trait_query_weight` (number [0.001, 10] = 1.3); `query` (string, session); `trait` (string, session); `pgs_id` (string, session); `efo_id` (string, session); `semantic_context` (object); `limit` (integer, default 20).
 
 **Not for**: Reading or scoring a user's genome; pass the chosen pgs_id to prs.calculate_score after Active Genome Index access approval. Training a new PRS from GWAS summary statistics.
 

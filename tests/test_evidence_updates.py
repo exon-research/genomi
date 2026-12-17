@@ -316,7 +316,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(presented["reclassified"][0]["to"]["review_status"], MULTIPLE_SUBMITTERS)
         self.assertEqual(presented["no_longer_matched"][0]["from"]["clinical_significance"], "Likely_benign")
         self.assertEqual(
-            [default["parameter"] for default in presented["defaults_applied"]], ["source", "limit"]
+            [default["parameter"] for default in presented["defaults_applied"]], ["min_depth", "min_genotype_quality", "source", "limit"]
         )
 
     def test_untracked_source_is_out_of_scope(self) -> None:

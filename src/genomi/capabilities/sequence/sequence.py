@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ...runtime.parameters.evidence import QUERY_COVERAGE, RECORD_COVERAGE
+
 CODON_TABLE = {
     "TTT": "F",
     "TTC": "F",
@@ -273,7 +275,11 @@ def match_reference_records(
     records = _read_fasta_records(reference_path)
     matches = []
     for record in records:
-        matches.extend(_reference_matches(query, record))
+        for match in _reference_matches(query, record):
+            length = match["matched_length"]
+            if (length / len(query) >= QUERY_COVERAGE.value()
+                    and length / len(record["sequence"]) >= RECORD_COVERAGE.value()):
+                matches.append(match)
     matches.sort(key=lambda item: (-float(item["query_coverage"]), item["record_id"], item["strand"], item["start"]))
     emitted = matches[: max(0, int(max_matches or 0))]
     return {

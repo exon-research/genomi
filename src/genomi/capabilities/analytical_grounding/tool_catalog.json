@@ -219,6 +219,9 @@
       "namespace": "region",
       "description": "Retrieve genomic-region feature annotations from supplied or installed GENCODE and ENCODE annotation files.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "feature_overlap"
+        ],
         "type": "object",
         "properties": {
           "chrom": {

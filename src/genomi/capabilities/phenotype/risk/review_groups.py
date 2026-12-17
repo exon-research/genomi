@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....runtime.parameters.phenotype import CONFLICT_PENALTY, GATE_PENALTY
+
 from ....evidence.candidate_evidence import (
     DIRECT_SOURCE_MATCH,
     NEARBY_TRAIT_MATCH,
@@ -160,8 +162,8 @@ def _review_group_score(group: dict[str, Any], best_lane: str) -> float:
     }.get(group_type, 0.25)
     missing_gate_count = len(_missing_group_gates(group))
     if best_lane == NEGATIVE_OR_CONFLICTING_EVIDENCE:
-        return max(0.2, base - missing_gate_count * 0.02)
-    return max(0.0, base - missing_gate_count * 0.03)
+        return max(0.2, base - missing_gate_count * CONFLICT_PENALTY.value())
+    return max(0.0, base - missing_gate_count * GATE_PENALTY.value())
 
 
 def _review_group_text(group: dict[str, Any]) -> str:

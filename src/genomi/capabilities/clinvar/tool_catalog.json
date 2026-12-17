@@ -80,6 +80,10 @@
       "namespace": "clinvar",
       "description": "Build deterministic ClinVar variant evidence inventory and review groups from materialized matches.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality",
+          "population_tags"
+        ],
         "type": "object",
         "properties": {
           "agi_path": {

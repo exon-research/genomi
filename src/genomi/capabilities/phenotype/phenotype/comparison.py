@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ....runtime.parameters.phenotype import CONTEXT_TOKENS, DENSITY_MARGIN, OVERLAP_WEIGHT, TIER_LIMIT
+
 from ....evidence.candidate_evidence import (
     DIRECT_SOURCE_MATCH,
     EXACT_TRAIT_MATCH,
@@ -124,6 +126,7 @@ def compare_disease_phenotype_evidence(
     hpo_disease_file: str | Path | None = None,
     use_primary_gene_disease: bool = True,
     gencc_file: str | Path | None = None,
+    classifications: Iterable[str] | None = None,
     limit: int = 25,
     semantic_context: object = None,
 ) -> dict[str, Any]:
@@ -141,6 +144,7 @@ def compare_disease_phenotype_evidence(
         hpo_disease_file=hpo_disease_file,
         use_primary_gene_disease=use_primary_gene_disease,
         gencc_file=gencc_file,
+        classifications=classifications,
         limit=limit,
     )
     records = _prepare_source_records(
@@ -362,20 +366,21 @@ def _disease_rank_key(row: dict[str, Any]) -> tuple[float, float, int, int, str]
     )
 
 
-def _disease_discrimination(matrix: list[dict[str, Any]], query: dict[str, Any], *, density_margin: float = 0.10) -> dict[str, Any]:
+def _disease_discrimination(matrix: list[dict[str, Any]], query: dict[str, Any]) -> dict[str, Any]:
+    density_margin = DENSITY_MARGIN.value()
     ranked = [row for row in matrix if row.get("rank") is not None and float(row.get("score") or 0.0) > 0]
     ranked.sort(key=lambda row: (int(row.get("rank") or 10**9), str(row.get("candidate_id")).casefold()))
     if len(ranked) < 2:
         return {"discrimination_required": False, "tier_candidates": [], "reason": None}
     top_density = float(ranked[0].get("phenotype_overlap_density") or 0.0)
     second_density = float(ranked[1].get("phenotype_overlap_density") or 0.0)
-    if top_density <= 0 or abs(top_density - second_density) > density_margin:
+    if top_density <= 0 or round(abs(top_density - second_density), 4) > density_margin:
         return {"discrimination_required": False, "tier_candidates": [], "reason": None}
     tier = [
         row
         for row in ranked
-        if abs(top_density - float(row.get("phenotype_overlap_density") or 0.0)) <= density_margin
-    ][:5]
+        if round(abs(top_density - float(row.get("phenotype_overlap_density") or 0.0)), 4) <= density_margin
+    ][:TIER_LIMIT.value()]
     requested_hpo = [str(item).upper() for item in (query.get("hpo_ids") or [])]
     profile_by_candidate = {str(row["candidate_id"]): set(_candidate_profile_hpo_ids(row)) for row in tier}
     matched_by_candidate = {
@@ -453,10 +458,10 @@ def _candidate_row(
         else 0.0
     )
     if mode == "gene" and phenotype_overlap and best_lane in {DIRECT_SOURCE_MATCH, EXACT_TRAIT_MATCH, ONTOLOGY_SYNONYM_MATCH, SAME_GENE_OR_LOCUS}:
-        aggregate_score = min(0.99, 0.55 + 0.12 * len(phenotype_overlap))
-        if aggregate_score > score or best_lane == DIRECT_SOURCE_MATCH:
-            score = max(score if best_lane != DIRECT_SOURCE_MATCH else 0.0, aggregate_score)
-            best_lane = DIRECT_SOURCE_MATCH
+        # Only the evidence source can establish direct support. Changing
+        # the weight adjusts rank without upgrading the record's provenance.
+        aggregate_score = min(0.99, 0.55 + OVERLAP_WEIGHT.value() * len(phenotype_overlap))
+        score = aggregate_score if best_lane == DIRECT_SOURCE_MATCH else max(score, aggregate_score)
     lanes = empty_lanes()
     if best and best_lane:
         lanes[best_lane] = lane(
@@ -524,7 +529,7 @@ def _score_record(candidate: str, *, query: dict[str, Any], record: dict[str, An
         score = profile.ranking_weights.get(SAME_GENE_OR_LOCUS, 0.55)
         evidence_lane = SAME_GENE_OR_LOCUS
         reason = "candidate gene is source-verified, but phenotype context is incomplete"
-    elif candidate_mentioned and (context["token_overlap"] or _condition_match(record, query)):
+    elif candidate_mentioned and (len(context["token_overlap"]) >= CONTEXT_TOKENS.value() or _condition_match(record, query)):
         score = profile.ranking_weights[NEARBY_TRAIT_MATCH]
         evidence_lane = NEARBY_TRAIT_MATCH
         reason = "candidate is mentioned with nearby phenotype or condition tokens, but source verification is incomplete"

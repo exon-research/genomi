@@ -23,7 +23,14 @@
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
-          "decode_dashboard_options"
+          "decode_dashboard_options",
+          "genotype_quality",
+          "population_tags",
+          "prs_overlap",
+          "prs_reference",
+          "ancestry_overlap",
+          "nutrition_tier",
+          "prs_harmonization"
         ],
         "properties": {},
         "required": [],
@@ -65,7 +72,14 @@
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
-          "decode_dashboard_options"
+          "decode_dashboard_options",
+          "genotype_quality",
+          "population_tags",
+          "prs_overlap",
+          "prs_reference",
+          "ancestry_overlap",
+          "nutrition_tier",
+          "prs_harmonization"
         ],
         "properties": {
           "output": {

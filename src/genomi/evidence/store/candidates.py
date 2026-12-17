@@ -4,6 +4,8 @@ from contextlib import nullcontext
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from ...runtime.parameters.evidence import COMMON_AF, RARE_AF
+from ...runtime.parameters.observations import DEPTH, GQ
 from ...runtime.handoff import evidence_context
 from .. import envelope as _env
 from ..candidate_evidence import (
@@ -94,6 +96,7 @@ def extract_clinvar_candidates(
         sample_input_id = provenance.get("sample_input_id")
         if expected_agi_snapshot_id and sample_input_id != expected_agi_snapshot_id:
             raise ValueError("ClinVar matches do not belong to the selected Active Genome Index snapshot.")
+        selection["thresholds"] = {p.name: p.value() for p in (COMMON_AF, RARE_AF, DEPTH, GQ)}
         cache = CandidateCache(matches_path, provenance, evidence_db_path, output, selection) if output else None
 
         def evidence_for(alleles: list[Allele]) -> AlleleEvidence | None:

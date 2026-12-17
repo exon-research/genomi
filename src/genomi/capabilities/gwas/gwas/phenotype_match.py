@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.parameters.evidence import GWAS_TOKENS, TRAIT_QUERY_LIMIT
 from ....evidence.candidate_evidence import (
     EXACT_TRAIT_MATCH,
     NEARBY_TRAIT_MATCH,
@@ -36,7 +37,7 @@ def _phenotype_match(phenotype: str, trait_texts: Iterable[str]) -> dict[str, An
             score = 100 + len(overlap)
             evidence_lane = EXACT_TRAIT_MATCH
             reason = "query phenotype exactly matched GWAS trait text"
-        elif overlap:
+        elif len(overlap) >= GWAS_TOKENS.value():
             score = 20 + len(overlap)
             evidence_lane = NEARBY_TRAIT_MATCH
             reason = "query phenotype shares meaningful tokens with GWAS trait text"
@@ -75,7 +76,7 @@ def _semantic_trait_queries(semantic: retrieval_semantic.SemanticContext, phenot
         semantic,
         raw_query=phenotype,
         entity_types=("trait", "phenotype", "condition", "trait_or_condition", "disease"),
-        max_terms=8,
+        max_terms=TRAIT_QUERY_LIMIT.value(),
     )
     if not queries:
         queries = [phenotype]

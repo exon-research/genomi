@@ -52,19 +52,13 @@
       "namespace": "nutrigenomics",
       "description": "Retrieve curated single-marker records for a declared nutrigenomic domain, filtered by minimum evidence tier.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "nutrition_tier"
+        ],
         "type": "object",
         "properties": {
           "domain_id": {
             "type": "string"
-          },
-          "min_evidence_tier": {
-            "type": "string",
-            "enum": [
-              "established",
-              "probable",
-              "emerging"
-            ],
-            "default": "established"
           },
           "semantic_context": {
             "$ref": "#/schema_fragments/properties/semantic_context"

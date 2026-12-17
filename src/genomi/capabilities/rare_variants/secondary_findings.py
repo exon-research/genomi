@@ -16,7 +16,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...evidence.store import clinvar_records
 from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
-from ...runtime.research_parameters import BLOCK_DEPTH
+from ...runtime.parameters.observations import BLOCK_DEPTH, DEPTH, GQ
 from .assessability import allele_reasons
 from . import acmg_secondary_findings as acmg
 from . import observed_variants as observed
@@ -82,7 +82,10 @@ def screen_secondary_findings(
     best = observed.best_matches_by_allele(matches, info_by_allele)
 
     callset_scope = reader.callset_scope()
-    reasons = allele_reasons(reader, listed_alleles, best, callset_scope, clinvar_build, genome_build)
+    reasons = allele_reasons(
+        reader, listed_alleles, best, callset_scope, clinvar_build, genome_build,
+        min_block_depth=BLOCK_DEPTH.default if DEPTH.value() != DEPTH.default else None,
+    )
 
     findings: list[JsonObject] = []
     unresolved: list[JsonObject] = []
@@ -146,8 +149,8 @@ def screen_secondary_findings(
     coverage.update(
         {
             "genome_source_scope": callset_scope,
-            "min_depth": observed.MIN_DEPTH,
-            "min_genotype_quality": observed.MIN_GENOTYPE_QUALITY,
+            "min_depth": DEPTH.value(),
+            "min_genotype_quality": GQ.value(),
             "limited_reference_min_depth": LIMITED_MINIMUM,
             "listed_clinvar_variant_count": listed_total,
             "assessed_variant_count": assessed_total,
@@ -158,7 +161,7 @@ def screen_secondary_findings(
             "gene_screen_state_counts": dict(state_counts),
         }
     )
-    if BLOCK_DEPTH.value() != observed.MIN_DEPTH:
+    if BLOCK_DEPTH.value() != BLOCK_DEPTH.default:
         projected = allele_reasons(
             reader, listed_alleles, best, callset_scope, clinvar_build, genome_build,
             min_block_depth=BLOCK_DEPTH.value(),

@@ -249,7 +249,7 @@ class RareVariantTriageTests(RareVariantTestCase):
         ):
             self.assertIn(code, envelope["guidance"])
         self.assertEqual(
-            [default["parameter"] for default in result["defaults_applied"]], ["max_population_frequency", "limit"]
+            [default["parameter"] for default in result["defaults_applied"]], ["min_depth", "min_genotype_quality", "max_population_frequency", "limit"]
         )
 
         presented = present_result("rare_variants.triage_candidates", result)
@@ -258,6 +258,16 @@ class RareVariantTriageTests(RareVariantTestCase):
         )
         self.assertEqual(len(presented["candidates"]), 7)
         self.assertEqual(presented["candidates"][0]["clinvar"]["review_status"], "reviewed_by_expert_panel")
+
+    def test_research_floor_reclassifies_existing_calls(self):
+        self._install_clinvar()
+        self._parse("sample.vcf", VARIANT_VCF)
+        def confidence(**params):
+            result = self._triage(**params)
+            return next(r for r in result["candidates"] if r["row_id"] == "17-43045712-C-T")["genotype"]["call_confidence"]
+        self.assertEqual(confidence(min_depth=1000), "low_quality")
+        self.assertEqual(confidence(min_genotype_quality=500), "low_quality")
+        self.assertEqual(confidence(), "confident")
 
     def test_limit_keeps_rank_order_and_reports_rows_beyond_it(self) -> None:
         self._install_clinvar()

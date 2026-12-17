@@ -132,6 +132,21 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
     def _calls(self, result: dict[str, object]) -> dict[str, dict[str, object]]:
         return {call["rsid"]: call for call in result["marker_calls"]}
 
+    def test_quality_floors_apply_to_the_approved_sample_only_for_this_call(self):
+        initial = self._scan(
+            "marker.vcf", VCF_HEADER + _variant_row("19", 45411941, "T", "C", "0/1", depth=9, quality=19),
+            genome_build="GRCh37",
+        )
+        self.assertEqual(self._calls(initial)["rs429358"]["call_state"], genotyping.LOW_QUALITY_GENOTYPE)
+        for params, expected in [
+            ({"min_depth": 9, "min_genotype_quality": 19}, genotyping.GENOTYPE_OBSERVED),
+            ({"min_depth": 9}, genotyping.LOW_QUALITY_GENOTYPE),
+            ({}, genotyping.LOW_QUALITY_GENOTYPE),
+        ]:
+            result = call_operation("health_markers.scan_markers", params)
+            self.assertEqual(self._calls(result)["rs429358"]["call_state"], expected)
+            self.assertEqual(result.get("research_parameters", {}), params)
+
     def test_scan_lists_the_lab_measurements_for_each_domain_with_a_genotype(self) -> None:
         result = self._scan(
             "genome_PGP_PUBLIC_v5_Full_20230726173828.txt",

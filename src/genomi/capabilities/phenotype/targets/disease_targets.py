@@ -5,6 +5,7 @@ import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.parameters.evidence import TRAIT_QUERY_LIMIT
 from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH, NEARBY_TRAIT_MATCH
 from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
 from ....retrieval import semantic as retrieval_semantic
@@ -213,7 +214,7 @@ def _semantic_disease_queries(semantic: retrieval_semantic.SemanticContext, dise
         semantic,
         raw_query=disease,
         entity_types=("disease", "condition", "trait_or_condition", "phenotype"),
-        max_terms=8,
+        max_terms=TRAIT_QUERY_LIMIT.value(),
     )
     return [_clean_text(query) for query in queries if _clean_text(query)] or [disease]
 

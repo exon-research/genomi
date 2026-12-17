@@ -135,6 +135,9 @@
               "include_active_genome_index"
             ]
           }
+        ],
+        "x_genomi_property_groups": [
+          "phenotype_review"
         ]
       },
       "skill": "skills/rare-disease-cancer/SKILL.md",
@@ -227,7 +230,16 @@
             "$ref": "#/schema_fragments/properties/local_path"
           },
           "classifications": {
-            "$ref": "#/schema_fragments/properties/string_array"
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "default": [
+              "Definitive",
+              "Strong"
+            ]
           },
           "limit": {
             "$ref": "#/schema_fragments/properties/limit_100"
@@ -318,6 +330,22 @@
           },
           "semantic_context": {
             "$ref": "#/schema_fragments/properties/semantic_context"
+          },
+          "classifications": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "Definitive",
+                "Strong"
+              ]
+            },
+            "minItems": 1,
+            "default": [
+              "Definitive",
+              "Strong"
+            ]
           }
         },
         "required": [],
@@ -325,7 +353,9 @@
         "x_genomi_property_groups": [
           "hpo_term_arrays",
           "hpo_annotation_controls",
-          "source_records"
+          "source_records",
+          "phenotype_discrimination",
+          "phenotype_context"
         ]
       },
       "skill": "skills/rare-disease-cancer/SKILL.md",
@@ -447,7 +477,9 @@
           "hpo_term_arrays",
           "hpo_annotation_controls",
           "hpo_gene_annotation_source",
-          "source_records"
+          "source_records",
+          "phenotype_gene_overlap",
+          "phenotype_context"
         ]
       },
       "skill": "skills/rare-disease-cancer/SKILL.md",
@@ -545,7 +577,8 @@
           }
         ],
         "x_genomi_property_groups": [
-          "source_records"
+          "source_records",
+          "phenotype_context"
         ]
       },
       "skill": "skills/drug-targets/SKILL.md",
@@ -582,6 +615,9 @@
       "namespace": "phenotype",
       "description": "Retrieve disease-scoped clinical drug-target genes from Open Targets drug candidate records.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "trait_queries"
+        ],
         "type": "object",
         "properties": {
           "disease": {
@@ -678,12 +714,34 @@
           },
           "semantic_context": {
             "$ref": "#/schema_fragments/properties/semantic_context"
+          },
+          "minimum_clinical_stage": {
+            "type": "string",
+            "default": "PHASE_2",
+            "enum": [
+              "APPROVAL",
+              "APPROVED",
+              "PREAPPROVAL",
+              "PHASE_4",
+              "PHASE_3",
+              "PHASE_2_3",
+              "PHASE_2",
+              "PHASE_1_2",
+              "PHASE_1",
+              "EARLY_PHASE_1",
+              "IND",
+              "PRECLINICAL"
+            ]
           }
         },
         "required": [
           "trait"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x_genomi_property_groups": [
+          "phenotype_trait",
+          "trait_queries"
+        ]
       },
       "skill": "skills/genomic-inquiry/SKILL.md",
       "area": "gene",

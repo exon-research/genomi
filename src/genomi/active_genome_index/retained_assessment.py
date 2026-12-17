@@ -6,7 +6,7 @@ checks, never independent votes or a substitute for genotype likelihoods.
 
 from __future__ import annotations
 
-from ..runtime.research_parameters import DIRECTION, READ_DEPTH, REFERENCE_PAIRS
+from ..runtime.parameters.observations import DIRECTION, READ_DEPTH, REFERENCE_PAIRS
 from .paired_windows import WIDTH
 
 MAX_LENGTH = 30

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...runtime.parameters.evidence import MIN_EVIDENCE_TIER
+from ...runtime.parameters.prs import SKIP_AMBIGUOUS
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
 from ...capabilities.ancestry import overlap as ancestry_overlap
 from ...capabilities.ancestry import pca as ancestry_pca
@@ -117,7 +119,7 @@ def _nutrigenomics_build_source_context(_: JsonObject) -> JsonObject:
 def _nutrigenomics_retrieve_domain_markers(params: JsonObject) -> JsonObject:
     return nutrigenomics_operations.retrieve_domain_markers(
         domain_id=params.get("domain_id"),
-        min_evidence_tier=params.get("min_evidence_tier") or "established",
+        min_evidence_tier=MIN_EVIDENCE_TIER.value(),
         semantic_context=params.get("semantic_context"),
     )
 
@@ -286,7 +288,7 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
         pgs_id=_optional_str(params, "pgs_id"),
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),
-        skip_ambiguous_palindromic=_bool(params, "skip_ambiguous_palindromic", True),
+        skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
     )
 
 
@@ -298,5 +300,5 @@ def _prs_calculate_score(params: JsonObject) -> JsonObject:
         pgs_id=_optional_str(params, "pgs_id"),
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),
-        skip_ambiguous_palindromic=_bool(params, "skip_ambiguous_palindromic", True),
+        skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
     )

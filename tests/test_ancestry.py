@@ -169,9 +169,56 @@ class AncestryCapabilityTests(unittest.TestCase):
         self.assertAlmostEqual(half["pca_projection"]["component_scores"]["PC1"], reference_pc1, places=6)
         self.assertIn("EUR", [group["label"] for group in half["nearest_reference_groups"][:2]])
 
+    def test_projection_floor_and_quality_grades_are_independent_and_scoped(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=20)
+        self._write_indexed_vcf("sample_floor.vcf", markers, usable_count=10)
+        for op in ("ancestry.check_sample_overlap", "ancestry.project_pca", "ancestry.estimate_population_context"):
+            with self.subTest(op=op):
+                blocked = call_operation("genomi.invoke", {"tool": op, "params": {"min_ancestry_overlap": 0.501}})
+                self.assertEqual(blocked["status"], "insufficient_overlap")
+                self.assertFalse(blocked["sample_qc"]["projection_allowed"])
+                self.assertIsNone(blocked.get("pca_projection"))
+                self.assertEqual(blocked["sample_qc"]["thresholds"]["min_ancestry_overlap"], 0.501)
+                self.assertEqual(blocked["sample_qc"]["marker_overlap_quality"], "insufficient")
+                low = call_operation(op, {"min_ancestry_overlap": 0.5, "moderate_ancestry_overlap": 0.6})
+                self.assertEqual(low["status"], "completed")
+                self.assertEqual(low["sample_qc"]["marker_overlap_quality"], "low")
+                self.assertTrue(low["sample_qc"]["projection_allowed"])
+                high = call_operation(op, {"moderate_ancestry_overlap": 0.45, "high_ancestry_overlap": 0.5})
+                self.assertEqual(high["sample_qc"]["marker_overlap_quality"], "high")
+                default = call_operation(op)
+                qc = default["sample_qc"]
+                self.assertEqual(qc["marker_overlap_quality"], "moderate")
+                self.assertEqual(qc["overlap_fraction"], 0.5)
+                defaults = {d["parameter"]: d["value"] for d in default["defaults_applied"]}
+                for key, value in [
+                    ("min_ancestry_overlap", 0.2),
+                    ("moderate_ancestry_overlap", 0.5),
+                    ("high_ancestry_overlap", 0.8),
+                ]:
+                    self.assertEqual(qc["thresholds"][key], value)
+                    self.assertEqual(defaults[key], value)
+                if "pca_projection" in default:
+                    self.assertEqual(default["pca_projection"]["component_scores"], low["pca_projection"]["component_scores"])
+
+    def test_thresholds_reject_invalid_policy_and_preserve_rank_requirement(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=5)
+        self._write_indexed_vcf("sample_rank.vcf", markers, usable_count=1)
+        for invalid in [
+            {"min_ancestry_overlap": 0.19},
+            {"high_ancestry_overlap": 1.1},
+            {"moderate_ancestry_overlap": 0.8},
+            {"moderate_ancestry_overlap": 0.75, "high_ancestry_overlap": 0.7},
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(OperationError) as caught:
+                call_operation("ancestry.project_pca", invalid)
+            self.assertEqual(caught.exception.code, "invalid_params")
+        result = call_operation("ancestry.project_pca", {"min_ancestry_overlap": 0.2})
+        self.assertEqual(result["status"], "insufficient_component_rank")
+        self.assertFalse(result["sample_qc"]["projection_allowed"])
+        self.assertIsNone(result["pca_projection"])
+
     def test_overlap_thresholds_block_low_overlap_projection(self) -> None:
-        # 1 of 8 panel markers usable = 12.5% — below LOW_OVERLAP_FRACTION (20%),
-        # so the projection is blocked.
         markers = self._install_synthetic_panel(marker_count=8)
         vcf = self._write_indexed_vcf("sample_low.vcf", markers, usable_count=1)
 

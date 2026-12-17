@@ -78,6 +78,9 @@
       "namespace": "evidence_updates",
       "description": "Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality"
+        ],
         "type": "object",
         "properties": {
           "agi_path": {

@@ -58,6 +58,7 @@
       "description": "Check how many installed 1000 Genomes ancestry panel markers are usable in an approved Active Genome Index.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": ["ancestry_overlap"],
         "properties": {
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -105,6 +106,7 @@
       "description": "Project an approved sample into the installed 1000 Genomes ancestry PCA space and return nearest reference neighbors.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": ["ancestry_overlap"],
         "properties": {
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -158,6 +160,7 @@
       "description": "Estimate qualitative reference-panel similarity for an approved GRCh37 or GRCh38 sample using local 1000 Genomes PCA projection.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": ["ancestry_overlap"],
         "properties": {
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"

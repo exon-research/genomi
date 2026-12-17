@@ -82,13 +82,9 @@ Choose follow-ups from the evidence already returned for this snapshot.
 
 ### phenotype.retrieve_trait_gene_records
 
-Retrieve native trait-to-gene records from integrated public sources, optionally filtered to gene symbols.
-
-**Params**: `trait` (string, required); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object).
-
 **Use when**: Retrieves trait-to-gene records from Open Targets target-disease associations and disease clinical drug candidate records. The genes array is an optional filter, not the scope of the capability.
 
-**Why necessary**: Trait-to-gene retrieval supplies native public records for complex traits without pretending to rank final causal genes.
+**Params**: `trait` (string, required); `min_trait_tokens` (integer [1, 100] = 2); `nearby_trait_limit` (integer [0, 10] = 5); `min_trait_target_depth` (integer [1, 500] = 100); `trait_query_limit` (integer [1, 8] = 8); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object); `minimum_clinical_stage` (string, one of APPROVAL | APPROVED | PREAPPROVAL | PHASE_4 | PHASE_3 | PHASE_2_3 | PHASE_2 | PHASE_1_2 | PHASE_1 | EARLY_PHASE_1 | IND | PRECLINICAL, default PHASE_2).
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
 

@@ -29,9 +29,8 @@ class PolygenicScoreImportCacheTests(PolygenicScoreTestBase):
 
         self.assertEqual(imported["status"], "completed")
         self.assertEqual(imported["score_cache"]["variant_count"], 4)
-        with self._tiny_thresholds():
-            overlap = call_operation("prs.check_score_overlap", {"pgs_id": "PGS900001"})
-            score = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        overlap = call_operation("prs.check_score_overlap", {"min_score_variants": 1, "pgs_id": "PGS900001"})
+        score = call_operation("prs.calculate_score", {"min_score_variants": 1, "pgs_id": "PGS900001"})
 
         self.assertEqual(overlap["status"], "score_ready")
         self.assertEqual(overlap["sample_qc"]["matched_variant_count"], 4)

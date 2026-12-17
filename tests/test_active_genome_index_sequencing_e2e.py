@@ -18,7 +18,6 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
 from genomi.capabilities.health_markers import catalog as health_marker_catalog
-from genomi.capabilities.prs import scorer as prs_scorer
 from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
@@ -202,17 +201,6 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         )
 
     @contextmanager
-    def _tiny_prs_thresholds(self):
-        with mock.patch.multiple(
-            prs_scorer,
-            MIN_SCORE_VARIANTS=1,
-            MIN_OVERLAP_FRACTION=0.10,
-            MODERATE_OVERLAP_FRACTION=0.50,
-            HIGH_OVERLAP_FRACTION=0.90,
-        ):
-            yield
-
-    @contextmanager
     def _mock_native_pgx_sources(self):
         clinpgx_result = {
             "source": {"source_id": "clinpgx"},
@@ -362,15 +350,13 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         self.assertEqual(related["genotypes"][0]["domain_id"], "type_2_diabetes_tcf7l2")
         self.assertEqual(support["sample_observation"]["agi_source_format"], source_format)
 
-        with self._tiny_prs_thresholds():
-            overlap = run(
-                "prs.check_score_overlap",
-                {"score_dir": imported_score["score_cache"]["score_dir"], "genome_build": "GRCh37"},
-            )
-            score = run(
-                "prs.calculate_score",
-                {"score_dir": imported_score["score_cache"]["score_dir"], "genome_build": "GRCh37"},
-            )
+        score_params = {
+            "min_score_variants": 1,
+            "score_dir": imported_score["score_cache"]["score_dir"],
+            "genome_build": "GRCh37",
+        }
+        overlap = run("prs.check_score_overlap", score_params)
+        score = run("prs.calculate_score", score_params)
         self.assertEqual(overlap["status"], "score_ready", overlap)
         self.assertEqual(overlap["sample_qc"]["matched_variant_count"], 1, overlap)
         self.assertEqual(score["status"], "completed", score)

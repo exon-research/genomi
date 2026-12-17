@@ -62,8 +62,17 @@ class DashboardCatalogTests(unittest.TestCase):
         self.assertIn("decode.render_dashboard", decode_cap["entry_operations"])
         render_operation = next(op for op in OPERATIONS if op.name == "decode.render_dashboard")
         schema_props = render_operation.input_schema["properties"]
+        from genomi.runtime.research_parameters import declared_controls
+        operations = {op.name: op for op in OPERATIONS}
+        expected = {}
+        for child in ("clinvar.scan_candidates", "prs.calculate_score", "ancestry.estimate_population_context",
+                      "health_markers.scan_markers", "pharmacogenomics.review_medication",
+                      "nutrigenomics.retrieve_domain_markers"):
+            expected.update(declared_controls(operations[child].input_schema["properties"]))
+        for name in ("decode.render_dashboard", "decode.build_dashboard_evidence"):
+            self.assertEqual(declared_controls(operations[name].input_schema["properties"]), expected)
         self.assertEqual(
-            set(schema_props),
+            set(schema_props) - set(expected),
             {
                 "nutrigenomics_domain_ids",
                 "output",
@@ -82,7 +91,5 @@ class DashboardCatalogTests(unittest.TestCase):
             {"carrier_review", "observed_condition_review", "rare_disease", "cancer_risk"},
         )
 
-        build_catalog = TOOL_CATALOG["operations"]["decode.build_dashboard_evidence"]["input_schema"]
-        render_catalog = TOOL_CATALOG["operations"]["decode.render_dashboard"]["input_schema"]
-        self.assertEqual(build_catalog["x_genomi_property_groups"], ["decode_dashboard_options"])
-        self.assertEqual(render_catalog["x_genomi_property_groups"], ["decode_dashboard_options"])
+        self.assertEqual(schema_props["min_depth"]["default"], 10)
+        self.assertEqual(schema_props["min_score_overlap"]["default"], 0.1)

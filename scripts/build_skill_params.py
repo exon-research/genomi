@@ -55,6 +55,10 @@ def params_line(tool: str) -> str:
 
 
 def _param(name: str, schema: dict[str, Any], *, required: bool, from_session: bool) -> str:
+    if "minimum" in schema and "maximum" in schema and not (from_session or required or "enum" in schema):
+        bounds = f"[{_literal(schema['minimum'])}, {_literal(schema['maximum'])}]"
+        default = f" = {_literal(schema['default'])}" if "default" in schema else ""
+        return f"`{name}` ({_type(schema)} {bounds}{default})"
     facts = [_type(schema)]
     if required:
         facts.append("required")

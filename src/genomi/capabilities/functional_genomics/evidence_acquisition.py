@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ...runtime.parameters.evidence import SCREEN_CONTEXT
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SCREEN_SOURCE_TOKENS = {
     "crispr",
@@ -116,7 +118,7 @@ def acquire_perturbation_source_records(
         "acquisition_policy": {
             "policy_id": "perturbation_source_acquisition_v1",
             "direct_support_rule": (
-                "A direct perturbation source record must source-verify the candidate gene plus at least one requested "
+                f"A direct perturbation source record must source-verify the candidate gene plus at least {SCREEN_CONTEXT.value()} requested "
                 "perturbation context field such as cell line, perturbation, assay, or phenotype."
             ),
             "generic_literature_rule": (
@@ -430,7 +432,7 @@ def _normalize_screen_record(
     verified_gene_hits = _verified_gene_hits(candidate_genes, verified_fields, source_text, support_spans)
     direct_context = [field for field, status in context_support.items() if status == "verified_exact"]
     source_family = _screen_source_family(source_type, f"{source_text} {_verified_field_text(verified_fields)}")
-    direct_support = bool(verified_gene_hits and direct_context and source_family == "functional_genomics_perturbation_source")
+    direct_support = bool(verified_gene_hits and len(direct_context) >= SCREEN_CONTEXT.value() and source_family == "functional_genomics_perturbation_source")
     status = _verification_status(verified_fields, support_spans, direct_support)
     return {
         **record,

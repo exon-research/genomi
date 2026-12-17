@@ -158,7 +158,8 @@
         "x_genomi_property_groups": [
           "storage_db_pair",
           "variant_locus",
-          "retained_reads"
+          "retained_reads",
+          "genotype_quality"
         ],
         "anyOf": [
           {

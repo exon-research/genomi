@@ -126,11 +126,10 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
         )
         runtime_context.approve_agi_access(reason="test approved Active Genome Index access")
 
-        with self._tiny_thresholds(min_variants=1, min_fraction=0.10):
-            result = call_operation(
-                "prs.calculate_score",
-                {"score_dir": imported["score_cache"]["score_dir"]},
-            )
+        result = call_operation(
+            "prs.calculate_score",
+            {"min_score_variants": 1, "score_dir": imported["score_cache"]["score_dir"]},
+        )
 
         self.assertEqual(result["status"], "completed", result)
         self.assertEqual(result["sample_qc"]["genome_build"], "GRCh37")
@@ -168,15 +167,14 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
         with (
             mock.patch.object(prs_scorer, "liftover_preflight", return_value={"status": "available"}),
             mock.patch.object(prs_harmonize, "get_liftover", return_value=FakeLifter()),
-            self._tiny_thresholds(min_variants=1, min_fraction=0.10),
         ):
             overlap = call_operation(
                 "prs.check_score_overlap",
-                {"score_dir": imported["score_cache"]["score_dir"]},
+                {"min_score_variants": 1, "score_dir": imported["score_cache"]["score_dir"]},
             )
             result = call_operation(
                 "prs.calculate_score",
-                {"score_dir": imported["score_cache"]["score_dir"]},
+                {"min_score_variants": 1, "score_dir": imported["score_cache"]["score_dir"]},
             )
 
         self.assertEqual(result["status"], "completed", result)
@@ -206,8 +204,7 @@ class PolygenicScoreCalculationTests(PolygenicScoreTestBase):
         vcf = self._write_indexed_vcf("sample_partial.vcf", include_positions={100})
         self._select_approved_agi(vcf)
 
-        with self._tiny_thresholds(min_variants=2, min_fraction=0.75):
-            result = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        result = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
 
         self.assertEqual(result["status"], "insufficient_overlap")
         self.assertIsNone(result["score_result"])

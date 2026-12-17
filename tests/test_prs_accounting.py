@@ -26,8 +26,7 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
         )
         self.assertEqual(imported["score_cache"]["variant_count"], 1)
         self._select_approved_agi(self._write_indexed_vcf("small.vcf"))
-        with self._tiny_thresholds():
-            result = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        result = call_operation("prs.calculate_score", {"min_score_variants": 1, "pgs_id": "PGS900001"})
         qc = result["sample_qc"]
         self.assertEqual(result["polygenic_score"]["variant_count"], 4)
         self.assertEqual(qc["score_variant_count"], 4)
@@ -35,8 +34,7 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
         self.assertFalse(qc["accounting_complete"])
         self.assertAlmostEqual(qc["overlap_fraction"], 0.25)
         self.assertEqual(result["score_result"]["reference_distribution"]["status"], "incomplete_scoring_file")
-        with self._tiny_thresholds(min_fraction=0.5):
-            blocked = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        blocked = call_operation("prs.calculate_score", {"min_score_variants": 1, "min_score_overlap": 0.5, "pgs_id": "PGS900001"})
         self.assertEqual(blocked["status"], "insufficient_overlap")
         coverage = qc["absolute_weight_coverage"]
         self.assertEqual(coverage["status"], "incomplete_scoring_file")
@@ -104,25 +102,59 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
             "prs.check_score_overlap", {"pgs_id": "PGS900001", **params}
         )
 
+    def test_score_eligibility_and_overlap_bands_use_the_same_criteria_as_audit(self):
+        self._load({100, 400})
+        baseline = self._audit()
+        defaults = {item["parameter"]: item["value"] for item in baseline["defaults_applied"]}
+        self.assertEqual(defaults["min_score_variants"], 10)
+        self.assertEqual(defaults["min_score_overlap"], 0.1)
+        for changes, status, quality in (
+            ({"min_score_overlap": 0.51}, "insufficient_overlap", "insufficient"),
+            ({"moderate_score_overlap": 0.51}, "low_overlap", "low"),
+            ({"high_score_overlap": 0.50}, "score_ready", "high"),
+            ({"min_score_overlap": 0.50}, "score_ready", "moderate"),
+        ):
+            params = {"min_score_variants": 2, **changes}
+            audit = self._audit(**params)
+            score = call_operation("genomi.invoke", {
+                "tool": "prs.calculate_score", "params": {"pgs_id": "PGS900001", **params},
+            })
+            self.assertEqual(score["sample_qc"], audit["sample_qc"])
+            self.assertEqual(audit["status"], status)
+            self.assertEqual(audit["sample_qc"]["overlap_quality"], quality)
+            self.assertEqual(score["score_result"] is not None, status != "insufficient_overlap")
+        self.assertEqual(self._audit()["sample_qc"], baseline["sample_qc"])
+
+    def test_invalid_score_controls_are_rejected(self):
+        self._load()
+        for params in (
+            {"min_score_variants": 0},
+            {"min_score_overlap": 1.01},
+            {"min_score_overlap": float("nan")},
+            {"moderate_score_overlap": 0.9, "high_score_overlap": 0.8},
+            {"min_compared_variants": 2},
+        ):
+            with self.assertRaises(OperationError) as error:
+                self._audit(**params)
+            self.assertEqual(error.exception.code, "invalid_params")
+
     def test_score_and_audit_share_the_approved_dashboard_target(self):
         from genomi.runtime import context
 
         self._load({100, 200})
         target = context.active_agi_record()["agi_id"]
-        with self._tiny_thresholds():
-            audit = self._audit(agi_id=target, term_status="matched")
-            score = call_operation(
-                "prs.calculate_score", {"pgs_id": "PGS900001", "agi_id": target}
-            )
+        audit = self._audit(min_score_variants=1, agi_id=target, term_status="matched")
+        score = call_operation(
+            "prs.calculate_score", {"min_score_variants": 1, "pgs_id": "PGS900001", "agi_id": target}
+        )
         self.assertEqual(audit["sample_qc"], score["sample_qc"])
         self.assertEqual(audit["score_terms"]["total"], 2)
         self.assertEqual(score["score_result"]["raw_weighted_score"], 2)
 
     def test_zero_dosage_is_covered_and_unresolved_contributions_are_signed(self):
         self._load({100, 400})
-        with self._tiny_thresholds():
-            audit = self._audit()
-            score = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        audit = self._audit(min_score_variants=1)
+        score = call_operation("prs.calculate_score", {"min_score_variants": 1, "pgs_id": "PGS900001"})
         for result in (audit, score):
             qc = result["sample_qc"]
             self.assertEqual(qc["overlap_fraction"], 0.5)
@@ -219,8 +251,7 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
         )
         largest = audit["score_terms"]["rows"][0]
         self.assertEqual((largest["chrom"], largest["status"]), ("X", "missing"))
-        with self._tiny_thresholds():
-            result = call_operation("prs.calculate_score", {"pgs_id": "PGS900001"})
+        result = call_operation("prs.calculate_score", {"min_score_variants": 1, "pgs_id": "PGS900001"})
         self.assertEqual(
             result["score_result"]["unresolved_contribution_bounds"]["status"],
             "outside_diploid_autosomal_scope",

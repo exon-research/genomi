@@ -188,6 +188,11 @@ def _region_retrieve_feature_annotation(params: JsonObject) -> JsonObject:
 
 
 def _disease_compare_phenotype_evidence(params: JsonObject) -> JsonObject:
+    classifications = _list_str(params, "classifications")
+    if "classifications" in params and (
+        not classifications or not set(classifications) <= set(phenotype.PRIMARY_GENE_DISEASE_CLASSIFICATIONS)
+    ):
+        raise OperationError("invalid_params", "Specify Definitive, Strong or both for primary disease candidates.")
     resolved = _with_context(params, db=True, allow_shared_db_without_vcf=True)
     return phenotype.compare_disease_phenotype_evidence(
         _path(resolved, "db"),
@@ -202,6 +207,7 @@ def _disease_compare_phenotype_evidence(params: JsonObject) -> JsonObject:
         hpo_disease_file=_optional_path(resolved, "hpo_disease_file"),
         use_primary_gene_disease=_bool(resolved, "use_primary_gene_disease", True),
         gencc_file=_optional_path(resolved, "gencc_file"),
+        classifications=classifications,
         limit=_int(resolved, "limit", 25),
         semantic_context=resolved.get("semantic_context"),
     )
@@ -312,6 +318,7 @@ def _trait_retrieve_gene_records(params: JsonObject) -> JsonObject:
     return gene_identification.retrieve_trait_gene_records(
         trait=_str(params, "trait"),
         genes=_list_str(params, "genes"),
+        minimum_clinical_stage=_str(params, "minimum_clinical_stage", "PHASE_2"),
         opentargets_api_url=_str(params, "opentargets_api_url", gene_identification.OPENTARGETS_GRAPHQL_API_URL),
         limit=_int(params, "limit", 25),
         semantic_context=params.get("semantic_context"),

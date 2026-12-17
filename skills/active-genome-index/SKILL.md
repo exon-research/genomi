@@ -80,39 +80,35 @@ Consult relevant complementary evidence before concluding a question is unresolv
 
 ### active_genome_index.approve_access
 
-Record explicit user approval to read one resolved Active Genome Index for this session.
+**Use when**: The user has approved, in this chat, reading a previously parsed genome. A source path supplied in this chat is already approved by `genomi.parse_source`.
 
 **Params**: `approved_by_user` (boolean, required); `agi_id` (string, session); `source` (path, session); `user_id` (string, session); `nickname` (string, session); `reason` (string).
-
-**Use when**: The user has approved, in this chat, reading a previously parsed genome. A source path supplied in this chat is already approved by `genomi.parse_source`.
 
 **Result semantics**: Approval lasts for this session and covers the one resolved Active Genome Index.
 
 ### active_genome_index.revoke_access
 
-Revoke scoped Active Genome Index read approval for this session.
+**Use when**: The user withdraws approval to read their genome in this chat.
 
 **Params**: `agi_id` (string, session).
 
-**Use when**: The user withdraws approval to read their genome in this chat.
+
+**Params**: `agi_id` (string, session).
 
 ### active_genome_index.clear_selection
 
-Clear active user and Active Genome Index selection for this session. Shared public evidence remains usable.
+**Use when**: The user wants to stop using the selected genome and continue with public evidence only.
 
 **Params**: `forget_active_genome_indexes` (boolean, default false).
 
-**Use when**: The user wants to stop using the selected genome and continue with public evidence only.
+
+**Params**: `forget_active_genome_indexes` (boolean, default false).
 
 ### active_genome_index.classify_genotype_support
 
-Classify whether one exact allele has enough sample support to be used in a personal interpretation.
-
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer, default 10, at least 1, at most 255); `min_reference_pairs` (integer, default 5, at least 1, at most 128); `min_reads_per_direction` (integer, default 2, at least 1, at most 255); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
-
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
-**Why necessary**: A reported variant match still needs depth, genotype quality, and allele support before user-specific wording is justified.
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Example prompts**: Does this exact allele have enough support in my Active Genome Index?
 
@@ -120,13 +116,9 @@ Classify whether one exact allele has enough sample support to be used in a pers
 
 ### active_genome_index.classify_region_callability
 
-Classify whether a region can support reference or absence claims.
-
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
-
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
-**Why necessary**: Absence claims require callability; a missing variant in a poorly covered region is not evidence of absence.
+**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Example prompts**: Can this region support saying a variant was absent?
 
@@ -134,23 +126,15 @@ Classify whether a region can support reference or absence claims.
 
 ### active_genome_index.classify_callset_qc
 
-Classify genome callset shape, depth/quality field availability, and absence-claim boundaries using an Active Genome Index.
-
-**Params**: `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
-
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
-**Why necessary**: Broad Active Genome Index claims depend on whether the artifact actually contains the fields and coverage needed to support them.
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 ### active_genome_index.summarize
 
-Summarize local parse/readiness/evidence state for an Active Genome Index.
-
-**Params**: `agi_path` (path, session); `db` (path, session).
-
 **Use when**: The agent needs a compact status check for an Active Genome Index before deciding whether parsing, library-scoped evidence materialization, or evidence refresh is needed.
 
-**Why necessary**: Agents need Active Genome Index readiness and artifact status before deciding whether to reuse, resume, materialize, or answer.
+**Params**: `agi_path` (path, session); `db` (path, session).
 
 **Example prompts**: What Active Genome Index context is active?
 
@@ -158,13 +142,9 @@ Summarize local parse/readiness/evidence state for an Active Genome Index.
 
 ### active_genome_index.assign_user_genome
 
-Assign an existing or supplied genome source to a user/profile and optionally make it that user's selected Active Genome Index.
-
-**Params**: `user_id` (string); `nickname` (string); `agi_id` (string, session); `source` (path); `set_active` (boolean, default true); `set_default_user` (boolean, default false); `db` (path); `shared_db` (path); `agi_path` (path, session); `matches` (path); `reference_fasta` (path); `genotype_reference_fasta` (path); `genome_build` (string).
-
 **Use when**: A genome source or existing genomi agi should belong to a named user/profile.
 
-**Why necessary**: One user can own multiple genome artifacts while selecting exactly one Active Genome Index as active for that profile.
+**Params**: `user_id` (string); `nickname` (string); `agi_id` (string, session); `source` (path); `set_active` (boolean, default true); `set_default_user` (boolean, default false); `db` (path); `shared_db` (path); `agi_path` (path, session); `matches` (path); `reference_fasta` (path); `genotype_reference_fasta` (path); `genome_build` (string).
 
 **Not for**: Parsing a source into a complete Active Genome Index; use genomi.parse_source when digitization is needed.
 
@@ -174,13 +154,9 @@ Assign an existing or supplied genome source to a user/profile and optionally ma
 
 ### active_genome_index.clear_default_user
 
-Clear persistent default user/profile selection for this GENOMI_HOME.
-
-**Params**: none.
-
 **Use when**: The user no longer wants any user/profile auto-selected by default.
 
-**Why necessary**: Users need an explicit way to remove persistent default Active Genome Index context without deleting users or Active Genome Index artifacts.
+**Params**: none.
 
 **Example prompts**: Stop auto-selecting the default user.
 
@@ -264,7 +240,7 @@ Supply the expected digest, the confirmed profile nickname and a backup explicit
 
 Inspect retained target reads, exceptional read starts or archived alignments over up to 1,000 bases. Use region `unmapped` for unplaced examples.
 
-**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `min_pairs_per_tract` (integer, default 3, at least 1, at most 128); `limit` (integer, default 50, at least 1, at most 500); `reference_fasta` (path).
+**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `min_pairs_per_tract` (integer [1, 128] = 3); `min_fraction_per_tract` (number [0, 0.5] = 0.25); `min_combined_fraction` (number [0, 1] = 0.75); `limit` (integer [1, 500] = 50); `reference_fasta` (path).
 
 Use 1-based inclusive coordinates and the approved member (0 for single inputs). FASTQ mates vote once. CFTR `repeat_review` checks all retained spanning pairs across quality windows regardless of example limit. Supply local FASTA for archived CRAM. Primary alignment counts include duplicates and failed QC. Confirm genotypes clinically.
 
@@ -335,13 +311,9 @@ For incremental import add `source.base_agi_snapshot_id` to the group and submit
 
 ### active_genome_index.rename_user
 
-Rename a user/profile nickname.
-
-**Params**: `new_nickname` (string, required); `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
-
 **Use when**: The user wants to rename a person/profile.
 
-**Why necessary**: Human-friendly names belong to users, while Active Genome Index IDs remain stable hash-based artifact identifiers.
+**Params**: `new_nickname` (string, required); `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
 
 **Example prompts**: Rename this user to Alice.
 
@@ -349,11 +321,9 @@ Rename a user/profile nickname.
 
 ### active_genome_index.select_user
 
-Select a user/profile for this session without granting private artifact access.
+**Use when**: The user names a person/profile and the agent needs to make that user's selected Active Genome Index the session metadata context.
 
 **Params**: `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
-
-**Use when**: The user names a person/profile and the agent needs to make that user's selected Active Genome Index the session metadata context.
 
 **Why necessary**: Selecting another user should be metadata-only until active_genome_index.approve_access grants access to that user's selected Active Genome Index.
 
@@ -363,11 +333,9 @@ Select a user/profile for this session without granting private artifact access.
 
 ### active_genome_index.set_default_user
 
-Set the default user/profile for this GENOMI_HOME.
+**Use when**: The user wants one profile's selected Active Genome Index selected as metadata by default in every session.
 
 **Params**: `user_id` (string); `nickname` (string). Input constraint: provide at least one of these requirement groups: user_id; nickname.
-
-**Use when**: The user wants one profile's selected Active Genome Index selected as metadata by default in every session.
 
 **Why necessary**: Default selection identifies one profile without selecting every genome or user; it does not grant private read access.
 

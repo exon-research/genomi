@@ -15,7 +15,6 @@ from unittest import mock
 
 from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
-from genomi.capabilities.prs import scorer as prs_scorer
 from genomi.operations import call_operation
 
 from tests.support.active_genome_index.source_fixture_inventory import (
@@ -883,12 +882,3 @@ class ActiveGenomeIndexContractFixtureMixin:
                 self.assertEqual(provenance_agi_record["genotype"], genotype)
                 self.assertEqual(provenance_agi_record["record_kind"], "array_call")
                 self.assertEqual(provenance_agi_record["observed_alleles"], list(genotype))
-
-    def _tiny_prs_thresholds(self):
-        return mock.patch.multiple(
-            prs_scorer,
-            MIN_SCORE_VARIANTS=1,
-            MIN_OVERLAP_FRACTION=0.10,
-            MODERATE_OVERLAP_FRACTION=0.50,
-            HIGH_OVERLAP_FRACTION=0.90,
-        )

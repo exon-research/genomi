@@ -60,13 +60,9 @@ unexamined is a host-agent failure mode.
 
 ### gnomad.fetch_population_frequency
 
-Fetch reusable gnomAD public population frequency for one allele and write it into evidence storage.
-
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
-
 **Use when**: The agent needs gnomAD allele frequency, MAF, or population-stratified counts for a specific variant (rsID, chrom/pos/ref/alt, or VCF locus).
 
-**Why necessary**: gnomAD is the canonical public population frequency source; cached results keep subsequent calls cheap.
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Not for**: Genome-wide rare-variant screening, ad-hoc curated annotations, anything not anchored to a specific variant.
 

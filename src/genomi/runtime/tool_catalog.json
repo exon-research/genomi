@@ -407,6 +407,9 @@
       "namespace": "genomi",
       "description": "Search Genomi metadata retrieval indexes across public capabilities (e.g. PGS Catalog) to find relevant doc IDs before drilling in with a capability tool. Requires query or semantic_context; Active Genome Index metadata is searched only when requested and approved.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "search_ranking"
+        ],
         "type": "object",
         "properties": {
           "source": {

@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...runtime.parameters.observations import DEPTH, GQ
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...active_genome_index.genotype_resolver import LocusResolver
 from ...active_genome_index.reference_coverage import reference_issue
@@ -23,8 +24,6 @@ NO_CALL = "no_call"
 NOT_COVERED = "not_covered"
 CALL_STATES = (GENOTYPE_OBSERVED, LOW_QUALITY_GENOTYPE, UNEXPECTED_ALLELES, NO_CALL, NOT_COVERED)
 
-MIN_DEPTH = 10
-MIN_GENOTYPE_QUALITY = 20
 
 _PASSING_FILTERS = {None, "", ".", "PASS"}
 _APOE_E4_RSID = "rs429358"
@@ -58,8 +57,8 @@ def observe_marker(
         reference_base,
         non_reference_allele,
         reference_fasta=reference_fasta,
-        min_depth=MIN_DEPTH,
-        min_genotype_quality=MIN_GENOTYPE_QUALITY,
+        min_depth=DEPTH.value(),
+        min_genotype_quality=GQ.value(),
     )
     site = support["site_observation"]
     source_record = site.get("source_record") or {}
@@ -151,13 +150,13 @@ def _passes_quality_floor(source_record: JsonObject) -> bool:
     if source_record.get("genotype_filter") not in _PASSING_FILTERS:
         return False
     if source_record.get("record_kind") == "reference_block":
-        return reference_issue(source_record, min_depth=MIN_DEPTH, min_genotype_quality=MIN_GENOTYPE_QUALITY) is None
+        return reference_issue(source_record, min_depth=DEPTH.value(), min_genotype_quality=GQ.value()) is None
     depth = source_record.get("depth")
     genotype_quality = source_record.get("genotype_quality")
     return (
         source_record.get("filter") in _PASSING_FILTERS
-        and depth is not None and depth >= MIN_DEPTH
-        and genotype_quality is not None and genotype_quality >= MIN_GENOTYPE_QUALITY
+        and depth is not None and depth >= DEPTH.value()
+        and genotype_quality is not None and genotype_quality >= GQ.value()
     )
 
 

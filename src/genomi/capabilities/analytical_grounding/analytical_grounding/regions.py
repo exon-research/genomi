@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ....runtime.parameters.evidence import REGION_OVERLAP
 from .helpers import (
     _ccre_class,
     _clean_chrom,
@@ -45,7 +46,7 @@ def _read_gencode_gtf(path: Path, chrom: str, start: int, end: int) -> tuple[lis
                     }
                 )
             overlap = _overlap_bp(start, end, rec_start, rec_end)
-            if overlap <= 0:
+            if overlap < REGION_OVERLAP.value():
                 continue
             features.append(
                 {
@@ -85,7 +86,7 @@ def _read_encode_ccre_bed(path: Path, chrom: str, start: int, end: int) -> list[
             rec_start = bed_start + 1
             rec_end = bed_end
             overlap = _overlap_bp(start, end, rec_start, rec_end)
-            if overlap <= 0:
+            if overlap < REGION_OVERLAP.value():
                 continue
             feature_id = _clean_text(parts[3]) if len(parts) > 3 else f"{parts[0]}:{rec_start}-{rec_end}"
             ccre_class = _ccre_class(parts)

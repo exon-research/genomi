@@ -118,6 +118,9 @@
       "namespace": "active_genome_index",
       "description": "Classify genome callset shape, depth/quality field availability, and absence-claim boundaries using an Active Genome Index.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality"
+        ],
         "type": "object",
         "properties": {
           "db": {

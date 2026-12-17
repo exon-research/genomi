@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ....runtime.parameters.evidence import EXPANSION_WEIGHT
 from ....runtime import context as runtime_context
 from ....retrieval import hybrid as retrieval_hybrid
 from ....retrieval import semantic as retrieval_semantic
@@ -367,7 +368,7 @@ def _semantic_journal_entries(
         queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
     terms = retrieval_semantic.search_terms(semantic)
     for index, term in enumerate(terms, start=1):
-        queries.append(retrieval_hybrid.RetrievalQuery(text=term, stream=f"semantic:host_term:{index}", weight=0.7))
+        queries.append(retrieval_hybrid.RetrievalQuery(text=term, stream=f"semantic:host_term:{index}", weight=EXPANSION_WEIGHT.value()))
     result = retrieval_hybrid.search(
         documents=documents,
         queries=queries,

@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..runtime.parameters.evidence import RANK_CONSTANT
 from ..runtime.sqlite_support import connect_sqlite
 
 JsonObject = dict[str, Any]
@@ -48,7 +49,6 @@ STOPWORDS = {
     "will",
     "with",
 }
-RRF_K = 60
 
 
 @dataclass(frozen=True)
@@ -278,7 +278,7 @@ def _fuse_streams(documents: list[RetrievalDocument], streams: list[JsonObject],
             if doc_id not in by_id:
                 continue
             rank = int(item.get("rank") or 10**9)
-            contribution = weight * (1.0 / (RRF_K + rank))
+            contribution = weight * (1.0 / (RANK_CONSTANT.value() + rank))
             scores[doc_id] = scores.get(doc_id, 0.0) + contribution
             stream_details.setdefault(doc_id, []).append(
                 {

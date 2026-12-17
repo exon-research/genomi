@@ -152,7 +152,8 @@
         "additionalProperties": false,
         "x_genomi_property_groups": [
           "storage_db_pair",
-          "pgx_drug_gene_variant_target"
+          "pgx_drug_gene_variant_target",
+          "genotype_quality"
         ]
       },
       "skill": "skills/pharmacogenomics/SKILL.md",

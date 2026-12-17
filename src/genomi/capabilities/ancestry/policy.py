@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ...runtime.parameters import ancestry as thresholds
+
 JsonObject = dict[str, Any]
 
 
@@ -42,10 +44,6 @@ PANELS: tuple[AncestryPanelPolicy, ...] = (
 )
 SUPPORTED_BUILDS: tuple[str, ...] = tuple(panel.genome_build for panel in PANELS)
 PANEL_LIBRARIES: tuple[str, ...] = tuple(panel.library for panel in PANELS)
-
-HIGH_OVERLAP_FRACTION = 0.80
-MODERATE_OVERLAP_FRACTION = 0.50
-LOW_OVERLAP_FRACTION = 0.20
 
 
 def normalize_build(value: str | None, *, default: str = "GRCh38") -> str:
@@ -92,35 +90,35 @@ def supported_build_payload() -> list[JsonObject]:
 def overlap_thresholds() -> JsonObject:
     return {
         "graded_by": "fraction of loaded panel covered by usable sample dosages",
-        "high_overlap_fraction": f">={HIGH_OVERLAP_FRACTION:.0%}",
-        "moderate_overlap_fraction": f">={MODERATE_OVERLAP_FRACTION:.0%}",
-        "low_overlap_fraction": f">={LOW_OVERLAP_FRACTION:.0%}",
+        **{p.name: p.value() for p in thresholds.GROUPS["ancestry_overlap"]},
         "absolute_marker_floor": None,
     }
 
 
-def overlap_status(fraction: float) -> str:
-    if fraction < LOW_OVERLAP_FRACTION:
-        return "insufficient_overlap"
-    return "completed"
-
-
-def marker_overlap_quality(fraction: float) -> str:
-    if fraction >= HIGH_OVERLAP_FRACTION:
-        return "high"
-    if fraction >= MODERATE_OVERLAP_FRACTION:
-        return "moderate"
-    if fraction >= LOW_OVERLAP_FRACTION:
-        return "low"
-    return "insufficient"
-
-
-def overlap_note(fraction: float) -> str:
-    pct = f"{fraction:.0%}"
-    if fraction >= HIGH_OVERLAP_FRACTION:
-        return f"Projection covers {pct} of the loaded panel; high marker-overlap quality."
-    if fraction >= MODERATE_OVERLAP_FRACTION:
-        return f"Projection covers {pct} of the loaded panel; moderate marker-overlap quality."
-    if fraction >= LOW_OVERLAP_FRACTION:
-        return f"Projection covers {pct} of the loaded panel; low marker-overlap quality; reference-neighbor context only."
-    return f"Projection covers only {pct} of the loaded panel; do not produce a default reference-similarity interpretation."
+def assess_overlap(fraction: float) -> JsonObject:
+    """Derive permission, grade and explanation from the same exact fraction."""
+    thresholds.validate()
+    allowed = fraction >= thresholds.MIN_OVERLAP.value()
+    if not allowed:
+        quality = "insufficient"
+    elif fraction >= thresholds.HIGH_OVERLAP.value():
+        quality = "high"
+    elif fraction >= thresholds.MODERATE_OVERLAP.value():
+        quality = "moderate"
+    else:
+        quality = "low"
+    pct = f"{100 * fraction:g}%"
+    if not allowed:
+        note = f"Projection covers only {pct} of the loaded panel. Withhold reference-similarity interpretation."
+    else:
+        note = f"Projection covers {pct} of the loaded panel with {quality} marker-overlap quality."
+        if quality == "low":
+            note += " Use reference-neighbor context only."
+    return {
+        "overlap_fraction": fraction,
+        "overlap_status": "completed" if allowed else "insufficient_overlap",
+        "projection_allowed": allowed,
+        "marker_overlap_quality": quality,
+        "thresholds": overlap_thresholds(),
+        "note": note,
+    }

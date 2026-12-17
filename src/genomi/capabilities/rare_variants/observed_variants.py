@@ -11,11 +11,11 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from ...runtime.parameters.observations import DEPTH, GQ
+
 JsonObject = dict[str, Any]
 Allele = tuple[str, int, str, str]
 
-MIN_DEPTH = 10
-MIN_GENOTYPE_QUALITY = 20
 
 PATHOGENIC = "pathogenic_or_likely_pathogenic"
 CONFLICTING_WITH_PATHOGENIC = "conflicting_with_pathogenic_submission"
@@ -183,8 +183,8 @@ def genotype_evidence(match: JsonObject) -> JsonObject:
     genotype_quality = sample.get("genotype_quality")
     if is_array:
         call_confidence = ARRAY_GENOTYPE
-    elif (depth is not None and depth < MIN_DEPTH) or (
-        genotype_quality is not None and genotype_quality < MIN_GENOTYPE_QUALITY
+    elif (depth is not None and depth < DEPTH.value()) or (
+        genotype_quality is not None and genotype_quality < GQ.value()
     ):
         call_confidence = LOW_QUALITY_CALL
     elif depth is None or genotype_quality is None:

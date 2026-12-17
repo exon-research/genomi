@@ -152,11 +152,9 @@ unexamined is a host-agent failure mode.
 
 ### phenotype.compare_disease_evidence
 
-Compare supplied or primary gene-derived diseases against phenotype/HPO evidence without selecting the diagnosis.
-
-**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `source_records` (array of object); `db` (path, session); `phenotype_text` (string); `text` (string); `candidate_diseases` (array of string); `diseases` (array of string); `genes` (array of string); `gene_symbols` (array of string); `hpo_disease_file` (path); `use_primary_gene_disease` (boolean, default true); `gencc_file` (path); `limit` (integer, default 25); `semantic_context` (object).
-
 **Use when**: Compares phenotype/HPO terms against supplied diseases, disease source records, or primary gene-disease associations. Uses GenCC primary gene-disease associations as the gene-derived disease candidate universe when gene symbols are supplied.
+
+**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `source_records` (array of object); `hpo_density_margin` (number [0, 1] = 0.1); `near_tie_limit` (integer [2, 100] = 5); `min_context_tokens` (integer [1, 100] = 1); `db` (path, session); `phenotype_text` (string); `text` (string); `candidate_diseases` (array of string); `diseases` (array of string); `genes` (array of string); `gene_symbols` (array of string); `hpo_disease_file` (path); `use_primary_gene_disease` (boolean, default true); `gencc_file` (path); `limit` (integer, default 25); `semantic_context` (object); `classifications` (array of Definitive | Strong, default ['Definitive', 'Strong']).
 
 **Why necessary**: Candidate diseases must be compared against phenotype/HPO evidence without letting the tool choose a diagnosis.
 
@@ -164,13 +162,9 @@ Compare supplied or primary gene-derived diseases against phenotype/HPO evidence
 
 ### phenotype.compare_gene_hpo_evidence
 
-Compare candidate genes using phenotype, HPO, and curated rare-disease annotation evidence only.
-
-**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `db` (path, session); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: phenotype; phenotype_text; text; phenotypes; terms; hpo_ids.
-
 **Use when**: Returns phenotype, HPO, OMIM, Orphanet, and rare-disease annotation evidence for candidate genes.
 
-**Why necessary**: Rare-disease candidate genes need HPO/phenotype evidence, not GWAS, drug-target, or pathway priors.
+**Params**: `genes` (array of string, required); `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `search_stored_research` (boolean, default true); `use_hpo_annotations` (boolean, default true); `hpo_gene_file` (path); `source_records` (array of object); `phenotype_overlap_weight` (number [0, 1] = 0.12); `min_context_tokens` (integer [1, 100] = 1); `db` (path, session); `phenotype` (string); `phenotype_text` (string); `text` (string); `task_text` (string); `question` (string); `prompt` (string); `condition` (string); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: phenotype; phenotype_text; text; phenotypes; terms; hpo_ids.
 
 **Not for**: common-trait GWAS ranking, drug-target evidence, or medication response.
 
@@ -180,13 +174,9 @@ Compare candidate genes using phenotype, HPO, and curated rare-disease annotatio
 
 ### phenotype.normalize_terms
 
-Normalize phenotype text and HPO IDs into public evidence-review targets.
-
-**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `text` (string); `phenotype_text` (string); `semantic_context` (object).
-
 **Use when**: Normalizes supplied HPO IDs or free-text phenotypes into public evidence-review targets.
 
-**Why necessary**: Free-text symptoms need normalization before HPO and rare-disease tools can compare them reliably.
+**Params**: `phenotypes` (array of string); `terms` (array of string); `hpo_ids` (array of string); `text` (string); `phenotype_text` (string); `semantic_context` (object).
 
 **Result semantics**: Returns lexical phenotype normalization and safe public targets; it does not diagnose or call external ontology APIs.
 
@@ -194,11 +184,9 @@ Normalize phenotype text and HPO IDs into public evidence-review targets.
 
 Plan rare disease, cancer risk, carrier-relevance, or observed-condition investigation from public targets and optionally selected Active Genome Index evidence.
 
-**Params**: `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: question; gene; genes; condition; topic; matches; include_active_genome_index.
+**Params**: `missing_gate_penalty` (number [0, 1] = 0.03); `conflict_gate_penalty` (number [0, 1] = 0.02); `question` (string); `investigation_type` (string, one of auto | rare_disease | cancer_risk | carrier_review | observed_condition_review, default auto); `gene` (string); `genes` (array of string); `condition` (string); `topic` (string); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `include_active_genome_index` (boolean); `search_stored_research` (boolean, default true); `limit` (integer, default 25); `semantic_context` (object). Input constraint: provide at least one of these requirement groups: question; gene; genes; condition; topic; matches; include_active_genome_index.
 
 **Use when**: Returns rare disease, hereditary disease, hereditary cancer, cancer-risk-gene, carrier-relevance, observed-condition, and disease-gene source-review plans. Can include selected active-genome-index review targets when explicitly supplied or approved.
-
-**Why necessary**: Broad disease and cancer-risk questions need declared source-review boundaries before any personal-risk wording.
 
 **Example prompts**: Any inherited disease or cancer-risk findings worth following up?
 
@@ -206,11 +194,9 @@ Plan rare disease, cancer risk, carrier-relevance, or observed-condition investi
 
 ### phenotype.retrieve_gene_disease_associations
 
-Retrieve primary gene-disease associations from GenCC for supplied gene symbols.
-
-**Params**: `genes` (array of string); `gene_symbols` (array of string); `semantic_context` (object); `gencc_file` (path); `classifications` (array of string); `limit` (integer, default 100). Input constraint: provide at least one of these requirement groups: genes; gene_symbols.
-
 **Use when**: Returns GenCC primary gene-disease associations for supplied genes, filtered to declared validity classifications.
+
+**Params**: `genes` (array of string); `gene_symbols` (array of string); `semantic_context` (object); `gencc_file` (path); `classifications` (array of string, default ['Definitive', 'Strong']); `limit` (integer, default 100). Input constraint: provide at least one of these requirement groups: genes; gene_symbols.
 
 **Why necessary**: Gene-disease validity should come from primary association sources before phenotype matching or diagnosis-like wording.
 

@@ -5,14 +5,15 @@ import urllib.request
 from collections.abc import Iterable
 from typing import Any
 
+from ....runtime.parameters.evidence import TRAIT_QUERY_LIMIT
 from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH
+from ....runtime.parameters.phenotype import NEARBY_ENTRIES, TARGET_DEPTH, TRAIT_TOKENS
 from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
-from ....retrieval import semantic as retrieval_semantic
+from ....retrieval import semantic as retrieval_semantic, trait_terms
 from .. import targets
 
 from ._base import (
     OPENTARGETS_GRAPHQL_API_URL,
-    OPENTARGETS_TRAIT_TARGET_LIMIT,
     TRAIT_CAUSAL_ASSOCIATION_ONLY_TERMS,
     TRAIT_CAUSAL_DIRECT_SOURCES,
     TRAIT_CAUSAL_DIRECT_TERMS,
@@ -26,14 +27,12 @@ from ._base import (
 )
 
 
-_NEARBY_TRAIT_ENTRY_LIMIT = 5
-
-
 def retrieve_trait_gene_records(
     *,
     trait: str | None = None,
     genes: Iterable[str] | None = None,
     use_opentargets: bool = True,
+    minimum_clinical_stage: str = "PHASE_2",
     opentargets_api_url: str = OPENTARGETS_GRAPHQL_API_URL,
     fetch_opentargets_graphql: Any | None = None,
     limit: int = 25,
@@ -43,6 +42,8 @@ def retrieve_trait_gene_records(
     normalized_genes = _normalize_genes(genes or [])
     if not query_trait:
         raise ValueError("phenotype.retrieve_trait_gene_records requires trait")
+    if minimum_clinical_stage not in targets.CLINICAL_STAGE_RANK:
+        raise ValueError(f"minimum_clinical_stage must be one of {', '.join(targets.CLINICAL_STAGE_RANK)}")
     semantic = retrieval_semantic.parse_semantic_context(semantic_context)
     trait_queries = _semantic_trait_queries(semantic, query_trait)
 
@@ -50,7 +51,7 @@ def retrieve_trait_gene_records(
         trait_queries,
         normalized_genes,
         api_url=opentargets_api_url,
-        limit=max(limit, OPENTARGETS_TRAIT_TARGET_LIMIT),
+        limit=max(limit, TARGET_DEPTH.value()),
         enabled=use_opentargets,
         fetch_graphql=fetch_opentargets_graphql,
     )
@@ -65,6 +66,7 @@ def retrieve_trait_gene_records(
         normalized_genes,
         api_url=opentargets_api_url,
         fetch_graphql=fetch_opentargets_graphql,
+        minimum_clinical_stage=minimum_clinical_stage,
         limit=max(1, int(limit or 25)),
         enabled=use_opentargets,
     )
@@ -137,7 +139,7 @@ def retrieve_trait_gene_records(
         source_coverage["sources_consulted_but_unavailable"].append(
             {"source": "Open Targets Platform disease drug and clinical candidates", "error": unavailable[0].get("error") if unavailable and isinstance(unavailable[0], dict) else None}
         )
-    if clinical_drug_target_retrieval.get("status") == "not_requested":
+    if not use_opentargets and clinical_drug_target_retrieval.get("status") == "not_requested":
         source_coverage["sources_not_integrated"].append("Open Targets Platform disease drug and clinical candidates")
     result = {
         "status": status,
@@ -146,6 +148,7 @@ def retrieve_trait_gene_records(
         "evidence_state": evidence_state,
         "query": {
             "trait": query_trait,
+            "minimum_clinical_stage": minimum_clinical_stage,
             "genes_filter": normalized_genes,
             "semantic_trait_queries": trait_queries if semantic.has_hints else [],
         },
@@ -246,8 +249,9 @@ def _combined_clinical_drug_target_records(
     fetch_graphql: Any | None,
     limit: int,
     enabled: bool,
+    minimum_clinical_stage: str,
 ) -> dict[str, Any]:
-    if not enabled:
+    if not enabled or (not trait_entries and not NEARBY_ENTRIES.value()):
         return {"status": "not_requested", "source_records": [], "coverage_state": "out_of_scope_for_input", "disease_hits": []}
     records: list[dict[str, Any]] = []
     hits: list[dict[str, Any]] = []
@@ -261,7 +265,7 @@ def _combined_clinical_drug_target_records(
         result = targets.retrieve_disease_clinical_drug_targets(
             **lookup,
             genes=genes or None,
-            minimum_clinical_stage="PHASE_2",
+            minimum_clinical_stage=minimum_clinical_stage,
             api_url=api_url,
             fetch_opentargets_graphql=fetch_graphql,
             limit=limit,
@@ -313,7 +317,7 @@ def _retrieve_opentargets_trait_targets(
                   }
                 }
                 """,
-                {"efoId": hit["id"], "size": min(max(1, int(limit or OPENTARGETS_TRAIT_TARGET_LIMIT)), 500)},
+                {"efoId": hit["id"], "size": min(max(1, int(limit or TARGET_DEPTH.value())), 500)},
             )
             disease = (association_payload.get("data") or {}).get("disease") or {}
             rows = ((disease.get("associatedTargets") or {}).get("rows") or []) if isinstance(disease, dict) else []
@@ -334,7 +338,7 @@ def _retrieve_opentargets_trait_targets(
                         "source_url": f"https://platform.opentargets.org/disease/{disease_id}/associations",
                         "gene": symbol,
                         "condition": disease_name,
-                        "trait": trait,
+                        "trait": disease_name,
                         "finding": (
                             f"Open Targets Platform target-disease association links {symbol} to {disease_name} "
                             f"with association score {score}."
@@ -343,7 +347,7 @@ def _retrieve_opentargets_trait_targets(
                         "verified_fields": {
                             "genes": [symbol],
                             "conditions": [disease_name],
-                            "traits": [trait],
+                            "traits": [disease_name],
                             "disease_ids": [disease_id],
                         },
                         "support_spans": [
@@ -376,7 +380,7 @@ def _trait_entries(fetch: Any, trait: str) -> list[dict[str, Any]]:
 
     hits = targets.resolve_trait_entries(fetch, trait, limit=targets.OPENTARGETS_DISEASE_SEARCH_LIMIT)
     exact = [hit for hit in hits if hit["trait_match"] == EXACT_TRAIT_MATCH]
-    return exact or hits[:_NEARBY_TRAIT_ENTRY_LIMIT]
+    return exact or hits[:NEARBY_ENTRIES.value()]
 
 
 def _normalize_trait_causal_source_record(record: dict[str, Any], *, source: str) -> dict[str, Any]:
@@ -456,7 +460,7 @@ def _semantic_trait_queries(semantic: retrieval_semantic.SemanticContext, trait:
         semantic,
         raw_query=trait,
         entity_types=("trait", "phenotype", "condition", "trait_or_condition", "disease"),
-        max_terms=8,
+        max_terms=TRAIT_QUERY_LIMIT.value(),
     )
     return [_clean_text(query) for query in queries if _clean_text(query)] or [trait]
 
@@ -476,10 +480,15 @@ def _trait_match_detail(record: dict[str, Any], trait: str) -> dict[str, Any]:
     trait_tokens = _meaningful_tokens(trait)
     if not trait_tokens:
         return {"matches": False, "matched_terms": []}
-    text = _trait_causal_record_text(record).casefold()
-    matched = [token for token in trait_tokens if token in text]
+    # Match the source label, never the query echoed by an adapter or
+    # unrelated metadata. Canonical names also handle expanded abbreviations.
+    label = record.get("trait") or ""
+    label_tokens = set(_meaningful_tokens(label))
+    matched = [token for token in trait_tokens if token in label_tokens]
+    if trait_terms.names_same_trait(trait, label):
+        matched = trait_tokens
     return {
-        "matches": bool(matched) and (len(matched) >= min(2, len(trait_tokens)) or trait.casefold() in text),
+        "matches": len(matched) >= min(TRAIT_TOKENS.value(), len(trait_tokens)),
         "matched_terms": matched,
     }
 

@@ -518,8 +518,10 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
             from .agi_access import require_artifact_access
 
             require_artifact_access(safe_params)
-        with research_parameters(operation.input_schema.get('properties', {}), safe_params):
+        with research_parameters(operation.input_schema.get('properties', {}), safe_params) as overrides:
             result = operation.handler(safe_params)
+            if overrides and isinstance(result, dict):
+                result = dict(result, research_parameters=overrides)
     except InvalidResearchParameter as exc:
         raise OperationError('invalid_params', str(exc)) from exc
     except OperationError:

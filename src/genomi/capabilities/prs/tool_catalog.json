@@ -28,6 +28,10 @@
       "namespace": "prs",
       "description": "Search public PGS Catalog score metadata by trait, score ID, EFO term, or free-text query without reading Active Genome Index.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "search_ranking",
+          "prs_query"
+        ],
         "type": "object",
         "properties": {
           "query": {
@@ -258,6 +262,10 @@
       "description": "Audit coverage and inspect matched, missing or excluded score terms in an approved Active Genome Index.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": [
+          "prs_overlap",
+          "prs_harmonization"
+        ],
         "properties": {
           "agi_id": {
             "type": "string",
@@ -274,10 +282,6 @@
           },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
-          },
-          "skip_ambiguous_palindromic": {
-            "type": "boolean",
-            "default": true
           },
           "term_status": {
             "type": "string",
@@ -351,6 +355,12 @@
       "description": "Apply a published polygenic score to an approved Active Genome Index and place it among 1000 Genomes reference samples scored on the same variants, as an ancestry-adjusted z-score and percentile.",
       "input_schema": {
         "type": "object",
+        "x_genomi_property_groups": [
+          "prs_overlap",
+          "prs_reference",
+          "ancestry_overlap",
+          "prs_harmonization"
+        ],
         "properties": {
           "agi_id": {
             "type": "string",
@@ -367,10 +377,6 @@
           },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
-          },
-          "skip_ambiguous_palindromic": {
-            "type": "boolean",
-            "default": true
           }
         },
         "required": [],

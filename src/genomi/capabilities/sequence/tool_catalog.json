@@ -26,6 +26,9 @@
       "namespace": "sequence",
       "description": "Run a compact deterministic sequence analysis bundle and point to focused sequence tools when needed.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "sequence_coverage"
+        ],
         "type": "object",
         "properties": {
           "sequence": {
@@ -127,6 +130,9 @@
       "namespace": "sequence",
       "description": "Match a supplied DNA sequence against local FASTA records and return record identifiers plus annotations.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "sequence_coverage"
+        ],
         "type": "object",
         "properties": {
           "sequence": {

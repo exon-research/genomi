@@ -140,6 +140,21 @@ class ClinVarCandidateReuseTests(EvidenceImportTestBase):
         focused = self.scan(evidence_groups=["clinvar_benign"])
         self.assertEqual(focused["candidate_inventory"][0]["genotype_support"]["support_status"], "supported")
 
+    def test_repeated_scans_do_not_share_frequency_or_quality_policy(self):
+        from genomi.operations.registry.table import get_operation
+        from genomi.runtime.research_parameters import research_parameters
+
+        import_population_vcf(TINY_POPULATION, self.db, source="panel")
+        properties = get_operation("clinvar.scan_candidates").input_schema["properties"]
+        first = self.scan()["candidate_inventory"][0]
+        self.assertIn("population_frequency_common", first["tags"])
+        with research_parameters(properties, {"common_frequency_min": 0.1, "min_depth": 10000}):
+            strict = self.scan()["candidate_inventory"][0]
+            self.assertFalse("population_frequency_common" in strict["tags"])
+            self.assertEqual(strict["variant"], first["variant"])
+            self.assertNotEqual(strict["buckets"], first["buckets"])
+        self.assertEqual(self.scan()["candidate_inventory"][0], json.loads(json.dumps(first)))
+
     def test_linked_population_replacement_with_unchanged_count_date_and_version(self):
         shared = self.root / "shared.sqlite"
         revised = self.root / "revised.vcf"

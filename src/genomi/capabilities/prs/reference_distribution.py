@@ -21,13 +21,11 @@ from ...active_genome_index.record_kinds import RECORD_KIND_ARRAY_CALL, RECORD_K
 from ..ancestry import pca as ancestry_pca
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import reference_genotypes as panel_genotypes
+from ...runtime.parameters import prs as policy
 from . import reference_genotypes
 
 JsonObject = dict[str, Any]
 
-MIN_REFERENCE_SAMPLES = 40
-MIN_REFERENCE_GROUP_SAMPLES = 20
-REFERENCE_SAMPLES_PER_COMPONENT = 20
 ADJUSTMENT_METHOD = "regression_of_reference_score_mean_and_variance_on_ancestry_principal_components"
 PERCENTILE_BASIS = "rank_among_ancestry_adjusted_reference_scores"
 DISTANCE_METRIC = "sample_weighted_euclidean_distance_to_development_group_centroids_in_reference_pca_space"
@@ -129,11 +127,13 @@ def build_reference_distribution(
         }
 
     reference = _labelled_reference_samples(cached["samples"], placement["reference_samples"])
-    if len(reference["labels"]) < MIN_REFERENCE_SAMPLES:
+    # At least one principal component is required for ancestry adjustment.
+    minimum_samples = max(policy.MIN_REFERENCE_SAMPLES.value(), policy.SAMPLES_PER_COMPONENT.value())
+    if len(reference["labels"]) < minimum_samples:
         return {
             "status": "insufficient_reference_samples",
             "reference_sample_count": len(reference["labels"]),
-            "minimum_reference_sample_count": MIN_REFERENCE_SAMPLES,
+            "minimum_reference_sample_count": minimum_samples,
             "reference_panel": reference_panel,
         }
     weights = np.asarray([float(item["effect_weight"]) for item in compared], dtype=float)
@@ -199,7 +199,7 @@ def ancestry_adjusted_position(
     """
 
     sample_count = int(reference_scores.shape[0])
-    component_count = max(1, min(reference_coordinates.shape[1], sample_count // REFERENCE_SAMPLES_PER_COMPONENT))
+    component_count = max(1, min(reference_coordinates.shape[1], sample_count // policy.SAMPLES_PER_COMPONENT.value()))
     design = np.column_stack([np.ones(sample_count), reference_coordinates[:, :component_count]])
     person_row = np.concatenate([[1.0], person_coordinates[:component_count]])
     mean_coefficients, *_ = np.linalg.lstsq(design, reference_scores, rcond=None)
@@ -237,8 +237,14 @@ def nearest_reference_group_position(
     label = str(nearest["label"])
     members = np.asarray([item == label for item in reference_labels], dtype=bool)
     group_scores = reference_scores[members]
-    if group_scores.shape[0] < MIN_REFERENCE_GROUP_SAMPLES:
-        return None
+    if group_scores.shape[0] < policy.MIN_GROUP_SAMPLES.value():
+        return {
+            "label": label,
+            "group_type": "superpopulation",
+            "status": "insufficient_reference_group_samples",
+            "reference_sample_count": int(group_scores.shape[0]),
+            "minimum_reference_sample_count": policy.MIN_GROUP_SAMPLES.value(),
+        }
     spread = float(np.std(group_scores))
     if spread <= 0:
         return None

@@ -85,13 +85,9 @@ Do not treat a missing panel as evidence about the sample.
   group labels, and the method boundary.
 - Marker-overlap quality is graded by the fraction of the loaded panel covered
   by usable sample dosages. There is no absolute marker-count floor.
-- If less than 20% of the loaded panel is usable, do not project.
-- If 20%-49% of the loaded panel is usable, projection is allowed with low
-  marker-overlap quality and reference-neighbor context only.
-- If 50%-79% of the loaded panel is usable, projection is allowed with moderate
-  marker-overlap quality.
-- If at least 80% of the loaded panel is usable, projection is allowed with
-  high marker-overlap quality.
+- Read `sample_qc.thresholds` for the active projection and grading cutoffs.
+  Defaults require 20% usable overlap for projection. Moderate and high
+  overlap begin at 50% and 80%. Low overlap supports neighbor context only.
 - Use wording like: "The sample projects closest to the EUR reference cluster
   in this panel."
 - Do not say "predict ethnicity", "determine origin", or imply personal
@@ -114,13 +110,9 @@ unexamined is a host-agent failure mode.
 
 ### ancestry.build_source_context
 
-Explain 1000 Genomes ancestry panel provenance, label meanings, sampling limits, and method boundaries.
-
-**Params**: none.
-
 **Use when**: The user asks what the ancestry panel means, where labels come from, or why output is reference similarity rather than identity.
 
-**Why necessary**: Ancestry language is easy to overstate; source context gives agents explicit label and method boundaries before answering.
+**Params**: none.
 
 **Not for**: Reading or projecting a user's genome; use ancestry.estimate_population_context after approval.
 
@@ -130,13 +122,9 @@ Explain 1000 Genomes ancestry panel provenance, label meanings, sampling limits,
 
 ### ancestry.check_sample_overlap
 
-Check how many installed 1000 Genomes ancestry panel markers are usable in an approved Active Genome Index.
-
-**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
-
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
-**Why necessary**: Projection is not interpretable below the overlap thresholds; this tool separates QC from interpretation.
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Public panel metadata; use ancestry.list_reference_panels. Ethnicity or origin prediction; ancestry tools provide reference-panel similarity only.
 
@@ -146,13 +134,9 @@ Check how many installed 1000 Genomes ancestry panel markers are usable in an ap
 
 ### ancestry.estimate_population_context
 
-Estimate qualitative reference-panel similarity for an approved GRCh37 or GRCh38 sample using local 1000 Genomes PCA projection.
-
-**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
-
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
-**Why necessary**: Provides a bounded default entry that combines overlap QC and PCA projection while preserving reference-similarity language.
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Ethnicity prediction, determining origin, component percentages, haplogroups, local ancestry, or relative matching.
 
@@ -162,11 +146,9 @@ Estimate qualitative reference-panel similarity for an approved GRCh37 or GRCh38
 
 ### ancestry.list_reference_panels
 
-List local ancestry reference panels, installation state, public source URLs, label definitions, and method boundaries.
+**Use when**: The user asks what ancestry reference panels are available, whether the 1000 Genomes panel is installed, or what source data and labels are used.
 
 **Params**: none.
-
-**Use when**: The user asks what ancestry reference panels are available, whether the 1000 Genomes panel is installed, or what source data and labels are used.
 
 **Why necessary**: Public panel metadata can be inspected without Active Genome Index access approval and tells agents whether private projection tools are answerable.
 
@@ -178,13 +160,9 @@ List local ancestry reference panels, installation state, public source URLs, la
 
 ### ancestry.project_pca
 
-Project an approved sample into the installed 1000 Genomes ancestry PCA space and return nearest reference neighbors.
-
-**Params**: `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
-
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 
-**Why necessary**: This is the focused computational step behind ancestry.estimate_population_context and avoids component/admixture proportion claims.
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Haplogroups, local ancestry, relative matching, component proportions, or identity/origin prediction.
 

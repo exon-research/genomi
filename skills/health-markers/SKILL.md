@@ -74,7 +74,7 @@ using the returned reason. If every row is outside scope, the tool returns
 
 Review all curated markers and a grouped ClinVar inventory on the same approved genome.
 
-**Params**: none.
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001).
 
 **Use when** the user asks for a broad first pass or variants of interest. This
 materializes local ClinVar matches when the library is present. For a single
@@ -93,11 +93,9 @@ Use the supplied installation question only within the user's allowed scope.
 
 ### health_markers.list_domains
 
-List the curated established health-marker domains, their markers, the lab measurements Genomi accepts beside them with units and cited thresholds, and what a marker screen does not cover.
+**Use when**: The user asks which well-known health markers Genomi checks, which lab measurements it can set beside them, or before describing the scope of a first-pass screen.
 
 **Params**: none.
-
-**Use when**: The user asks which well-known health markers Genomi checks, which lab measurements it can set beside them, or before describing the scope of a first-pass screen.
 
 **Not for**: Reading a personal genome. Rare-variant, pharmacogenomic, or polygenic questions.
 
@@ -107,11 +105,9 @@ List the curated established health-marker domains, their markers, the lab measu
 
 ### health_markers.scan_markers
 
-Scan an approved Active Genome Index for every curated established health marker and report effect-allele copies with the cited evidence for each.
-
-**Params**: `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
-
 **Use when**: The user asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
+
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
 
 **Not for**: Rare or ClinVar-classified variants (`clinvar.scan_candidates`), medication response, polygenic scores, diagnosis, or an overall risk estimate.
 
@@ -121,11 +117,9 @@ Scan an approved Active Genome Index for every curated established health marker
 
 ### health_markers.relate_measurements
 
-Set user-supplied lab measurements beside the curated marker genotype that bears on each one in an approved Active Genome Index, and compare them where a cited threshold supports it.
-
-**Params**: `measurements` (array of object, required); `agi_path` (path, session); `reference_fasta` (path, session).
-
 **Use when**: The user shares a ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, or fasting glucose result and wants to know how it relates to their HFE, LPA, APOE, SERPINA1, or TCF7L2 genotype.
+
+**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `reference_fasta` (path, session).
 
 **Not for**: Lab values outside the declared analytes, diagnosis, treatment or monitoring decisions, estimating a lab value from a genotype, or measurements the user has not supplied in this conversation.
 

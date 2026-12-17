@@ -191,7 +191,11 @@ def _run_decode_panel_operation(name: str, params: JsonObject | None = None) -> 
 
 def _decode_panel_runner_for_target(agi_id: str | None):
     def _run(name: str, params: JsonObject | None = None) -> JsonObject:
-        safe_params = dict(params or {})
+        from ...runtime.research_parameters import forwarded_controls
+        from .table import get_operation
+
+        properties = get_operation(name).input_schema.get("properties", {})
+        safe_params = {**forwarded_controls(properties), **(params or {})}
         if agi_id and name in _DECODE_AGI_PANEL_OPERATIONS:
             safe_params.setdefault("agi_id", agi_id)
         try:

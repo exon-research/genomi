@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from ...runtime.parameters.evidence import COMMON_AF, RARE_AF
+from ...runtime.parameters.observations import DEPTH, GQ
 from ...active_genome_index.array_genotypes import called_genotype_tokens
 from .constants import (
     ASSOCIATION_CLINSIG,
@@ -16,8 +18,6 @@ from .constants import (
     DRUG_RESPONSE_CLINSIG,
     HIGH_REVIEW_STATUS,
     LOW_REVIEW_STATUS,
-    POPULATION_COMMON_AF_THRESHOLD,
-    POPULATION_RARE_AF_THRESHOLD,
     VUS_CLINSIG,
     candidate_evidence_group_choices,
 )
@@ -330,9 +330,9 @@ def _candidate_population_tags(population_evidence: dict[str, Any]) -> list[str]
         tags = ["population_evidence_present"]
         max_global_af = population_evidence.get("max_global_allele_frequency")
         homozygote_rows = int(population_evidence.get("homozygote_row_count") or 0)
-        if max_global_af is not None and max_global_af >= POPULATION_COMMON_AF_THRESHOLD:
+        if max_global_af is not None and max_global_af >= COMMON_AF.value():
             tags.append("population_frequency_common")
-        if max_global_af is not None and max_global_af <= POPULATION_RARE_AF_THRESHOLD and homozygote_rows == 0:
+        if max_global_af is not None and max_global_af <= RARE_AF.value() and homozygote_rows == 0:
             tags.append("population_frequency_rare")
         if homozygote_rows:
             tags.append("population_homozygotes_present")
@@ -531,7 +531,7 @@ def _sample_quality_context_needed(variant: dict[str, Any]) -> bool:
         return True
     depth = _optional_int_value(variant.get("depth"))
     genotype_quality = _optional_int_value(variant.get("genotype_quality"))
-    return (depth is not None and depth < 10) or (genotype_quality is not None and genotype_quality < 20)
+    return (depth is not None and depth < DEPTH.value()) or (genotype_quality is not None and genotype_quality < GQ.value())
 
 
 def _candidate_quality_context_needed(candidate: dict[str, Any]) -> bool:

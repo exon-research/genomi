@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...runtime.parameters.observations import DEPTH, GQ
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...active_genome_index.reference_coverage import LIMITED_REFERENCE
 from ...runtime import liftover
@@ -48,7 +49,7 @@ def allele_reasons(
     spans = {(chrom, pos, pos + len(ref) - 1) for chrom, pos, ref, _ in listed}
     mapped = _map_spans(spans, clinvar_build, agi_build)
     sites = sorted({span[:2] for span in mapped.values() if span})
-    floors = dict(min_depth=observed.MIN_DEPTH, min_genotype_quality=observed.MIN_GENOTYPE_QUALITY)
+    floors = dict(min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
     if min_block_depth is not None:
         floors["min_block_depth"] = min_block_depth
     calls = dict(zip(sites, reader.classify_site_calls(sites, **floors), strict=True))
@@ -86,7 +87,7 @@ def _matched_issue(match: JsonObject) -> str | None:
     genotype = observed.genotype_evidence(match)
     if genotype["call_confidence"] in {observed.CONFIDENT_CALL, observed.ARRAY_GENOTYPE}:
         return None
-    for metric, floor in (("depth", observed.MIN_DEPTH), ("genotype_quality", observed.MIN_GENOTYPE_QUALITY)):
+    for metric, floor in (("depth", DEPTH.value()), ("genotype_quality", GQ.value())):
         if metric not in genotype:
             return f"missing_{metric}"
         if genotype[metric] < floor:

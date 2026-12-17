@@ -45,13 +45,9 @@ unexamined is a host-agent failure mode.
 
 ### gwas.compare_gene_associations
 
-Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-association evidence.
-
-**Params**: `phenotype` (string, required); `genes` (array of string, required); `association_limit` (integer, default 25, at least 1, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
-
 **Use when**: The user gives a phenotype or trait plus candidate genes and asks for GWAS Catalog gene-field association support.
 
-**Why necessary**: GWAS Catalog gene fields are source annotations for population-trait associations; they should stay separate from causal-gene, HPO, or drug-target evidence.
+**Params**: `phenotype` (string, required); `genes` (array of string, required); `min_trait_overlap_tokens` (integer [1, 100] = 1); `trait_query_limit` (integer [1, 8] = 8); `association_limit` (integer [1, 500] = 25); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Not for**: causal-gene claims unless separate causal evidence is supplied.
 
@@ -59,13 +55,9 @@ Compare candidate genes using GWAS Catalog reported_gene and mapped_gene trait-a
 
 ### gwas.compare_variant_associations
 
-Compare candidate rsIDs by population-trait GWAS Catalog association evidence.
-
-**Params**: `phenotype` (string, required); `variants` (array of string, required); `association_limit` (integer, default 200, at least 1, at most 500); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
-
 **Use when**: Returns GWAS Catalog population-trait association records for candidate rsIDs, ranked by trait match and p-value.
 
-**Why necessary**: Population-trait rsID ranking needs GWAS Catalog evidence, not ClinVar or personal genotype evidence.
+**Params**: `phenotype` (string, required); `variants` (array of string, required); `min_trait_overlap_tokens` (integer [1, 100] = 1); `high_support_max_pvalue` (number [1e-300, 1] = 5e-08); `medium_support_max_pvalue` (number [1e-300, 1] = 1e-05); `trait_query_limit` (integer [1, 8] = 8); `association_limit` (integer [1, 500] = 200); `api_url` (string, default https://www.ebi.ac.uk/gwas/rest/api/v2); `semantic_context` (object).
 
 **Not for**: clinical disease diagnosis or personal genotype support.
 

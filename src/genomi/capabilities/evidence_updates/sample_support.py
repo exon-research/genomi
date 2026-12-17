@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...runtime.parameters.observations import DEPTH, GQ
 from ...active_genome_index.allele_depths import allele_depth_evidence
-from ...active_genome_index.genotype_qc import DEFAULT_MIN_DEPTH, DEFAULT_MIN_GENOTYPE_QUALITY
 from ...active_genome_index.genotype_resolver import resolve_locus_genotype_from_records
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from .clinvar_changes import CHANGE_KINDS, NO_LONGER_MATCHED
@@ -29,7 +29,7 @@ def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str
             continue
         support = resolve_locus_genotype_from_records(
             records, row["chrom"], row["pos"], row["ref"], row["alt"],
-            min_depth=DEFAULT_MIN_DEPTH, min_genotype_quality=DEFAULT_MIN_GENOTYPE_QUALITY, event_mask=mask,
+            min_depth=DEPTH.value(), min_genotype_quality=GQ.value(), event_mask=mask,
         )
         row["support_status"] = support["support_status"]
         observation = support["sample_observation"]
@@ -41,6 +41,6 @@ def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str
         ):
             row["allele_depths"] = depths
     comparison["current_call_thresholds"] = {
-        "min_depth": DEFAULT_MIN_DEPTH,
-        "min_genotype_quality": DEFAULT_MIN_GENOTYPE_QUALITY,
+        "min_depth": DEPTH.value(),
+        "min_genotype_quality": GQ.value(),
     }

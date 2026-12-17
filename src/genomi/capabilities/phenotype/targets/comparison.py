@@ -25,6 +25,7 @@ from ....evidence.candidate_evidence import (
 from ....evidence.sources import evidence_source_catalog
 from ....evidence.task_profiles import DRUG_TARGET_GENE_PRIORITIZATION
 from ....retrieval import semantic as retrieval_semantic
+from ....runtime.parameters.phenotype import CONTEXT_TOKENS
 from ....runtime.external import utc_now
 
 from ._base import (
@@ -231,7 +232,7 @@ def _score_record(gene: str, *, query: dict[str, Any], record: dict[str, Any]) -
         score = DRUG_TARGET_GENE_PRIORITIZATION.ranking_weights[SAME_GENE_OR_LOCUS]
         evidence_lane = SAME_GENE_OR_LOCUS
         reason = "candidate gene is source-verified, but direct drug-target context is missing"
-    elif mentioned_gene and context["token_overlap"]:
+    elif mentioned_gene and len(context["token_overlap"]) >= CONTEXT_TOKENS.value():
         score = DRUG_TARGET_GENE_PRIORITIZATION.ranking_weights[NEARBY_TRAIT_MATCH]
         evidence_lane = NEARBY_TRAIT_MATCH
         reason = "candidate is mentioned with nearby drug or indication context, but source verification is incomplete"

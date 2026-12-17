@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from ..runtime.parameters.observations import DEPTH, GQ
 from ..evidence import connect_evidence, default_evidence_path, init_evidence_db
 from ..runtime.external import utc_now
 from ..runtime.file_digests import fingerprint
@@ -28,8 +29,8 @@ from .reference_quality import block_minimum_count_sql
 from .site_calls import SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS, callset_scope
 from .vcf import parse_region
 
-DEFAULT_MIN_DEPTH = 10
-DEFAULT_MIN_GENOTYPE_QUALITY = 20
+DEFAULT_MIN_DEPTH = DEPTH.default
+DEFAULT_MIN_GENOTYPE_QUALITY = GQ.default
 DEFAULT_CALLABLE_FRACTION = 0.95
 
 
@@ -114,8 +115,8 @@ def assess_sample_qc_from_agi(
         "has_genotype_quality": has_genotype_quality,
         "absence_claims_allowed_by_default": False,
         "quality_thresholds": {
-            "min_depth_for_supported_genotype": DEFAULT_MIN_DEPTH,
-            "min_genotype_quality_for_supported_genotype": DEFAULT_MIN_GENOTYPE_QUALITY,
+            "min_depth_for_supported_genotype": DEPTH.value(),
+            "min_genotype_quality_for_supported_genotype": GQ.value(),
             "min_callable_fraction_for_region": DEFAULT_CALLABLE_FRACTION,
         },
         "summary": summary,
@@ -394,7 +395,7 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
               sum(case when {array_no_call_predicate} then 1 else 0 end) as array_no_call_records
             from records
             """,
-            (DEFAULT_MIN_DEPTH, DEFAULT_MIN_GENOTYPE_QUALITY),
+            (DEPTH.value(), GQ.value()),
         ).fetchone()
         filter_counts = {
             str(item["filter"]): int(item["records"])

@@ -167,7 +167,8 @@
         ],
         "additionalProperties": false,
         "x_genomi_property_groups": [
-          "functional_perturbation_context"
+          "functional_perturbation_context",
+          "perturbation_context"
         ]
       },
       "skill": "skills/functional-genomics/SKILL.md",
@@ -225,7 +226,9 @@
         "x_genomi_property_groups": [
           "source_records",
           "functional_perturbation_context",
-          "functional_native_sources"
+          "functional_native_sources",
+          "perturbation_context",
+          "screen_overlap"
         ]
       },
       "skill": "skills/functional-genomics/SKILL.md",

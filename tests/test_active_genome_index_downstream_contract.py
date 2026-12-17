@@ -603,21 +603,13 @@ class ActiveGenomeIndexDownstreamContractTests(
         self.assertFalse(unrepresented_site["can_support_negative_or_reference_claim"])
 
     def _assert_prs_contract(self, imported_score: dict[str, object]) -> None:
-        with self._tiny_prs_thresholds():
-            overlap_result = call_operation(
-                "prs.check_score_overlap",
-                {
-                    "score_dir": imported_score["score_cache"]["score_dir"],
-                    "genome_build": "GRCh37",
-                },
-            )
-            prs_result = call_operation(
-                "prs.calculate_score",
-                {
-                    "score_dir": imported_score["score_cache"]["score_dir"],
-                    "genome_build": "GRCh37",
-                },
-            )
+        score_params = {
+            "min_score_variants": 1,
+            "score_dir": imported_score["score_cache"]["score_dir"],
+            "genome_build": "GRCh37",
+        }
+        overlap_result = call_operation("prs.check_score_overlap", score_params)
+        prs_result = call_operation("prs.calculate_score", score_params)
         self.assertEqual(overlap_result["status"], "score_ready", overlap_result)
         self.assertEqual(overlap_result["sample_qc"]["matched_variant_count"], len(LOCUS_MODEL))
         self.assertEqual(prs_result["status"], "completed", prs_result)

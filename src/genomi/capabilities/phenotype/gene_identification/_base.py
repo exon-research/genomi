@@ -6,7 +6,6 @@ from typing import Any
 from ....runtime.libraries import manager as library_manager
 
 OPENTARGETS_GRAPHQL_API_URL = library_manager.api_base("opentargets")
-OPENTARGETS_TRAIT_TARGET_LIMIT = 100
 
 GWAS_PRIOR = "gwas_catalog_association"
 LOCUS_TO_GENE_PRIOR = "locus_to_gene_prioritization"

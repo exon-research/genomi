@@ -7,18 +7,20 @@ checks, never additional votes, a genotype probability or a claim of phase.
 from collections import Counter, defaultdict
 import json
 
-from ..runtime.research_parameters import TRACT_PAIRS
+from ..runtime.parameters.observations import COMBINED_FRACTION, TRACT_FRACTION, TRACT_PAIRS
 from . import genome_tracks, read_capture
 from .paired_windows import WIDTH
 from .repeat_windows import CFTR_LEFT, Repeat, _PATTERN, _REFERENCE
 
 _WINDOWS = {"full": None, "boundary_5": 5, "boundary_1": 1}
 # Conservative research triage criteria. No calibrated error model is assumed.
-_CRITERIA = {
-    "min_fraction_per_tract": 0.25,
-    "min_combined_fraction": 0.75,
-    "require_separate_forward_and_reverse_pairs": True,
-}
+def _criteria():
+    return {
+        "min_pairs_per_tract": TRACT_PAIRS.value(),
+        "min_fraction_per_tract": TRACT_FRACTION.value(),
+        "min_combined_fraction": COMBINED_FRACTION.value(),
+        "require_separate_forward_and_reverse_pairs": True,
+    }
 
 
 def _reference_member(db, member):
@@ -139,9 +141,9 @@ def _rank(window):
     total = sum(t["pairs"] for t in rows)
     if (
         rows[1]["pairs"] < TRACT_PAIRS.value()
-        or rows[1]["pairs"] < total * _CRITERIA["min_fraction_per_tract"]
+        or rows[1]["pairs"] < total * TRACT_FRACTION.value()
         or sum(t["pairs"] for t in rows[:2])
-        < total * _CRITERIA["min_combined_fraction"]
+        < total * COMBINED_FRACTION.value()
     ):
         return "insufficient_pair_support"
     if any(
@@ -194,7 +196,7 @@ def review(db, panel):
         min_phred=threshold,
         duplicate_sequence_pairs=duplicates,
         ambiguous_placement_pairs=ambiguous,
-        criteria=dict(_CRITERIA, min_pairs_per_tract=TRACT_PAIRS.value()),
+        criteria=_criteria(),
         windows=windows,
     )
     # Omitted links elsewhere in this panel do not invalidate a complete locus.

@@ -9,15 +9,12 @@ from pathlib import Path
 from unittest import mock
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index, default_agi_path
-from genomi.capabilities.prs import scorer as prs_scorer
 from genomi.runtime import context as runtime_context
 from genomi.runtime.liftover import chain_file_path, liftover_preflight
 from genomi.runtime.sqlite_support import connect_sqlite
 
 
 class PolygenicScoreTestBase(unittest.TestCase):
-    _tiny_thresholds = staticmethod(lambda *args, **kwargs: tiny_thresholds(*args, **kwargs))
-
     def setUp(self) -> None:
         self._home_tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._home_tmp.cleanup)
@@ -265,16 +262,6 @@ def score_variant(*, pos: int, effect_allele: str, other_allele: str) -> dict[st
         "harmonized": True,
         "palindromic": False,
     }
-
-
-def tiny_thresholds(*, min_variants: int = 1, min_fraction: float = 0.10):
-    return mock.patch.multiple(
-        prs_scorer,
-        MIN_SCORE_VARIANTS=min_variants,
-        MIN_OVERLAP_FRACTION=min_fraction,
-        MODERATE_OVERLAP_FRACTION=0.50,
-        HIGH_OVERLAP_FRACTION=0.90,
-    )
 
 
 def _insert_record(

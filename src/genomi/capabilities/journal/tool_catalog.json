@@ -188,6 +188,9 @@
       "namespace": "journal",
       "description": "Token-search session and project journal entries by scope, target, tag, entry type, and text.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "search_ranking"
+        ],
         "type": "object",
         "properties": {
           "scope": {

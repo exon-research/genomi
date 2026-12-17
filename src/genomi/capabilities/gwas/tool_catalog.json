@@ -22,6 +22,11 @@
       "namespace": "gwas",
       "description": "Compare candidate rsIDs by population-trait GWAS Catalog association evidence.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "gwas_trait_overlap",
+          "association_strength",
+          "trait_queries"
+        ],
         "type": "object",
         "properties": {
           "phenotype": {
@@ -107,7 +112,10 @@
           "genes"
         ],
         "additionalProperties": false,
-        "x_genomi_property_groups": []
+        "x_genomi_property_groups": [
+          "gwas_trait_overlap",
+          "trait_queries"
+        ]
       },
       "skill": "skills/gwas-catalog/SKILL.md",
       "area": "gwas_catalog",

@@ -73,11 +73,9 @@ A changed sample revision can also affect matches.
 
 ### evidence_updates.record_finding_snapshot
 
-Record the ClinVar classifications of the variants an approved Active Genome Index carries, with the ClinVar library version they were read from, as the baseline for later comparison.
+**Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
 **Params**: `agi_path` (path, session); `source` (string, default clinvar).
-
-**Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
 **Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`).
 
@@ -87,11 +85,9 @@ Record the ClinVar classifications of the variants an approved Active Genome Ind
 
 ### evidence_updates.compare_finding_snapshot
 
-Compare the ClinVar classifications an approved Active Genome Index carries today against a recorded finding snapshot and report reclassified, newly matched, and no longer matched variants with both ClinVar library versions.
-
-**Params**: `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer, default 25, at least 1, at most 100); `cursor` (string).
-
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
+
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
 **Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 

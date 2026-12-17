@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ....runtime.parameters.observations import DEPTH, GQ
 from ....active_genome_index.active_genome_index import (
     ActiveGenomeIndexNeed,
     ActiveGenomeIndexReader,
@@ -249,7 +250,8 @@ def _support_context(
                     continue
                 try:
                     support = resolver.resolve_locus_genotype(
-                        str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"])
+                        str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"]),
+                        min_depth=DEPTH.value(), min_genotype_quality=GQ.value(),
                     )
                 except Exception:
                     warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")

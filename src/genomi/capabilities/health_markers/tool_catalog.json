@@ -55,6 +55,9 @@
       "namespace": "health_markers",
       "description": "Scan an approved Active Genome Index for every curated established health marker and report effect-allele copies with the cited evidence for each.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality"
+        ],
         "type": "object",
         "properties": {
           "agi_path": {
@@ -115,6 +118,9 @@
       "namespace": "health_markers",
       "description": "Set user-supplied lab measurements beside the curated marker genotype that bears on each one in an approved Active Genome Index, and compare them where a cited threshold supports it.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality"
+        ],
         "type": "object",
         "properties": {
           "measurements": {
@@ -191,6 +197,10 @@
       "namespace": "health_markers",
       "description": "Review all curated health markers alongside a grouped ClinVar inventory for the approved genome.",
       "input_schema": {
+        "x_genomi_property_groups": [
+          "genotype_quality",
+          "population_tags"
+        ],
         "type": "object",
         "properties": {},
         "required": [],

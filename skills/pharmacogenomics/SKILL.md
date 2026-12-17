@@ -144,61 +144,41 @@ unexamined is a host-agent failure mode.
 
 ### pharmacogenomics.check_pharmcat
 
-Check local PharmCAT availability and version provenance for broad PGx calling from an AGI-derived PharmCAT input.
-
-**Params**: `mode` (string, one of auto | pipeline | jar, default auto); `pipeline_command` (path); `pharmcat_jar` (path); `java_command` (path); `timeout_seconds` (integer, default 15).
-
 **Use when**: The agent needs to know whether broad PharmCAT PGx calling is available before running pharmacogenomics.run_pharmcat.
 
-**Why necessary**: External PGx calls need availability and version provenance before they are trusted.
+**Params**: `mode` (string, one of auto | pipeline | jar, default auto); `pipeline_command` (path); `pharmcat_jar` (path); `java_command` (path); `timeout_seconds` (integer, default 15).
 
 **Result semantics**: Reports local PharmCAT executable/jar availability and version probe output for auditability before broad PGx calling.
 
 ### pharmacogenomics.describe_gene_requirements
 
-Return pharmacogene-specific sample evidence requirements for PharmCAT named allele matching, outside calls, CYP2D6 SV/CNV handling, HLA typing, MT-RNR1, and G6PD chrX representation.
-
-**Params**: `gene` (string); `semantic_context` (object).
-
 **Use when**: The selected medication or source evidence names a pharmacogene and the agent needs to choose sample evidence, PharmCAT, outside-call, or targeted lookup handling.
 
-**Why necessary**: Complex pharmacogenes require special evidence handling that a simple rsID lookup cannot provide.
+**Params**: `gene` (string); `semantic_context` (object).
 
 **Result semantics**: Returns packaged source-backed pharmacogene sample-evidence requirements, candidate tools, and source references for the selected gene.
 
 ### pharmacogenomics.fetch_clinpgx
 
-Fetch traceable ClinPGx pharmacogenomic guideline, clinical annotation, and FDA label evidence for a selected drug, gene, or rsID; compact normalized records are returned by default.
-
-**Params**: `drug` (string); `gene` (string); `rsid` (string); `chemical_id` (string); `gene_id` (string); `variant_id` (string); `guideline_source` (string, one of all | cpic | dpwg | pro, default all); `include_clinical_annotations` (boolean, default true); `include_labels` (boolean, default true); `include_raw_records` (boolean, default false); `limit` (integer, default 10); `api_url` (string, default https://api.clinpgx.org/v1); `semantic_context` (object).
-
 **Use when**: The question involves medication response, adverse effects, CPIC/DPWG guidance, FDA drug-label PGx context, PharmGKB/ClinPGx annotations, or drug plus gene/rsID interpretation.
 
-**Why necessary**: Guideline, clinical annotation, and label rows are separate public PGx evidence from sample genotype calls.
+**Params**: `drug` (string); `gene` (string); `rsid` (string); `chemical_id` (string); `gene_id` (string); `variant_id` (string); `guideline_source` (string, one of all | cpic | dpwg | pro, default all); `include_clinical_annotations` (boolean, default true); `include_labels` (boolean, default true); `include_raw_records` (boolean, default false); `limit` (integer, default 10); `api_url` (string, default https://api.clinpgx.org/v1); `semantic_context` (object).
 
 **Result semantics**: Fetches public guideline, annotation, and label rows; raw API records are opt-in with include_raw_records; personal interpretation requires separate local genotype or diplotype evidence.
 
 ### pharmacogenomics.fetch_fda_labels
 
-Fetch targeted FDA pharmacogenomic biomarker-labeling and pharmacogenetic-association table rows from official FDA pages.
-
-**Params**: `drug` (string); `gene` (string); `source` (string, one of all | biomarkers | associations, default all); `include_raw_rows` (boolean, default false); `limit` (integer, default 25); `biomarkers_url` (string, default https://www.fda.gov/drugs/science-and-research-drugs/table-pharmacogenomic-biomarkers-drug-labeling); `associations_url` (string, default https://www.fda.gov/medical-devices/precision-medicine/table-pharmacogenetic-associations); `semantic_context` (object).
-
 **Use when**: The question needs FDA biomarker-labeling table context or FDA pharmacogenetic association table context for a selected drug or gene.
 
-**Why necessary**: FDA biomarker and pharmacogenetic-association tables are official label evidence with their own boundaries.
+**Params**: `drug` (string); `gene` (string); `source` (string, one of all | biomarkers | associations, default all); `include_raw_rows` (boolean, default false); `limit` (integer, default 25); `biomarkers_url` (string, default https://www.fda.gov/drugs/science-and-research-drugs/table-pharmacogenomic-biomarkers-drug-labeling); `associations_url` (string, default https://www.fda.gov/medical-devices/precision-medicine/table-pharmacogenetic-associations); `semantic_context` (object).
 
 **Result semantics**: Fetches official FDA table rows; keep biomarker-labeling rows separate from pharmacogenetic-association rows and combine with separate sample evidence for personal interpretation.
 
 ### pharmacogenomics.fetch_pgxdb
 
-Fetch targeted PGxDB pharmacogenomic evidence for a selected drug, ATC code, DrugBank ID, rsID, variant marker, or gene.
-
-**Params**: `drug` (string); `atc_code` (string); `drugbank_id` (string); `rsid` (string); `gene` (string); `variant_marker` (string); `include_raw_records` (boolean, default false); `limit` (integer, default 25); `api_url` (string, default https://pgx-db.org/rest-api); `semantic_context` (object).
-
 **Use when**: The question involves medication response, adverse effects, pharmacogenomics, PharmGKB-style evidence, a drug plus rsID, or a drug plus gene.
 
-**Why necessary**: PGxDB association records provide targeted drug-variant evidence distinct from guideline recommendations.
+**Params**: `drug` (string); `atc_code` (string); `drugbank_id` (string); `rsid` (string); `gene` (string); `variant_marker` (string); `include_raw_records` (boolean, default false); `limit` (integer, default 25); `api_url` (string, default https://pgx-db.org/rest-api); `semantic_context` (object).
 
 **Result semantics**: Fetches public PGxDB rows; sample interpretation requires separate local genotype evidence.
 
@@ -210,31 +190,21 @@ Import existing PharmCAT report JSON, calls-only TSV, matcher JSON, phenotype JS
 
 **Use when**: The agent has existing PharmCAT artifacts and needs sample-side PGx evidence without running local PharmCAT.
 
-**Why necessary**: Existing PharmCAT outputs should be reused rather than rerun when sample-side PGx evidence already exists.
-
 **Result semantics**: Parses existing PharmCAT artifacts into `sample_pgx_matrix`, evidence summaries, and record_research_payloads used by pharmacogenomics.run_pharmcat, including interpretation readiness and missing-position review facts.
 
 ### pharmacogenomics.preflight_pharmcat
 
-Inspect selected Active Genome Index structure for broad PharmCAT PGx calling without running PharmCAT or writing artifacts.
-
-**Params**: `agi_path` (path, session).
-
 **Use when**: The agent needs read-only Active Genome Index structure, sample-column, genotype-field, or header evidence before broad PharmCAT PGx calling.
 
-**Why necessary**: Broad PharmCAT runs need input suitability checks before execution or artifact interpretation.
+**Params**: `agi_path` (path, session).
 
 **Result semantics**: Returns local AGI-derived preflight facts without exposing the raw AGI path; PharmCAT coverage sufficiency is judged from execution artifacts, especially missing PGx position review.
 
 ### pharmacogenomics.prepare_outside_call_tsv
 
-Prepare a PharmCAT outside-call TSV from supported specialized caller output such as OptiType HLA calls, StellarPGx CYP2D6 summaries, or generic gene/diplotype tables.
-
-**Params**: `caller_output_file` (path); `caller_format` (string, one of auto | pharmcat_tsv | generic_table | optitype | stellarpgx_summary, default auto); `output_file` (path); `sample` (string); `max_rows` (integer, default 200).
-
 **Use when**: The agent has specialized caller output for HLA-A, HLA-B, CYP2D6, MT-RNR1, or another pharmacogene and needs a PharmCAT outside-call TSV.
 
-**Why necessary**: Specialized callers for HLA, CYP2D6, and related genes need conversion before PharmCAT can consume them.
+**Params**: `caller_output_file` (path); `caller_format` (string, one of auto | pharmcat_tsv | generic_table | optitype | stellarpgx_summary, default auto); `output_file` (path); `sample` (string); `max_rows` (integer, default 200).
 
 **Result semantics**: Writes a canonical outside-call TSV under Genomi output storage or the requested output_file, validates it, and returns output.path for pharmacogenomics.run_pharmcat with parsed rows, invalid rows, warnings, caller format, and sample identity facts.
 
@@ -242,11 +212,9 @@ Prepare a PharmCAT outside-call TSV from supported specialized caller output suc
 
 Review medication pharmacogenomic evidence as medication-first rows combining ClinPGx guideline/label context, FDA PGx table rows, PGxDB association evidence, Active Genome Index rsID lookup when selected, implemented marker-definition evidence when selected, evidence components, and target inventory.
 
-**Params**: `db` (path); `shared_db` (path); `drug` (string); `atc_code` (string); `drugbank_id` (string); `rsid` (string); `gene` (string); `indication` (string); `dose` (string); `current_medications` (string); `allergies_or_contraindications` (string); `known_genotype` (string); `known_diplotype` (string); `known_phenotype` (string); `known_activity_score` (string); `known_pgx_source` (string); `source_sample_pgx_row_id` (string); `semantic_context` (object); `genome_build` (string, default GRCh38); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_stored_research` (boolean, default true); `include_record_research_payloads` (boolean, default false); `limit` (integer, default 10); `clinpgx_api_url` (string); `pgxdb_api_url` (string); `fda_biomarkers_url` (string); `fda_associations_url` (string).
+**Params**: `db` (path); `shared_db` (path); `drug` (string); `atc_code` (string); `drugbank_id` (string); `rsid` (string); `gene` (string); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `indication` (string); `dose` (string); `current_medications` (string); `allergies_or_contraindications` (string); `known_genotype` (string); `known_diplotype` (string); `known_phenotype` (string); `known_activity_score` (string); `known_pgx_source` (string); `source_sample_pgx_row_id` (string); `semantic_context` (object); `genome_build` (string, default GRCh38); `include_active_genome_index` (boolean); `include_known_active_genome_indexes` (boolean, default false); `include_stored_research` (boolean, default true); `include_record_research_payloads` (boolean, default false); `limit` (integer, default 10); `clinpgx_api_url` (string); `pgxdb_api_url` (string); `fda_biomarkers_url` (string); `fda_associations_url` (string).
 
 **Use when**: Combines public PGx evidence with selected active-genome-index or marker evidence for one medication.
-
-**Why necessary**: Medication-response questions need drug-specific PGx sources plus optional personal genotype evidence in one bounded review.
 
 **Not for**: diagnosing disease risk; it is medication-response evidence.
 
@@ -262,19 +230,13 @@ Run a local PharmCAT installation from an approved Active Genome Index for broad
 
 **Use when**: Runs local PharmCAT from the selected Active Genome Index to generate broad PGx diplotype, phenotype, and recommendation artifacts.
 
-**Why necessary**: Broad PGx diplotype and recommendation artifacts require a specialized external caller.
-
 **Result semantics**: Runs local PharmCAT as sample-side PGx evidence generation; returns input preflight, runtime provenance, outside-call validation, `sample_pgx_matrix`, artifacts, warnings, interpretation readiness, and record_research_payloads for synthesis.
 
 ### pharmacogenomics.validate_outside_call_tsv
 
-Validate PharmCAT outside-call TSV structure and summarize selected diplotype, phenotype, or activity-score evidence.
-
-**Params**: `outside_call_file` (path); `max_rows` (integer, default 200).
-
 **Use when**: The PGx sample evidence path already has a PharmCAT outside-call TSV for CYP2D6, HLA-A, HLA-B, MT-RNR1, or another specialized caller result before PharmCAT execution.
 
-**Why necessary**: Outside calls can override complex gene evidence, so their structure must be validated before use.
+**Params**: `outside_call_file` (path); `max_rows` (integer, default 200).
 
 **Result semantics**: Validates outside-call TSV shape, hides the local path, returns parsed rows, invalid rows, warnings, and explains that outside calls override PharmCAT VCF-derived calls for the same gene.
 
