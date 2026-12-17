@@ -124,7 +124,7 @@ without making a new snapshot.
 
 The secondary findings screen publishes two denominators. The original
 callset assessment uses calls and reference blocks. The technical assessment
-also includes single-base targets with concordant reference support. Both
+also counts concordant single-base calls and strictly anchored short indels with local reference support. Both
 count gene–allele rows, so one coordinate can contribute multiple rows.
 The latter is a research measurement, without a clinical negative inference.
 Each row keeps its original reason and the new decision and measurements.
@@ -150,8 +150,11 @@ thresholds are independent of the source's genotype quality.
 
 Short non-SNVs require additional replay of spanning mates against the two
 anchored haplotypes, including a check for other lengths. Five distinct
-reference pair sequences and complete capture are required. Their support
-stays separate from single-base coverage because retention is selective.
+reference pair sequences and complete capture are required. A simple insertion or deletion needs unique placement, no shift ambiguity,
+distinct fragments with room for both alleles and support from each direction.
+Only `indel_reference_supported` contributes a local reference genotype
+(`0` or `0/0`). Other concordant tracts remain `local_sequence_supported`.
+A mismatch, alternate sequence or missing pair prevents promotion.
 Long reference spans through 100,000 bases report coverage including missing
 positions, structural observations and reported copy counts where available.
 Neither breakpoint resolution nor a copy-number genotype follows from depth.
@@ -196,7 +199,42 @@ The method draws on unique sequence matching described in
 [KAGE](https://doi.org/10.1186/s13059-022-02771-2). Their published
 genotyping performance does not transfer to this evidence counter.
 
+## Depth and structural evidence
+
+`site_depths` measures each depth-limited reference anchor once. A single
+projected track gives Q20 depth, with separate states for saturation and
+mapping ambiguity. If only alignment depth runs exist, the result names
+fragment depth explicitly. Absent runs are missing. Counts from distinct
+tracks never pool. For multiple-base targets the entire span must pass.
+Only the callset, panel and measured evidence together permit promotion.
+
+`structural_review` evaluates unresolved, anchored long deletions with
+31–100,000 reference bases. Check the interval after the retained anchor,
+copy count, breakpoints, masks, event filters and coverage together. A
+deletion signal, conflicting observations, masking, depth alone and
+insufficient evidence are distinct outcomes. None supplies a clinical
+genotype. Sparse callsets and arrays retain their original gaps.
+
 ## Comparing research cutoffs
+
+By default `compare_thresholds` reuses one snapshot and one set of
+observations. `sensitivity.profiles` reports the three settings below and
+`sensitivity.changes` identifies changed states. For screening, each row
+identifies the gene and exact allele. For CFTR, each change names the
+profile that differs from the default repeat decision. Inspect the primary
+result separately for any explicit overrides. Set `compare_thresholds` to
+false to skip these paired comparisons.
+
+| Profile | Minimum read depth / reference pairs / per direction | CFTR pairs per tract / minimum fraction / combined |
+| --- | --- | --- |
+| default | 10 / 5 / 2 | 3 / 25% / 75% |
+| relaxed | 8 / 3 / 1 | 2 / 20% / 70% |
+| strict | 15 / 8 / 3 | 6 / 35% / 80% |
+
+The callset stays fixed in the three profiles. Without a matching retained
+panel and track, `no_comparable_read_evidence` leaves the callset counts
+unchanged. A fresh targeted FASTQ scan returns observations only.
+
 
 Hold the approved snapshot and ClinVar release constant. Change one
 parameter per call to measure its effect. For example, use

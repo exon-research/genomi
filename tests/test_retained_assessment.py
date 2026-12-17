@@ -76,7 +76,7 @@ def test_large_span_keeps_gaps_and_structural_evidence(track):
     result = track_review(track, ("X", start - 5, "A"*45, "A"))
     assert result["span"]["missing_positions"] == 5
     assert result["span"]["minimum_depth"] == 0
-    assert result["span"]["positions_at_depth_10"] == 40
+    assert result["span"]["positions_at_min_depth"] == 40
     event, = result["structural_observations"]
     assert event["metrics"]["CN"] == "1"
     assert event["event_info"]["CIPOS"] == "-1,1"
@@ -98,4 +98,6 @@ def test_verify_shared_projection_with_panel_owned_fragments(track):
         blob = zlib.compress(b"\n".join([bases, b"I"*len(bases), b"GG", b"II"]))
         track.execute("insert into agi_read_pairs values(?,?,?,?,?)", (2,"1",22,i,blob))
     result = ProjectedWindow(track, 3).spanning(2, "1", 22, "GG", "G")
-    assert result == dict(reference=2, distinct_sequences=1, alternate=1, other=1)
+    assert result == dict(reference=2, distinct_sequences=1, alternate=1, other=1,
+                          ambiguous_placement=0, length_informative=2,
+                          forward_only=2, reverse_only=0, right_base="C")

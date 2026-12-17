@@ -21,6 +21,7 @@ from tests.support.active_genome_index.source_fixture_inventory import (
     SEQUENCING_SOURCE_FIXTURE_FORMATS,
     SOURCE_FIXTURE_INVENTORY,
 )
+from tests.support.matrix.clinvar_release import UNOBSERVED_GLA
 
 
 LOCUS_MODEL = [
@@ -313,6 +314,7 @@ class ActiveGenomeIndexContractFixtureMixin:
                     ]
                 )
             )
+        rows.append(UNOBSERVED_GLA)
         path.write_text("\n".join(rows) + "\n", encoding="utf-8")
         return path
 

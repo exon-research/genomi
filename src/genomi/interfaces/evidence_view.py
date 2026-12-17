@@ -16,6 +16,7 @@ JsonObject = dict[str, Any]
 _COLLECTIONS = frozenset(
     {
         "candidates",
+        "site_depths",
         "marker_calls",
         "marker_evidence",
         "matched_records",
@@ -33,6 +34,7 @@ _CONTAINERS = frozenset(
         "candidates_by_evidence_group",
         "sample_context",
         "read_review",
+        "structural_review",
         "score_terms",
     }
 )

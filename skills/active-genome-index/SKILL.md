@@ -240,9 +240,9 @@ Supply the expected digest, the confirmed profile nickname and a backup explicit
 
 Inspect retained target reads, exceptional read starts or archived alignments over up to 1,000 bases. Use region `unmapped` for unplaced examples.
 
-**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `min_pairs_per_tract` (integer [1, 128] = 3); `min_fraction_per_tract` (number [0, 0.5] = 0.25); `min_combined_fraction` (number [0, 1] = 0.75); `limit` (integer [1, 500] = 50); `reference_fasta` (path).
+**Params**: `agi_snapshot_id` (string, required); `member` (integer, required, at least 0); `region` (string, required); `min_pairs_per_tract` (integer [1, 128] = 3); `min_fraction_per_tract` (number [0, 0.5] = 0.25); `min_combined_fraction` (number [0, 1] = 0.75); `compare_thresholds` (boolean, default true); `limit` (integer [1, 500] = 50); `reference_fasta` (path).
 
-Use 1-based inclusive coordinates and the approved member (0 for single inputs). FASTQ mates vote once. CFTR `repeat_review` checks all retained spanning pairs across quality windows regardless of example limit. Supply local FASTA for archived CRAM. Primary alignment counts include duplicates and failed QC. Confirm genotypes clinically.
+Use 1-based inclusive coordinates and the approved member (0 for single inputs). FASTQ mates vote once. CFTR `repeat_review` checks all retained spanning pairs across quality windows regardless of example limit. Inspect `repeat_review.sensitivity` for threshold-dependent candidates. Supply local FASTA for archived CRAM. Primary alignment counts include duplicates and failed QC. Confirm genotypes clinically.
 
 ### active_genome_index.reanalyze
 

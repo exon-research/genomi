@@ -161,7 +161,7 @@ class ActiveGenomeIndexReader:
             return alleles(db, targets)
 
     def retained_assessments(
-        self, alleles: Sequence[tuple[str, int, str, str]]
+        self, alleles: Sequence[tuple[str, int, str, str]], *, compare: bool = False
     ) -> dict[tuple[str, int, str, str], JsonObject]:
         """Assess matching retained observations without changing source genotypes."""
         from .retained_review import assessments
@@ -169,7 +169,27 @@ class ActiveGenomeIndexReader:
             return {}
         self.for_personal_evidence()
         with self.connect() as db:
-            return assessments(db, alleles, self.genome_build)
+            return assessments(db, alleles, self.genome_build, compare=compare)
+
+    def long_deletion_assessments(
+        self, alleles: Sequence[tuple[str, int, str, str]]
+    ) -> dict[tuple[str, int, str, str], JsonObject]:
+        """Compare complete deletion spans with indexed events and depth tracks."""
+        from .retained_review import deletion_assessments
+        if not self.complete:
+            return {}
+        self.for_personal_evidence()
+        with self.connect() as db:
+            return deletion_assessments(db, alleles)
+
+    def site_depths(self, sites: Sequence[tuple[str, int]]) -> list[JsonObject]:
+        """One measured point per requested start, only with an unambiguous track."""
+        from .site_depth import measure
+        if not self.complete or not sites:
+            return []
+        self.for_personal_evidence()
+        with self.connect() as db:
+            return measure(db, sites)
 
     def retained_allele_assessment(self, chrom: str, pos: int, ref: str, alt: str) -> JsonObject | None:
         from .retained_assessment import MAX_LENGTH, criteria

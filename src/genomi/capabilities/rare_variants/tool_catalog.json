@@ -100,6 +100,7 @@
         "type": "object",
         "x_genomi_property_groups": [
           "retained_reads",
+          "threshold_comparison",
           "block_sensitivity",
           "genotype_quality"
         ],
@@ -132,6 +133,8 @@
         "secondary_findings_list",
         "findings",
         "gene_assessability",
+        "sensitivity",
+        "structural_review",
         "read_review",
         "not_covered_by_screen",
         "evidence_envelope"

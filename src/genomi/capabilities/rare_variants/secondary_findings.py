@@ -190,7 +190,8 @@ def screen_secondary_findings(
     if "block_depth_sensitivity" in coverage:
         guidance.append("hypothetical_block_depth:do_not_infer_clinical_genotype_or_disease_exclusion")
     next_actions: list[JsonObject] = []
-    from .read_review import retained, supplement, technical_assessment
+    from .read_review import retained, supplement
+    from .gap_review import assess_gaps
     if fastq_pair is not None:
         review = supplement(reader, fastq_pair, listed, reasons, genome_build, clinvar_build)
         if review["status"] == "requires_library_install":
@@ -198,8 +199,11 @@ def screen_secondary_findings(
         reviews = [review]
     else:
         reviews = retained(reader, listed, reasons, genome_build, clinvar_build)
-        if technical_assessment(reader, reviews, genes, coverage, best):
-            guidance.append("technical_read_assessment:do_not_infer_clinical_genotype_or_disease_exclusion")
+    if assess_gaps(reader, reviews, result, coverage, listed, reasons, best,
+                   same_build=genome_build == clinvar_build == reader.genome_build):
+        guidance.append("technical_read_assessment:do_not_infer_clinical_genotype_or_disease_exclusion")
+    if "structural_review" in result:
+        guidance.append("long_deletion_review:verify_breakpoints_and_copy_number_before_genotyping")
     if reviews:
         if len(reviews) == 1:
             result["read_review"] = reviews[0]

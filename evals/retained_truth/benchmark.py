@@ -19,7 +19,11 @@ import pysam
 from genomi.active_genome_index import genome_tracks, read_capture, read_review, repeat_review, repeat_windows
 from genomi.active_genome_index.retained_assessment import assess_observations
 from genomi.active_genome_index.source_intake.projection import engine
-from genomi.runtime.research_parameters import READ_DEPTH, parameter_groups, research_parameters
+from genomi.active_genome_index.retained_indels import review_spanning
+from genomi.active_genome_index.retained_windows import ProjectedWindow
+from genomi.runtime.parameters.observations import READ_DEPTH
+from genomi.runtime.parameters.sensitivity import READ_PROFILES, use_thresholds
+from genomi.runtime.research_parameters import parameter_groups, research_parameters
 
 HERE = Path(__file__).parent
 # Truth contig, first 0-based benchmark base, BAM, reference slice, BAM virtual block offset.
@@ -128,7 +132,7 @@ def alignments(root, tmp, file, offset, start, *, header_file="hg2.header", widt
             raise ValueError("short_bam_range")
 
 
-def evidence(root, tmp, case, seq, alleles):
+def evidence(root, tmp, case, seq, alleles, *, replay=False):
     chrom, start, bam, _, offset = case
     shift = start - 2000
     fasta = tmp / "slice.fa"
@@ -161,7 +165,20 @@ def evidence(root, tmp, case, seq, alleles):
                 for reverse, out in [(False, a), (True, b)]:
                     bases, quals = pair[reverse]
                     out.write(f"@{i}\n".encode() + bases + b"\n+\n" + quals + b"\n")
-    counts, ambiguous, _ = read_review._tally(paths, panel)
+    if replay:
+        with closing(sqlite3.connect(":memory:")) as db:
+            capture = read_capture.Capture(db, 1)
+            counts, ambiguous, _ = read_review._tally(paths, panel, capture)
+            assert not capture.dropped
+            genome_tracks.initialize(db)
+            for i in range(0, len(seq), genome_tracks.BLOCK):
+                end = i + genome_tracks.BLOCK
+                db.execute("insert into agi_genome_blocks values(?,?,?,?,?)",
+                           genome_tracks.encode(1, chrom, i+1, seq[i:end].encode(), matrix[:, i:end]))
+            window = ProjectedWindow(db, 1)
+            spans = {t: window.spanning(1, *t) for t in local if max(map(len, t[2:])) > 1}
+    else:
+        counts, ambiguous, _ = read_review._tally(paths, panel)
     for allele, target in zip(alleles, local, strict=True):
         _, pos, ref, alt = target
         tally = counts[target]
@@ -176,7 +193,7 @@ def evidence(root, tmp, case, seq, alleles):
             genome_tracks._point(j + 1 + shift, seq[j], matrix[:, j].tolist())
             for j in range(pos - 1, pos - 1 + len(ref))
         ]
-        yield allele, row, points
+        yield (allele, row, points, spans.get(target)) if replay else (allele, row, points)
     if chrom == "chr7":
         yield repeat_check(seq, shift, fragments)
 
@@ -219,7 +236,7 @@ def repeat_controls(root):
         ("HG002_Illumina50x_GRCh37", "nist", 4444, 117188661),
     ]:
         fragments = defaultdict(dict)
-        with tempfile.TemporaryDirectory(dir=root) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             for r in alignments(
                 root,
                 Path(tmp),
@@ -244,6 +261,11 @@ def repeat_controls(root):
     return observations
 
 
+def assess_probe(a, panel, points, ploidy, spans):
+    review = assess_observations(a, panel, points, ploidy=ploidy)
+    return review_spanning(a, review, spans, panel["reference_pairs"])
+
+
 def evaluate(root, case, examples):
     chrom, start, _, ref, _ = case
     seq = "".join((root / ref).read_text().split()).upper()
@@ -251,11 +273,13 @@ def evaluate(root, case, examples):
     key = "HG001" if chrom == "20" else case[2][:5] if chrom == "chr20" else "20250117"
     positives, negatives = targets(root, chrom, start, seq, key)
     labels = set(positives)
+    # Add one insertion probe at each reference site used for deletion testing.
+    negatives.extend([(c, p, r[0], r[0] + "A") for c, p, r, _ in negatives if len(r) == 2])
     properties = parameter_groups()["retained_reads"]["properties"]
     counters = defaultdict(Counter)
     ploidy = 1 if chrom == "chrX" else 2
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
-        for obs in evidence(root, Path(tmp), case, seq, sorted(positives + negatives)):
+    with tempfile.TemporaryDirectory() as tmp:
+        for obs in evidence(root, Path(tmp), case, seq, sorted(positives + negatives), replay=True):
             if isinstance(obs, dict):
                 truth = {a[2:] for a in positives if a[1] == 117548606}
                 assert truth == {("ATG", "A"), ("ATG", "ATGTG")}
@@ -263,11 +287,34 @@ def evaluate(root, case, examples):
                 assert not pair or pair == {(10, 7), (12, 7)}
                 counters["CFTR"] = obs
                 continue
-            a, panel, points = obs
+            a, panel, points, spans = obs
             state = assess_observations(a, panel, points, ploidy=ploidy)["state"]
             truth = "alternate" if a in labels else "reference"
             group = truth + ("_snv" if len(a[2]) == len(a[3]) == 1 else "_short")
+            if group == "reference_short" and len(a[3]) > len(a[2]):
+                group = "reference_insertion"
             counters[group][state] += 1
+            if len(a[2]) != len(a[3]):
+                probe = assess_probe(a, panel, points, ploidy, spans)
+                kind = "insertion" if len(a[3]) > len(a[2]) else "deletion"
+                counters["replay_" + truth + "_" + kind][probe["state"]] += 1
+                if truth == "alternate" and probe["state"] == "indel_reference_supported":
+                    raise ValueError(f"false indel reference {a}")
+                if probe["state"] == "indel_reference_supported":
+                    examples.setdefault((key, chrom, kind, "replay"),
+                                        [key, a, panel, points, ploidy, truth, state, spans])
+            for name, thresholds in READ_PROFILES.items():
+                with use_thresholds(thresholds):
+                    observed = assess_probe(a, panel, points, ploidy, spans)
+                called = observed["state"] in {"reference_supported", "indel_reference_supported"}
+                tally = counters[f"comparison_{name}"]
+                tally[truth + "_probes"] += 1
+                if truth == "alternate":
+                    tally["false_reference"] += int(called)
+                    if called:
+                        raise ValueError(f"false reference {a} in {name}")
+                elif called:
+                    tally[observed["state"]] += 1
             for depth in (8, 9, 10):
                 with research_parameters(properties, {READ_DEPTH.name: depth}):
                     review = assess_observations(a, panel, points, ploidy=ploidy)
@@ -284,11 +331,11 @@ def evaluate(root, case, examples):
                     tally["reference_snv_supported"] += int(supported)
             if state in ("reference_supported", "local_sequence_supported") and truth == "alternate":
                 raise ValueError(f"false reference {a}")
-            if a[1] == 117528429 or state in (
+            if group != 'reference_insertion' and (a[1] == 117528429 or state in (
                 "alternate_evidence",
                 "reference_supported",
                 "local_sequence_supported",
-            ):
+            )):
                 examples.setdefault((key, chrom, group, state), [key, a, panel, points, ploidy, truth, state])
     return counters
 
@@ -312,6 +359,10 @@ if __name__ == "__main__":
     results["CFTR_additional_controls"] = repeat_controls(args.root)
     if args.examples:
         args.examples.write_text(
-            "[\n" + ",\n".join(json.dumps(row) for row in examples.values()) + "\n]" + "\n"
+            "[\n" + ",\n".join(json.dumps(row) for row in examples.values() if len(row) == 7) + "\n]" + "\n"
+        )
+        replays = [row for row in examples.values() if len(row) == 8]
+        args.examples.with_name("indels.json").write_text(
+            "[\n" + ",\n".join(json.dumps(row) for row in replays) + "\n]\n"
         )
     print(json.dumps(results, indent=2, sort_keys=True))

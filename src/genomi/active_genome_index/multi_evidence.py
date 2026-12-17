@@ -70,4 +70,6 @@ def describe_event(item):
     item["event_info"] = {k: v for field in raw["info"].split(";") if "=" in field
                           for k, v in [field.split("=", 1)]
                           if k in {"CIPOS", "CIEND", "MATEID", "EVENT", "SVLEN", "CN"}}
+    if "IMPRECISE" in raw["info"].split(";"):
+        item["event_info"]["IMPRECISE"] = True
     return item

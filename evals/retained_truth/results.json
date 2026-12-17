@@ -21,6 +21,61 @@
       "duplicate_sequence_pairs": 0,
       "min_phred": 30,
       "reference_member": 1,
+      "sensitivity": {
+        "changes": [
+          "strict"
+        ],
+        "profiles": [
+          {
+            "candidate_pair": [
+              {
+                "poly_t": 7,
+                "tg": 10
+              },
+              {
+                "poly_t": 7,
+                "tg": 12
+              }
+            ],
+            "name": "default",
+            "state": "candidate_pair",
+            "thresholds": {
+              "min_combined_fraction": 0.75,
+              "min_fraction_per_tract": 0.25,
+              "min_pairs_per_tract": 3
+            }
+          },
+          {
+            "candidate_pair": [
+              {
+                "poly_t": 7,
+                "tg": 10
+              },
+              {
+                "poly_t": 7,
+                "tg": 12
+              }
+            ],
+            "name": "relaxed",
+            "state": "candidate_pair",
+            "thresholds": {
+              "min_combined_fraction": 0.7,
+              "min_fraction_per_tract": 0.2,
+              "min_pairs_per_tract": 2
+            }
+          },
+          {
+            "name": "strict",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.8,
+              "min_fraction_per_tract": 0.35,
+              "min_pairs_per_tract": 6
+            }
+          }
+        ]
+      },
       "spanning_pairs": 14,
       "state": "candidate_pair",
       "windows": [
@@ -110,6 +165,41 @@
       "min_phred": 30,
       "reason": "insufficient_pair_support",
       "reference_member": 1,
+      "sensitivity": {
+        "changes": [],
+        "profiles": [
+          {
+            "name": "default",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.75,
+              "min_fraction_per_tract": 0.25,
+              "min_pairs_per_tract": 3
+            }
+          },
+          {
+            "name": "relaxed",
+            "reason": "insufficient_directional_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.7,
+              "min_fraction_per_tract": 0.2,
+              "min_pairs_per_tract": 2
+            }
+          },
+          {
+            "name": "strict",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.8,
+              "min_fraction_per_tract": 0.35,
+              "min_pairs_per_tract": 6
+            }
+          }
+        ]
+      },
       "spanning_pairs": 21,
       "state": "unresolved",
       "windows": [
@@ -196,6 +286,27 @@
     "alternate_snv": {
       "alternate_evidence": 163
     },
+    "comparison_default": {
+      "alternate_probes": 187,
+      "false_reference": 0,
+      "indel_reference_supported": 299,
+      "reference_probes": 984,
+      "reference_supported": 309
+    },
+    "comparison_relaxed": {
+      "alternate_probes": 187,
+      "false_reference": 0,
+      "indel_reference_supported": 299,
+      "reference_probes": 984,
+      "reference_supported": 309
+    },
+    "comparison_strict": {
+      "alternate_probes": 187,
+      "false_reference": 0,
+      "indel_reference_supported": 299,
+      "reference_probes": 984,
+      "reference_supported": 309
+    },
     "min_read_depth_10": {
       "alternate_probes": 187,
       "alternate_probes_depth_8_or_9": 2,
@@ -216,6 +327,11 @@
       "false_reference": 0,
       "reference_snv_probes": 328,
       "reference_snv_supported": 309
+    },
+    "reference_insertion": {
+      "conflicting_evidence": 3,
+      "insufficient_evidence": 16,
+      "local_sequence_supported": 309
     },
     "reference_short": {
       "conflicting_evidence": 6,
@@ -227,6 +343,26 @@
       "conflicting_evidence": 2,
       "insufficient_evidence": 16,
       "reference_supported": 309
+    },
+    "replay_alternate_deletion": {
+      "alternate_evidence": 8,
+      "conflicting_evidence": 4
+    },
+    "replay_alternate_insertion": {
+      "alternate_evidence": 9,
+      "conflicting_evidence": 3
+    },
+    "replay_reference_deletion": {
+      "conflicting_evidence": 6,
+      "indel_reference_supported": 155,
+      "insufficient_evidence": 16,
+      "local_sequence_supported": 151
+    },
+    "replay_reference_insertion": {
+      "conflicting_evidence": 3,
+      "indel_reference_supported": 144,
+      "insufficient_evidence": 16,
+      "local_sequence_supported": 165
     }
   },
   "HG002_GRCh38_chr20": {
@@ -236,6 +372,27 @@
     },
     "alternate_snv": {
       "alternate_evidence": 202
+    },
+    "comparison_default": {
+      "alternate_probes": 233,
+      "false_reference": 0,
+      "indel_reference_supported": 289,
+      "reference_probes": 918,
+      "reference_supported": 297
+    },
+    "comparison_relaxed": {
+      "alternate_probes": 233,
+      "false_reference": 0,
+      "indel_reference_supported": 291,
+      "reference_probes": 918,
+      "reference_supported": 297
+    },
+    "comparison_strict": {
+      "alternate_probes": 233,
+      "false_reference": 0,
+      "indel_reference_supported": 287,
+      "reference_probes": 918,
+      "reference_supported": 296
     },
     "min_read_depth_10": {
       "alternate_probes": 233,
@@ -258,6 +415,11 @@
       "reference_snv_probes": 306,
       "reference_snv_supported": 297
     },
+    "reference_insertion": {
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 7,
+      "local_sequence_supported": 297
+    },
     "reference_short": {
       "conflicting_evidence": 4,
       "insufficient_evidence": 7,
@@ -267,6 +429,26 @@
       "conflicting_evidence": 2,
       "insufficient_evidence": 7,
       "reference_supported": 297
+    },
+    "replay_alternate_deletion": {
+      "alternate_evidence": 7,
+      "conflicting_evidence": 6
+    },
+    "replay_alternate_insertion": {
+      "alternate_evidence": 15,
+      "conflicting_evidence": 3
+    },
+    "replay_reference_deletion": {
+      "conflicting_evidence": 4,
+      "indel_reference_supported": 145,
+      "insufficient_evidence": 7,
+      "local_sequence_supported": 150
+    },
+    "replay_reference_insertion": {
+      "conflicting_evidence": 2,
+      "indel_reference_supported": 144,
+      "insufficient_evidence": 7,
+      "local_sequence_supported": 153
     }
   },
   "HG002_GRCh38_chr7": {
@@ -282,6 +464,41 @@
       "min_phred": 30,
       "reason": "insufficient_pair_support",
       "reference_member": 1,
+      "sensitivity": {
+        "changes": [],
+        "profiles": [
+          {
+            "name": "default",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.75,
+              "min_fraction_per_tract": 0.25,
+              "min_pairs_per_tract": 3
+            }
+          },
+          {
+            "name": "relaxed",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.7,
+              "min_fraction_per_tract": 0.2,
+              "min_pairs_per_tract": 2
+            }
+          },
+          {
+            "name": "strict",
+            "reason": "insufficient_pair_support",
+            "state": "unresolved",
+            "thresholds": {
+              "min_combined_fraction": 0.8,
+              "min_fraction_per_tract": 0.35,
+              "min_pairs_per_tract": 6
+            }
+          }
+        ]
+      },
       "spanning_pairs": 17,
       "state": "unresolved",
       "windows": [
@@ -367,6 +584,27 @@
       "alternate_evidence": 131,
       "insufficient_evidence": 4
     },
+    "comparison_default": {
+      "alternate_probes": 174,
+      "false_reference": 0,
+      "indel_reference_supported": 311,
+      "reference_probes": 981,
+      "reference_supported": 303
+    },
+    "comparison_relaxed": {
+      "alternate_probes": 174,
+      "false_reference": 0,
+      "indel_reference_supported": 312,
+      "reference_probes": 981,
+      "reference_supported": 303
+    },
+    "comparison_strict": {
+      "alternate_probes": 174,
+      "false_reference": 0,
+      "indel_reference_supported": 311,
+      "reference_probes": 981,
+      "reference_supported": 303
+    },
     "min_read_depth_10": {
       "alternate_probes": 174,
       "alternate_probes_depth_8_or_9": 1,
@@ -388,6 +626,11 @@
       "reference_snv_probes": 327,
       "reference_snv_supported": 303
     },
+    "reference_insertion": {
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 22,
+      "local_sequence_supported": 303
+    },
     "reference_short": {
       "conflicting_evidence": 5,
       "insufficient_evidence": 21,
@@ -397,6 +640,26 @@
       "conflicting_evidence": 2,
       "insufficient_evidence": 22,
       "reference_supported": 303
+    },
+    "replay_alternate_deletion": {
+      "alternate_evidence": 12,
+      "conflicting_evidence": 10
+    },
+    "replay_alternate_insertion": {
+      "alternate_evidence": 8,
+      "conflicting_evidence": 9
+    },
+    "replay_reference_deletion": {
+      "conflicting_evidence": 5,
+      "indel_reference_supported": 152,
+      "insufficient_evidence": 21,
+      "local_sequence_supported": 149
+    },
+    "replay_reference_insertion": {
+      "conflicting_evidence": 2,
+      "indel_reference_supported": 159,
+      "insufficient_evidence": 22,
+      "local_sequence_supported": 144
     }
   },
   "HG002_GRCh38_chrX": {
@@ -406,6 +669,27 @@
     },
     "alternate_snv": {
       "alternate_evidence": 47
+    },
+    "comparison_default": {
+      "alternate_probes": 63,
+      "false_reference": 0,
+      "indel_reference_supported": 297,
+      "reference_probes": 1104,
+      "reference_supported": 308
+    },
+    "comparison_relaxed": {
+      "alternate_probes": 63,
+      "false_reference": 0,
+      "indel_reference_supported": 326,
+      "reference_probes": 1104,
+      "reference_supported": 322
+    },
+    "comparison_strict": {
+      "alternate_probes": 63,
+      "false_reference": 0,
+      "indel_reference_supported": 194,
+      "reference_probes": 1104,
+      "reference_supported": 217
     },
     "min_read_depth_10": {
       "alternate_probes": 63,
@@ -428,6 +712,11 @@
       "reference_snv_probes": 368,
       "reference_snv_supported": 311
     },
+    "reference_insertion": {
+      "conflicting_evidence": 2,
+      "insufficient_evidence": 58,
+      "local_sequence_supported": 308
+    },
     "reference_short": {
       "conflicting_evidence": 4,
       "insufficient_evidence": 61,
@@ -438,6 +727,26 @@
       "conflicting_evidence": 1,
       "insufficient_evidence": 58,
       "reference_supported": 308
+    },
+    "replay_alternate_deletion": {
+      "alternate_evidence": 5,
+      "conflicting_evidence": 5
+    },
+    "replay_alternate_insertion": {
+      "alternate_evidence": 2,
+      "conflicting_evidence": 4
+    },
+    "replay_reference_deletion": {
+      "conflicting_evidence": 4,
+      "indel_reference_supported": 142,
+      "insufficient_evidence": 61,
+      "local_sequence_supported": 161
+    },
+    "replay_reference_insertion": {
+      "conflicting_evidence": 2,
+      "indel_reference_supported": 155,
+      "insufficient_evidence": 58,
+      "local_sequence_supported": 153
     }
   },
   "HG003_GRCh38_chr20": {
@@ -447,6 +756,27 @@
     },
     "alternate_snv": {
       "alternate_evidence": 206
+    },
+    "comparison_default": {
+      "alternate_probes": 240,
+      "false_reference": 0,
+      "indel_reference_supported": 295,
+      "reference_probes": 921,
+      "reference_supported": 303
+    },
+    "comparison_relaxed": {
+      "alternate_probes": 240,
+      "false_reference": 0,
+      "indel_reference_supported": 297,
+      "reference_probes": 921,
+      "reference_supported": 303
+    },
+    "comparison_strict": {
+      "alternate_probes": 240,
+      "false_reference": 0,
+      "indel_reference_supported": 294,
+      "reference_probes": 921,
+      "reference_supported": 303
     },
     "min_read_depth_10": {
       "alternate_probes": 240,
@@ -469,6 +799,10 @@
       "reference_snv_probes": 307,
       "reference_snv_supported": 303
     },
+    "reference_insertion": {
+      "insufficient_evidence": 4,
+      "local_sequence_supported": 303
+    },
     "reference_short": {
       "insufficient_evidence": 4,
       "local_sequence_supported": 303
@@ -476,6 +810,24 @@
     "reference_snv": {
       "insufficient_evidence": 4,
       "reference_supported": 303
+    },
+    "replay_alternate_deletion": {
+      "alternate_evidence": 10,
+      "conflicting_evidence": 6
+    },
+    "replay_alternate_insertion": {
+      "alternate_evidence": 14,
+      "conflicting_evidence": 4
+    },
+    "replay_reference_deletion": {
+      "indel_reference_supported": 151,
+      "insufficient_evidence": 4,
+      "local_sequence_supported": 152
+    },
+    "replay_reference_insertion": {
+      "indel_reference_supported": 144,
+      "insufficient_evidence": 4,
+      "local_sequence_supported": 159
     }
   }
 }

@@ -11,6 +11,7 @@ from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation, OperationError
 from genomi.runtime.job_context import operation_context_fingerprint
 from genomi.runtime.paths import genomi_data_root
+from tests.support.matrix.clinvar_release import assert_unassessed_profiles
 from tests.test_rare_variants import RareVariantTestCase, SINGLE, VCF_HEADER, _clinvar_row
 
 SCREEN = "rare_variants.screen_secondary_findings"
@@ -102,9 +103,15 @@ class TargetedScreenTests(RareVariantTestCase):
         for path in self.paths:
             Path(path).unlink()
         snapshot = selected()
-        current = call_operation(SCREEN, {})
+        current = call_operation(SCREEN, {"compare_thresholds": False})
         for original, reviewed in zip(before["genes"], current["genes"], strict=True):
             self.assertEqual({key: reviewed[key] for key in original}, original)
+        compared = call_operation("genomi.invoke", {"tool": SCREEN, "params": {"compare_thresholds": True}})
+        self.assertEqual(compared["genes"], current["genes"])
+        self.assertEqual(compared["findings"], current["findings"])
+        self.assertEqual(compared["read_review"]["rows"], current["read_review"]["rows"])
+        coverage = current["evidence_envelope"]["coverage"]
+        assert_unassessed_profiles(self, compared, has_read_assessments="technical_assessment" in coverage)
         report = current["read_review"]
         self.assertEqual(report["agi_snapshot_id"], snapshot)
         self.assertEqual(report["identity_check"]["compared_site_count"], 176)
@@ -169,6 +176,7 @@ class TargetedScreenTests(RareVariantTestCase):
         targets = [
             ("X", offset + 500, seq[499], change(500)),
             ("X", offset + 510, seq[509:511], seq[509]),
+            ("X", offset + 520, seq[519], seq[519] + next(b for b in "ACGT" if b not in seq[519:521])),
             ("X", offset + 550, seq[549], change(550)),
         ]
         calls = Path("blocks.g.vcf")
@@ -184,7 +192,7 @@ class TargetedScreenTests(RareVariantTestCase):
             out.writelines(header)
             for i, (chrom, pos, base, alt) in enumerate(targets, 1):
                 out.write(_clinvar_row(chrom, pos, i, base, alt, "Pathogenic", SINGLE, "GLA",
-                                        "SO:0001583|missense_variant" if len(base) == 1 else
+                                        "SO:0001583|missense_variant" if len(base) == len(alt) == 1 else
                                         "SO:0001589|frameshift_variant") + "\n")
         for mate, path in enumerate(self.paths, 1):
             with gzip.open(path, "rt") as stream:
@@ -205,7 +213,7 @@ class TargetedScreenTests(RareVariantTestCase):
         agi_reader = open_reader(run["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE, genome_build="GRCh38")
         report = call_operation(SCREEN, {})
         gene = next(row for row in report["genes"] if row["gene"] == "GLA")
-        self.assertEqual(gene["not_assessed_reasons"], {"limited_reference_block_depth": 3})
+        self.assertEqual(gene["not_assessed_reasons"], {"limited_reference_block_depth": 4})
         rows = report["read_review"]["rows"]
         self.assertEqual([(r["pos"], r["reference_pairs"]) for r in rows], [(a[1], 16) for a in targets])
         for allele in targets:
@@ -217,8 +225,20 @@ class TargetedScreenTests(RareVariantTestCase):
         self.assertEqual(assessed[targets[0]]["state"], "reference_supported")
         self.assertEqual(assessed[targets[1]]["state"], "local_sequence_supported")
         self.assertEqual(assessed[targets[1]]["spanning_pairs"]["distinct_sequences"], 16)
-        self.assertEqual(assessed[targets[2]]["state"], "insufficient_evidence")
-        self.assertEqual(gene["technical_assessment"]["assessed_variant_count"], 1)
+        self.assertEqual(assessed[targets[1]]["indel_limitation"], "shiftable_indel")
+        self.assertEqual(assessed[targets[0]]["reference_block_minimum"], 8)
+        self.assertEqual(assessed[targets[0]]["minimum_depth"], 16)
+        self.assertEqual([r["q20_depth"] for r in report["site_depths"]], [16, 16, 16, 16])
+        self.assertEqual(report["sensitivity"]["state"], "compared")
+        limited = call_operation(SCREEN, {"min_read_depth": 17})
+        self.assertEqual(limited["sensitivity"], report["sensitivity"])
+        self.assertEqual(limited["evidence_envelope"]["coverage"]["site_depth"]["states"],
+                         {"insufficient_site_depth": 4})
+        self.assertEqual(limited["evidence_envelope"]["coverage"]["technical_assessment"]["assessed_variant_count"], 0)
+        self.assertEqual(assessed[targets[2]]["state"], "indel_reference_supported")
+        self.assertEqual(assessed[targets[2]]["local_genotype"], "0")
+        self.assertEqual(assessed[targets[3]]["state"], "insufficient_evidence")
+        self.assertEqual(gene["technical_assessment"]["assessed_variant_count"], 2)
         coverage = report["evidence_envelope"]["coverage"]["technical_assessment"]
         self.assertEqual(coverage["not_assessed_variant_count"], 2)
         for chrom, pos, base, alt in targets:

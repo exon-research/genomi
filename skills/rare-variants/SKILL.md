@@ -140,7 +140,7 @@ variants.
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
-**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 
@@ -149,9 +149,10 @@ variants.
 **Result semantics**: A finding is a ClinVar-classified variant observed in this genome and needs clinical confirmation. A gene with no finding is clear only for its assessed variants; the per-gene counts say how many that was.
 
 Omit `fastq_pair` to reuse retained evidence. Check each lane and
-`unretained_target_count`. Only single-base `reference_supported` rows
-add to `technical_assessment`. Inspect `retained_assessment` for reasons.
-Short events still require review. For fresh scans, supply approved R1
+`unretained_target_count`. Only `reference_supported` and `indel_reference_supported` add to
+`technical_assessment`. Check `site_depths` for measured depth,
+`structural_review` for long deletions and `sensitivity.changes` for
+decisions that change across read cutoffs. Depth alone cannot exclude a deletion. For fresh scans, supply approved R1
 and R2 paths in order. A matching reference and identity markers are
 required. Poll the returned job. Report pair counts separately. They do
 not establish depth, genotype or absence. Strict counts stay unchanged.

@@ -3,8 +3,10 @@
 from collections import Counter
 from functools import lru_cache
 
+from ..runtime.parameters.observations import READ_DEPTH
 from . import genome_tracks, read_capture
-from .paired_windows import WIDTH, reverse
+from .paired_windows import WIDTH
+from .retained_indels import spanning_counts
 
 
 class ProjectedWindow:
@@ -44,32 +46,12 @@ class ProjectedWindow:
         if not all(left + right):
             return {}
         before, after = (''.join(p["reference"] for p in flank).encode() for flank in (left, right))
-        counts = Counter()
-        distinct = set()
-        for payload, in self.db.execute(
+        payloads = self.db.execute(
             "select payload from agi_read_pairs where member=? and chrom=? and pos=?",
             (panel_member, chrom, pos),
-        ):
-            pair = read_capture._decode(payload)
-            seen = set()
-            for mate in ("r1", "r2"):
-                bases = pair[mate].upper().encode()
-                scores = pair[mate + "_quality"].encode()
-                for seq, quality in ((bases, scores), (reverse(bases), scores[::-1])):
-                    i = seq.find(before)
-                    while i >= 0:
-                        j = i + WIDTH
-                        end = seq.find(after, j)
-                        if end >= j and min(quality[j-1:end+1]) >= 63:
-                            seen.add(seq[j:end].decode())
-                        i = seq.find(before, i + 1)
-            if seen == {ref}:
-                distinct.add((pair["r1"].upper(), pair["r2"].upper()))
-                counts["reference"] += 1
-            elif seen:
-                counts["alternate" if seen == {alt} else "other"] += 1
-        return {"reference": counts["reference"], "distinct_sequences": len(distinct),
-                "alternate": counts["alternate"], "other": counts["other"]}
+        )
+        pairs = (read_capture._decode(payload) for payload, in payloads)
+        return spanning_counts(pairs, before, after, ref, alt)
 
     def span_summary(self, chrom, pos, ref):
         """Include zero-depth positions in the denominator of structural reviews."""
@@ -91,6 +73,7 @@ class ProjectedWindow:
             if total >= midpoint:
                 break
         return dict(reference_span=len(ref), minimum_depth=min(histogram), lower_median_depth=depth,
-                    positions_at_depth_10=sum(v for k, v in histogram.items() if k >= 10),
+                    min_read_depth=READ_DEPTH.value(),
+                    positions_at_min_depth=sum(v for k, v in histogram.items() if k >= READ_DEPTH.value()),
                     maximum_deletions=deleted, missing_positions=missing,
                     reference_mismatches=mismatches, saturated_positions=saturated)

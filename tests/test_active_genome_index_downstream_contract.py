@@ -12,7 +12,7 @@ from genomi.active_genome_index.active_genome_index import active_genome_index_r
 from genomi.capabilities.analytical_grounding.analytical_grounding.library import (
     analytical_library_path,
 )
-from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
+from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
 
@@ -36,7 +36,7 @@ from tests.support.matrix.capability_contract import (
     SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS,
     STATEFUL_RUNTIME_EXECUTABLE_OPERATIONS,
 )
-from tests.support.matrix.clinvar_release import installed_clinvar_release
+from tests.support.matrix.clinvar_release import assert_unassessed_profiles, installed_clinvar_release
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.matrix.source_external_operations import assert_external_source_operations
 from tests.support.matrix.source_runtime_operations import assert_stateful_runtime_operations
@@ -101,6 +101,7 @@ class ActiveGenomeIndexDownstreamContractTests(
                 clinvar_vcf = self._write_clinvar_fixture(Path("contract.clinvar.vcf"))
                 import_clinvar_vcf(clinvar_vcf, clinvar_db, source_version="contract-fixture", genome_build="GRCh37")
                 build_clinvar_rsid_index(clinvar_db, force=True)
+                build_clinvar_gene_index(clinvar_db, force=True)
 
                 for contract in self._source_contract_cases():
                     with self.subTest(source=contract.case_id):
@@ -850,14 +851,17 @@ class ActiveGenomeIndexDownstreamContractTests(
                 else "variant_alleles_with_a_clinvar_record",
             )
         with self.subTest(source=contract.case_id, contract="rare_variants.screen_secondary_findings"):
-            screen = call_operation("rare_variants.screen_secondary_findings", {"db": str(clinvar_db)})
+            screen = call_operation(
+                "rare_variants.screen_secondary_findings", {"db": str(clinvar_db), "compare_thresholds": True}
+            )
+            assert_unassessed_profiles(self, screen)
             self.assertEqual(screen["status"], "completed", screen)
-            # The contract ClinVar fixture holds no secondary-findings gene, so
-            # every source format reports each gene as having nothing to assess.
+            # Only the GLA target is on the screening list and it is off-panel.
             self.assertEqual(screen["coverage_state"], "in_scope_empty")
             self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
             self.assertEqual(
-                {gene["screen_state"] for gene in screen["genes"]}, {"no_listed_variants_in_installed_clinvar"}
+                {gene["screen_state"] for gene in screen["genes"]},
+                {"no_listed_variants_in_installed_clinvar", "not_assessed"},
             )
             scope = screen["evidence_envelope"]["coverage"]["genome_source_scope"]
             if is_array:

@@ -1207,7 +1207,7 @@
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
-          "repeat_support"
+          "repeat_support", "threshold_comparison"
         ],
         "properties": {
           "agi_snapshot_id": {

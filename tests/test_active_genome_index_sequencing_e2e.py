@@ -18,12 +18,12 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
 from genomi.capabilities.health_markers import catalog as health_marker_catalog
-from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
+from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_screen_journal
 
 from tests.support.matrix.capability_contract import SOURCE_FORMAT_MATRIX_OPERATIONS
-from tests.support.matrix.clinvar_release import installed_clinvar_release
+from tests.support.matrix.clinvar_release import UNOBSERVED_GLA, assert_unassessed_profiles, installed_clinvar_release
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 SYNTHETIC_ALT_READ_COUNT = 12
@@ -62,9 +62,12 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         read[pos - 1 - start] = alt
         return start, "".join(read)
 
-    def _write_bam(self, path: Path, *, start: int, read: str) -> None:
+    def _write_alignment(self, path: Path, *, reference: Path, start: int, read: str) -> None:
         header = {"HD": {"VN": "1.6"}, "SQ": [{"SN": "1", "LN": 1000}]}
-        with pysam.AlignmentFile(str(path), "wb", header=header) as handle:
+        cram = path.suffix == ".cram"
+        with pysam.AlignmentFile(
+            str(path), "wc" if cram else "wb", header=header, reference_filename=str(reference) if cram else None,
+        ) as handle:
             for index in range(SYNTHETIC_ALT_READ_COUNT):
                 segment = pysam.AlignedSegment()
                 segment.query_name = f"alt{index}"
@@ -119,6 +122,7 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
                         "CLNREVSTAT=criteria_provided,_single_submitter;"
                         "CLNDN=Native_sequencing_contract_condition;GENEINFO=NATIVE1:910001"
                     ),
+                    UNOBSERVED_GLA,
                 ]
             )
             + "\n",
@@ -262,6 +266,7 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         clinvar_vcf = self._write_native_clinvar_fixture(root / "native.clinvar.vcf", pos=pos, ref=ref, alt=alt)
         import_clinvar_vcf(clinvar_vcf, clinvar_db, source_version="native-fixture", genome_build="GRCh37")
         build_clinvar_rsid_index(clinvar_db, force=True)
+        build_clinvar_gene_index(clinvar_db, force=True)
         gencode_gtf = analytical_library_path("gencode-grch37")
         gencode_gtf.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(gencode_gtf, "wt", encoding="utf-8") as handle:
@@ -330,7 +335,7 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
             self.assertEqual(review["clinvar"]["summary"]["total_match_variants"], 1)
             recorded = run("evidence_updates.record_finding_snapshot")
             self.assertEqual(recorded["finding_snapshot"]["finding_count"], 1)
-        later_release = release.replace("CLNSIG=Pathogenic", "CLNSIG=Likely_benign")
+        later_release = release.replace("CLNSIG=Pathogenic", "CLNSIG=Likely_benign", 1)
         with installed_clinvar_release(self.genomi_home, later_release, file_date="2026-02-02"):
             compared = run("evidence_updates.compare_finding_snapshot")
             self.assertEqual(compared["change_counts"]["reclassified"], 1)
@@ -401,7 +406,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         candidate, = triage["candidates"]
         self.assertEqual(candidate["genotype"]["call_source"], "sequencing_variant_call")
         self.assertEqual(candidate["review_tier"], "pathogenic_assertion_with_review_criteria")
-        secondary = run("rare_variants.screen_secondary_findings", {"db": str(clinvar_db)})
+        secondary = run(
+            "rare_variants.screen_secondary_findings", {"db": str(clinvar_db), "compare_thresholds": True}
+        )
+        assert_unassessed_profiles(self, secondary)
         self.assertEqual(secondary["coverage_state"], "in_scope_empty")
         self.assertEqual(secondary["evidence_envelope"]["finding_state"], "not_assessed")
 
@@ -494,18 +502,24 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         self.assertEqual(support["sample_observation"]["agi_source_format"], source_format)
 
     def test_bam_parse_calls_variants_with_native_tools(self) -> None:
+        self._check_alignment("bam")
+
+    def test_cram_parse_calls_variants_with_native_tools(self) -> None:
+        self._check_alignment("cram")
+
+    def _check_alignment(self, source_format: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             reference, pos, ref, alt, sequence = self._reference_and_variant(root)
             start, read = self._alt_read(sequence, pos=pos, alt=alt)
-            bam = root / "PGP_PUBLIC_NATIVE.bam"
-            self._write_bam(bam, start=start, read=read)
+            alignment = root / f"PGP_PUBLIC_NATIVE.{source_format}"
+            self._write_alignment(alignment, reference=reference, start=start, read=read)
 
             self.approve_access()
             parsed = call_operation(
                 "genomi.parse_source",
                 {
-                    "source": str(bam),
+                    "source": str(alignment),
                     "reference_fasta": str(reference),
                     "genome_build": "GRCh37",
                     "force": True,
@@ -513,17 +527,17 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
             )
 
             self.assertEqual(parsed["status"], "completed", parsed)
-            self.assertEqual(parsed["source_format"], "bam")
+            self.assertEqual(parsed["source_format"], source_format)
             self.assertIn(
-                "materialize-variants-from-bam",
+                f"materialize-variants-from-{source_format}",
                 [step["name"] for step in parsed["steps"]],
             )
             checked = call_operation("active_genome_index.verify_integrity", {
                 "agi_snapshot_id": parsed["active_genome_index"]["agi_snapshot_id"],
             })
             self.assertGreater(checked["alignment_depth_runs"], 0)
-            self._assert_variant_support(pos=pos, ref=ref, alt=alt, source_format="bam")
-            self._assert_native_downstream_contract(root=root, pos=pos, ref=ref, alt=alt, source_format="bam")
+            self._assert_variant_support(pos=pos, ref=ref, alt=alt, source_format=source_format)
+            self._assert_native_downstream_contract(root=root, pos=pos, ref=ref, alt=alt, source_format=source_format)
 
     def test_fastq_parse_aligns_and_calls_variants_with_native_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

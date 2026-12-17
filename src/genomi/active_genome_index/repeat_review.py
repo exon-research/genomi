@@ -7,7 +7,8 @@ checks, never additional votes, a genotype probability or a claim of phase.
 from collections import Counter, defaultdict
 import json
 
-from ..runtime.parameters.observations import COMBINED_FRACTION, TRACT_FRACTION, TRACT_PAIRS
+from ..runtime.parameters.observations import COMBINED_FRACTION, COMPARE, TRACT_FRACTION, TRACT_PAIRS
+from ..runtime.parameters.sensitivity import REPEAT_PROFILES, use_thresholds
 from . import genome_tracks, read_capture
 from .paired_windows import WIDTH
 from .repeat_windows import CFTR_LEFT, Repeat, _PATTERN, _REFERENCE
@@ -209,14 +210,29 @@ def review(db, panel):
         return dict(result, reason="incomplete_repeat_replay")
     if duplicates or ambiguous:
         return dict(result, reason="duplicate_or_ambiguous_fragments")
+    result.update(_decision(windows))
+    if COMPARE.value():
+        profiles = []
+        for name, thresholds in REPEAT_PROFILES.items():
+            with use_thresholds(thresholds):
+                profiles.append(dict(name=name, thresholds=dict(thresholds), **_decision(windows)))
+        result["sensitivity"] = {
+            "profiles": profiles,
+            "changes": [r["name"] for r in profiles[1:]
+                        if (r["state"], r.get("candidate_pair")) !=
+                        (profiles[0]["state"], profiles[0].get("candidate_pair"))],
+        }
+    return result
+
+
+def _decision(windows):
     rankings = [_rank(window) for window in windows]
     for rank in rankings:
         if isinstance(rank, str):
-            return dict(result, reason=rank)
+            return dict(state="unresolved", reason=rank)
     if not all(rank == rankings[0] for rank in rankings):
-        return dict(result, reason="window_dependent_pair")
+        return dict(state="unresolved", reason="window_dependent_pair")
     return dict(
-        result,
         state="candidate_pair",
         candidate_pair=[
             {"tg": t["tg"], "poly_t": t["poly_t"]} for t in windows[0]["tracts"][:2]
