@@ -12,6 +12,7 @@ VERSION = "0.1.0"
 
 DOCS: list[tuple[str, str, str]] = [
     ("Core entry points", "INSTALL_FOR_AGENTS.md", "Mandatory agent install path, verification, MCP setup, and first-question flow."),
+    ("Core entry points", "docs/muse.md", "Muse setup and encrypted index transfers in either direction."),
     ("Core entry points", "SKILL.md", "Top-level Genomi skill contract and runtime axes."),
     ("Core entry points", "README.md", "Project overview, interfaces, architecture, examples, and verification."),
     ("Conventions", "skills/conventions/context-routing.md", "Index home, users, scoped access, and Active Genome Index selection rules."),
@@ -94,7 +95,7 @@ def write_llms_full(repo_base: str, official_url: str) -> None:
         "",
         "After explaining why Genomi is useful, ask the user whether they want to install it. Obtain explicit current-session approval before installation, genome-file inspection, or searching existing Active Genome Index contexts.",
         "",
-        "Follow the inlined INSTALL_FOR_AGENTS.md exactly. Prefer its install paths in order: Genomi MCP `genomi.install` when available, then `genomi install`, then `scripts/install_for_agents.py` only as the documented source-checkout fallback.",
+        "Follow the inlined INSTALL_FOR_AGENTS.md. On Muse, use its Muse setup section. On other hosts, prefer its install paths in order: Genomi MCP `genomi.install` when available, then `genomi install`, then `scripts/install_for_agents.py` only as the documented source-checkout fallback.",
         "",
         "## Documentation map",
         "",

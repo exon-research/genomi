@@ -30,6 +30,9 @@ tools:
   - active_genome_index.export_backup
   - active_genome_index.verify_backup
   - active_genome_index.restore_backup
+  - active_genome_index.prepare_transfer
+  - active_genome_index.export_transfer
+  - active_genome_index.restore_transfer
   - active_genome_index.inspect_reads
   - active_genome_index.reanalyze
   - active_genome_index.move_originals
@@ -235,6 +238,26 @@ Restore a verified local AGI backup into the confirmed profile without importing
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
 
 Supply the expected digest, the confirmed profile nickname and a backup explicitly selected for this session. Restoration selects a new local snapshot and grants access in this session only.
+
+### active_genome_index.prepare_transfer
+
+On the receiving computer, return the public age recipient for this Genomi home.
+
+**Params**: none.
+
+### active_genome_index.export_transfer
+
+On the sending computer, confirm the selected snapshot, new local .agi.age path and exact public recipient from the receiver. A copy contains sensitive indexed observations, including retained read evidence, without archived originals.
+
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required).
+
+Give the user the ciphertext SHA-256 separately. Only transfer the encrypted file through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
+
+### active_genome_index.restore_transfer
+
+Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
+
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
 
 ### active_genome_index.inspect_reads
 

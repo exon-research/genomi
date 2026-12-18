@@ -38,6 +38,25 @@ def _round_trip(tmp_path, monkeypatch, source, originals, **options):
     selected = context.active_accessible_agi_record()
     assert restored["agi_snapshot_id"] == selected["agi_snapshot_id"]
     assert selected["agi_member_digests"] == expected
+
+    # Exercise the same downstream capabilities after a second, encrypted hop.
+    receiving_home = str(tmp_path / "muse")
+    with monkeypatch.context() as receiver:
+        receiver.setenv("GENOMI_HOME", receiving_home)
+        recipient = call_operation("active_genome_index.prepare_transfer", {})["recipient"]
+    package = str(tmp_path / "index.agi.age")
+    sent = call_operation("active_genome_index.export_transfer", {
+        "agi_snapshot_id": selected["agi_snapshot_id"], "recipient": recipient,
+        "destination": package, "confirmed_by_user": True,
+    })
+    monkeypatch.setenv("GENOMI_HOME", receiving_home)
+    monkeypatch.setenv("GENOMI_SESSION_ID", "new-muse-session")
+    received = call_operation("active_genome_index.restore_transfer", {
+        "backup": package, "sha256": sent["sha256"], "user_nickname": "Muse owner", "confirmed_by_user": True,
+    })
+    selected = context.active_accessible_agi_record()
+    assert received["agi_snapshot_id"] == sent["agi_snapshot_id"] == selected["agi_snapshot_id"]
+    assert selected["agi_member_digests"] == expected
     # These fixtures supply direct calls, an array, alignments, or FASTQ
     # observations with no retained targets. None can corroborate a gap using
     # paired fragments plus corresponding genome counts at this allele.

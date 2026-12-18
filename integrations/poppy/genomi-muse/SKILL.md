@@ -1,0 +1,46 @@
+---
+name: genomi-muse
+description: Install Genomi on the user's Muse computer, verify its local tools, and help copy an encrypted Active Genome Index to Muse or back to another computer.
+---
+
+# Genomi on Muse
+
+Use this workflow when the user requests Genomi setup or migration. Discovery
+alone grants no permission to run code, transfer files or read an index.
+Explain that the Muse computer runs in the cloud. An imported genome or
+restored index is accessible there. The Genomi website serves instructions
+only and accepts no genome uploads.
+
+## Install
+
+Read https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md
+and follow the Muse instructions. Confirm permission to run the installer.
+Ask the same three setup questions one at a time. Reuse choices already given.
+
+1. Choose the reference libraries. Check free space first. Everything needs
+   about 7 GB. For an index transfer alone, offer setup-only.
+2. Choose a persistent Genomi home on the Muse computer. Use the guide's
+   Linux default unless the user chooses another location.
+3. Choose the explanation style. Use the guide's profile IDs.
+
+Use HTTPS for the checkout. Use the selected home, library choice and
+profile with the guide's virtual environment and `--muse` installer.
+Use the custom skill directory Muse reports if it differs from the default.
+Check that Muse can load the installed `genomi` skill and its local stdio
+client. Report any missing runtime permissions or dependencies. Keep the
+server private. Offer a new import or an encrypted transfer, or stop here.
+
+## Transfer either way
+
+Follow the installed Genomi skill and its Active Genome Index guidance.
+Update both installations first if the transfer operations are missing.
+Start on the receiving computer with `active_genome_index.prepare_transfer`.
+Confirm its public recipient on the sending computer. Export only the
+approved snapshot with `active_genome_index.export_transfer`. Copy the
+resulting `.agi.age` through a channel the user selects and confirms.
+Obtain the sender's SHA-256 separately. Confirm the receiver's profile and
+file before `active_genome_index.restore_transfer`. Check the restored
+snapshot against the export receipt and summarize it. Keep the original.
+Reverse sender and receiver for the return trip. Each side keeps its own
+private key. Never place a key, index, source file or observation in a
+Poppy request.

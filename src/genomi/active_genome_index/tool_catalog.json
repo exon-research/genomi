@@ -21,15 +21,18 @@
         "active_genome_index.clear_selection",
         "active_genome_index.collect_archive",
         "active_genome_index.export_backup",
+        "active_genome_index.export_transfer",
         "active_genome_index.extract_originals",
         "active_genome_index.inspect_reads",
         "active_genome_index.list",
         "active_genome_index.migrate",
         "active_genome_index.move_originals",
+        "active_genome_index.prepare_transfer",
         "active_genome_index.reanalyze",
         "active_genome_index.remove",
         "active_genome_index.rename_user",
         "active_genome_index.restore_backup",
+        "active_genome_index.restore_transfer",
         "active_genome_index.revoke_access",
         "active_genome_index.select_user",
         "active_genome_index.set_default_user",
@@ -1297,6 +1300,131 @@
       "data_access": [
         "local_artifact_metadata",
         "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.prepare_transfer": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Create or reuse the local age identity and return its public recipient for incoming AGI transfers.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "agi_prepare_transfer_result"
+      ],
+      "context_optional": [],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.export_transfer": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Encrypt an approved AGI for a verified recipient, excluding archived originals.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_snapshot_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "destination": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "confirmed_by_user": {
+            "type": "boolean",
+            "const": true
+          },
+          "recipient": {
+            "type": "string",
+            "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+          }
+        },
+        "required": [
+          "agi_snapshot_id",
+          "destination",
+          "confirmed_by_user",
+          "recipient"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "confirmed_by_user"
+      ],
+      "produces": [
+        "agi_export_transfer_result"
+      ],
+      "context_optional": [],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata",
+        "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.restore_transfer": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Verify and decrypt an index-only transfer and select it for the confirmed local profile.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "backup": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "user_nickname": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confirmed_by_user": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "backup",
+          "sha256",
+          "user_nickname",
+          "confirmed_by_user"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [
+        "confirmed_by_user"
+      ],
+      "produces": [
+        "agi_restore_transfer_result"
+      ],
+      "context_optional": [],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
       ],
       "discovery_role": "focused_tool"
     }

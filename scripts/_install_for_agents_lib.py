@@ -149,7 +149,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Do not install the Genomi host-agent skill.",
     )
-    return parser.parse_args(argv)
+    parser.add_argument("--muse", action="store_true", help="Install the Genomi skill and local MCP client on Muse.")
+    parser.add_argument("--response-profile", choices=("eli5", "patient", "literate", "expert"),
+                        help="Set the Muse response profile through MCP.")
+    args = parser.parse_args(argv)
+    if args.muse and (args.skip_host_skill or args.skip_verify or len(args.host_skill_dir or []) > 1):
+        parser.error("--muse requires skill installation and verification with at most one --host-skill-dir")
+    if args.response_profile and not args.muse:
+        parser.error("--response-profile requires --muse for source bootstrap")
+    return args
 
 
 def resolve_library_selection(value: str | None) -> list[str]:

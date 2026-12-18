@@ -121,6 +121,7 @@ def requires_single_snapshot(operation: str, params: JsonObject) -> bool:
     if operation in {
         "genomi.invoke", "genomi.parse_source", "active_genome_index.migrate",
         "active_genome_index.reanalyze", "active_genome_index.restore_backup",
+        "active_genome_index.restore_transfer",
     } or params.get("include_known_active_genome_indexes"):
         return False
     if (operation in {"variant.resolve", "pharmacogenomics.review_medication"}
@@ -149,6 +150,7 @@ def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> 
         "active_genome_index.extract_originals",
         "active_genome_index.verify_integrity",
         "active_genome_index.export_backup",
+        "active_genome_index.export_transfer",
         "active_genome_index.inspect_reads",
         "active_genome_index.reanalyze",
         "active_genome_index.summarize",

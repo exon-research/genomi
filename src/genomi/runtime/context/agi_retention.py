@@ -75,7 +75,7 @@ def assessment(agi_reader, fmt, evidence, *, mode, verified_originals):
         if verified_originals:
             offline.append("extract_originals")
     if agi_reader.readiness.get("agi_sample_count", 1) == 1:
-        offline.extend(["append", "export_backup"])
+        offline.extend(["append", "export_backup", "export_transfer"])
         # No backup path or independent digest has been supplied to this operation.
         data["backup"] = {
             "export_scope": "analysis_and_archive" if mode == "complete" else "analysis_only",

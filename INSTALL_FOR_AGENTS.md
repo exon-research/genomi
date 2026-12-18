@@ -7,9 +7,7 @@ Official URL: https://www.genomiagent.com/
 
 Welcome 🧬 — you're about to give your AI agent a **genome**. Genomi turns
 a flat DNA file into evidence-grounded answers about variants, genes,
-phenotypes, diseases, ancestry, and drug response — all running locally on
-your machine. No uploads, no cloud round-trips, no "we don't share your
-data, trust us."
+phenotypes, diseases, ancestry, and drug response — running on the computer hosting your agent. On Muse, that computer is in the cloud. See [Muse setup](#muse-setup).
 
 ## For Humans
 
@@ -68,6 +66,8 @@ see what your agent can now do.
 ---
 
 ## For LLM Agents
+
+On Muse, use the home check below, then go directly to [Muse setup](#muse-setup).
 
 Hey agent — you're installing Genomi for your user today. This is fun work:
 in a few minutes you're going to hand your assistant something it has never
@@ -315,6 +315,66 @@ package; it provides both `bgzip` and `tabix`.
 command -v bgzip || echo "missing bgzip; on Linux install the tabix package"
 ```
 
+### Muse setup
+
+For a Muse computer, use this section with the setup choices in Steps 0.5–4
+and the verification below. Use the Muse installer for both initial
+setup and updates. It applies Q3 through MCP after setup. Explain that this is a
+cloud installation before offering to copy personal data. A Poppy skill
+provides public instructions. Run scripts only with user permission.
+
+Ask the usual three questions about libraries, the persistent data
+directory, and explanation style. Check Python 3.10+, Git, venv and disk
+space on the VM. Use `setup-only` if the user chooses to defer all
+reference downloads. A transfer can require multiple times the package
+size in temporary space. Set `GENOMI_HOME` to the absolute path selected
+in Q2 and `LIBRARIES` and `PROFILE` to the Q1 and Q3 values. For an
+existing install, retain its location and settings unless asked to change
+them. Confirm the local checkout is Genomi's before updating it.
+
+```bash
+set -eu
+: "${GENOMI_HOME:?select the persistent home}" "${LIBRARIES:?choose libraries}" "${PROFILE:?choose style}"
+export GENOMI_HOME
+umask 077
+mkdir -p "$GENOMI_HOME"
+repo="$GENOMI_HOME/genomi"
+if [ -d "$repo/.git" ]; then
+  git -C "$repo" pull --ff-only
+else
+  git clone https://github.com/exon-research/genomi.git "$repo"
+fi
+cd "$repo"
+if [ ! -x .venv/bin/python ]; then
+  python3 -m venv .venv
+fi
+.venv/bin/python scripts/install_for_agents.py --muse \
+  --libraries "$LIBRARIES" --response-profile "$PROFILE"
+```
+
+If venv lacks pip, use the Step 6 managed-Python fallback to install
+the package, then run the same Muse installer with `--skip-package`.
+The installer starts a private stdio server, verifies focused transfer
+tools, persists the profile via MCP and links a single `genomi` skill
+under `~/workspace/custom-skills`. When Muse reports a different custom
+skill directory, pass it with `--host-skill-dir`. No remote MCP endpoint
+or personal computer needs to stay online.
+
+Open the installed `genomi/SKILL.md` in that directory and verify Muse
+can use the skill. In a fresh task run this example from the installed
+skill directory. The client starts the shim for this specific home.
+
+```python
+from muse_session import session
+with session() as g:
+    print(g.call("genomi.list_resources", tools={"operation": "active_genome_index.prepare_transfer"}))
+```
+
+Report a discovery or execution limitation if Muse cannot load the skill
+or run the client. Once verified, offer the [encrypted index transfer](https://github.com/exon-research/genomi/blob/master/docs/muse.md)
+in either direction. A new user can instead supply a genome file on
+the VM and follow Step 8. Skip genome access entirely for public questions.
+
 ### Step 5: Source checkout
 
 Skip this step when `$GENOMI_HOME/genomi` already holds the project — you're
@@ -534,8 +594,7 @@ If they decline (skip / no / later), go to Step 9.
 
 #### "What kind of file?"
 
-Answer from this list. Genomi reads any of these locally — **nothing is
-uploaded off-machine**:
+Genomi reads these files on the host computer. Sending a file to Muse places it on the cloud VM.
 
 - **VCF** or **gVCF** from anywhere (`.vcf`, `.vcf.gz`, `.vcf.bz2`,
   `.vcf.xz`, `.gvcf`, `.gvcf.gz`, or a zip/tar archive containing the
@@ -638,9 +697,7 @@ A few pointers so they can actually use Genomi:
    lookup, gnomAD frequencies,
    PRS, functional genomics, sequence utilities, and a journal for
    investigation memory.
-4. **Privacy stays local.** Every reference library is cached on disk;
-   every genome stays on disk; the only network calls are tool-level and
-   clearly marked.
+4. **Privacy depends on the host.** Explain where the index lives and what evidence the agent may send to its model. On Muse the host is the cloud VM.
 
 #### Optional: open GenomiLab
 

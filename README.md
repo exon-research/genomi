@@ -43,7 +43,7 @@ Works with Claude Code, Codex, OpenClaw, Hermes, and any MCP-capable host. It gi
 workspace: your variants in a local [Active Genome Index (AGI)](#what-is-agi),
 public genetics evidence ready to query, memory of what you explored, and
 report tools that turn DNA questions into evidence-backed answers. Your
-genome stays on your machine. The agent does the work.
+index lives on the computer running Genomi. For Muse, that’s your cloud VM.
 
 ## Launch video
 
@@ -91,6 +91,14 @@ timer starts after the response or the last local worker finishes. An open
 GenomiLab workspace keeps the session alive. If the host does not reconnect
 automatically, start a new session. HTTP servers run independently of this
 timeout.
+
+### Install on Muse
+
+Ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json`.
+The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
+installer and a private stdio client on your Muse cloud computer.
+You can [copy a selected index in either direction](docs/muse.md) using
+an encrypted `.agi.age` file. Archived originals stay on the sender.
 
 ## GenomiLab Local Research Workspace (Developer Preview)
 
@@ -438,7 +446,7 @@ I want this for my own health. I want it for my family's health. And I want
 it to be honest — grounded in real evidence, local by default, with the agent
 showing its work instead of guessing from memory.
 
-Raw genome files stay on your machine. Genomi is a workspace, not a static
+Raw genome files stay on the host running Genomi. Genomi is a workspace, not a static
 PDF report. Answers trace back to a source record or they don't get to call
 themselves answers. And the whole thing is built for agents over MCP from
 the start, not bolted on after.
@@ -504,7 +512,7 @@ agent compare them without pretending that one database is the whole truth.
 
 Genomi keeps the most sensitive data close to you.
 
-- Raw genome sources stay on the user's machine.
+- Raw genome sources stay on the chosen host, including the cloud VM for Muse.
 - Genomi creates Active Genome Index records for personal genome files locally so agents query only the
   variants needed for the current question.
 - Genomi asks for current-session approval before read operations use any
@@ -700,7 +708,7 @@ for public-data comparisons, limitations and index migration requirements.
 > [!WARNING]
 > **Experimental. Research and informational use only.**
 > Genomi is not a diagnostic device. It does not replace qualified clinical
-> review for diagnosis or treatment. Raw genome data stays on your machine
+> review for diagnosis or treatment. Raw genome data stays on the selected host
 > by design — but you are still responsible for how you share what comes out
 > of it.
 

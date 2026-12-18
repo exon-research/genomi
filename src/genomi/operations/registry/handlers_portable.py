@@ -26,7 +26,7 @@ def _requested(params: JsonObject, *keys: str) -> list[str]:
 def _perform(operation, *args) -> JsonObject:
     try:
         return operation(*args)
-    except (ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
+    except (OperationError, ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
         raise
     except (BackupError, ArchiveError) as exc:
         reason = str(exc)
@@ -56,3 +56,17 @@ def _agi_verify_backup(params: JsonObject) -> JsonObject:
 def _agi_restore_backup(params: JsonObject) -> JsonObject:
     path, expected, nickname = _requested(params, "backup", "sha256", "user_nickname")
     return _perform(agi_portable.restore_backup, path, expected, nickname.strip())
+
+
+def _agi_prepare_transfer(params: JsonObject) -> JsonObject:
+    return _perform(agi_portable.prepare_transfer)
+
+
+def _agi_export_transfer(params: JsonObject) -> JsonObject:
+    snapshot, destination, recipient = _requested(params, "agi_snapshot_id", "destination", "recipient")
+    return _perform(agi_portable.export_transfer, snapshot, destination, recipient)
+
+
+def _agi_restore_transfer(params: JsonObject) -> JsonObject:
+    path, expected, nickname = _requested(params, "backup", "sha256", "user_nickname")
+    return _perform(agi_portable.restore_transfer, path, expected, nickname.strip())

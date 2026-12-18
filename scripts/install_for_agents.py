@@ -97,7 +97,13 @@ def main(argv: list[str] | None = None) -> int:
 
     configure_genome_source(args)
 
-    install_host_agent_skill(args)
+    if args.muse:
+        from _install_muse import install_muse
+
+        parent = Path(args.host_skill_dir[0]) if args.host_skill_dir else Path.home() / "workspace/custom-skills"
+        install_muse(REPO_ROOT, genomi_command, parent=parent, profile=args.response_profile)
+    else:
+        install_host_agent_skill(args)
 
     if not args.skip_verify:
         _verify("$GENOMI_HOME/bin/genomi tools", [str(genomi_command), "tools"])
@@ -110,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  PATH:        export PATH=\"{genomi_command.parent}:$PATH\"")
     if selected:
         print(f"  Libraries:   {', '.join(selected)}")
+    if args.muse:
+        print("  Next:        verify Muse can load the Genomi skill in a fresh chat.")
+        return 0
     print("  Next:        reload the host MCP server and use the Genomi host skill")
     print("  Decode:      /genomi decode (Codex: $genomi-decode)")
     return 0

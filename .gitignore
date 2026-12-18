@@ -11,6 +11,9 @@ dist/
 build/
 *.egg-info/
 *.sqlite
+*.agi
+*.agi.age
+*.agekey
 *.sqlite-shm
 *.sqlite-wal
 *.wgs-index.sqlite

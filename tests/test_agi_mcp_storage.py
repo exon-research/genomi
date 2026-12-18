@@ -53,3 +53,30 @@ def test_workers_receive_and_return_the_correct_snapshot_during_offline_recovery
     check = _agi("verify_integrity", agi_snapshot_id=rebuilt["agi_snapshot_id"])
     assert check["original_bytes"] == "verified"
     assert check["structural_observations"] == 3
+
+
+def test_encrypted_transfer_workers_keep_the_sending_and_receiving_homes_separate(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "1")
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND_TIMEOUT_SECONDS", "0.01")
+    monkeypatch.delenv("GENOMI_CONTEXT", raising=False)
+
+    def use(home):
+        monkeypatch.setenv("GENOMI_HOME", str(tmp_path.resolve() / home))
+        monkeypatch.setenv("GENOMI_SESSION_ID", f"{home}-chat")
+
+    use("muse")
+    receiver = _agi("prepare_transfer")
+    use("desktop")
+    parsed = _call("genomi.parse_source", source=group(*delivery()), user_nickname="Owner")
+    snapshot = parsed["active_genome_index"]["agi_snapshot_id"]
+    path = str(tmp_path / "worker.agi.age")
+    saved = _agi("export_transfer", agi_snapshot_id=snapshot, recipient=receiver["recipient"],
+                 confirmed_by_user=True, destination=path)
+    use("muse")
+    restored = _agi("restore_transfer", backup=path, sha256=saved["sha256"], user_nickname="Owner",
+                    confirmed_by_user=True)
+    assert restored["agi_origin_snapshot_id"] == snapshot
+    result = _agi("classify_region_callability", region="1:41-80")
+    assert result["agi_snapshot_id"] == saved["agi_snapshot_id"]
+    assert result["covered_bases"] == 20

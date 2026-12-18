@@ -67,6 +67,9 @@ from .handlers_portable import (
     _agi_export_backup,
     _agi_verify_backup,
     _agi_restore_backup,
+    _agi_prepare_transfer,
+    _agi_export_transfer,
+    _agi_restore_transfer,
 )
 from .handlers_admin import (
     _agi_migrate,
@@ -228,6 +231,9 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.export_backup', _agi_export_backup),
     Operation('active_genome_index.verify_backup', _agi_verify_backup),
     Operation('active_genome_index.restore_backup', _agi_restore_backup),
+    Operation('active_genome_index.prepare_transfer', _agi_prepare_transfer),
+    Operation('active_genome_index.export_transfer', _agi_export_transfer),
+    Operation('active_genome_index.restore_transfer', _agi_restore_transfer),
     Operation('active_genome_index.inspect_reads', _agi_inspect_reads),
     Operation('active_genome_index.reanalyze', _agi_reanalyze),
     Operation('active_genome_index.move_originals', _genomi_move_originals),

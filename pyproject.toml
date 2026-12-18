@@ -31,6 +31,7 @@ dependencies = [
   # htslib bindings: parse_source writes a bgzip-compressed canonical VCF
   # per Active Genome Index and downstream capabilities read it via
   # BGZFile virtual-offset random access. Never reopen the user's intake.
+  "pyrage>=1.3.0",
   "pysam>=0.22",
   # GRCh37 <-> GRCh38 coordinate liftover via UCSC chain files. Pure-Python,
   # consumed by genomi.runtime.liftover and any capability that has to align

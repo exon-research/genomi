@@ -73,6 +73,10 @@ Journal material findings or multi-tool investigations. Cite original records.
 
 ## Genome intake and setup
 
+For encrypted index transfers between hosts, including Muse, read
+`skills/active-genome-index/SKILL.md` and start on the receiving host
+with `active_genome_index.prepare_transfer`.
+
 Parse completely. Verify assumed builds before coordinate claims.
 `variants_ready` permits variant queries. With `reference_pending`, follow
 `next_actions` before claiming absence or callability. For formats,

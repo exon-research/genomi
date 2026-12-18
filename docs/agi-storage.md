@@ -8,6 +8,10 @@ scripts. Genomi owns the reader, provenance, access checks and storage.
 Two decisions are independent. Choose the evidence to retain at import. Decide
 where the original files live after the import completes.
 
+For an encrypted, index-only copy between computers, follow the
+[transfer guide](muse.md#copy-an-existing-active-genome-index).
+Ordinary `.agi` backups are unencrypted and can include archived originals.
+
 ## What survives without the originals
 
 | Task | `compact` (default) | `complete` (explicit) |

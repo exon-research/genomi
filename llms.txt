@@ -22,6 +22,7 @@ Version: 0.1.0
 ### Core entry points
 
 - [INSTALL_FOR_AGENTS.md](https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md): Mandatory agent install path, verification, MCP setup, and first-question flow.
+- [docs/muse.md](https://raw.githubusercontent.com/exon-research/genomi/master/docs/muse.md): Muse setup and encrypted index transfers in either direction.
 - [SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/SKILL.md): Top-level Genomi skill contract and runtime axes.
 - [README.md](https://raw.githubusercontent.com/exon-research/genomi/master/README.md): Project overview, interfaces, architecture, examples, and verification.
 ### Conventions

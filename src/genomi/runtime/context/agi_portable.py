@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +10,7 @@ import tempfile
 from ...active_genome_index import archive, portable
 from ...active_genome_index.portable.container import digest, require
 from .. import paths
+from ..job_context import require_job_revision
 from ..private_storage import ensure_private_directory
 from .agi_access import active_accessible_agi_record
 from .agi_originals import original_digests
@@ -23,16 +24,57 @@ from .normalize import (
 from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
 
 
-def export_backup(snapshot: str, destination: str) -> dict:
-    target = paths.expand_user_path(destination)
-    require(target.suffix == ".agi", "agi_file_required")
-    require(not os.path.lexists(target), "destination_exists")
+def _approved_revision(snapshot: str) -> dict:
     with context_authority_lock():
         selected = active_accessible_agi_record()
         require(selected and selected.get("agi_snapshot_id") == snapshot, "approved_active_snapshot_required")
         run = require_registered_agi_revision(selected)
+        # Jobs addressed by snapshot pin the immutable registry entry, without
+        # the active profile's additional paths and sample label.
+        require_job_revision(load_registry()["agi_revisions"][snapshot])
         require(selected.get("agi_archive_sha256") == run.get("agi_archive_sha256"), "archive_membership_mismatch")
         run["agi_member_digests"] = sorted(set(original_digests(run)))
+        return run
+
+
+def prepare_transfer() -> dict:
+    from ...active_genome_index.portable import transfer
+
+    return transfer.prepare(paths.genomi_data_root())
+
+
+def export_transfer(snapshot: str, destination: str, recipient: str) -> dict:
+    from ...active_genome_index.portable import transfer
+
+    run = _approved_revision(snapshot)
+
+    @contextmanager
+    def publication():
+        # A large export can outlive the original selection or its grant.
+        with context_authority_lock():
+            current = _approved_revision(snapshot)
+            require(current["agi_artifact_sha256"] == run["agi_artifact_sha256"], "backup_input_changed")
+            yield
+
+    with tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
+        return transfer.seal(run, paths.expand_user_path(destination), recipient, Path(staging),
+                             publication=publication())
+
+
+def restore_transfer(backup: str, sha256: str, nickname: str) -> dict:
+    from ...active_genome_index.portable import transfer
+
+    home = ensure_private_directory(paths.genomi_data_root())
+    with tempfile.TemporaryDirectory(dir=home) as staging:
+        verified, size = transfer.unseal(paths.expand_user_path(backup), sha256, home, Path(staging))
+        return {**_publish(verified, nickname, home), "sha256": sha256, "size_bytes": size}
+
+
+def export_backup(snapshot: str, destination: str) -> dict:
+    target = paths.expand_user_path(destination)
+    require(target.suffix == ".agi", "agi_file_required")
+    require(not os.path.lexists(target), "destination_exists")
+    run = _approved_revision(snapshot)
     lease = archive.ensure_lease() if run.get("agi_archive_sha256") else nullcontext()
     with lease, tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
         return portable.export(run, target, Path(staging))
