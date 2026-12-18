@@ -261,7 +261,7 @@ Confirm the encrypted file, the sender's SHA-256 obtained independently of the f
 
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
 
-To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`.
+To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 

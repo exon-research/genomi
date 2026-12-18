@@ -308,6 +308,21 @@ class JournalTests(unittest.TestCase):
         self.approve_agi_access()
         entry = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
         call_operation("journal.append_entry", {"entry_id": entry["entry_id"], "content": "Seen again.", "amendment_type": "note"})
+        first_brief = call_operation(
+            "journal.append_entry",
+            {"scope": "genome", "entry_type": "summary", "content": "First.", "cited_entry_ids": [entry["entry_id"]]},
+        )["entry"]
+        brief = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "summary",
+                "content": "Second.",
+                "cited_entry_ids": [entry["entry_id"]],
+                "supersedes_entry_id": first_brief["entry_id"],
+                "deduplication_key": "brief/2",
+            },
+        )["entry"]
 
         statements = (
             ("update journal_entries set content = 'rewritten' where entry_id = ?", (entry["entry_id"],)),
@@ -318,6 +333,38 @@ class JournalTests(unittest.TestCase):
             ("update journal_amendments set content = 'rewritten' where entry_id = ?", (entry["entry_id"],)),
             ("delete from journal_amendments where entry_id = ?", (entry["entry_id"],)),
             ("update journal_entry_genome_snapshots set agi_snapshot_id = 'other' where entry_id = ?", (entry["entry_id"],)),
+            # Writing a second record under an existing key is an edit too.
+            (
+                "insert or replace into journal_entries(entry_id, notebook_id, entry_type, content, target_json,"
+                " tags_json, created_by, created_at, updated_at) select entry_id, notebook_id, entry_type,"
+                " 'rewritten', target_json, tags_json, created_by, created_at, updated_at from journal_entries"
+                " where entry_id = ?",
+                (entry["entry_id"],),
+            ),
+            (
+                "insert or replace into journal_evidence_links(link_id, entry_id, operation, linked_payload_json,"
+                " created_at) select link_id, entry_id, 'other.operation', linked_payload_json, created_at"
+                " from journal_evidence_links where entry_id = ?",
+                (entry["entry_id"],),
+            ),
+            (
+                "insert or replace into journal_entry_citations(entry_id, cited_entry_id) values (?, ?)",
+                (brief["entry_id"], entry["entry_id"]),
+            ),
+            (
+                "insert or replace into journal_entry_keys(notebook_id, deduplication_key, entry_id, request_sha256)"
+                " select notebook_id, deduplication_key, entry_id, 'other' from journal_entry_keys where entry_id = ?",
+                (brief["entry_id"],),
+            ),
+            ("delete from journal_entry_citations where entry_id = ?", (brief["entry_id"],)),
+            ("delete from journal_entry_keys where entry_id = ?", (brief["entry_id"],)),
+            # A version is replaced once, by another entry of its own kind.
+            ("update journal_entries set superseded_by = entry_id where entry_id = ?", (entry["entry_id"],)),
+            ("update journal_entries set superseded_by = ? where entry_id = ?", (brief["entry_id"], entry["entry_id"])),
+            ("update journal_entries set superseded_by = ? where entry_id = ?", (entry["entry_id"], first_brief["entry_id"])),
+            ("update journal_entries set superseded_by = null where entry_id = ?", (first_brief["entry_id"],)),
+            ("update notebooks set scope_id = 'another-genome'", ()),
+            ("delete from notebooks", ()),
         )
         with contextlib.closing(sqlite3.connect(journal.journal_db_path("genome"))) as connection:
             for statement, values in statements:
@@ -326,10 +373,15 @@ class JournalTests(unittest.TestCase):
                 ):
                     connection.execute(statement, values)
 
-        kept = call_operation("journal.search_entries", {"scope": "genome"})["entries"][0]
-        self.assertEqual(kept["content"], "Heterozygous at rs1.")
-        self.assertEqual(kept["evidence_links"][0]["evidence_id"], "support-rs1")
-        self.assertEqual([amendment["content"] for amendment in kept["amendments"]], ["Seen again."])
+        kept = {item["entry_id"]: item for item in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+        self.assertEqual(kept[entry["entry_id"]]["content"], "Heterozygous at rs1.")
+        self.assertEqual(kept[entry["entry_id"]]["evidence_links"][0]["evidence_id"], "support-rs1")
+        self.assertEqual(
+            kept[entry["entry_id"]]["evidence_links"][0]["operation"], "active_genome_index.classify_genotype_support"
+        )
+        self.assertEqual([amendment["content"] for amendment in kept[entry["entry_id"]]["amendments"]], ["Seen again."])
+        self.assertEqual(kept[first_brief["entry_id"]]["superseded_by"], brief["entry_id"])
+        self.assertEqual([cited["entry_id"] for cited in kept[brief["entry_id"]]["cited_entries"]], [entry["entry_id"]])
 
     def test_genome_entries_are_bound_to_the_genome_snapshot_they_were_written_against(self) -> None:
         self.approve_agi_access()
@@ -610,6 +662,190 @@ class JournalTests(unittest.TestCase):
         cited = {entry["entry_id"]: entry for entry in brief["cited_entries"]}
         self.assertEqual(cited[artifact["entry_id"]]["evidence_operations"], [])
         self.assertEqual(cited[artifact["entry_id"]]["host_supplied_operations"], ["host.esm_substitution_analysis"])
+
+        model_runs = call_operation(
+            "journal.search_entries", {"scope": "session", "evidence_operation": "host.esm_substitution_analysis"}
+        )["entries"]
+        self.assertEqual({entry["entry_id"] for entry in model_runs}, {artifact["entry_id"], claim["entry"]["entry_id"]})
+        verified_runs = call_operation(
+            "journal.search_entries", {"scope": "session", "evidence_operation": "sequence.verify_protein_substitution"}
+        )["entries"]
+        self.assertEqual([entry["entry_id"] for entry in verified_runs], [verified["entry"]["entry_id"]])
+
+    def test_a_correction_reaches_every_entry_that_rests_on_it_at_any_depth(self) -> None:
+        finding = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "observation",
+                "content": "Heterozygous at rs1.",
+                "evidence_links": [{"operation": "variant.resolve", "evidence_id": "rs1"}],
+            },
+        )["entry"]
+        hypothesis = call_operation(
+            "journal.append_entry",
+            {"scope": "session", "entry_type": "hypothesis", "content": "rs1 contributes.", "cited_entry_ids": [finding["entry_id"]]},
+        )["entry"]
+        brief = call_operation(
+            "journal.append_entry",
+            {"scope": "session", "entry_type": "summary", "content": "A hypothesis.", "cited_entry_ids": [hypothesis["entry_id"]]},
+        )["entry"]
+        self.assertEqual(brief["cited_evidence_operations"], ["variant.resolve"])
+        self.assertEqual(brief["cited_entries"][0]["evidence_operations"], [])
+
+        call_operation(
+            "journal.append_entry",
+            {"entry_id": finding["entry_id"], "amendment_type": "correction", "content": "Wrong sample."},
+        )
+        state = call_operation("journal.summarize", {"scope": "session"})
+        self.assertEqual(
+            {entry["entry_id"]: entry["review_reasons"] for entry in state["summary"]["entries_to_review"]},
+            {
+                finding["entry_id"]: ["corrected"],
+                hypothesis["entry_id"]: ["cited_entry_corrected"],
+                brief["entry_id"]: ["cited_entry_corrected"],
+            },
+        )
+        self.assertEqual(state["entries_to_review_count"], 3)
+        self.assertEqual(
+            call_operation("journal.summarize", {"scope": "session", "limit": 1})["entries_to_review_count"], 3
+        )
+
+        exported = {
+            memory["memory_id"]: memory["metadata"]
+            for memory in call_operation("journal.export_memory", {"scope": "session"})["memories"]
+        }
+        self.assertEqual([item["content"] for item in exported[finding["entry_id"]]["amendments"]], ["Wrong sample."])
+        self.assertEqual(exported[brief["entry_id"]]["review_reasons"], ["cited_entry_corrected"])
+
+    def test_concurrent_reports_under_one_key_record_one_entry(self) -> None:
+        import threading
+
+        report = {
+            "scope": "session",
+            "entry_type": "observation",
+            "content": "Reviewed.",
+            "created_by": "reviewer",
+            "decision_status": "supported",
+            "deduplication_key": "round-1/reviewer",
+        }
+        written: list[str] = []
+        failures: list[BaseException] = []
+
+        def write() -> None:
+            try:
+                written.append(call_operation("journal.append_entry", report)["entry"]["entry_id"])
+            except BaseException as error:  # noqa: BLE001 — collected and asserted below
+                failures.append(error)
+
+        writers = [threading.Thread(target=write) for _ in range(8)]
+        for writer in writers:
+            writer.start()
+        for writer in writers:
+            writer.join()
+
+        self.assertEqual(failures, [])
+        self.assertEqual(len(written), 8)
+        self.assertEqual(len(set(written)), 1)
+        self.assertEqual(call_operation("journal.summarize", {"scope": "session"})["entry_count"], 1)
+
+    def test_a_repeated_keyed_write_matches_by_what_the_host_sent(self) -> None:
+        report = {
+            "scope": "session",
+            "entry_type": "hypothesis",
+            "content": "rs1 contributes.",
+            "deduplication_key": "round-1/claims",
+            "evidence_links": [{"operation": "variant.resolve", "evidence_id": "rs1"}],
+        }
+        first = call_operation("journal.append_entry", report)
+        self.assertIsNone(first["entry"]["decision_status"])
+        # The same request repeats as the same record whatever Genomi derives for it later.
+        with mock.patch("genomi.capabilities.journal.journal._operations.is_genomi_operation", return_value=False):
+            again = call_operation("journal.append_entry", report)
+        self.assertIs(again["already_recorded"], True)
+        self.assertEqual(again["entry"]["entry_id"], first["entry"]["entry_id"])
+
+    def test_blank_text_and_fields_fixed_at_creation_are_refused(self) -> None:
+        entry = call_operation(
+            "journal.append_entry",
+            {"scope": "session", "entry_type": "hypothesis", "content": "rs1 contributes."},
+        )["entry"]
+        refused = (
+            {"scope": "session", "entry_type": "observation", "content": "   "},
+            {"entry_id": entry["entry_id"], "content": "Now resolved.", "decision_status": "supported"},
+            {"entry_id": entry["entry_id"], "content": "Retitled.", "title": "Another title"},
+            {"entry_id": entry["entry_id"], "content": "   "},
+        )
+        for params in refused:
+            with self.subTest(params=params), self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", params)
+            self.assertEqual(raised.exception.code, "invalid_params")
+        kept, = call_operation("journal.search_entries", {"scope": "session"})["entries"]
+        self.assertEqual((kept["decision_status"], kept["amendments"]), ("unresolved", []))
+
+    def test_journal_operations_and_host_work_are_listed_apart_from_evidence(self) -> None:
+        claim = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "hypothesis",
+                "content": "Supported by my own notes.",
+                "evidence_links": [{"operation": "journal.search_entries"}, {"operation": "host.model"}],
+            },
+        )
+        self.assertEqual(claim["entry"]["decision_status"], "unresolved")
+        sources = call_operation("journal.summarize", {"scope": "session"})["summary"]["most_used_evidence_sources"]
+        self.assertEqual(
+            {(source["source"], source["source_type"]) for source in sources},
+            {("journal.search_entries", "host_supplied_operation"), ("host.model", "host_supplied_operation")},
+        )
+
+    def test_a_carried_journal_that_breaks_the_record_contract_is_refused(self) -> None:
+        self.approve_agi_access()
+        snapshot = runtime_context.active_accessible_agi_record()["agi_snapshot_id"]
+        finding = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
+        first = call_operation(
+            "journal.append_entry",
+            {"scope": "genome", "entry_type": "summary", "content": "First.", "cited_entry_ids": [finding["entry_id"]]},
+        )["entry"]
+        second = call_operation(
+            "journal.append_entry",
+            {"scope": "genome", "entry_type": "summary", "content": "Second.", "supersedes_entry_id": first["entry_id"]},
+        )["entry"]
+        carried = Path("carried.json")
+        journal.write_genome_records(carried, agi_snapshot_id=snapshot)
+        records = json.loads(carried.read_text())
+        journal.read_genome_records(carried, copied_from_agi_snapshot_id=snapshot)
+
+        def broken(change) -> Path:
+            changed = json.loads(json.dumps(records))
+            change({entry["entry_id"]: entry for entry in changed["entries"]}, changed)
+            path = Path("broken.json")
+            path.write_text(json.dumps(changed))
+            return path
+
+        def set_field(entry_id: str, field: str, value: object):
+            return lambda entries, _: entries[entry_id].__setitem__(field, value)
+
+        breaks = {
+            "versions that replace each other": set_field(second["entry_id"], "superseded_by", first["entry_id"]),
+            "an entry that replaces itself": set_field(second["entry_id"], "superseded_by", second["entry_id"]),
+            "a version of another kind": set_field(finding["entry_id"], "superseded_by", first["entry_id"]),
+            "one successor for two entries": set_field(finding["entry_id"], "superseded_by", second["entry_id"]),
+            "an entry citing itself": set_field(finding["entry_id"], "cited_entry_ids", [finding["entry_id"]]),
+            "citations that loop": set_field(finding["entry_id"], "cited_entry_ids", [first["entry_id"]]),
+            "a citation that is not an id": set_field(first["entry_id"], "cited_entry_ids", [{"entry_id": "x"}]),
+            "an entry bound to no snapshot": set_field(finding["entry_id"], "agi_snapshot_id", None),
+            "a time that is not a time": set_field(finding["entry_id"], "created_at", "not a timestamp"),
+            "blank content": set_field(finding["entry_id"], "content", "   "),
+            "a snapshot copied from itself": lambda _, changed: changed["copied_snapshots"].append(
+                {"agi_snapshot_id": snapshot, "copied_from_agi_snapshot_id": snapshot}
+            ),
+        }
+        for name, change in breaks.items():
+            with self.subTest(name), self.assertRaises(journal.JournalError) as raised:
+                journal.read_genome_records(broken(change), copied_from_agi_snapshot_id=snapshot)
+            self.assertEqual(raised.exception.code, "invalid_transfer_journal")
 
     def test_a_summary_cites_only_entries_of_its_own_journal(self) -> None:
         self.approve_agi_access()

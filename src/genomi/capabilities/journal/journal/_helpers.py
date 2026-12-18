@@ -76,7 +76,9 @@ def _all_matching_entries(scope: str | None, *, include_private_evidence: bool |
         with _connect(path) as connection:
             _init_schema(connection)
             current = _current_agi_snapshot_ids(connection, selected_scope)
-            for row in connection.execute("select entry_id from journal_entries order by created_at desc").fetchall():
+            for row in connection.execute(
+                "select entry_id from journal_entries order by created_at desc, rowid desc"
+            ).fetchall():
                 entries.append(
                     _hydrate_entry(
                         connection,
@@ -354,6 +356,7 @@ def _link_response(link: JsonObject, *, include_private_evidence: bool) -> JsonO
             "operation": link["operation"],
             "private_evidence_omitted": True,
             "created_at": link["created_at"],
+            **({"host_supplied": True} if response.get("host_supplied") else {}),
         }
     return _drop_none(response)
 
@@ -452,8 +455,13 @@ def _entry_matches(
     target: JsonObject | None,
     tokens: list[str],
     created_by: str | None = None,
+    evidence_operation: str | None = None,
 ) -> bool:
     if entry_type and entry.get("entry_type") != entry_type:
+        return False
+    if evidence_operation and evidence_operation not in {
+        link["operation"] for link in entry.get("evidence_links") or []
+    }:
         return False
     if created_by and entry.get("created_by") != created_by:
         return False
@@ -513,7 +521,10 @@ def _most_used_evidence_sources(entries: list[JsonObject], limit: int) -> list[J
                 labels[key] = {"source_type": "source_url", "source": link["source_url"]}
             else:
                 key = f"operation:{link.get('operation')}"
-                labels[key] = {"source_type": "operation", "source": link.get("operation")}
+                labels[key] = {
+                    "source_type": "host_supplied_operation" if link.get("host_supplied") else "operation",
+                    "source": link.get("operation"),
+                }
             counter[key] += 1
     return [{**labels[key], "count": count} for key, count in counter.most_common(limit)]
 
@@ -636,13 +647,13 @@ def _tokens(text: str) -> list[str]:
 
 
 def _required_text(value: object, key: str) -> str:
-    if value is None or value == "":
+    if value is None or not str(value).strip():
         raise JournalError("invalid_params", f"{key} is required.")
     return str(value)
 
 
 def _optional_text(value: object) -> str | None:
-    if value is None or value == "":
+    if value is None or not str(value).strip():
         return None
     return str(value)
 

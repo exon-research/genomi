@@ -87,7 +87,11 @@ def _agi_export_transfer(params: JsonObject) -> JsonObject:
 
 
 def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) -> Callable[[], JsonObject]:
-    """Refuse a journal that is malformed or belongs to another index before the index is kept."""
+    """Refuse a journal that is malformed or belongs to another index before the index is kept.
+
+    Writing the checked records happens once the index is selected. If that write
+    fails the index stays restored and the result says the journal did not arrive.
+    """
     try:
         keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id)
     except journal.JournalError as exc:
@@ -96,10 +100,17 @@ def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) 
     def keep_journal() -> JsonObject:
         try:
             return keep()
-        except (journal.JournalError, sqlite3.Error, OSError) as exc:
-            raise BackupError("transfer_journal_not_restored") from exc
+        except (journal.JournalError, sqlite3.Error, OSError):
+            return {"warnings": ["transfer_journal_not_restored:repeat_restore_with_the_same_files"]}
 
     return keep_journal
+
+
+def _keep_replaced_journal(replaced_project_dir: Path, replaced_agi_id: str) -> JsonObject:
+    try:
+        return journal.carry_replaced_genome_records(replaced_project_dir, replaced_agi_id)
+    except (journal.JournalError, sqlite3.Error, OSError):
+        return {"warnings": ["replaced_index_journal_not_kept:read_it_by_selecting_the_replaced_index"]}
 
 
 def _agi_restore_transfer(params: JsonObject) -> JsonObject:
@@ -113,4 +124,4 @@ def _agi_restore_transfer(params: JsonObject) -> JsonObject:
     if "journal" in params or "journal_sha256" in params:
         carried = tuple(_requested(params, "journal", "journal_sha256"))
     return _perform(agi_portable.restore_transfer, path, expected, nickname.strip(), replace_agi_snapshot_id=target,
-                    companion=carried, read_companion=_read_transfer_journal)
+                    companion=carried, read_companion=_read_transfer_journal, keep_replaced=_keep_replaced_journal)

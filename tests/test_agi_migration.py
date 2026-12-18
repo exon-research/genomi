@@ -35,6 +35,22 @@ def reader(run):
                        expected_artifact_sha256=run["agi_artifact_sha256"], expected_snapshot_id=run["agi_snapshot_id"])
 
 
+def test_journal_entries_stay_current_after_migration(tmp_path):
+    old = registered_snapshot(tmp_path, version=11)
+    written = call_operation(
+        "journal.append_entry",
+        {"scope": "genome", "entry_type": "patient_report", "content": "Ferritin 640 ug/L on two tests."},
+    )["entry"]
+    assert written["genome_snapshot"] == {"agi_snapshot_id": old["agi_snapshot_id"], "is_current": True}
+
+    assert migrate(old)["migration"] == "migrated"
+
+    kept, = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+    assert kept["entry_id"] == written["entry_id"]
+    assert kept["genome_snapshot"] == {"agi_snapshot_id": old["agi_snapshot_id"], "is_current": True}
+    assert call_operation("journal.summarize", {"scope": "genome"})["summary"]["entries_to_review"] == []
+
+
 @pytest.mark.parametrize("version", [9, 10, 11])
 def test_info_reference_no_calls_quality_and_history_survive_offline_migration(tmp_path, version):
     old = registered_snapshot(tmp_path, version=version)

@@ -64,7 +64,12 @@ from ._helpers import (
     journal_db_path,
     scope_label,
 )
-from ._transfer import read_genome_records, write_genome_records
+from ._transfer import (
+    carry_replaced_genome_records,
+    keep_entries_current_after_migration,
+    read_genome_records,
+    write_genome_records,
+)
 from ._operations import (
     _append_to_existing_entry,
     _semantic_journal_entries,
@@ -93,6 +98,8 @@ __all__ = [
     "journal_db_path",
     "NOTEBOOK_PRIVACY_SCOPES",
     "journal_inventory",
+    "carry_replaced_genome_records",
+    "keep_entries_current_after_migration",
     "read_genome_records",
     "scope_label",
     "search_entries",

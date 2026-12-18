@@ -88,10 +88,17 @@ def append_entry(
     key = _optional_text(deduplication_key)
 
     if entry_id not in (None, ""):
-        if cited or superseded_entry_id or key:
+        set_at_creation = {
+            "entry_type": entry_type, "title": title, "tags": tags, "target": target, "decision_status": decision_status,
+            "created_by": created_by, "cited_entry_ids": cited, "supersedes_entry_id": superseded_entry_id,
+            "deduplication_key": key,
+        }
+        supplied = sorted(name for name, value in set_at_creation.items() if value not in (None, "", [], {}))
+        if supplied:
             raise JournalError(
                 "invalid_params",
-                "cited_entry_ids, supersedes_entry_id and deduplication_key are recorded when an entry is created.",
+                f"{', '.join(supplied)} are recorded when an entry is created. "
+                "Record a change as a new entry with supersedes_entry_id.",
             )
         return _append_to_existing_entry(
             entry_id=_required_text(entry_id, "entry_id"),
@@ -106,7 +113,7 @@ def append_entry(
     normalized_type = _validate_entry_type(entry_type)
     _assert_entry_type_allowed(selected_scope, normalized_type)
     _assert_links_allowed(selected_scope, normalized_links)
-    normalized_status = _normalize_decision_status(decision_status)
+    requested_status = normalized_status = _normalize_decision_status(decision_status)
     warnings: list[str] = []
     genomi_links = [link for link in normalized_links if is_genomi_operation(link["operation"])]
     if normalized_type in CLAIM_LIKE_ENTRY_TYPES and not genomi_links and not cited and normalized_status is None:
@@ -126,7 +133,7 @@ def append_entry(
                 "entry_type": normalized_type,
                 "title": _optional_text(title),
                 "content": _required_text(content, "content"),
-                "decision_status": normalized_status,
+                "decision_status": requested_status,
                 "target": _normalize_target(target),
                 "tags": _normalize_tags(tags),
                 "created_by": _optional_text(created_by) or "host_agent",
@@ -138,14 +145,27 @@ def append_entry(
     ).hexdigest()
     with _connect(path) as connection:
         _init_schema(connection)
+        # One writer at a time decides whether this key or this notebook already exists.
+        connection.execute("begin immediate")
         notebook = _ensure_notebook(connection, selected_scope)
+        current = _current_agi_snapshot_ids(connection, selected_scope)
         recorded = entry_recorded_under_key(connection, notebook["notebook_id"], key, request_sha256) if key else None
         if recorded is not None:
+            entry = _hydrate_entry(connection, recorded, include_private_evidence=_include_private_evidence())
             return {
                 "status": "completed",
                 "journal_scope": selected_scope,
                 "notebook": _public_notebook(notebook),
-                "entry": _hydrate_entry(connection, recorded, include_private_evidence=_include_private_evidence()),
+                "entry": entry,
+                **(
+                    {
+                        "changes_from_superseded": changes_from_superseded(
+                            connection, recorded, entry["supersedes_entry_id"], current_agi_snapshot_ids=current
+                        )
+                    }
+                    if "supersedes_entry_id" in entry
+                    else {}
+                ),
                 "warnings": [],
                 "already_recorded": True,
             }
@@ -179,7 +199,9 @@ def append_entry(
         changes: JsonObject | None = None
         if superseded_entry_id:
             record_supersession(connection, entry_id, notebook["notebook_id"], normalized_type, superseded_entry_id)
-            changes = changes_from_superseded(connection, entry_id, superseded_entry_id)
+            changes = changes_from_superseded(
+                connection, entry_id, superseded_entry_id, current_agi_snapshot_ids=current
+            )
         if key:
             record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
         entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
@@ -204,7 +226,7 @@ def _append_to_existing_entry(
     rationale: str | None = None,
 ) -> JsonObject:
     normalized_type = _validate_amendment_type(amendment_type)
-    has_amendment = amendment_content not in (None, "")
+    has_amendment = _optional_text(amendment_content) is not None
     if not has_amendment and not evidence_links:
         raise JournalError("invalid_params", "Provide content and/or evidence_links when entry_id is supplied.")
     located = _locate_entry(_required_text(entry_id, "entry_id"), scope=scope)
@@ -216,6 +238,7 @@ def _append_to_existing_entry(
     amendment: JsonObject | None = None
     with _connect(path) as connection:
         _init_schema(connection)
+        connection.execute("begin immediate")
         if has_amendment:
             amendment_id = _new_id("amendment")
             connection.execute(
@@ -236,8 +259,8 @@ def _append_to_existing_entry(
                 "amendment_id": amendment_id,
                 "entry_id": entry_id,
                 "amendment_type": normalized_type,
-                "content": amendment_content,
-                "rationale": rationale,
+                "content": _required_text(amendment_content, "content"),
+                "rationale": _optional_text(rationale),
                 "created_at": now,
             }
         for link in evidence_links:
@@ -265,6 +288,7 @@ def search_entries(
     tags: object = None,
     entry_type: str | None = None,
     created_by: str | None = None,
+    evidence_operation: str | None = None,
     limit: int = 25,
     semantic_context: object = None,
 ) -> JsonObject:
@@ -286,7 +310,9 @@ def search_entries(
         with _connect(path) as connection:
             _init_schema(connection)
             current = _current_agi_snapshot_ids(connection, selected_scope)
-            for row in connection.execute("select entry_id from journal_entries order by created_at desc").fetchall():
+            for row in connection.execute(
+                "select entry_id from journal_entries order by created_at desc, rowid desc"
+            ).fetchall():
                 entry = _hydrate_entry(
                     connection,
                     row["entry_id"],
@@ -300,6 +326,7 @@ def search_entries(
                     target=normalized_target,
                     tokens=filter_tokens,
                     created_by=_optional_text(created_by),
+                    evidence_operation=_optional_text(evidence_operation),
                 ):
                     entries.append(entry)
     entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
@@ -368,6 +395,7 @@ def summarize_notebook(
         for entry in current
         if entry["entry_type"] == "unresolved_question" or entry.get("decision_status") in {"unresolved", "unsupported"}
     ]
+    to_review = [_compact_entry(entry) for entry in current if entry.get("review_reasons")]
     by_target: dict[str, JsonObject] = {}
     for entry in entries:
         if entry.get("target"):
@@ -384,6 +412,7 @@ def summarize_notebook(
         **({"tags": requested_tags} if requested_tags else {}),
         "entry_count": len(entries),
         "superseded_entry_count": len(entries) - len(current),
+        "entries_to_review_count": len(to_review),
         **(
             {"targets": sorted(by_target.values(), key=lambda item: item["latest_entry_at"], reverse=True)[:selected_limit]}
             if requested_target is None
@@ -398,7 +427,7 @@ def summarize_notebook(
             "contradictions": of_type("contradiction"),
             "unresolved_questions": [_compact_entry(entry) for entry in unresolved[:selected_limit]],
             "summaries": of_type("summary"),
-            "entries_to_review": [_compact_entry(entry) for entry in current if entry.get("review_reasons")][:selected_limit],
+            "entries_to_review": to_review[:selected_limit],
             "contributors": [
                 {"created_by": name, "entry_count": count}
                 for name, count in sorted(Counter(str(entry["created_by"]) for entry in entries).items())
@@ -444,6 +473,11 @@ def export_memory_artifact(*, scope: str | None = None, include_private_evidence
                     "tags": entry.get("tags") or [],
                     "evidence_links": public_links,
                     "private_evidence_omitted_count": omitted_for_entry,
+                    **{
+                        key: entry[key]
+                        for key in ("amendments", "superseded_by", "review_reasons")
+                        if entry.get(key)
+                    },
                     "created_at": entry.get("created_at"),
                     "updated_at": entry.get("updated_at"),
                 },

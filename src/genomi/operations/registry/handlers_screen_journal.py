@@ -135,6 +135,7 @@ def _journal_search_entries(params: JsonObject) -> JsonObject:
             tags=params.get("tags"),
             entry_type=params.get("entry_type"),
             created_by=params.get("created_by"),
+            evidence_operation=params.get("evidence_operation"),
             limit=_int(params, "limit", 25),
             semantic_context=params.get("semantic_context"),
         )

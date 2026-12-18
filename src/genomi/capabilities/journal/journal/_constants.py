@@ -30,8 +30,8 @@ ENTRY_TYPES = {
     "patient_report",
 }
 CLAIM_LIKE_ENTRY_TYPES = {"observation", "hypothesis", "decision", "contradiction", "summary"}
-DECISION_STATUSES = {"supported", "unresolved", "unsupported", "superseded"}
-AMENDMENT_TYPES = {"correction", "clarification", "supersession", "note"}
+DECISION_STATUSES = {"supported", "unresolved", "unsupported"}
+AMENDMENT_TYPES = {"correction", "clarification", "note"}
 
 PRIVATE_SCOPE_MARKERS = {
     "active_genome_index",

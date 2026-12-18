@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pyrage
@@ -112,6 +113,72 @@ def test_journal_follows_the_genome_to_the_receiver_and_back(device):
     })
     assert repeated["already_recorded"] is True
     assert repeated["entry"]["entry_id"] == revised["entry_id"]
+
+
+def test_notes_written_on_the_receiver_stay_when_a_newer_copy_replaces_its_index(device):
+    original = _parse()
+    device("muse")
+    muse = _invoke("prepare_transfer")["recipient"]
+
+    device("desktop")
+    brief = _write("summary", "First brief.", decision_status="supported")
+    first = _export(original, muse, Path("one.agi.age"))
+    device("muse", "receive")
+    _restore_with_journal(Path("one.agi.age"), first, "Muse owner")
+    on_muse = _write("patient_report", "Reported on Muse: ferritin 640 ug/L.")
+    muse_brief = _write("summary", "Brief revised on Muse.", supersedes_entry_id=brief["entry_id"])
+    replaced = context.active_accessible_agi_record()
+
+    device("desktop")
+    plan = _write("plan", "Plan written on the desktop.")
+    desktop_brief = _write("summary", "Brief revised on the desktop.", supersedes_entry_id=brief["entry_id"])
+    second = _export(original, muse, Path("two.agi.age"))
+
+    device("muse", "receive")
+    restored = _restore_with_journal(
+        Path("two.agi.age"), second, "Muse owner",
+        replace_agi_snapshot_id=replaced["agi_snapshot_id"], overwrite_index_confirmed_by_user=True,
+    )
+    assert restored["previous_agi_id"] == replaced["agi_id"]
+    assert restored["journal_entries_added"] == 3
+    assert restored["journal_entries_kept_from_replaced_index"] == 2
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert set(entries) == {
+        brief["entry_id"], plan["entry_id"], desktop_brief["entry_id"], on_muse["entry_id"], muse_brief["entry_id"],
+    }
+    # Both copies came from one snapshot, so what was written against either is current.
+    assert all(entry["genome_snapshot"]["is_current"] for entry in entries.values())
+    assert entries[on_muse["entry_id"]]["content"] == "Reported on Muse: ferritin 640 ug/L."
+    # Both devices revised the first brief. The incoming journal's choice stands and the other revision is kept.
+    assert entries[brief["entry_id"]]["superseded_by"] == desktop_brief["entry_id"]
+    current = call_operation("journal.summarize", {"scope": "genome"})["summary"]["summaries"]
+    assert {entry["entry_id"] for entry in current} == {desktop_brief["entry_id"], muse_brief["entry_id"]}
+
+
+def test_a_journal_that_cannot_be_written_leaves_the_restored_index_and_says_so(device, monkeypatch):
+    original = _parse()
+    device("muse")
+    muse = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    _investigation()
+    sent = _export(original, muse, Path("outbound.agi.age"))
+
+    device("muse", "receive")
+    from genomi.capabilities.journal.journal import _transfer
+
+    def storage_full(records):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_transfer, "_merge", storage_full)
+        restored = _restore_with_journal(Path("outbound.agi.age"), sent, "Muse owner")
+    assert restored["agi_id"] == context.active_accessible_agi_record()["agi_id"]
+    assert restored["warnings"] == ["transfer_journal_not_restored:repeat_restore_with_the_same_files"]
+    assert _genome_entries() == []
+
+    repeated = _restore_with_journal(Path("outbound.agi.age"), sent, "Muse owner")
+    assert repeated["journal_entries_added"] == 3
+    assert len(_genome_entries()) == 3
 
 
 def test_transfer_without_journal_entries_writes_no_journal_file(device):

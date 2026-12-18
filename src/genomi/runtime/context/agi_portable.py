@@ -94,10 +94,12 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
 
 def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
                      companion: tuple[str, str] | None = None,
-                     read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None) -> dict:
+                     read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None,
+                     keep_replaced: Callable[[Path, str], dict] | None = None) -> dict:
     """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
     the snapshot the index was copied from and returns what to run once the index is selected and approved,
-    so a companion that is malformed or belongs to another index stops the restore before anything is kept."""
+    so a companion that is malformed or belongs to another index stops the restore before anything is kept.
+    ``keep_replaced`` receives the project folder and ID of a replaced index once the incoming one is selected."""
     from ...active_genome_index.portable import transfer
 
     target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
@@ -109,8 +111,18 @@ def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_sna
             plain = Path(staging) / "companion"
             transfer.unseal_companion(paths.expand_user_path(companion[0]), companion[1], home, plain)
         keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"]) if read_companion else None
+        replaced_project_dir = _project_dir(target.agi_id) if target else None
         restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
-        return {**restored, **(keep_companion() if keep_companion else {})}
+        kept = keep_companion() if keep_companion else {}
+        if target and keep_replaced:
+            replaced = keep_replaced(replaced_project_dir, target.agi_id)
+            kept = {**kept, **replaced, "warnings": [*kept.get("warnings", []), *replaced.get("warnings", [])]}
+        return {**restored, **{key: value for key, value in kept.items() if value != []}}
+
+
+def _project_dir(agi_id: str) -> Path:
+    with context_authority_lock():
+        return Path(load_registry()["agis"][agi_id]["project_dir"])
 
 
 def export_backup(snapshot: str, destination: str) -> dict:

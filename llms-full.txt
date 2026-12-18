@@ -990,7 +990,9 @@ Export reports `journal_entry_count`. With entries it also reports
 `journal_file_name` and `journal_sha256`. Pass that file and digest to
 restore as `journal` and `journal_sha256`. Restore accepts a journal only
 with the index it was sealed with, adds the entries the receiving journal
-lacks and never changes an entry it already holds.
+lacks and never changes an entry it already holds. When the restore
+replaces an index, entries written in the replaced index's journal are
+kept in the incoming one.
 
 The file is a standard age-encrypted portable AGI. Each Genomi home
 stores an X25519 identity in `transfer/identity.agekey` with owner-only
@@ -2409,7 +2411,7 @@ Confirm the encrypted file, the sender's SHA-256 obtained independently of the f
 
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
 
-To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`.
+To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 
@@ -5106,23 +5108,29 @@ current versions; earlier versions stay readable through
 `journal.search_entries`.
 
 Recorded entries, evidence links and amendments are never edited or removed.
-A change is a new amendment or a new entry.
+An amendment adds a correction, clarification or note to an entry. Any other
+change, including a new `decision_status`, is a new entry that supersedes it.
 
 ## Summaries that cite their entries
 
 Pass `cited_entry_ids` when a `summary`, `decision` or `hypothesis` rests on
 earlier entries of the same journal. Each read returns `cited_entries` with
 the current state of every cited entry, and `review_reasons` when something
-the entry rests on has changed: a cited entry was corrected or superseded, is
-unresolved or unsupported, or was written against an earlier genome snapshot.
-`journal.summarize` lists those entries under `entries_to_review`.
+the entry rests on has changed: an entry it cites, directly or through other
+entries, was corrected or superseded, is unresolved or unsupported, or was
+written against an earlier genome snapshot. `journal.summarize` lists those
+entries under `entries_to_review` and counts them in
+`entries_to_review_count`.
 
-Each cited entry lists the Genomi operations behind it as
+`cited_evidence_operations` lists the Genomi operations behind everything
+an entry rests on, and each cited entry lists its own as
 `evidence_operations`. A link that names anything else, such as a model the
 host ran itself, is returned with `host_supplied` and listed apart as
 `host_supplied_operations`. Record such work with its method, model,
-version and digests in the link. A claim resting only on host-supplied
-links is recorded as `unresolved`.
+version and digests in the link. A claim with no Genomi evidence link, no
+cited entry and no `decision_status` is recorded as `unresolved`.
+`journal.search_entries` with `evidence_operation` lists the entries linked
+to one operation.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
@@ -5130,6 +5138,8 @@ genome index they were written against, and whether it is still current.
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
 and `active_genome_index.restore_transfer` adds its entries on arrival.
+When the restore replaces an index, the entries written in the replaced
+index's journal are kept in the incoming one.
 
 ## Work shared between subagents
 
@@ -5155,7 +5165,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `supersedes_entry_id` (string); `deduplication_key` (string); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `supersedes_entry_id` (string); `deduplication_key` (string); `decision_status` (string, one of supported | unresolved | unsupported); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 
@@ -5175,7 +5185,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The host agent needs to recover recorded investigation state before continuing a multi-tool Genomi analysis.
 
-**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `created_by` (string); `limit` (integer, default 25).
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `created_by` (string); `evidence_operation` (string); `limit` (integer, default 25).
 
 **Result semantics**: Returns agent-authored notes and traceability links; journal entries are not source evidence.
 

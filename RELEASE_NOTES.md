@@ -12,13 +12,13 @@
   | Patient observations | `patient_report` journal entries, kept in the session or genome journal and refused by project journals |
   | Workspace authorization and revocation | `active_genome_index.approve_access` and `revoke_access`; a genome's journal opens only after approval in the current chat and is deleted with the genome |
   | Specialist board and progress reports | The host's own subagents; each records findings as journal entries under its `created_by` name. `journal.summarize` lists `contributors` and `journal.search_entries` filters by `created_by` |
-  | Immutable investigation records | Journal entries, evidence links and amendments are append-only in the journal database itself; an edit or delete is refused |
+  | Immutable investigation records | Journal entries, evidence links and amendments are append-only in the journal database itself; an edit, a delete or a second record under an existing id is refused |
   | Profile snapshots bound to an investigation | Each genome-journal entry records the genome snapshot it was written against and reports whether that snapshot is still current |
   | Hypothesis and brief versions with a diff | `supersedes_entry_id` on `journal.append_entry` records a new version of the same kind of entry and returns `version` and `changes_from_superseded`. `journal.summarize` shows current versions and counts the superseded ones |
   | Listing a person's investigations | `journal.summarize` without a target lists the `targets` under investigation with entry counts and latest activity |
   | Idempotent specialist reports | `deduplication_key` on `journal.append_entry`: a repeated write returns the recorded entry; a different entry under the same key is refused |
-  | ESM and Proto runs, and research artifacts kept apart from evidence | The host runs the model and records the result as an evidence link with method, model, version and digests. A link that does not name a Genomi operation is returned as `host_supplied`, listed apart from `evidence_operations`, and cannot by itself make a claim other than `unresolved` |
-  | Brief validation against cited evidence | `cited_entry_ids` on `journal.append_entry`: a summary may cite only entries of its own journal. Every read returns the cited entries' current state and `review_reasons`; `journal.summarize` lists `entries_to_review` |
+  | ESM and Proto runs, and research artifacts kept apart from evidence | The host runs the model and records the result as an evidence link with method, model, version and digests. A link that does not name a Genomi operation is returned as `host_supplied`, listed apart from `evidence_operations`, and cannot by itself make a claim other than `unresolved`. `journal.search_entries` with `evidence_operation` lists the entries linked to one operation |
+  | Brief validation against cited evidence | `cited_entry_ids` on `journal.append_entry`: a summary may cite only entries of its own journal. Every read returns the cited entries' current state and `review_reasons`, which follow citations to any depth; `journal.summarize` lists `entries_to_review` and counts them |
   | Approval of each outbound provider request | No tool sends genotypes to a network source. Public sources receive only the gene, variant, drug or condition named in the call |
   | Plan requests and request polling | Direct tool calls and `genomi.check_background_job` |
   | Sequence-substitution verification | `sequence.verify_protein_substitution`, which also checks the coding change against a supplied coding sequence |
@@ -36,7 +36,15 @@
   `journal_sha256`. Restore accepts only the journal sealed with that index,
   adds the entries the receiving journal lacks and keeps every entry it
   already holds. The index file itself is unchanged. `.agi` backups do not
-  include the journal.
+  include the journal. When a restore replaces an index, the entries written
+  in the replaced index's journal are kept in the incoming one and reported
+  as `journal_entries_kept_from_replaced_index`. Journal entries stay current
+  when `genomi update` migrates an index.
+
+- Journal entries have one way to be replaced: a new entry with
+  `supersedes_entry_id`. The `superseded` decision status and the
+  `supersession` amendment type are removed. With `entry_id`,
+  `journal.append_entry` accepts an amendment and evidence links only.
 
 - Samples using the same installed ClinVar file and genome build now share a
   compressed, read-only index. Run `genomi compact-clinvar PATH` to preview an

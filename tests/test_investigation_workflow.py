@@ -115,8 +115,9 @@ def test_an_investigation_is_planned_split_recorded_resumed_and_revised(chat):
         "One supported genotype and a verified protein change; contribution to the condition is a hypothesis.",
         cited_entry_ids=[report["entry_id"], hypothesis["entry_id"]],
     )["entry"]
-    assert brief["cited_evidence_operations"] == []
+    # A summary rests on the evidence behind everything it cites, at any depth.
     assert hypothesis["cited_evidence_operations"] == ["sequence.verify_protein_substitution", "variant.resolve"]
+    assert brief["cited_evidence_operations"] == ["sequence.verify_protein_substitution", "variant.resolve"]
 
     # A later chat sees nothing of this genome until the person approves it again.
     chat("later-chat")
@@ -183,6 +184,7 @@ def test_an_investigation_is_planned_split_recorded_resumed_and_revised(chat):
     assert flagged == {
         genotype["entry_id"]: ["corrected"],
         revised_hypothesis["entry"]["entry_id"]: ["cited_entry_corrected"],
+        revised_brief["entry"]["entry_id"]: ["cited_entry_corrected"],
     }
 
     # Revoking access closes the genome's journal for this chat.

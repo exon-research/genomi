@@ -89,7 +89,9 @@ Export reports `journal_entry_count`. With entries it also reports
 `journal_file_name` and `journal_sha256`. Pass that file and digest to
 restore as `journal` and `journal_sha256`. Restore accepts a journal only
 with the index it was sealed with, adds the entries the receiving journal
-lacks and never changes an entry it already holds.
+lacks and never changes an entry it already holds. When the restore
+replaces an index, entries written in the replaced index's journal are
+kept in the incoming one.
 
 The file is a standard age-encrypted portable AGI. Each Genomi home
 stores an X25519 identity in `transfer/identity.agekey` with owner-only

@@ -32,7 +32,7 @@
     "journal.append_entry": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Append a new journal entry, including a fact the person reports about themselves, a summary citing the entries it rests on, or a new version that supersedes an earlier entry, or append evidence links and/or an amendment to an existing entry. Recorded entries are never edited or removed.",
+      "description": "Append a journal entry, a new version of an entry, or an amendment or evidence links to an existing entry. Recorded entries are never edited or removed.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -143,8 +143,7 @@
             "enum": [
               "supported",
               "unresolved",
-              "unsupported",
-              "superseded"
+              "unsupported"
             ]
           },
           "created_by": {
@@ -163,7 +162,6 @@
             "enum": [
               "correction",
               "clarification",
-              "supersession",
               "note"
             ],
             "x_genomi_default": {
@@ -203,7 +201,7 @@
     "journal.search_entries": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Token-search journal entries by scope, target, tag, entry type, contributor, and text.",
+      "description": "Search journal entries, including earlier versions, by text and by their recorded fields.",
       "input_schema": {
         "x_genomi_property_groups": [
           "search_ranking"
@@ -265,6 +263,9 @@
           "created_by": {
             "type": "string"
           },
+          "evidence_operation": {
+            "type": "string"
+          },
           "limit": {
             "$ref": "#/schema_fragments/properties/limit_25"
           }
@@ -294,7 +295,7 @@
     "journal.summarize": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Summarize current journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, entries to review, contributors, and commonly linked evidence sources. Without a target it also lists the targets under investigation.",
+      "description": "Summarize the current state of a journal, optionally for one target or tag set, and list what needs review.",
       "input_schema": {
         "type": "object",
         "properties": {
