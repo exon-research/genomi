@@ -1,5 +1,5 @@
 ##fileformat=VCFv4.2
-##source=GenomiLabSyntheticFixture
+##source=GenomiSyntheticFixture
 ##reference=GRCh38
 ##contig=<ID=1,length=248956422>
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
