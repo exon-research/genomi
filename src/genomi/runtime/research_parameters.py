@@ -20,12 +20,6 @@ def declared_controls(properties):
             if properties[key] == _PARAMETERS[key].schema()}
 
 
-def forwarded_controls(properties):
-    """Forward explicit overrides only to child operations that consume them."""
-    active = values.get()
-    return {key: active[key] for key in declared_controls(properties) if key in active}
-
-
 @contextmanager
 def research_parameters(properties, params):
     """Reset even for nested operations and exceptions, before returning to the caller."""

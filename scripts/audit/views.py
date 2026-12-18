@@ -1,8 +1,6 @@
 """Compare MCP tool discovery and lossless evidence views on synthetic records."""
 
 import json
-import os
-from unittest.mock import patch
 
 import tiktoken
 
@@ -18,16 +16,8 @@ def sizes(obj):
 
 
 def measure():
-    with patch.dict(os.environ, GENOMI_MCP_GENOMILAB="0"):
-        core = operation_discovery_payload()
-        lab = operation_discovery_payload(capability="genomilab")
-    with patch.dict(os.environ, GENOMI_MCP_GENOMILAB="1"):
-        opted = operation_discovery_payload()
-    for name, payload in [("core", core), ("lab", lab), ("opt_in", opted)]:
-        print(name, "tools", len(payload["tools"]), "bytes_tokens", sizes(payload))
-    assert {t["name"] for t in opted["tools"]} == {
-        t["name"] for t in core["tools"] + lab["tools"]
-    }
+    core = operation_discovery_payload()
+    print("core", "tools", len(core["tools"]), "bytes_tokens", sizes(core))
     for name in ("clinvar.scan_candidates", "health_markers.review_genome"):
         fixture = CompactEvidenceTests()
         try:

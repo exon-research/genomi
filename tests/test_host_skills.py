@@ -35,7 +35,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_creates_umbrella_and_capability_links_and_excludes_non_capabilities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode", "clinvar"])
+            source = _make_source(tmp_path / "checkout", ["prs", "clinvar"])
             host = tmp_path / "host" / "skills"
 
             result = host_skills.reconcile_host_skill_links(source, parents=[host])
@@ -43,7 +43,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
             self.assertEqual(result["status"], "completed")
             self.assertTrue((host / "genomi").is_symlink())
             self.assertEqual((host / "genomi").resolve(), source.resolve())
-            self.assertEqual((host / "genomi-decode").resolve(), (source / "skills" / "decode").resolve())
+            self.assertEqual((host / "genomi-prs").resolve(), (source / "skills" / "prs").resolve())
             self.assertEqual((host / "genomi-clinvar").resolve(), (source / "skills" / "clinvar").resolve())
             # Excluded sources do not get links.
             self.assertFalse((host / "genomi-conventions").exists())
@@ -56,7 +56,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_idempotent_second_run_leaves_everything_ok(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             host = tmp_path / "host" / "skills"
 
             host_skills.reconcile_host_skill_links(source, parents=[host])
@@ -69,7 +69,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_repairs_dangling_link(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             host = tmp_path / "host" / "skills"
             host.mkdir(parents=True)
             # Pre-create the exact failure this change fixes: a link into a
@@ -91,24 +91,24 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_repairs_stale_link_pointing_at_wrong_existing_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             host = tmp_path / "host" / "skills"
             host.mkdir(parents=True)
             wrong = tmp_path / "elsewhere"
             wrong.mkdir()
-            (host / "genomi-decode").symlink_to(wrong, target_is_directory=True)
+            (host / "genomi-prs").symlink_to(wrong, target_is_directory=True)
 
             result = host_skills.reconcile_host_skill_links(source, parents=[host])
 
             self.assertEqual(
-                (host / "genomi-decode").resolve(), (source / "skills" / "decode").resolve()
+                (host / "genomi-prs").resolve(), (source / "skills" / "prs").resolve()
             )
             self.assertEqual(result["summary"]["repaired"], 1)
 
     def test_non_symlink_conflict_is_skipped_without_force_and_replaced_with_force(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             host = tmp_path / "host" / "skills"
             host.mkdir(parents=True)
             # A real directory squatting on the umbrella link name.
@@ -127,7 +127,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_removes_orphaned_genomi_capability_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             host = tmp_path / "host" / "skills"
             host.mkdir(parents=True)
             old_target = tmp_path / "old-checkout" / "skills" / "removed"
@@ -163,7 +163,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_only_existing_default_parents_are_targeted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["decode"])
+            source = _make_source(tmp_path / "checkout", ["prs"])
             existing = tmp_path / "present" / "skills"
             existing.mkdir(parents=True)
             missing = tmp_path / "absent" / "skills"
@@ -182,7 +182,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
     def test_existing_host_root_gets_a_new_skills_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["genomilab"])
+            source = _make_source(tmp_path / "checkout", ["journal"])
             claude_root = tmp_path / ".claude"
             codex_root = tmp_path / ".codex"
             agents_root = tmp_path / ".agents"
@@ -216,15 +216,15 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
             self.assertEqual(result["summary"]["host_dir_count"], 3)
             for root in (claude_root, codex_root, agents_root):
                 self.assertEqual(
-                    (root / "skills" / "genomi-genomilab").resolve(),
-                    (source / "skills" / "genomilab").resolve(),
+                    (root / "skills" / "genomi-journal").resolve(),
+                    (source / "skills" / "journal").resolve(),
                 )
             self.assertFalse((absent_root / "skills").exists())
 
     def test_unwritable_host_directory_is_reported_without_leaking_os_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            source = _make_source(tmp_path / "checkout", ["genomilab"])
+            source = _make_source(tmp_path / "checkout", ["journal"])
             host = tmp_path / "host" / "skills"
             host.mkdir(parents=True)
 

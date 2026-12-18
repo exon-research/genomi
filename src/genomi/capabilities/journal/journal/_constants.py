@@ -7,6 +7,17 @@ JsonObject = dict[str, Any]
 JOURNAL_DB_NAME = "journal.sqlite"
 JOURNALS_DIR_NAME = "journals"
 
+NOTEBOOK_TITLES = {
+    "session": "Genomi Session Journal",
+    "project": "Genomi Project Journal",
+    "genome": "Genomi Genome Journal",
+}
+NOTEBOOK_PRIVACY_SCOPES = {
+    "session": "session_private_or_public_target_notes",
+    "project": "public_target_scoped",
+    "genome": "genome_private_notes",
+}
+
 ENTRY_TYPES = {
     "observation",
     "hypothesis",
@@ -16,6 +27,7 @@ ENTRY_TYPES = {
     "protocol_note",
     "plan",
     "summary",
+    "patient_report",
 }
 CLAIM_LIKE_ENTRY_TYPES = {"observation", "hypothesis", "decision", "contradiction", "summary"}
 DECISION_STATUSES = {"supported", "unresolved", "unsupported", "superseded"}

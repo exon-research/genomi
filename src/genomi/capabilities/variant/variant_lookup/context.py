@@ -140,7 +140,6 @@ def _sample_context(
     include_fail: bool,
     limit: int,
     warnings: list[str],
-    bound_agi_reader: ActiveGenomeIndexReader | None = None,
 ) -> tuple[JsonObject, dict[str, ActiveGenomeIndexReader]]:
     searched_active_genome_indexes: list[JsonObject] = []
     matches: list[JsonObject] = []
@@ -156,19 +155,12 @@ def _sample_context(
         # variants_ready indexes while still surfacing schema lifecycle errors
         # as operation-level failures instead of silently turning them into an
         # empty sample context.
-        reader = bound_agi_reader or open_approved_agi_revision(
+        reader = open_approved_agi_revision(
             run,
             need=ActiveGenomeIndexNeed.VARIANT,
             genome_build=run.get("genome_build"),
         )
         reader.for_personal_evidence()
-        if bound_agi_reader is not None and (
-            reader.agi_path.resolve(strict=False)
-            != Path(str(agi_path)).resolve(strict=False)
-        ):
-            raise ValueError(
-                "bound Active Genome Index reader does not match the selected run"
-            )
         readers[str(reader.agi_path.resolve(strict=False))] = reader
         summary["active_genome_index_readiness"] = reader.readiness
         if not reader.agi_path.exists():
@@ -216,7 +208,6 @@ def _support_context(
     genome_build: str,
     limit: int,
     warnings: list[str],
-    bound_agi_reader: ActiveGenomeIndexReader | None = None,
     opened_agi_readers: dict[str, ActiveGenomeIndexReader] | None = None,
 ) -> JsonObject:
     genotype_support: list[JsonObject] = []
@@ -227,7 +218,7 @@ def _support_context(
         if not agi_path:
             continue
         reader_key = str(Path(str(agi_path)).resolve(strict=False))
-        reader = bound_agi_reader or (opened_agi_readers or {}).get(reader_key)
+        reader = (opened_agi_readers or {}).get(reader_key)
         if reader is None:
             reader = open_approved_agi_revision(
                 run,
@@ -235,13 +226,6 @@ def _support_context(
                 genome_build=run.get("genome_build") or genome_build,
             )
         reader.for_personal_evidence()
-        if bound_agi_reader is not None and (
-            reader.agi_path.resolve(strict=False)
-            != Path(str(agi_path)).resolve(strict=False)
-        ):
-            raise ValueError(
-                "bound Active Genome Index reader does not match the selected run"
-            )
         if not any(target["target_type"] == "allele" for target in targets):
             continue
         with reader.locus_genotypes() as resolver:

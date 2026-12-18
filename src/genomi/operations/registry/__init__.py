@@ -31,7 +31,6 @@ from ...capabilities.ancestry import pca as ancestry_pca
 from ...capabilities.ancestry import reference_panels as ancestry_reference_panels
 from ...capabilities.ancestry import source_context as ancestry_source_context
 from ...capabilities.clinvar import static_annotation
-from ...capabilities.decode import dashboard as decode_dashboard
 from ...capabilities.functional_genomics import evidence_acquisition, geo, screen
 from ...capabilities.gwas import gwas
 from ...capabilities.journal import journal
@@ -239,6 +238,7 @@ from .handlers_sequence import (
     _sequence_match_reference_records,
     _sequence_restriction_sites,
     _sequence_translate,
+    _sequence_verify_protein_substitution,
 )
 from .handlers_pgx import (
     _clinpgx_lookup,
@@ -254,8 +254,6 @@ from .handlers_pgx import (
     _pgx_pharmcat_status,
 )
 from .handlers_screen_journal import (
-    _decode_build_dashboard_evidence,
-    _decode_render_dashboard,
     _journal_append_entry,
     _journal_error,
     _journal_export_memory_artifact,

@@ -86,21 +86,14 @@ See `INSTALL_FOR_AGENTS.md` for setup. Check `genomi.check_libraries`.
 Installation and updates default to all libraries. Narrow downloads to
 approved IDs. Restart the host if the server is missing.
 
-## Optional GenomiLab Research Desk
+## Continuing an investigation
 
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Search marks these calls `direct_only`. Discovery leaves patient authorization unchanged.
-
-The agent owns tasks. The portal cannot create, message or cancel them.
-Each stdio initialization requires renewed patient authorization. HTTP
-initialization cannot open or replace the private GenomiLab runtime.
+Use `journal.append_entry` with `scope` `genome` for what the person reports
+about themselves and for findings worth keeping. After access to the genome
+is approved in a later chat, `journal.summarize` with the same `target` or
+`tags` recovers the investigation. The host owns planning and subagents.
 
 ## Default Tools
-
-Read `skills/genomilab/SKILL.md` before GenomiLab work.
 
 ### Genomi context and users
 

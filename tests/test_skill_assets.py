@@ -18,28 +18,28 @@ class _PackagedDistribution:
 
 
 class SkillAssetTests(unittest.TestCase):
-    def test_source_checkout_exposes_root_and_focused_genomilab_skills(self) -> None:
+    def test_source_checkout_exposes_root_and_focused_skills(self) -> None:
         root = skill_assets.source_checkout_skill_root()
 
         self.assertIsNotNone(root)
         assert root is not None
         self.assertTrue((root / "SKILL.md").is_file())
         focused = skill_assets.skill_document_path(
-            "skills/genomilab/SKILL.md",
+            "skills/journal/SKILL.md",
             preferred_root=root,
         )
         self.assertIsNotNone(focused)
         assert focused is not None
-        self.assertIn("# GenomiLab Research Desk", focused.read_text(encoding="utf-8"))
+        self.assertIn("# Journal and Research Memory", focused.read_text(encoding="utf-8"))
 
     def test_packaged_distribution_resolves_the_installed_skill_tree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "share" / "genomi"
-            focused = root / "skills" / "genomilab"
+            focused = root / "skills" / "journal"
             focused.mkdir(parents=True)
             (root / "SKILL.md").write_text("# Genomi\n", encoding="utf-8")
             (focused / "SKILL.md").write_text(
-                "# GenomiLab Research Desk\n",
+                "# Journal and Research Memory\n",
                 encoding="utf-8",
             )
             distribution = _PackagedDistribution(root)
@@ -54,7 +54,7 @@ class SkillAssetTests(unittest.TestCase):
             self.assertEqual(resolved, root.resolve())
             self.assertEqual(
                 skill_assets.skill_document_path(
-                    "skills/genomilab/SKILL.md",
+                    "skills/journal/SKILL.md",
                     preferred_root=resolved,
                 ),
                 (focused / "SKILL.md").resolve(),
@@ -64,14 +64,14 @@ class SkillAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "installed"
             module_path = target / "genomi" / "runtime" / "skill_assets.py"
-            focused = target / "share" / "genomi" / "skills" / "genomilab"
+            focused = target / "share" / "genomi" / "skills" / "journal"
             focused.mkdir(parents=True)
             (focused.parents[1] / "SKILL.md").write_text(
                 "# Genomi\n",
                 encoding="utf-8",
             )
             (focused / "SKILL.md").write_text(
-                "# GenomiLab Research Desk\n",
+                "# Journal and Research Memory\n",
                 encoding="utf-8",
             )
             distribution = _PackagedDistribution(target)

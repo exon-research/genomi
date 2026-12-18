@@ -43,9 +43,7 @@ Changing a query parameter does not rebuild the AGI.
 | Sequence | Query and record coverage for exact reference matches, existing frame, strand and ORF length options | Genetic code, sequence identity, named motif and assay heuristic definitions |
 | Research and journal | Weight for semantic expansions and reciprocal rank fusion constant | Source content, privacy scope, index field definitions and search engine scoring method |
 | Genomi | Same retrieval controls for index searches | Session authorization, catalog limits and installation state |
-| Decode | Passes only supported overrides to each selected panel | Individual panel scope, missing-source behavior and original evidence |
 | gnomAD | Population and source selection on retrieval. Frequency cutoffs belong to ClinVar tagging and rare-variant triage | Source counts, frequencies and release-specific constraint definitions |
-| GenomiLab | Uses the declared contracts of authorized operations | Patient authorization, tool allowlists, execution limits and artifact verification |
 
 Operational limits on request size, retries, pagination, examples, storage, workers,
 and private access remain separate. Source-specific ranking weights and categorical

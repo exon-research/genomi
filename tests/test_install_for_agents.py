@@ -114,46 +114,39 @@ class InstallForAgentsTests(unittest.TestCase):
                 self.assertTrue((skill_dir / "genomi").is_symlink(), str(skill_dir))
                 self.assertEqual((skill_dir / "genomi").resolve(), install_for_agents.REPO_ROOT)
                 self.assertTrue((skill_dir / "genomi" / "SKILL.md").is_file())
-                self.assertTrue((skill_dir / "genomi-decode").is_symlink(), str(skill_dir))
-                self.assertTrue((skill_dir / "genomi-decode" / "SKILL.md").is_file())
+                self.assertTrue((skill_dir / "genomi-journal").is_symlink(), str(skill_dir))
+                self.assertTrue((skill_dir / "genomi-journal" / "SKILL.md").is_file())
             text = output.getvalue()
             for expected in [
                 "Host skill invocation:",
                 "controlled by the active host",
                 "list installed skills",
                 "Do not assume /genomi works in every host.",
-                "/genomi decode (Codex: $genomi-decode)",
             ]:
                 self.assertIn(expected, text)
 
-    def test_install_guide_names_bgzip_linux_package_and_codex_decode_skill(self) -> None:
+    def test_install_guide_names_bgzip_linux_package_and_continuing_investigations(self) -> None:
         guide = (Path(__file__).resolve().parents[1] / "INSTALL_FOR_AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("Genomi's VCF/gVCF parse path requires `bgzip`", guide)
         self.assertIn("On Linux, install the `tabix`", guide)
-        self.assertIn("`/genomi decode`", guide)
-        self.assertIn("Codex is the\n   exception: use **`$genomi-decode`**", guide)
-        self.assertIn("GenomiLab uses this same MCP server", guide)
-        self.assertIn("query-ready Active Genome Index", guide)
-        self.assertIn("`genomilab.open_workspace`", guide)
+        self.assertIn("**Investigations continue across chats.**", guide)
+        self.assertIn("/genomi What does my DNA say about my health?", guide)
 
-    def test_llms_map_exposes_the_focused_genomilab_agent_guide(self) -> None:
+    def test_llms_map_exposes_the_journal_guide(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
         llms_map = (repo_root / "llms.txt").read_text(encoding="utf-8")
-        self.assertIn("skills/genomilab/SKILL.md", llms_map)
-        self.assertIn("Host-chaired specialist-board workflow", llms_map)
+        self.assertIn("skills/journal/SKILL.md", llms_map)
+        self.assertIn("carries an investigation across chats", llms_map)
         self.assertIn(
-            "Direct MCP namespaces are genomi.*, genomilab.*, journal.*, and research.*",
+            "Direct MCP namespaces are genomi.*, journal.*, and research.*",
             llms_map,
         )
 
         llms_full = (repo_root / "llms-full.txt").read_text(encoding="utf-8")
         self.assertIn("## Inlined: `INSTALL_FOR_AGENTS.md`", llms_full)
         self.assertIn("## Inlined: `SKILL.md`", llms_full)
-        self.assertIn("## Inlined: `skills/genomilab/SKILL.md`", llms_full)
-        self.assertIn(
-            "Never start a second agent task\nfrom the portal.",
-            llms_full,
-        )
+        self.assertIn("## Inlined: `skills/journal/SKILL.md`", llms_full)
+        self.assertIn("## Continuing an investigation", llms_full)
 
     def test_installer_creates_stable_genomi_command_shim(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

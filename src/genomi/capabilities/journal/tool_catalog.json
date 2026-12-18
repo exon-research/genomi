@@ -32,7 +32,7 @@
     "journal.append_entry": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Append a new journal entry, or append evidence links and/or an amendment to an existing entry.",
+      "description": "Append a new journal entry, including a fact the person reports about themselves, or append evidence links and/or an amendment to an existing entry.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -40,15 +40,18 @@
             "type": "string",
             "enum": [
               "session",
-              "project"
+              "project",
+              "genome"
             ],
             "x_genomi_default": {
-              "rule": "session for a new entry; session_and_project lookup when entry_id is supplied and scope is omitted",
+              "rule": "session for a new entry; every journal readable in this session when entry_id is supplied and scope is omitted",
               "source": "contextual_default",
               "possible_values": [
                 "session",
                 "project",
-                "session_and_project"
+                "genome",
+                "session_and_project",
+                "session_and_project_and_genome"
               ]
             }
           },
@@ -62,7 +65,8 @@
               "unresolved_question",
               "protocol_note",
               "plan",
-              "summary"
+              "summary",
+              "patient_report"
             ]
           },
           "content": {
@@ -186,7 +190,7 @@
     "journal.search_entries": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Token-search session and project journal entries by scope, target, tag, entry type, and text.",
+      "description": "Token-search journal entries by scope, target, tag, entry type, and text.",
       "input_schema": {
         "x_genomi_property_groups": [
           "search_ranking"
@@ -197,15 +201,18 @@
             "type": "string",
             "enum": [
               "session",
-              "project"
+              "project",
+              "genome"
             ],
             "x_genomi_default": {
-              "rule": "searches session and project journals when omitted",
+              "rule": "searches session and project journals, plus the approved genome's journal, when omitted",
               "source": "contextual_default",
               "possible_values": [
                 "session",
                 "project",
-                "session_and_project"
+                "genome",
+                "session_and_project",
+                "session_and_project_and_genome"
               ]
             }
           },
@@ -238,7 +245,8 @@
               "unresolved_question",
               "protocol_note",
               "plan",
-              "summary"
+              "summary",
+              "patient_report"
             ]
           },
           "limit": {
@@ -270,7 +278,7 @@
     "journal.summarize": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Summarize journal state into observations, decisions, contradictions, unresolved questions, and commonly linked evidence sources.",
+      "description": "Summarize journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, and commonly linked evidence sources.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -278,17 +286,27 @@
             "type": "string",
             "enum": [
               "session",
-              "project"
+              "project",
+              "genome"
             ],
             "x_genomi_default": {
-              "rule": "summarizes session and project journals when omitted",
+              "rule": "summarizes session and project journals, plus the approved genome's journal, when omitted",
               "source": "contextual_default",
               "possible_values": [
                 "session",
                 "project",
-                "session_and_project"
+                "genome",
+                "session_and_project",
+                "session_and_project_and_genome"
               ]
             }
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "tags": {
+            "$ref": "#/schema_fragments/properties/string_array"
           },
           "limit": {
             "type": "integer",
@@ -328,15 +346,18 @@
             "type": "string",
             "enum": [
               "session",
-              "project"
+              "project",
+              "genome"
             ],
             "x_genomi_default": {
-              "rule": "exports session and project journals when omitted",
+              "rule": "exports session and project journals, plus the approved genome's journal, when omitted",
               "source": "contextual_default",
               "possible_values": [
                 "session",
                 "project",
-                "session_and_project"
+                "genome",
+                "session_and_project",
+                "session_and_project_and_genome"
               ]
             }
           },

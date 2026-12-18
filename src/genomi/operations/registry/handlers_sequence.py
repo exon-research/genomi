@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ...capabilities.sequence import sequence
+from ...capabilities.sequence import protein_substitution, sequence
 from .coerce import (
     _int,
     _list_str,
@@ -112,4 +112,13 @@ def _sequence_check_primers(params: JsonObject) -> JsonObject:
         forward_primer=_str(params, "forward_primer"),
         reverse_primer=params.get("reverse_primer"),
         template=params.get("template"),
+    )
+
+
+def _sequence_verify_protein_substitution(params: JsonObject) -> JsonObject:
+    return protein_substitution.verify_protein_substitution(
+        protein_sequence=_str(params, "protein_sequence"),
+        substitution=_str(params, "substitution"),
+        coding_sequence=params.get("coding_sequence"),
+        coding_change=params.get("coding_change"),
     )

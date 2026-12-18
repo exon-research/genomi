@@ -28,14 +28,13 @@ Follow the inlined INSTALL_FOR_AGENTS.md. On Muse, use its Muse setup section. O
 ### Skills
 
 - [skills/genomic-inquiry/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/genomic-inquiry/SKILL.md): Default natural-language DNA entrypoint.
-- [skills/genomilab/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/genomilab/SKILL.md): Host-chaired specialist-board workflow, patient authorization, provider gates, local scientific-executor boundaries, and Research Desk monitoring.
 - [skills/active-genome-index/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/active-genome-index/SKILL.md): Genome source selection, parsing, and Active Genome Index creation.
 - [skills/variant-evidence/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/variant-evidence/SKILL.md): Variant, rsID, allele, region, support, and callability questions.
 - [skills/clinvar/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/clinvar/SKILL.md): ClinVar matching, candidate inventory, and clinical-significance triage.
 - [skills/source-research/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/source-research/SKILL.md): Journal source-review sub-skill for reviewed finding write-back.
 - [skills/rare-disease-cancer/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/rare-disease-cancer/SKILL.md): Rare disease, hereditary cancer, and cancer risk source investigation.
 - [skills/drug-targets/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/drug-targets/SKILL.md): Drug-target and causal pharma gene prioritization.
-- [skills/sequence/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/sequence/SKILL.md): Supplied-sequence translation, ORF, restriction, Kozak, and primer utilities.
+- [skills/sequence/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/sequence/SKILL.md): Supplied-sequence translation, ORF, restriction, Kozak, primer, and protein-substitution checks.
 - [skills/pharmacogenomics/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/pharmacogenomics/SKILL.md): Drug response, PharmCAT, ClinPGx, PGxDB, CPIC, DPWG, and FDA PGx evidence.
 - [skills/gwas-catalog/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/gwas-catalog/SKILL.md): GWAS Catalog association-record retrieval and source-field comparison.
 - [skills/functional-genomics/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/functional-genomics/SKILL.md): Perturbation, dependency, viability, resistance, and screen evidence.
@@ -45,8 +44,7 @@ Follow the inlined INSTALL_FOR_AGENTS.md. On Muse, use its Muse setup section. O
 - [skills/evidence-updates/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/evidence-updates/SKILL.md): Finding snapshots of a personal genome and what changed in its ClinVar classifications after a library refresh.
 - [skills/rare-variants/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/rare-variants/SKILL.md): Rare-variant triage with per-row evidence and the ACMG secondary-findings gene screen with per-gene assessability.
 - [skills/nutrigenomics/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/nutrigenomics/SKILL.md): Declared nutrient-metabolism, food-tolerance, and taste-perception domains with curated single-marker records.
-- [skills/journal/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/journal/SKILL.md): Journal and research memory entries, evidence trace links, and reviewed findings.
-- [skills/decode/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/decode/SKILL.md): Heavy-kicker for /genomi decode: render the consolidated Genomi Dashboard HTML artifact from gathered panel evidence.
+- [skills/journal/SKILL.md](https://raw.githubusercontent.com/exon-research/genomi/master/skills/journal/SKILL.md): Journal entries, patient reports, evidence trace links, reviewed findings, and the per-genome journal that carries an investigation across chats.
 
 ---
 
@@ -740,63 +738,19 @@ MCP server connected in the host?
 
 A few pointers so they can actually use Genomi:
 
-1. **`/genomi decode`** — the one-shot whole-genome dashboard. Codex is the
-   exception: use **`$genomi-decode`** there. Composes
-   every capability into a single HTML report.
-2. **Ask anything in natural language.** The host agent routes through
+1. **Ask anything in natural language.** The host agent routes through
    Genomi's skills and tools; no jargon required.
+2. **Investigations continue across chats.** The journal kept with a genome
+   holds what the user reported, the plan, the findings and the open
+   questions. In a later chat, approve access to the genome and ask to
+   continue.
 3. **Focused capability skills** were dropped into your host's skill
-   directories — including GenomiLab, pharmacogenomics, ancestry, GWAS, rare
+   directories — including pharmacogenomics, ancestry, GWAS, rare
    disease, cancer risk, established health markers, nutrigenomics, ClinVar
    lookup, gnomAD frequencies,
    PRS, functional genomics, sequence utilities, and a journal for
    investigation memory.
 4. **Privacy depends on the host.** Explain where the index lives and what evidence the agent may send to its model. On Muse the host is the cloud VM.
-
-#### Optional: open GenomiLab
-
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Discovery leaves patient authorization unchanged.
-
-GenomiLab uses this same MCP server and the host agent that is already running
-it. Do not install or launch a separate Codex app-server, and do not ask for a
-processing-destination CLI label. Claude Code, Codex, or another compatible MCP
-host owns the conversation, planning, subagents, streaming, follow-ups, and
-native task controls; the GenomiLab portal handles patient onboarding, scoped
-approvals, provider setup, and monitoring committed research events.
-
-Unlike public-only Genomi questions, opening the GenomiLab Research Desk
-requires a current user with a query-ready Active Genome Index selected. If the
-user skipped Step 8, ask for the local genome-source path now and use core
-Genomi intake to prepare and select it. A simple instruction such as “Use this
-VCF for my genome: `/path/to/sample.vcf.gz`” is sufficient on a fresh or
-otherwise unambiguous home; do not introduce a second GenomiLab upload or setup
-flow. Ask which profile owns it only if existing profiles are ambiguous. Once
-the AGI is ready, call
-`genomilab.open_workspace` in the existing task and present its private
-loopback portal link when patient interaction is needed.
-
-For an owner-authorized Paperclip deployment, set
-`GENOMILAB_PAPERCLIP_AUTHORIZATION_CONFIG` to the owner-controlled JSON policy
-file before the host starts `genomi serve`. Never put the Paperclip API key in
-that file or an agent argument; the patient saves it in the portal.
-
-Optional bounded scientific executors are installed Python entry points in the
-fixed `genomi.scientific_executors` group. Set
-`GENOMILAB_ESM_SCIENTIFIC_EXECUTOR` or
-`GENOMILAB_PROTO_SCIENTIFIC_EXECUTOR` to the exact installed entry-point name
-before starting a fresh MCP session. The selectors are non-secret names; they
-do not accept `module:function` imports or shell commands. Leave them unset to
-keep the corresponding scientific operation explicitly unavailable.
-
-The GenomiLab encrypted research store and optional provider credentials need
-a working native OS credential store. SQLite holds the encrypted domain
-records; the OS store holds only encryption/provider key material and prevents
-a copied database from being readable without the local OS account. This does
-not change or duplicate the core AGI/query-store boundary.
 
 ### Step 11: Ask for a Star ⭐
 
@@ -816,7 +770,7 @@ star automatically without consent.
 
 ### Step 12: Congratulations 🎉 — final message
 
-Send something like this (adapt the dashboard line if no genome was
+Send something like this (adapt the first-question line if no genome was
 imported):
 
 ```text
@@ -826,16 +780,11 @@ Day-to-day use: invoke Genomi the way your host lists installed skills.
 The skill calls the Genomi MCP server (`genomi serve`) under the hood and
 keeps session context + tool-use audit in one place.
 
-Try the full one-shot rundown — type:  /genomi decode
+Try a first question — type:  /genomi What does my DNA say about my health?
 
-In Codex, use:  $genomi-decode
-
-The decode skill is the whole-genome dashboard kicker. It sweeps every
-relevant Genomi capability in one shot — variants, ClinVar interpretation,
-pharmacogenomics, ancestry, phenotype risk, rare-disease and cancer
-signals, nutrigenomics, GWAS associations, PRS — then composes a single
-self-contained `Genomi Dashboard.html` with a localhost serve command you
-can open in a browser. One command, full rundown.
+The agent screens established health markers, shows the evidence behind
+each one, and keeps what it finds in a journal stored with your genome, so
+you can pick the investigation up in a later chat.
 
 (Requires an active genome — if you skipped genome import, run
 `parse_source` with your file path first.)
@@ -1133,21 +1082,14 @@ See `INSTALL_FOR_AGENTS.md` for setup. Check `genomi.check_libraries`.
 Installation and updates default to all libraries. Narrow downloads to
 approved IDs. Restart the host if the server is missing.
 
-## Optional GenomiLab Research Desk
+## Continuing an investigation
 
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Search marks these calls `direct_only`. Discovery leaves patient authorization unchanged.
-
-The agent owns tasks. The portal cannot create, message or cancel them.
-Each stdio initialization requires renewed patient authorization. HTTP
-initialization cannot open or replace the private GenomiLab runtime.
+Use `journal.append_entry` with `scope` `genome` for what the person reports
+about themselves and for findings worth keeping. After access to the genome
+is approved in a later chat, `journal.summarize` with the same `target` or
+`tags` recovers the investigation. The host owns planning and subagents.
 
 ## Default Tools
-
-Read `skills/genomilab/SKILL.md` before GenomiLab work.
 
 ### Genomi context and users
 
@@ -1282,10 +1224,9 @@ already packaged or otherwise present, the canonical install/update path is
 only for hosts that do not have Genomi yet.
 
 A stdio `genomi serve` process exits after one hour without requests. The
-timer starts after the response or the last local worker finishes. An open
-GenomiLab workspace keeps the session alive. If the host does not reconnect
-automatically, start a new session. HTTP servers run independently of this
-timeout.
+timer starts after the response or the last local worker finishes. If the
+host does not reconnect automatically, start a new session. HTTP servers run
+independently of this timeout.
 
 ### Install on Muse
 
@@ -1295,118 +1236,28 @@ installer and a private stdio client on your Muse cloud computer.
 You can [copy a selected index in either direction](docs/muse.md) using
 an encrypted `.agi.age` file. Archived originals stay on the sender.
 
-## GenomiLab Local Research Workspace (Developer Preview)
+## Investigations That Continue
 
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Discovery leaves patient authorization unchanged.
+A hard question about your own genome rarely fits in one chat. Genomi keeps
+the investigation with the genome, and your agent does the rest.
 
-GenomiLab is the patient-facing disease-investigation application built on
-Genomi. Ask the Claude Code, Codex, or other MCP host that already runs
-`genomi serve` to open the Research Desk. The same long-lived Genomi MCP process
-owns the session-scoped Active Genome Index handle, GenomiLab domain service,
-encrypted research store, and loopback portal. GenomiLab does not discover or
-launch a second embedded agent server.
+- **A journal per genome.** The agent records what you tell it about yourself,
+  its plans, observations, hypotheses, contradictions, open questions and
+  summaries, each linked to the evidence behind it. The journal is stored
+  beside the genome's own files and is deleted with it.
+- **Pick up where you left off.** In a new chat, approve access to your genome
+  and ask the agent to continue. It reads the journal for that condition,
+  gene or medication and carries on from the last summary.
+- **Your agent runs the work.** Planning, subagents, follow-up questions and
+  the written answer belong to Claude Code, Codex or whichever host you use.
+  Genomi supplies the evidence tools and the record.
+- **Checks before claims.** A protein change can be verified against its
+  reference sequence, scored with public effect predictors, and compared with
+  disease, phenotype, drug-target and trial sources before it is used.
 
-A current Genomi user with a query-ready Active Genome Index (AGI) selected is
-required before the Research Desk opens. Genome intake remains a core Genomi
-setup step: the user can simply give the host agent the local VCF, gVCF, or
-other supported genome-source path, and the agent prepares and selects the AGI.
-On a fresh Genomi home, that path alone creates an immediately usable local
-placeholder profile; the patient can rename it later. Only an existing
-ambiguous multi-user home needs a follow-up choice about which profile owns the
-genome. After that, every GenomiLab investigation reuses the active AGI; it
-never asks for another genome upload or copies AGI rows into its own database.
-
-The underlying host owns the conversation, native task lifecycle, planning,
-subagents, tool calls, streaming, follow-ups, resume, and cancellation.
-GenomiLab supplies its focused skill, typed patient-research capabilities,
-scoped authorization, durable evidence/hypothesis/brief records, and validation
-at those boundaries. The web portal is for patient onboarding, molecular-profile
-updates, exact approvals, provider setup, and monitoring committed domain
-events. It does not start, message, or cancel a host task.
-
-For each new investigation, the main host agent chairs a required board of 2–5
-adaptive, non-overlapping native specialist subagents. The chair keeps the
-patient conversation, authorization, private AGI reads, and canonical research
-commits; specialists receive bounded public questions or only the minimum
-approved evidence they need. GenomiLab records the logical board and meaningful
-milestone states for the portal, never raw agent messages, chain of thought, or
-native task identifiers. A resumed investigation reuses its recorded board.
-
-Follow-up information stays in that same host task and investigation. The host
-records the new patient observation, the patient approves the exact context
-change in the portal, and the host reruns only affected evidence before
-committing a superseding hypothesis and revised brief.
-
-Those GenomiLab capabilities go beyond both base Genomi and a general harness:
-they project an approved Patient Molecular Profile, preserve source-separated
-disease evidence, relate public findings to exact patient observations, and
-maintain hypotheses, counterevidence, gaps, confirmation needs, and versioned
-patient/clinician briefs. Paperclip supports a narrow, approved set of
-literature, regulatory, and trial-registry discovery operations. It does not
-provide full-text extraction or claim verification. A Paperclip API key can be
-saved securely and checked with a fixed public `TP53`/PMC/one-result probe, but
-that check alone enables no evidence operation. Investigation use still
-requires the applicable owner-provided deployment policy, patient-data
-contract, and exact just-in-time disclosure approval; without that
-configuration, GenomiLab advertises no live Paperclip route.
-
-Biohub ESM and Proto connection checks remain setup checks and never count as
-scientific execution. GenomiLab separately exposes one bounded ESM
-reference-versus-substitution operation and one bounded Proto blinded
-experiment-design operation only when their respective configured executors
-are local and network-disabled. If an executor is absent, the operation is
-explicitly `unavailable` and creates no artifact. Completed outputs are
-immutable, round-bound nonclinical research artifacts, not evidence: they
-cannot support hypotheses, brief claims, answer-readiness, treatment content,
-or clinician export.
-
-Deployment owners select installed scientific executors by setting
-`GENOMILAB_ESM_SCIENTIFIC_EXECUTOR` and/or
-`GENOMILAB_PROTO_SCIENTIFIC_EXECUTOR` to an exact entry-point name registered
-under the fixed `genomi.scientific_executors` Python entry-point group before a
-fresh MCP session starts. These values are non-secret names, not import paths
-or commands. Unset selectors keep the operation unavailable; an invalid,
-missing, ambiguous, broken, or non-callable selection fails the new
-GenomiLab runtime closed.
-
-Deployment owners who have those Paperclip policy records set
-`GENOMILAB_PAPERCLIP_AUTHORIZATION_CONFIG` to the strict JSON policy file before
-the MCP host starts `genomi serve`. The file contains policy and contract
-records, never the API key; the patient saves that credential in the portal.
-
-The host can inspect those truthful states with
-`genomilab.list_research_tools`; credentials and connect/disconnect actions
-remain in the patient portal.
-
-Provider secrets and the GenomiLab database encryption key use the native OS
-credential store. The research records themselves stay in encrypted SQLite;
-the credential store holds only key material, so a database copied without the
-local OS account's key is not readable. This is a different requirement from
-the core AGI/query stores, which hold local genomic query artifacts under their
-own access boundary and are never duplicated into GenomiLab.
-
-The portal binds to a random loopback-only address and opens with a one-time
-private launch link. Each investigation uses an immutable, consented molecular
-profile snapshot, an exact AGI revision, and a bounded genomic scope. Access is
-revoked when the Genomi MCP workspace session ends or the current Genomi user
-changes. Each local stdio MCP `initialize` handshake starts a new GenomiLab
-workspace session and closes any prior one in that process, even when the
-client name and version are unchanged; hosts should not reinitialize the stdio
-connection in the middle of an investigation turn. HTTP MCP initialization is
-public-tools-only and cannot create or replace the private GenomiLab runtime.
-Durable investigation records remain, but a new private session must renew
-private-context authorization before reading them.
-Optional external providers and biological models are behind explicit
-eligibility and patient-data disclosure gates; connection verification never opens a
-patient-informed route, and unavailable capabilities fail closed.
-
-This remains a research-support developer preview, not a diagnosis or treatment
-product. Findings and proposed clinical implications require appropriate
-clinical confirmation and review.
+Approval is per chat. A new chat sees nothing from a genome's journal until
+you approve that genome again. Findings are research support, not a diagnosis
+or treatment plan, and need clinical confirmation before clinical decisions.
 
 ## Works With Every Agent
 
@@ -1527,14 +1378,12 @@ Then hand it something bigger:
 > Rank candidate genes by source-backed evidence, cite each call, and
 > show me what's missing before this is worth taking to a clinician.
 
-Or just hand it the whole thing:
+Or come back a week later:
 
-> `/genomi decode`
+> `/genomi` Pick up my cataract investigation where we left off.
 
-One command. The agent sweeps every dashboard capability across your genome —
-variants, ClinVar, pharmacogenomics, ancestry, polygenic scores, and
-nutrigenomics — and serves the result as a self-contained dashboard on
-localhost. Open the URL in a browser.
+The agent reads the journal kept with your genome, shows what was found and
+what is still open, and continues from there.
 
 Behind those, Genomi gives the agent grounded tools across 20,000+ human
 genes, millions of genotype observations from your file, and the public
@@ -1623,8 +1472,7 @@ include a Living DNA example, even though Genomi supports that export shape.
 Pick a matching participant export, point Genomi at it, and ask questions.
 It is the cleanest way to kick the tires without sequencing yourself.
 
-Genome data is optional for core Genomi public-only genetics questions. A
-query-ready selected Active Genome Index is required to open GenomiLab.
+Genome data is optional for public-only genetics questions.
 
 ## Why We Built This
 
@@ -2256,401 +2104,6 @@ Choose follow-ups from the evidence already returned for this snapshot.
 
 ---
 
-## Inlined: `skills/genomilab/SKILL.md`
-
----
-name: genomilab
-description: Run or continue patient-authorized, genome-informed GenomiLab investigations in the current Claude, Codex, or other MCP agent task. Use when a patient asks to open the Research Desk, investigate a condition against their active genome, review an existing investigation, supply follow-up information, revise a hypothesis, or publish a revised investigation response.
----
-
-# GenomiLab Research Desk
-
-Keep the current host agent in control of the conversation, native specialist
-subagents, planning, streaming, follow-ups, and cancellation. Use GenomiLab for
-typed capabilities, patient authorization, Active Genome Index access, durable
-evidence and hypothesis state, validated briefs, and the patient portal.
-
-The portal is for patient onboarding, exact approvals, integration setup, and
-monitoring committed investigation milestones. Never start a second agent task
-from the portal.
-
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Discovery leaves patient authorization unchanged.
-
-## Start or resume
-
-1. Call `genomilab.open_workspace`.
-2. If it returns `status="setup_required"`, keep setup in core Genomi. Select
-   or finish the current user's Active Genome Index. If none exists, ask the
-   user for the local VCF or another supported genome-source path and use core
-   Genomi intake; pointing the host at that path is the only genome handoff.
-   Do not open an investigation without a query-ready selected index.
-3. Show the returned portal link when the patient needs onboarding or approval.
-4. Call `genomilab.create_investigation` for a new question, or
-   `genomilab.inspect_investigation` for an existing investigation.
-5. If no profile observation exists, ask for one concise patient-reported fact
-   before preparing authorization. Do not fabricate a symptom, diagnosis,
-   phenotype, family history, or molecular finding.
-
-Do not ask for a VCF path in GenomiLab. Genome intake remains in core Genomi;
-GenomiLab uses the selected Active Genome Index.
-
-## Chair the specialist board
-
-For every new investigation, act as chair and form 2–5 native host subagents
-with adaptive, non-overlapping domain roles. Give each specialist an explicit
-role and bounded task chosen for the question; do not use a fixed board when a
-different evidence mix is more relevant. Use stable logical `specialist_id`
-values, not native task or thread identifiers. Record the board once with
-`genomilab.form_specialist_board` before submitting a plan. These are persistent
-specialist identities: reuse the same IDs in every investigation round, while
-giving each specialist a new bounded assignment for that round.
-
-On resume, inspect the investigation first. Treat its pre-authorization
-`specialist_board` as a structural redacted marker only: board existence plus
-`status` and `member_count`; a static chair description may also appear. If
-that marker says a board exists, do not call
-`genomilab.form_specialist_board` again. Renew current-session authorization
-through the flow below. After `private_context_status` is
-`approved_for_session`, inspect again; only then read and reuse the full
-specialist IDs, roles, tasks, and current-work states, and reconstitute the
-corresponding native subagents if the host requires it.
-
-The chair alone owns the patient conversation, authorization, all private AGI
-reads, and canonical plan, hypothesis, gap, and brief commits. Give specialists
-public questions or only the minimum approved evidence needed for their task.
-Specialists return their analysis to the chair; they never read the AGI
-directly, interact with the portal, request patient approval, or commit the
-canonical investigation artifacts.
-
-Call `genomilab.report_specialist_progress` with the current `round_id` only at
-meaningful work milestones, using `working`, `blocked`, or `completed` and a
-short `current_work` label.
-GenomiLab derives the initial `assigned` state. Do not send raw agent messages,
-chain of thought, token streams, native task IDs, or per-call chatter. The
-portal monitors only these committed board milestones.
-
-When a specialist returns, use `genomilab.record_specialist_report` to commit
-that round's findings and gaps with exact evidence and profile anchors. A
-specialist report is traceable synthesis, not a new evidence record or a
-clinical conclusion. Commit all assigned reports before starting another round.
-
-## One investigation authorization
-
-Call `genomilab.prepare_authorization` after the patient profile contains the
-facts needed for the question. The portal presents the exact selected profile
-slice, current genome scope, and current underlying-agent destination.
-Give the patient the portal launch link returned by that call: its one-time
-token targets the exact signed candidate, while the candidate itself remains
-redacted from the agent-facing result and URL. Do not prepare another candidate
-merely to display the review.
-For an existing investigation in a new agent session, omit
-`observation_revision_ids` to renew the pinned profile, AGI, scope, and purpose
-without silently expanding to newer profile facts. Use
-`genomilab.record_patient_observations` for an intentional context update.
-Each local stdio MCP `initialize` handshake is a new GenomiLab agent session.
-It closes the prior session's private authority even if the host reports the
-same client name and version, so do not reinitialize the stdio MCP connection
-mid-investigation. HTTP MCP initialization is public-tools-only and cannot
-create or replace the private GenomiLab runtime.
-
-The agent must not approve this candidate. Ask the patient to review it in the
-portal, then poll with `genomilab.inspect_investigation`. Continue when
-`private_context_status` is `approved_for_session`.
-
-Do not request another approval for routine local planning, evidence work,
-hypothesis updates, or brief publication. A new patient approval is appropriate
-only when the profile or genome snapshot/scope changes. Exact external-provider
-egress can require a separate just-in-time portal approval.
-
-## Plan and execute
-
-Read `capability_catalog` from `genomilab.inspect_investigation`. Submit only
-requests that are currently advertised as available:
-
-```json
-{
-  "investigation_id": "investigation-...",
-  "focus_question": "What does the approved profile establish?",
-  "specialist_assignments": [
-    {
-      "specialist_id": "specialist-timeline",
-      "task": "Reconstruct the approved clinical timeline"
-    },
-    {
-      "specialist_id": "specialist-evidence",
-      "task": "Review relevant public evidence"
-    }
-  ],
-  "requests": [
-    {
-      "id": "profile-review",
-      "capability": "investigation.project_profile",
-      "parameters": {}
-    }
-  ]
-}
-```
-
-`genomilab.submit_plan` validates and accepts the exact requests under the
-active investigation authorization and requires the specialist board to exist.
-Each accepted plan version is one immutable investigation round. Supply one
-focus question and exactly one assignment for every persistent specialist.
-The chair submits the canonical plan. Do not invent capability parameters or
-resend modified parameters to execution. Call `genomilab.execute_request` with
-only the investigation and request IDs.
-
-When the approved genomic scope advertises
-`genomi.variant.find_gene_variants`, the phenotype specialist may return a
-bounded candidate set to the chair, but the chair alone submits and executes
-the request. Use 1–10 canonical gene symbols, the exact AGI/build fields shown
-by the catalog, and `candidate_set_lineage` naming that persistent specialist
-plus the exact current profile/evidence anchors used. GenomiLab fingerprints
-the actual set and lineage in the committed personal-genome evidence. Do not
-give the specialist the AGI result or direct genome access.
-
-When a request returns:
-
-- `completed`: inspect the new investigation state and continue.
-- `in_progress`: call `genomilab.check_request` with the same request ID.
-- `approval_required`: show the portal link and ask the patient to approve the
-  exact external disclosure there. Do not add an `approved` argument yourself.
-- `source_unavailable` or an unavailable capability: state the evidence gap;
-  do not treat it as negative biomedical evidence.
-
-Re-inspect after evidence commits. The capability catalog may then advertise
-new exact disease-relation, hypothesis, or gap templates. Submit a new bounded
-plan when later synthesis depends on those newly available records.
-
-## Publish the investigation response
-
-Use the hypothesis and gap capabilities advertised by the investigation
-catalog. Preserve source priors and cite the exact profile and evidence anchors.
-Use `supersedes_hypothesis_id` when revising an existing hypothesis.
-
-Read `brief_authoring.brief_schema` from the latest authorized
-`genomilab.inspect_investigation` result. Build the `brief` argument from that
-exact context-bound schema and the published investigation records. Omit
-`modality_badges`; GenomiLab derives them from the cited records. Then call
-`genomilab.submit_brief`. Treat the returned `investigation_response` as the
-durable research record; answer the patient conversationally in the current
-host task. Keep all health language informational and preserve the required
-clinical boundary. Build `timeline` from exact evidence/profile anchors and
-write case-specific `clinician_questions` with their motivating evidence,
-profile, hypothesis, and gap identifiers; do not substitute generic canned
-questions. The portal can print the current brief or download a self-contained
-HTML copy for the patient to take to a treating professional.
-
-## Patient follow-up and revision
-
-When the patient supplies additional information in the current conversation:
-
-1. Call `genomilab.record_patient_observations` with the same investigation ID.
-   Each observation needs at least `modality` and `label` or
-   `original_wording`. Use patient wording and patient-reported provenance.
-2. For a correction, include `supersedes_observation_revision_id` on that one
-   observation. Otherwise record a new observation.
-3. Ask the patient to approve the returned context delta in the portal once.
-4. Re-inspect after approval. Replan and rerun only evidence affected by the
-   changed context.
-5. Register a revised hypothesis with `supersedes_hypothesis_id`, then publish
-   brief version 2. Explain what changed and what did not.
-
-Keep the same host task and investigation ID throughout this flow.
-
-## Research tools
-
-Call `genomilab.list_research_tools` when provider availability matters.
-
-- Paperclip supports approved investigation-scoped literature search/lookup,
-  regulatory search, and trial-registry search when the returned capability
-  catalog advertises the exact route. It does not provide full-text extraction
-  or claim verification. A saved or verified credential is not a live route;
-  without owner deployment authorization, an independent patient-data
-  contract, and their configuration, state the route is unavailable. Every
-  actual request also requires patient approval of its exact disclosure.
-- Biohub and Modal connection checks are setup checks only. Never describe one
-  as an ESM or Proto scientific run.
-- Use `genomilab.verify_sequence_substitution` first to bind an intended
-  substitution to a public reference protein. Genomi stores only sequence
-  digests and normalized descriptors in the round-bound research ledger.
-- Use `genomilab.run_esm_substitution_analysis` only when
-  `scientific_operations` advertises it as available. It invokes the configured
-  local, network-disabled scientific executor; otherwise it returns an explicit
-  unavailable state and creates no artifact.
-- Use `genomilab.run_proto_blinded_experiment_design` under the same rule for a
-  bounded blinded experimental design. It is not a general sequence-design
-  surface.
-- ESM, Proto, Genomi verification, and unverified host submissions are
-  nonclinical research artifacts. They cannot support hypotheses, evidence,
-  answer-readiness, brief claims, treatment content, or clinician export.
-
-Provider credentials and connect/disconnect actions stay in the patient portal
-and must never appear in agent tool arguments or responses.
-
-## Revocation and cancellation
-
-Use `genomilab.revoke_context` when the patient revokes private investigation
-access. This blocks future GenomiLab profile and genome operations. Cancel or
-stop the native task with the underlying host's own task controls; do not claim
-that portal revocation cancelled the host task.
-
-## Operation reference
-
-### genomilab.open_workspace
-
-Check the current user and query-ready AGI, bind the current MCP host, and
-return the loopback portal link when requested.
-
-**Params**: `open_portal` (boolean, default true).
-
-### genomilab.create_investigation
-
-Create the durable investigation record for the patient's question. This does
-not create or start another agent task.
-
-**Params**: `question` (string, required); `disease_scope` (string, session).
-
-### genomilab.form_specialist_board
-
-Record the 2–5 persistent logical specialist IDs, explicit roles, and bounded
-initial tasks for the
-native board formed by the chair. Call once for a new investigation; reuse the
-recorded board on resume.
-
-**Params**: `investigation_id` (string, required); `specialists` (array of object, required).
-
-### genomilab.report_specialist_progress
-
-Commit a specialist's meaningful `working`, `blocked`, or `completed` milestone
-for the current `round_id`, with a short current-work label for portal
-monitoring. Completion is terminal within that round but the same persistent
-specialist can receive a new assignment in the next round. This is not
-agent-message, reasoning, token, or native-task streaming.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `specialist_id` (string, required); `status` (string, required, one of working | blocked | completed); `current_work` (string, required).
-
-### genomilab.record_specialist_report
-
-Commit one immutable findings-and-gaps report for a specialist assigned to the
-current round. Findings cite exact current-round evidence or profile records;
-gaps may identify still-missing evidence. This report is synthesis only and
-cannot substitute for an evidence record.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `specialist_id` (string, required); `report` (object, required).
-
-### genomilab.inspect_investigation
-
-Read current context, plan, evidence, hypotheses, briefs, domain events,
-capability catalog, context-bound brief authoring schema, and next actions.
-Before current-session authorization, an existing board is only a structural
-redacted marker; inspect again after authorization to read its full assignments.
-
-**Params**: `investigation_id` (string, required).
-
-### genomilab.prepare_authorization
-
-Prepare the exact context candidate for patient review in the portal. Omit
-`observation_revision_ids` for a new-session renewal of an already pinned
-investigation. For an initial authorization, omit it only when every current
-profile fact is relevant.
-
-**Params**: `investigation_id` (string, required); `observation_revision_ids` (array of string, session); `purpose` (string, session).
-
-### genomilab.record_patient_observations
-
-Record patient-provided facts for either initial onboarding or a later turn,
-then prepare the required initial or delta context authorization.
-
-**Params**: `investigation_id` (string, required); `observations` (array of object, required).
-
-### genomilab.submit_plan
-
-Submit the round focus, one assignment for every persistent specialist, and the
-advertised capability names with their exact catalog parameters as immutable
-request IDs. The accepted plan version and investigation round are the same
-unit of work.
-
-**Params**: `investigation_id` (string, required); `focus_question` (string, required); `specialist_assignments` (array of object, required); `requests` (array of object, required).
-
-### genomilab.execute_request
-
-Execute one accepted request ID. Never alter or resend its parameters here.
-
-**Params**: `investigation_id` (string, required); `request_id` (string, required).
-
-### genomilab.check_request
-
-Poll the same accepted request ID only after it returns `in_progress`.
-
-**Params**: `investigation_id` (string, required); `request_id` (string, required).
-
-### genomilab.submit_brief
-
-Commit the exact `brief` advertised by the latest authorized inspection. Claims
-cite current evidence, profile, hypothesis, and gap identifiers; GenomiLab
-derives modality badges and preserves the clinical boundary.
-
-**Params**: `investigation_id` (string, required); `brief` (object, required).
-
-### genomilab.submit_research_artifact
-
-Persist a round-bound unverified host artifact with its
-exact method, model, versions, input/output digests, and provenance. This route
-never verifies scientific or provider execution.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `origin` (string, required, one of host_supplied_unverified); `artifact` (any, required).
-
-### genomilab.verify_sequence_substitution
-
-Verify an intended protein substitution against a supplied public reference
-protein sequence using deterministic local Genomi rules. The sequence is
-transient; the ledger stores only hashes and normalized descriptors.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `gene` (string, required); `transcript_accession` (string, required); `protein_accession` (string, required); `coding_change` (string, required); `protein_substitution` (string, required); `public_reference_protein_sequence` (string, required); `reference_source_label` (string, required); `reference_source_version` (string, required); `reference_source_record_id` (string, required).
-
-### genomilab.run_esm_substitution_analysis
-
-Run the same-round verified substitution through the configured bounded local
-ESM executor. Treat `status="unavailable"` as no execution and no result.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `sequence_verification_artifact_id` (string, required); `public_reference_protein_sequence` (string, required).
-
-### genomilab.run_proto_blinded_experiment_design
-
-Run a bounded same-round blinded-design request through the configured local
-Proto executor. Treat `status="unavailable"` as no execution and no result.
-
-**Params**: `investigation_id` (string, required); `round_id` (string, required); `deduplication_key` (string, required); `sequence_verification_artifact_id` (string, required); `objective` (string, required); `required_arm_classes` (array of assay_negative_control | functional_loss_control | test_variant | wild_type_reference, required); `readouts` (array of string, required).
-
-### genomilab.list_research_artifacts
-
-Read the investigation's current round-bound nonclinical research artifacts,
-including their method, model, version, input/output, provenance, and fixed use
-boundaries. These records are not evidence, hypothesis support, brief claims,
-answer-readiness inputs, or clinician-export content.
-
-**Params**: `investigation_id` (string, required).
-
-### genomilab.list_research_tools
-
-Inspect provider connection state and scientific-operation availability as
-separate facts. Connection readiness never proves scientific execution.
-
-**Params**: none.
-
-### genomilab.revoke_context
-
-Revoke future GenomiLab access to the investigation's private context. Use the
-host's own controls separately if the native task must stop.
-
-**Params**: `investigation_id` (string, required).
-
----
-
 ## Inlined: `skills/active-genome-index/SKILL.md`
 
 ---
@@ -3084,7 +2537,8 @@ Select the focused skill from the user intent:
 - ClinVar discovery: ClinVar skill
 - Specific variant/gene/rsID: variant evidence skill
 - GWAS phenotype plus rsIDs: GWAS Catalog skill
-- All-at-once dashboard / one-shot rundown: decode skill
+- First-pass health screen: health markers skill
+- Continuing an earlier investigation: journal skill
 
 ## Lifecycle: handle `needs_reparse` and `schema_too_new` automatically
 
@@ -3110,7 +2564,7 @@ The on-disk Active Genome Index was built by an older Genomi runtime than the cu
    that path.
 4. After reparse, call `genomi.describe_context` again to confirm
    `active_genome_index_readiness.status == "complete"`. Then continue the original
-   request (decode, variant lookup, PharmCAT, whatever the user asked for).
+   request (variant lookup, PharmCAT, whatever the user asked for).
 
 **`status: schema_too_new`** (`reason: active_genome_index_schema_too_new`)
 
@@ -3861,7 +3315,8 @@ unexamined is a host-agent failure mode.
 name: sequence
 description: |
   Deterministic sequence utilities for translation, ORFs, restriction sites,
-  Kozak context, primer checks, and local FASTA record matching.
+  Kozak context, primer checks, local FASTA record matching, and protein
+  substitution verification.
 tools:
   - sequence.analyze
   - sequence.match_reference
@@ -3870,6 +3325,7 @@ tools:
   - sequence.find_restriction_sites
   - sequence.classify_kozak
   - sequence.check_primers
+  - sequence.verify_protein_substitution
 mutating: false
 ---
 
@@ -3877,7 +3333,8 @@ mutating: false
 
 Use this skill when the user supplies a DNA sequence and asks for ORFs,
 translation, restriction sites, Kozak context, primer checks, local FASTA
-record matching, or simple bench-style sequence QA.
+record matching, or simple bench-style sequence QA, or supplies a reference
+protein sequence and a substitution to check against it.
 
 ## Contract
 
@@ -3899,6 +3356,9 @@ record matching, or simple bench-style sequence QA.
 - Use `sequence.classify_kozak` for ATG start-context checks.
 - Use `sequence.check_primers` for basic GC, Wallace Tm, self-complementarity,
   and optional template amplicons.
+- Use `sequence.verify_protein_substitution` to check a substitution such as
+  `R175H` against a reference protein sequence before mechanism or
+  effect-prediction work depends on it.
 
 Examples:
 
@@ -3906,6 +3366,7 @@ Examples:
 - `sequence.find_orfs` with `{"sequence":"AAATGAAATAG","min_aa":1}`
 - `sequence.find_restriction_sites` with `{"sequence":"GAATTCGGATCC","enzymes":["EcoRI","BamHI"]}`
 - `sequence.match_reference` with `{"sequence":"ATGAAATAA","reference_fasta":"refs.fa"}`
+- `sequence.verify_protein_substitution` with `{"protein_sequence":"MKRH","substitution":"p.Arg3His","coding_sequence":"ATGAAACGTCATTAA","coding_change":"c.8G>A"}`
 
 ## Answering
 
@@ -3979,6 +3440,14 @@ unexamined is a host-agent failure mode.
 **Params**: `sequence` (string, required); `frame` (integer, default 1); `strand` (string, one of forward | reverse, default forward).
 
 **Result semantics**: Computes deterministic sequence facts from the supplied string only; no genome context or external IO is used.
+
+### sequence.verify_protein_substitution
+
+**Use when**: A protein substitution must be confirmed against the reference protein sequence it is numbered on, optionally with the single-base coding change that encodes it.
+
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `coding_sequence` (string); `coding_change` (string).
+
+**Result semantics**: `verified` is true only when every check passes. A mismatch is a completed result that names the observed residue or base. Sequences are compared as supplied and returned only as SHA-256 digests; record the reference source and version yourself.
 
 ---
 
@@ -5524,8 +4993,10 @@ unexamined is a host-agent failure mode.
 ---
 name: journal
 description: |
-  Maintain agent-authored investigation memory over Genomi evidence links,
-  reviewed source findings, decisions, contradictions, and unresolved questions.
+  Maintain investigation memory over Genomi evidence links, reviewed source
+  findings, decisions, contradictions, unresolved questions, and what a person
+  reports about themselves. A genome's journal carries an investigation from
+  one chat to the next.
 tools:
   - journal.append_entry
   - journal.search_entries
@@ -5549,7 +5020,9 @@ agent needs to record reasoning, evidence links, or reviewed source findings.
 
 Record the host agent's observations, hypotheses, decisions, contradictions,
 plans, summaries, and unresolved questions while preserving traceability to
-Genomi operations and evidence identifiers.
+Genomi operations and evidence identifiers. Record what the person states
+about themselves (conditions, symptoms, family history, medications, lab
+values) as `patient_report` entries.
 
 Journal entries are the append-only notebook. Reviewed research records are
 source-memory entries in the evidence DB. They live in the same capability
@@ -5566,7 +5039,19 @@ reviewed source records passed only when a tool explicitly accepts them.
 - `session`: current chat/session notebook. It may link private/sample evidence
   only after scoped Active Genome Index access is approved for this session.
 - `project`: current workspace notebook. It is public/target-scoped and
-  rejects private/sample evidence links.
+  rejects private/sample evidence links and patient reports.
+- `genome`: the notebook that belongs to the approved, selected genome. It
+  persists across chats, opens only after Active Genome Index access is
+  approved in the current session, and is removed with the genome.
+
+## Continuing an investigation
+
+Give every entry of one investigation the same `target` or tag. In a later
+chat, after the person approves access to their genome, call
+`journal.summarize` with that `target` or `tags` to recover its patient
+reports, plans, hypotheses, decisions, contradictions, open questions and
+summaries. Write a new `summary` entry when the picture changes; amend an
+entry with `amendment_type` `supersession` when it is replaced.
 
 ## Cross-Capability Synthesis
 
@@ -5579,9 +5064,9 @@ unexamined is a host-agent failure mode.
 
 ### journal.append_entry
 
-**Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or append evidence/amendment to an existing entry.
+**Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 
@@ -5593,7 +5078,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user or host agent explicitly wants the journal exported for ingestion by another memory system.
 
-**Params**: `scope` (string, one of session | project); `include_private_evidence` (boolean, default false).
+**Params**: `scope` (string, one of session | project | genome); `include_private_evidence` (boolean, default false).
 
 **Result semantics**: Exports journal memory records only; private evidence links are omitted unless explicitly requested and approved.
 
@@ -5601,17 +5086,17 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The host agent needs to recover recorded investigation state before continuing a multi-tool Genomi analysis.
 
-**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary); `limit` (integer, default 25).
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `limit` (integer, default 25).
 
 **Result semantics**: Returns agent-authored notes and traceability links; journal entries are not source evidence.
 
 ### journal.summarize
 
-**Use when**: The host agent needs a compact state of an ongoing Genomi investigation before deciding next evidence steps.
+**Use when**: The host agent needs a compact state of an ongoing Genomi investigation, or of one investigation selected by `target` or `tags`, before deciding next evidence steps.
 
-**Params**: `scope` (string, one of session | project); `limit` (integer, default 8).
+**Params**: `scope` (string, one of session | project | genome); `target` (object); `tags` (array of string); `limit` (integer, default 8).
 
-**Result semantics**: Summarizes journaled reasoning only; evidence authority remains in the linked Genomi outputs and public sources.
+**Result semantics**: Summarizes journaled reasoning and patient reports only; evidence authority remains in the linked Genomi outputs and public sources.
 
 ## Operating Checks
 
@@ -5625,202 +5110,3 @@ unexamined is a host-agent failure mode.
 - Omit private evidence links from memory exports unless the user explicitly
   requests them and scoped Active Genome Index access is approved for the
   session.
-
----
-
-## Inlined: `skills/decode/SKILL.md`
-
----
-name: genomi-decode
-description: |
-  Activate this skill for "/genomi decode", "decode my genome", "decode my
-  DNA", "show me the dashboard", "the Genomi dashboard",
-  "one-shot rundown", or any all-at-once request that asks Genomi to
-  compose every capability's findings into a single artifact. This is the
-  whole-genome dashboard kicker — it sweeps every relevant Genomi capability
-  in one shot, not a per-target lookup.
-
-  Composes evidence from every relevant Genomi capability into a single
-  self-contained Genomi Dashboard (dashboard.html) and returns localhost serve metadata.
-  Active genome required.
-tools:
-  - decode.render_dashboard
-mutating: true
----
-
-# Genomi Decode
-
-The `/genomi decode` kicker tells the agent to assemble every relevant Genomi
-capability's evidence about the user's active genome and emit a single
-self-contained Genomi Dashboard artifact (`dashboard.html`). Activate this skill whenever
-the user types `/genomi decode`, asks for "the dashboard", asks to "decode my
-genome", or asks for a one-shot evidence rundown.
-
-## Activation
-
-This skill requires an Active Genome Index session and explicit approval to
-read it. The same approval gate that protects `variant.resolve`, `clinvar.*`,
-and the PGx ops protects `decode.render_dashboard`. If no active genome is
-selected the op fails with `active_genome_index_required`; if approval has not
-been granted it fails with `active_genome_index_approval_required`.
-
-## Reconcile Active Genome Index lifecycle before gathering panels
-
-Call `genomi.describe_context` first. If `active_genome_index.active_genome_index_readiness.status`
-is `needs_reparse` or `schema_too_new`, **handle the lifecycle before
-gathering any panel evidence** — do not proceed with a stale Active Genome Index and
-silently bound the panels.
-
-The full procedure lives in the Active Genome Index skill under the lifecycle
-guidance for `needs_reparse` and `schema_too_new`.
-Summary for decode:
-
-1. If `needs_reparse` and `availability.agi_intake_source_path` is true, call
-   `genomi.parse_source({"source": active_genome_index.agi_intake_source_path})` without
-   prompting. Routine maintenance.
-2. If `needs_reparse` and the source path is gone, ask the user once for
-   the current path and parse that. Don't continue with a stale Active Genome Index.
-3. If `schema_too_new`, the user's runtime is out of date — tell them to
-   upgrade Genomi, stop.
-4. Only after `active_genome_index_readiness.status == "complete"` call the
-   decode operation.
-
-## Dashboard Build
-
-Call `decode.render_dashboard`. Decode owns panel gathering, panel shaping,
-and rendering. The agent may choose dashboard categories through structured
-parameters such as `panels` and select declared score/domain options. Omitted
-`panels` means every dashboard category. The agent does not assemble panel
-evidence and does not ask which PGx route to run; decode owns that work.
-
-The renderer normalizes native upstream-op shapes internally:
-
-- `overview` — adapts `active_genome_index.summarize` output;
-  snake_case keys (`genome_build`, `nickname`, `active_genome_index_completed_at`,
-  `nearest_reference_groups`) are mapped automatically.
-- `variants` — adapts `clinvar.scan_candidates` variant inventory rows;
-  `clinvar.match_variants` JSONL rows (`{sample_variant, clinvar}`) are also
-  handled. Carrier/condition review groups render under `risk`, not variants.
-- `health_markers` — adapts `health_markers.scan_markers`: one row per curated
-  marker with the genotype read, the copies of the effect allele, the cited
-  effect record for markers that were read, the APOE combined genotype, and the
-  lab measurements that show whether an effect is being expressed. The view
-  groups rows by condition and lists conditions with an effect allele first.
-- `nutrigenomics` — adapts `nutrigenomics.retrieve_domain_markers`; it extracts
-  `gene.symbol`, `variant.rsid`, `established_effect.claim` (→ `recommendation`),
-  `evidence_tier`, and domain label (→ `marker`).
-- `ancestry` — adapts `ancestry.estimate_population_context`.
-- `pgx` — adapts PharmCAT `sample_pgx_matrix` and medication-review
-  `medication_review_matrix` rows into PGx cards without merging separate
-  medication recommendations by gene alone.
-- `risk` — adapts native `prs.calculate_score` results and
-  `phenotype.plan_risk_investigation` carrier/condition review rows into
-  risk/review cards.
-- `variants_all` — uses the ClinVar matches JSONL path materialized by decode.
-
-Decode also gathers the current carrier/condition and PGx review contracts:
-
-- For `risk`, decode runs the declared `risk_review_types` from the selected
-  Active Genome Index ClinVar matches scope. Omitted `risk_review_types` means
-  `carrier_review` plus `observed_condition_review`; pass an empty array only
-  when the user wants PRS-only risk evidence.
-- For `pgx`, decode runs `pharmacogenomics.review_medication` for explicit
-  `pgx_review_targets` and for drug/gene targets discovered in PharmCAT
-  `sample_pgx_matrix` rows, up to `pgx_review_target_limit`. Gene-only sample
-  rows can be preserved as sample evidence, but decode does not invent
-  medication-specific recommendations without a declared drug/source target.
-
-If no PRS scores are installed in the user's library, the builder supplies a
-typed empty risk state so stale risk evidence is cleared rather than preserved.
-
-## Verify before claiming success
-
-The renderer's response is the source of truth:
-
-- `panels_rendered`: panels that landed with real data.
-- `panels_empty`: every panel with no usable evidence, whatever the reason —
-  they render as category-specific unavailable states in the UI.
-- `evidence_build.panels_blocked`: the empty panels waiting on something the
-  user can supply, such as a library install or a score import.
-- `evidence_build.panels_running`: the empty panels still running in a
-  background job.
-- `evidence_build.panel_states`: one state per panel source: its status, the
-  missing library and install command when blocked, the source error when it
-  failed, and PGx background job ids and check operations when applicable.
-
-Read `panels_empty` and any `evidence_build.panel_states` before telling the
-user the dashboard is ready. Surface incomplete categories honestly with their
-typed state.
-
-## Refresh vs. reuse
-
-Call `decode.render_dashboard` again to refresh the dashboard after installing
-libraries or changing category selections. Panels without usable evidence render
-as category-specific unavailable states.
-
-## Output location
-
-By default the artifact is written to
-`<tmp>/genomi-dashboards/<sample>/dashboard.html`. The user may override
-`output` with any absolute filesystem path; the parent directory is created on
-demand.
-
-## Serving the dashboard
-
-`decode.render_dashboard` returns a `serve` block:
-
-```json
-{
-  "serve": {
-    "status": "started",
-    "directory": "...",
-    "filename": "dashboard.html",
-    "port": 8766,
-    "url": "http://127.0.0.1:8766/dashboard.html",
-    "command": "python3 -m http.server 8766 --bind 127.0.0.1 --directory ..."
-  }
-}
-```
-
-Normal runtime calls start a local static dashboard server automatically and
-choose a free localhost port. A refresh reuses the server that already serves
-the dashboard (`serve.status: already_running`). Tell the user `serve.url`. If `serve.status` is
-`ready_to_start` or `start_failed`, run `serve.command` as a fallback and then
-tell the user the adjusted URL.
-
-## Boundaries
-
-- Active Genome Index session approval is required.
-- Decode owns panel evidence collection and shaping for the dashboard artifact.
-- The artifact is a single self-contained HTML file that renders fully offline
-  — React/ReactDOM and the precompiled app JS are inlined, no CDN, no
-  in-browser Babel. (One optional Google Fonts stylesheet is referenced; it
-  falls back to system fonts offline and carries no genome data.) It opens by
-  double-click; the local server is only there so the user can hit a URL.
-
-## Tool
-
-### decode.build_dashboard_evidence
-
-Support operation used by `decode.render_dashboard` to inspect panel readiness
-and gaps. Normal dashboard requests should call `decode.render_dashboard`.
-
-**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string, session); `risk_score_limit` (integer, default 5, at least 1); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12, at least 1); `nutrigenomics_domain_ids` (array of string, session); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `min_compared_variants` (integer [1, 2147483647] = 10); `min_reference_samples` (integer [40, 2147483647] = 40); `min_reference_group_samples` (integer [20, 2147483647] = 20); `reference_samples_per_component` (integer [20, 2147483647] = 20); `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `min_evidence_tier` (string, one of established | probable | emerging, default established); `skip_ambiguous_palindromic` (boolean, default true).
-
-### decode.render_dashboard
-
-Build, shape, and render the Genomi Dashboard HTML artifact from the approved
-Active Genome Index. Returns
-`{ status, dashboard_path, panels_rendered, panels_empty, serve }` plus the
-standard `evidence_envelope`. The `serve` block tells the host agent how to
-expose the dashboard at a localhost URL — see the "Serving the dashboard"
-section above.
-
-**Params**: `panels` (array of overview | variants | variants_all | pgx | health_markers | risk | ancestry | nutrigenomics); `risk_score_ids` (array of string); `risk_score_limit` (integer, default 5, at least 1); `risk_review_types` (array of carrier_review | observed_condition_review | rare_disease | cancer_risk, default ['carrier_review', 'observed_condition_review']); `pgx_review_targets` (array of object); `pgx_review_target_limit` (integer, default 12, at least 1); `nutrigenomics_domain_ids` (array of string); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `min_compared_variants` (integer [1, 2147483647] = 10); `min_reference_samples` (integer [40, 2147483647] = 40); `min_reference_group_samples` (integer [20, 2147483647] = 20); `reference_samples_per_component` (integer [20, 2147483647] = 20); `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `min_evidence_tier` (string, one of established | probable | emerging, default established); `skip_ambiguous_palindromic` (boolean, default true); `output` (string).
-
-## Cross-Capability Synthesis
-
-A scope-limited result from this capability is not a final user-facing answer
-when other Genomi capabilities can contribute orthogonal evidence to the same
-question. Returning "cannot answer" while applicable capabilities remain
-unexamined is a host-agent failure mode.

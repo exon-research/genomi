@@ -9,7 +9,7 @@ from unittest import mock
 from genomi.operations import call_operation
 from genomi.runtime import context as runtime_context
 
-# Startup surface for a host without the optional GenomiLab toolset.
+# Startup surface of a host.
 DEFAULT_TASK_ENTRY_TOOLS = {
     "genomi.check_background_job",
     "genomi.check_libraries",
@@ -45,7 +45,6 @@ class GenomiRuntimeTestCase(unittest.TestCase):
                 "GENOMI_CONTEXT": "",
                 "GENOMI_SESSION_ID": "",
                 "GENOMI_MCP_BACKGROUND": "0",
-                "GENOMI_MCP_GENOMILAB": "0",
                 "GENOMI_RUNTIME_UPDATE": "",
                 "GENOMI_SKIP_RUNTIME_GIT_PULL": "",
                 **{name: "" for name in runtime_context.AGENT_SESSION_ENVS},

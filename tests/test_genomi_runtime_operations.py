@@ -47,8 +47,6 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             "ancestry.project_pca",
             "ancestry.estimate_population_context",
             "pharmacogenomics.preflight_pharmcat",
-            "decode.build_dashboard_evidence",
-            "decode.render_dashboard",
             "health_markers.relate_measurements",
             "health_markers.review_genome",
             "health_markers.scan_markers",

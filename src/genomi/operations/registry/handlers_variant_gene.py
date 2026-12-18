@@ -9,7 +9,6 @@ from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
 from .agi_access import open_agi, resolve_agi_record
 from .errors import JsonObject, OperationError
-from .execution import current_execution_context
 
 
 _SUPPORTED_GENE_VARIANT_BUILDS = ("GRCh37", "GRCh38")
@@ -85,7 +84,6 @@ def _variant_find_gene_variants(params: JsonObject) -> JsonObject:
             coordinate_source=coordinate_source,
             per_gene_limit=per_gene_limit,
             cursor=params.get("cursor"),
-            allow_continuation=current_execution_context() is None,
             agi_metadata=agi_metadata,
         )
     except gene_variants.InvalidGeneCursor as exc:
@@ -175,9 +173,6 @@ def _gene_variant_query_scope(genes: list[str], genome_build: str) -> JsonObject
 
 
 def _gene_variant_agi_metadata(params: JsonObject) -> JsonObject:
-    execution_context = current_execution_context()
-    if execution_context is not None and execution_context.agi_read_lease is not None:
-        return dict(execution_context.agi_read_lease.agi_record)
     record = resolve_agi_record(params, require_approved=True)
     return dict(record) if isinstance(record, dict) else {}
 

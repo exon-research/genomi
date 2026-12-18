@@ -40,9 +40,7 @@ def test_active_request_and_buffered_input_survive_timeout():
         assert list(lines) == ["second\n"]
 
 
-def test_worker_and_lab_protect_session_and_worker_completion_resets_clock():
-    from genomi.lab import agent_runtime
-
+def test_worker_protects_session_and_worker_completion_resets_clock():
     assert stdio_idle.IDLE_SECONDS == 3600
     clock = mock.Mock()
     clock.monotonic.side_effect = lambda: now[0]
@@ -58,11 +56,10 @@ def test_worker_and_lab_protect_session_and_worker_completion_resets_clock():
         mock.patch.object(stdio_idle, "time", clock),
         mock.patch.object(stdio_idle.queue.Queue, "get", side_effect=wait),
         mock.patch.object(background_jobs, "workers_idle_since", side_effect=[None, 3700, 7500, 7500]),
-        mock.patch.object(agent_runtime, "has_active_workspace", side_effect=[True, False, False]),
         open(os.devnull) as stream,
     ):
         assert list(stdio_idle.requests(stream)) == []
-    assert waits == [3600, 3600, 3600, 300]
+    assert waits == [3600, 3600, 100, 3800]
 
 
 def test_reaper_tracks_only_this_servers_worker():

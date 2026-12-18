@@ -31,7 +31,7 @@
     "genomi.invoke": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Dispatch a capability operation after reading its focused skill. Call core and GenomiLab tools directly.",
+      "description": "Dispatch a capability operation after reading its focused skill. Call core tools directly.",
       "input_schema": {
         "type": "object",
         "properties": {

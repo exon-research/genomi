@@ -18,6 +18,7 @@ from ._constants import (
     PRIVATE_SCOPE_MARKERS,
     JournalError,
     JsonObject,
+    NOTEBOOK_PRIVACY_SCOPES,
 )
 from ._helpers import (
     _all_matching_entries,
@@ -61,6 +62,7 @@ from ._helpers import (
     _validate_scope,
     _workspace_scope_id,
     journal_db_path,
+    scope_label,
 )
 from ._operations import (
     _append_to_existing_entry,
@@ -88,7 +90,9 @@ __all__ = [
     "append_entry",
     "export_memory_artifact",
     "journal_db_path",
+    "NOTEBOOK_PRIVACY_SCOPES",
     "journal_inventory",
+    "scope_label",
     "search_entries",
     "summarize_notebook",
 ]

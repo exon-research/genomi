@@ -30,6 +30,9 @@ SOURCE_HOME_URLS = {
     "gwas_catalog": library_manager.source_url("gwas-catalog"),
     "functional_genomics_perturbation_source": library_manager.source_url("biogrid-orcs"),
     "pubmed_or_primary_literature": "https://pubmed.ncbi.nlm.nih.gov/",
+    "uniprot": "https://www.uniprot.org/",
+    "rcsb_pdb": "https://www.rcsb.org/",
+    "clinicaltrials_gov": "https://clinicaltrials.gov/",
 }
 
 
@@ -352,6 +355,36 @@ PUBLIC_EVIDENCE_SOURCES: list[dict[str, Any]] = [
             "automatic discovery of journal supplementary tables is not integrated",
             "generic literature evidence should not be treated as direct perturbation support",
         ],
+    },
+    {
+        "source_id": "uniprot",
+        "title": "UniProt",
+        "target_types": ["gene", "topic"],
+        "evidence_types": ["protein_function", "isoform_annotation", "sequence_feature", "reference_protein_sequence"],
+        "adapter_status": "record_via_research",
+        "genomi_operations": ["sequence.verify_protein_substitution", "research.record", "research.query"],
+        "best_for": "Curated protein function, isoforms, features, and the reference sequence a substitution is numbered on.",
+        "limitations": ["residue numbering depends on the isoform", "feature annotation is not variant-level evidence"],
+    },
+    {
+        "source_id": "rcsb_pdb",
+        "title": "RCSB Protein Data Bank",
+        "target_types": ["gene", "topic"],
+        "evidence_types": ["experimental_structure"],
+        "adapter_status": "record_via_research",
+        "genomi_operations": ["research.record", "research.query"],
+        "best_for": "Experimental structure context for a protein region or residue.",
+        "limitations": ["a structure may not cover the residue of interest", "structural context is not functional evidence"],
+    },
+    {
+        "source_id": "clinicaltrials_gov",
+        "title": "ClinicalTrials.gov",
+        "target_types": ["gene", "drug", "condition", "topic"],
+        "evidence_types": ["trial_registration", "registered_eligibility", "registered_intervention"],
+        "adapter_status": "record_via_research",
+        "genomi_operations": ["research.record", "research.query"],
+        "best_for": "Registered trials for a condition, intervention, or molecular eligibility criterion.",
+        "limitations": ["a registration is not a trial result", "eligibility needs confirmation with the trial site"],
     },
     {
         "source_id": "pubmed_or_primary_literature",

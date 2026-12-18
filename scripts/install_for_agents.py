@@ -120,7 +120,6 @@ def main(argv: list[str] | None = None) -> int:
         print("  Next:        verify Muse can load the Genomi skill in a fresh chat.")
         return 0
     print("  Next:        reload the host MCP server and use the Genomi host skill")
-    print("  Decode:      /genomi decode (Codex: $genomi-decode)")
     return 0
 
 

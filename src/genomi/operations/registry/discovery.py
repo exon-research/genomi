@@ -7,7 +7,6 @@ may dispatch an operation or expand its skill documents.
 from __future__ import annotations
 
 import difflib
-import os
 
 from ...runtime import skill_assets
 from .catalog_meta import (
@@ -24,8 +23,6 @@ from .model import Operation, _operation_capability
 
 
 def _listed(capability: str) -> bool:
-    if capability == "genomilab":
-        return os.environ.get("GENOMI_MCP_GENOMILAB") == "1"
     return CAPABILITY_METADATA[capability]["default_complete"]
 
 
@@ -41,10 +38,7 @@ def capability_index() -> JsonObject:
             **(
                 {"default_complete": True}
                 if _listed(capability)
-                else {
-                    "entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability]),
-                    **({"direct_only": True} if capability in DIRECT_CAPABILITIES else {}),
-                }
+                else {"entry_operations": list(CAPABILITY_ENTRY_OPERATIONS[capability])}
             ),
         }
         for capability, metadata in CAPABILITY_METADATA.items()

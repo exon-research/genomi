@@ -32,7 +32,6 @@ SOURCE_FORMAT_MATRIX_CAPABILITIES = frozenset(
         "active-genome-index",
         "ancestry",
         "clinvar",
-        "decode",
         "evidence-updates",
         "health-markers",
         "pharmacogenomics",
@@ -74,7 +73,7 @@ PUBLIC_DETERMINISTIC_CAPABILITIES = frozenset(
 )
 
 EXTERNAL_SOURCE_CAPABILITIES = frozenset({"gnomad", "gwas-catalog"})
-STATEFUL_RUNTIME_CAPABILITIES = frozenset({"genomi", "genomilab", "journal"})
+STATEFUL_RUNTIME_CAPABILITIES = frozenset({"genomi", "journal"})
 
 SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
     {
@@ -87,7 +86,6 @@ SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
         "ancestry.project_pca",
         "clinvar.match_variants",
         "clinvar.scan_candidates",
-        "decode.render_dashboard",
         "evidence_updates.compare_finding_snapshot",
         "evidence_updates.record_finding_snapshot",
         "health_markers.relate_measurements",
@@ -131,7 +129,6 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "active_genome_index.set_default_user": "session/user selection state",
     "ancestry.build_source_context": "source-format support metadata",
     "ancestry.list_reference_panels": "installed-reference library inventory",
-    "decode.build_dashboard_evidence": "internal evidence builder behind decode.render_dashboard",
     "health_markers.list_domains": "public marker catalog metadata",
     "pharmacogenomics.check_pharmcat": "local PharmCAT installation state",
     "pharmacogenomics.describe_gene_requirements": "PGx source-format support metadata",
@@ -165,7 +162,6 @@ SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS = frozenset(
         "active_genome_index.set_default_user",
         "ancestry.build_source_context",
         "ancestry.list_reference_panels",
-        "decode.build_dashboard_evidence",
         "health_markers.list_domains",
         "pharmacogenomics.describe_gene_requirements",
         "pharmacogenomics.preflight_pharmcat",
@@ -206,25 +202,6 @@ STATEFUL_RUNTIME_OPERATION_RATIONALES = {
     "genomi.parse_source": "source-format setup operation",
     "genomi.search_indexes": "runtime metadata index search",
     "genomi.set_response_profile": "runtime profile mutation",
-    "genomilab.check_request": "authorized investigation request polling state",
-    "genomilab.create_investigation": "encrypted patient investigation state mutation",
-    "genomilab.execute_request": "authorized investigation capability execution",
-    "genomilab.form_specialist_board": "encrypted specialist-board monitoring state mutation",
-    "genomilab.inspect_investigation": "encrypted patient investigation read model",
-    "genomilab.list_research_artifacts": "encrypted nonclinical research artifact read model",
-    "genomilab.list_research_tools": "configured research provider inventory",
-    "genomilab.open_workspace": "active genome and encrypted workspace state",
-    "genomilab.prepare_authorization": "patient context authorization candidate state",
-    "genomilab.record_patient_observations": "encrypted molecular profile state mutation",
-    "genomilab.record_specialist_report": "immutable specialist round report mutation",
-    "genomilab.report_specialist_progress": "authorized specialist progress monitoring state mutation",
-    "genomilab.run_esm_substitution_analysis": "bounded local nonclinical ESM operation",
-    "genomilab.run_proto_blinded_experiment_design": "bounded local nonclinical Proto operation",
-    "genomilab.revoke_context": "patient context authorization revocation",
-    "genomilab.submit_brief": "encrypted investigation brief state mutation",
-    "genomilab.submit_plan": "authorized investigation plan state mutation",
-    "genomilab.submit_research_artifact": "immutable nonclinical research artifact mutation",
-    "genomilab.verify_sequence_substitution": "deterministic local sequence-substitution verification",
     "journal.append_entry": "journal store mutation",
     "journal.export_memory": "journal state export",
     "journal.search_entries": "journal state search",
@@ -236,15 +213,7 @@ STATEFUL_RUNTIME_OPERATION_RATIONALES = {
     "research.search": "reviewed-research store search",
 }
 STATEFUL_RUNTIME_OPERATIONS = frozenset(STATEFUL_RUNTIME_OPERATION_RATIONALES)
-GENOMILAB_RUNTIME_OPERATIONS = frozenset(
-    operation
-    for operation in STATEFUL_RUNTIME_OPERATIONS
-    if operation.startswith("genomilab.")
-)
-STATEFUL_RUNTIME_EXECUTABLE_OPERATIONS = STATEFUL_RUNTIME_OPERATIONS - {
-    "genomi.install",
-    *GENOMILAB_RUNTIME_OPERATIONS,
-}
+STATEFUL_RUNTIME_EXECUTABLE_OPERATIONS = STATEFUL_RUNTIME_OPERATIONS - {"genomi.install"}
 
 def _empty_params(_ctx: MatrixCaseContext) -> JsonObject:
     return {}
@@ -416,6 +385,15 @@ def _primer_params(_ctx: MatrixCaseContext) -> JsonObject:
     return {"forward_primer": "ATGAAA", "reverse_primer": "CCCTTT", "template": "GGGATGAAATTTGGGAAAGGG"}
 
 
+def _protein_substitution_params(_ctx: MatrixCaseContext) -> JsonObject:
+    return {
+        "protein_sequence": "MKRH",
+        "substitution": "p.Arg3His",
+        "coding_sequence": "ATGAAACGTCATTAA",
+        "coding_change": "c.8G>A",
+    }
+
+
 def _kozak_params(_ctx: MatrixCaseContext) -> JsonObject:
     return {"sequence": "CCACCATGG", "start_pos": 6}
 
@@ -560,6 +538,12 @@ def _assert_primers(result: JsonObject, _ctx: MatrixCaseContext) -> None:
     assert result["summary"]["amplicon_count"] == 1
 
 
+def _assert_protein_substitution(result: JsonObject, _ctx: MatrixCaseContext) -> None:
+    assert result["status"] == "completed"
+    assert result["verified"] is True
+    assert result["coding_check"]["alternate_codon"] == "CAT"
+
+
 def _assert_kozak(result: JsonObject, _ctx: MatrixCaseContext) -> None:
     assert result["status"] == "completed"
     assert result["starts"][0]["strength"] == "strong"
@@ -609,6 +593,12 @@ PUBLIC_DETERMINISTIC_OPERATION_CASES = (
     OperationCase("sequence.find_restriction_sites", "public_deterministic", _restriction_params, _assert_restriction),
     OperationCase("sequence.match_reference", "public_deterministic", _sequence_match_params, _assert_sequence_match),
     OperationCase("sequence.translate", "public_deterministic", _translate_params, _assert_translate),
+    OperationCase(
+        "sequence.verify_protein_substitution",
+        "public_deterministic",
+        _protein_substitution_params,
+        _assert_protein_substitution,
+    ),
 )
 PUBLIC_DETERMINISTIC_OPERATIONS = frozenset(case.operation for case in PUBLIC_DETERMINISTIC_OPERATION_CASES)
 

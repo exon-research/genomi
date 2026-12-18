@@ -419,9 +419,8 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
         self.assertIn("broad_vcf_pgx_calling", pgx_resources["pgx_capability_inventory"]["capabilities"]["capability_axes"])
         self.assertIn("context_policy", result)
         disclosure = result["toolset_disclosure"]
-        self.assertIn("GENOMI_MCP_GENOMILAB=1", disclosure["default"])
-        for names in disclosure["invoke_by_skill"].values():
-            self.assertTrue(all(not name.startswith("genomilab.") for name in names))
+        self.assertEqual(disclosure["default"], "Core tools are genomi.*, research.* and journal.*.")
+        self.assertIn("variant.resolve", disclosure["invoke_by_skill"]["skills/variant-evidence/SKILL.md"])
         self.assertFalse(result["context_policy"]["active_genome_index_context_listed"])
         self.assertNotIn("context", result)
         self.assertNotIn("context_axes", result)

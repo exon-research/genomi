@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from collections import Counter
@@ -11,6 +12,7 @@ from typing import Any
 
 from ....runtime import context as runtime_context
 from ....runtime.paths import genomi_data_root
+from ....runtime.private_storage import PRIVATE_FILE_MODE
 from ....runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS, connect_sqlite
 from ....retrieval import hybrid as retrieval_hybrid
 
@@ -24,6 +26,8 @@ from ._constants import (
     PRIVATE_OPERATIONS,
     PRIVATE_PAYLOAD_KEYS,
     PRIVATE_SCOPE_MARKERS,
+    NOTEBOOK_PRIVACY_SCOPES,
+    NOTEBOOK_TITLES,
     JournalError,
     JsonObject,
 )
@@ -33,13 +37,31 @@ def journal_db_path(scope: str) -> Path:
     selected_scope = _validate_scope(scope)
     if selected_scope == "session":
         return runtime_context.context_path().parent / JOURNAL_DB_NAME
+    if selected_scope == "genome":
+        return Path(str(_approved_genome()["project_dir"])) / JOURNAL_DB_NAME
     return genomi_data_root() / JOURNALS_DIR_NAME / "projects" / _workspace_scope_id() / JOURNAL_DB_NAME
+
+
+def _approved_genome() -> JsonObject:
+    """The genome journal travels with the genome and opens only with its approval."""
+    genome = runtime_context.active_accessible_agi_record()
+    if genome is None or not genome.get("project_dir"):
+        raise JournalError(
+            "active_genome_index_approval_required",
+            "Explicit Active Genome Index access approval is required before reading or writing that genome's journal.",
+        )
+    return genome
 
 
 def _selected_scopes(scope: str | None) -> list[str]:
     if scope in (None, ""):
-        return ["session", "project"]
+        approved = runtime_context.active_accessible_agi_record()
+        return ["session", "project", *(["genome"] if approved and approved.get("project_dir") else [])]
     return [_validate_scope(scope)]
+
+
+def scope_label(scope: str | None) -> str:
+    return "_and_".join(_selected_scopes(scope))
 
 
 def _all_matching_entries(scope: str | None, *, include_private_evidence: bool | None = None) -> list[JsonObject]:
@@ -58,6 +80,11 @@ def _all_matching_entries(scope: str | None, *, include_private_evidence: bool |
 
 
 def _connect(path: Path) -> sqlite3.Connection:
+    # Notes about a person are private files. SQLite gives its sidecar files
+    # the mode of the database they belong to.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.close(os.open(path, os.O_CREAT | os.O_WRONLY, PRIVATE_FILE_MODE))
+    os.chmod(path, PRIVATE_FILE_MODE)
     return connect_sqlite(
         path,
         timeout_seconds=LONG_WRITE_BUSY_TIMEOUT_SECONDS,
@@ -148,8 +175,8 @@ def _ensure_notebook(connection: sqlite3.Connection, scope: str) -> JsonObject:
         "notebook_id": _new_id("notebook"),
         "scope": scope,
         "scope_id": scope_id,
-        "title": "Genomi Session Journal" if scope == "session" else "Genomi Project Journal",
-        "privacy_scope": "session_private_or_public_target_notes" if scope == "session" else "public_target_scoped",
+        "title": NOTEBOOK_TITLES[scope],
+        "privacy_scope": NOTEBOOK_PRIVACY_SCOPES[scope],
         "created_at": now,
         "updated_at": now,
     }
@@ -332,6 +359,14 @@ def _normalize_link(link: JsonObject) -> JsonObject:
     )
 
 
+def _assert_entry_type_allowed(scope: str, entry_type: str) -> None:
+    if scope == "project" and entry_type == "patient_report":
+        raise JournalError(
+            "private_evidence_not_allowed",
+            "Project journals cannot store patient reports. Use the session or genome journal.",
+        )
+
+
 def _assert_links_allowed(scope: str, links: list[JsonObject]) -> None:
     private_links = [link for link in links if _is_private_evidence_link(link)]
     if not private_links:
@@ -341,7 +376,7 @@ def _assert_links_allowed(scope: str, links: list[JsonObject]) -> None:
     if not runtime_context.agi_access_approved():
         raise JournalError(
             "active_genome_index_approval_required",
-            "Explicit Active Genome Index access approval is required before linking private/sample evidence in a session journal.",
+            "Explicit Active Genome Index access approval is required before linking private/sample evidence.",
         )
 
 
@@ -470,8 +505,8 @@ def _memory_type(entry: JsonObject, links: list[JsonObject]) -> str:
 
 def _validate_scope(scope: str | None) -> str:
     selected = str(scope or "session").strip().lower()
-    if selected not in {"session", "project"}:
-        raise JournalError("invalid_params", "scope must be session or project.")
+    if selected not in NOTEBOOK_TITLES:
+        raise JournalError("invalid_params", "scope must be session, project or genome.")
     return selected
 
 
@@ -521,6 +556,8 @@ def _normalize_target(target: object) -> JsonObject:
 def _scope_id(scope: str) -> str:
     if scope == "session":
         return str(runtime_context.context_scope().get("id") or "session")
+    if scope == "genome":
+        return str(_approved_genome()["agi_id"])
     return _workspace_scope_id()
 
 

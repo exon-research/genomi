@@ -1,5 +1,26 @@
 # Unreleased
 
+- GenomiLab and the decode dashboard are dissolved into Genomi's own tools.
+  The host agent owns the conversation, planning, subagents and the written
+  answer; Genomi supplies evidence and the record. `genomilab.*`, `decode.*`,
+  the Research Desk portal and their extra dependencies are removed. What
+  each did is now done this way:
+
+  | Before | Now |
+  | --- | --- |
+  | Investigation, plan, hypotheses, gaps and brief records | `journal.append_entry` with `scope` `genome`; `journal.summarize` by `target` or `tags` returns one investigation's patient reports, plans, observations, hypotheses, decisions, contradictions, open questions and summaries |
+  | Patient observations | `patient_report` journal entries, kept in the session or genome journal and refused by project journals |
+  | Workspace authorization and revocation | `active_genome_index.approve_access` and `revoke_access`; a genome's journal opens only after approval in the current chat and is deleted with the genome |
+  | Specialist board and progress reports | The host's own subagents; each records findings as journal entries under its `created_by` name |
+  | Plan requests and request polling | Direct tool calls and `genomi.check_background_job` |
+  | Sequence-substitution verification | `sequence.verify_protein_substitution`, which also checks the coding change against a supplied coding sequence |
+  | ESM substitution analysis | `variant.fetch_effect_predictions` (AlphaMissense, LOFTEE, gnomAD constraint) |
+  | Disease, phenotype, pathway and drug-target evidence | The same `phenotype.*`, `pathway.*`, `variant.*` and `rare_variants.*` tools, called directly |
+  | Literature, regulatory, trial-registry, protein and structure sources | `research.list_sources` now lists UniProt, RCSB PDB and ClinicalTrials.gov beside PubMed, ChEMBL and FDA sources; `research.inspect_publications` and `research.record` keep what the host reviewed |
+  | Evidence refresh state | `evidence_updates.record_finding_snapshot` and `compare_finding_snapshot` report what changed after a library refresh |
+  | Research artifacts with method and digests | Journal evidence links carry `operation`, `input_digest` and `output_digest` |
+  | Whole-genome dashboard | The host composes the same capability tools in the chat |
+
 - Samples using the same installed ClinVar file and genome build now share a
   compressed, read-only index. Run `genomi compact-clinvar PATH` to preview an
   existing evidence database. Add `--apply` to verify all ClinVar records and
@@ -24,32 +45,10 @@
   terms. Custom loss simulations now belong in the researcher's analysis.
   Reimport scoring files cached before additive weight validation.
 
-- Added a host-owned GenomiLab developer preview. Claude Code, Codex, or another
-  compatible MCP host keeps its native conversation, planning, subagents,
-  streaming, follow-ups, and task controls while direct `genomilab.*`
-  operations persist approved research evidence, hypotheses, and briefs.
-- The loopback Research Desk is now a patient-onboarding, scoped-approval,
-  provider-setup, and committed-domain-event monitoring portal. It requires a
-  current user with a query-ready Active Genome Index; VCF/gVCF and other
-  source intake stays in core Genomi and is reused across investigations.
-- Paperclip exposes narrow investigation-scoped literature, regulatory, and
-  trial-registry discovery only when owner deployment authorization, an
-  independent patient-data contract, and exact disclosure approval all pass.
-  A verified API key alone advertises no live route.
-- Biohub ESM and Proto connection checks remain setup-only and never count as
-  scientific execution. Separate bounded ESM substitution and Proto blinded
-  experiment-design operations run only through configured local,
-  network-disabled executors; an absent executor returns explicit
-  `unavailable` without creating an artifact. Their outputs are round-bound
-  nonclinical research artifacts and are ineligible as evidence, hypothesis or
-  brief support, answer-readiness, treatment content, or clinician export.
-- Added two disjoint synthetic patient fixtures and end-to-end isolation tests.
 - Default-user selection is metadata-only; previously imported Active Genome
   Index data now always requires explicit current-session read approval.
 - Runtime context, registry, and background-job state now use private file
   permissions, atomic JSON writes, and symlink refusal.
-- Decode dashboard generation no longer probes a socket when no server will be
-  started.
 - Tool errors now carry the facts needed to correct the call instead of prose
   to guess from: an omitted, non-existent, or directory genome source returns
   `invalid_genome_source_path` with the genome-like files found beside it, an

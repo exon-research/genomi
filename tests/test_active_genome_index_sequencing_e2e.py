@@ -20,7 +20,6 @@ from genomi.capabilities.ancestry import source_context as ancestry_source_conte
 from genomi.capabilities.health_markers import catalog as health_marker_catalog
 from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
-from genomi.operations.registry import handlers_screen_journal
 
 from tests.support.matrix.capability_contract import SOURCE_FORMAT_MATRIX_OPERATIONS
 from tests.support.matrix.clinvar_release import UNOBSERVED_GLA, assert_unassessed_profiles, installed_clinvar_release
@@ -428,62 +427,6 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         self.assertEqual(pgx["status"], "completed", pgx)
         self.assertIn("sample_evidence", pgx)
 
-        call_operation(
-            "active_genome_index.approve_access",
-            {"approved_by_user": True, "reason": "native sequencing dashboard render"},
-        )
-        out = root / f"{source_format}.native.dashboard.html"
-        real_panel_runner = handlers_screen_journal._run_decode_panel_operation
-
-        def run_contract_panel(name: str, params: dict[str, object] | None = None) -> dict[str, object]:
-            safe_params = dict(params or {})
-            if name == "clinvar.scan_candidates":
-                safe_params.update(
-                    {
-                        "db": str(clinvar_db),
-                        "output": str(root / f"{source_format}.decode.clinvar.candidates.json"),
-                        "genome_build": "GRCh37",
-                        "force": True,
-                    }
-                )
-            return real_panel_runner(name, safe_params)
-
-        with mock.patch.object(handlers_screen_journal, "_run_decode_panel_operation", side_effect=run_contract_panel):
-            dashboard_result = run(
-                "decode.render_dashboard",
-                {
-                    "panels": ["overview", "variants", "variants_all", "pgx", "risk", "ancestry", "nutrigenomics"],
-                    "risk_score_ids": [NATIVE_PGS_ID],
-                    "nutrigenomics_domain_ids": ["folate_metabolism"],
-                    "output": str(out),
-                },
-            )
-        self.assertEqual(dashboard_result["status"], "completed", dashboard_result)
-        dashboard = _extract_dashboard_evidence(out.read_text(encoding="utf-8"))
-        self.assertEqual(dashboard["overview"]["genomeSource"], source_format)
-        risk_sources = [row.get("sources") for row in dashboard["risk"]]
-        self.assertIn([NATIVE_PGS_ID], risk_sources)
-        self.assertTrue(
-            any(
-                row.get("row_type") == "phenotype_review_target"
-                and "phenotype.plan_risk_investigation" in row.get("sources", [])
-                and "ClinVar" in row.get("sources", [])
-                for row in dashboard["risk"]
-            ),
-            dashboard["risk"],
-        )
-        risk_state_operations = [
-            state.get("source_operation")
-            for state in dashboard_result["evidence_build"]["panel_states"]
-            if state.get("panel") == "risk"
-        ]
-        self.assertIn("clinvar.scan_candidates", risk_state_operations)
-        self.assertIn("prs.calculate_score", risk_state_operations)
-        self.assertTrue(dashboard["ancestry"]["superpopulationCentroids"])
-        self.assertTrue(dashboard["ancestry"]["populationCentroids"])
-        self.assertIn("pgx", dashboard_result["evidence_build"]["panels_blocked"])
-        self.assertIn("pgx", dashboard_result["evidence_build"]["panels_empty"])
-
         self.assertLessEqual(SOURCE_FORMAT_MATRIX_OPERATIONS, seen_operations)
 
     def _assert_variant_support(self, *, pos: int, ref: str, alt: str, source_format: str) -> None:
@@ -568,17 +511,6 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
             self.assertGreater(checked["alignment_depth_runs"], 0)
             self._assert_variant_support(pos=pos, ref=ref, alt=alt, source_format="fastq")
             self._assert_native_downstream_contract(root=root, pos=pos, ref=ref, alt=alt, source_format="fastq")
-
-
-def _extract_dashboard_evidence(html: str) -> dict[str, object]:
-    marker = "window.__GENOMI_DASHBOARD__"
-    assignment_index = html.find(marker)
-    assert assignment_index >= 0, "no __GENOMI_DASHBOARD__ block in HTML"
-    json_start = html.find("{", assignment_index)
-    assert json_start >= 0, "no __GENOMI_DASHBOARD__ object in HTML"
-    parsed, _end = json.JSONDecoder().raw_decode(html[json_start:].replace("<\\/", "</"))
-    assert isinstance(parsed, dict), "__GENOMI_DASHBOARD__ is not an object"
-    return parsed
 
 
 if __name__ == "__main__":

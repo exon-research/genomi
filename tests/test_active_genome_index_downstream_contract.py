@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 import gzip
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -14,7 +13,6 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
 )
 from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
 from genomi.operations import call_operation
-from genomi.operations.registry import handlers_screen_journal
 
 from tests.support.active_genome_index.contract_cases import (
     LOCUS_CONTRACTS,
@@ -43,28 +41,6 @@ from tests.support.matrix.source_runtime_operations import assert_stateful_runti
 from tests.support.matrix.source_support_operations import assert_source_support_operations
 
 from genomi.capabilities.health_markers import catalog as health_marker_catalog
-
-DECODE_DASHBOARD_MATRIX_PANELS = [
-    "overview",
-    "variants",
-    "variants_all",
-    "pgx",
-    "health_markers",
-    "risk",
-    "ancestry",
-    "nutrigenomics",
-]
-
-
-def _extract_dashboard_evidence(html: str) -> dict[str, object]:
-    marker = "window.__GENOMI_DASHBOARD__"
-    assignment_index = html.find(marker)
-    assert assignment_index >= 0, "no __GENOMI_DASHBOARD__ block in HTML"
-    json_start = html.find("{", assignment_index)
-    assert json_start >= 0, "no __GENOMI_DASHBOARD__ object in HTML"
-    parsed, _end = json.JSONDecoder().raw_decode(html[json_start:].replace("<\\/", "</"))
-    assert isinstance(parsed, dict), "__GENOMI_DASHBOARD__ is not an object"
-    return parsed
 
 
 class ActiveGenomeIndexDownstreamContractTests(
@@ -320,7 +296,6 @@ class ActiveGenomeIndexDownstreamContractTests(
         self._assert_health_marker_contract(contract)
         self._assert_rare_variant_contract(contract, clinvar_db)
         self._assert_pgx_contract(contract, clinvar_db)
-        self._assert_decode_dashboard_contract(contract, clinvar_db)
         self._assert_evidence_updates_contract(contract)
 
     def _assert_sequencing_source_contracts(
@@ -896,139 +871,6 @@ class ActiveGenomeIndexDownstreamContractTests(
             if contract.is_consumer_array:
                 self.assertEqual(result["answer_support"]["technical_sample_support"]["status"], "observed_genotype_available")
             return result
-
-    def _assert_decode_dashboard_contract(
-        self,
-        contract: SourceContractCase,
-        clinvar_db: Path,
-    ) -> None:
-        with self.subTest(source=contract.case_id, contract="decode.render_dashboard"):
-            call_operation(
-                "active_genome_index.approve_access",
-                {"approved_by_user": True, "reason": "contract dashboard render"},
-            )
-            out = Path(f"{contract.case_id}.dashboard.html")
-            real_panel_runner = handlers_screen_journal._run_decode_panel_operation
-
-            def run_contract_panel(name: str, params: dict[str, object] | None = None) -> dict[str, object]:
-                safe_params = dict(params or {})
-                if name == "clinvar.scan_candidates":
-                    safe_params.update(
-                        {
-                            "db": str(clinvar_db),
-                            "output": str(Path(f"{contract.case_id}.decode.clinvar.candidates.json")),
-                            "genome_build": "GRCh37",
-                            "force": True,
-                        }
-                    )
-                return real_panel_runner(name, safe_params)
-
-            with mock.patch.object(
-                handlers_screen_journal,
-                "_run_decode_panel_operation",
-                side_effect=run_contract_panel,
-            ):
-                result = call_operation(
-                    "decode.render_dashboard",
-                    {
-                        "panels": DECODE_DASHBOARD_MATRIX_PANELS,
-                        "risk_score_ids": ["PGSAGI001"],
-                        "nutrigenomics_domain_ids": ["folate_metabolism"],
-                        "output": str(out),
-                    },
-                )
-            self.assertEqual(result["status"], "completed", result)
-            self.assertTrue(out.is_file())
-            self.assertIn("overview", result["panels_rendered"])
-            self.assertIn("variants", result["panels_rendered"])
-            self.assertIn("variants_all", result["panels_rendered"])
-            self.assertIn("risk", result["panels_rendered"])
-            self.assertIn("ancestry", result["panels_rendered"])
-            self.assertIn("nutrigenomics", result["panels_rendered"])
-            self.assertIn("pgx", result["evidence_build"]["panels_blocked"])
-            self.assertIn("pgx", result["evidence_build"]["panels_empty"])
-            pgx_states = [
-                state
-                for state in result["evidence_build"]["panel_states"]
-                if state.get("panel") == "pgx"
-            ]
-            self.assertEqual(len(pgx_states), 1, result)
-            self.assertEqual(pgx_states[0]["status"], "requires_library_install")
-            dashboard = _extract_dashboard_evidence(out.read_text(encoding="utf-8"))
-            self._assert_decode_dashboard_metadata_contract(result, dashboard)
-            dashboard_overview = dashboard["overview"]
-            expected_count = (
-                contract.expected_record_stats["pass_records"]
-                if contract.is_consumer_array
-                else contract.expected_record_stats["variant_records"]
-            )
-            self.assertEqual(dashboard_overview["variantCount"], expected_count)
-            self.assertEqual(
-                dashboard_overview["variantCountLabel"],
-                "Markers Indexed" if contract.is_consumer_array else "Variants Indexed",
-            )
-            self.assertEqual(dashboard_overview["genomeBuild"], "GRCh37")
-            self.assertEqual(dashboard_overview["genomeSource"], contract.expected_format)
-            self.assertEqual(dashboard["variants"][0]["rsid"], "rs900000001")
-            self.assertEqual(dashboard["variants_all"][0]["rsid"], "rs900000001")
-            risk_sources = [row.get("sources") for row in dashboard["risk"]]
-            self.assertIn(["PGSAGI001"], risk_sources)
-            self.assertTrue(
-                any(
-                    row.get("row_type") == "phenotype_review_target"
-                    and "phenotype.plan_risk_investigation" in row.get("sources", [])
-                    and "ClinVar" in row.get("sources", [])
-                    for row in dashboard["risk"]
-                ),
-                dashboard["risk"],
-            )
-            risk_state_operations = [
-                state.get("source_operation")
-                for state in result["evidence_build"]["panel_states"]
-                if state.get("panel") == "risk"
-            ]
-            self.assertIn("clinvar.scan_candidates", risk_state_operations)
-            self.assertIn("prs.calculate_score", risk_state_operations)
-            self.assertTrue(dashboard["ancestry"]["superpopulationCentroids"])
-            self.assertTrue(dashboard["ancestry"]["populationCentroids"])
-            self.assertEqual(dashboard["nutrigenomics"][0]["rsid"], "rs1801133")
-            self.assertEqual(dashboard["nutrigenomics"][0]["gene"], "MTHFR")
-            self.assertEqual(
-                [row["rsid"] for row in dashboard["health_markers"]],
-                [record["rsid"] for record in health_marker_catalog.marker_records()],
-            )
-            self.assertTrue(all(row["callState"] for row in dashboard["health_markers"]))
-
-    def _assert_decode_dashboard_metadata_contract(
-        self,
-        result: dict[str, object],
-        dashboard: dict[str, object],
-    ) -> None:
-        self.assertEqual(result["evidence_build"]["panels_running"], [])
-        self.assertEqual(result["evidence_build"]["panels_failed"], [])
-        self.assertEqual(result["serve"]["status"], "ready_to_start")
-        metadata = dashboard["__dashboard"]
-        self.assertEqual(metadata["panelsRequested"], DECODE_DASHBOARD_MATRIX_PANELS)
-        states_by_panel = {
-            state["panel"]: state
-            for state in metadata["panelStates"]
-        }
-        self.assertEqual(set(states_by_panel), set(DECODE_DASHBOARD_MATRIX_PANELS))
-        self.assertEqual(states_by_panel["overview"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["variants"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["variants_all"]["status"], "deferred_source")
-        self.assertEqual(states_by_panel["risk"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["ancestry"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["nutrigenomics"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["health_markers"]["status"], "data_returned")
-        self.assertEqual(states_by_panel["pgx"]["status"], "requires_library_install")
-        unavailable_by_panel = {
-            item["panel"]: item
-            for item in metadata["unavailablePanels"]
-        }
-        self.assertEqual(set(unavailable_by_panel), {"pgx"})
-        self.assertEqual(unavailable_by_panel["pgx"]["state"], "blocked_setup")
-        self.assertEqual(unavailable_by_panel["pgx"]["source_status"], "requires_library_install")
 
     @contextmanager
     def _mock_contract_pgx_sources(self):

@@ -320,10 +320,10 @@ class GenomiInstallHostSkillLinkTests(GenomiRuntimeTestCase):
         from genomi.operations.registry import handlers_admin
 
         packaged_root = self.genomi_home / "packaged-skills"
-        focused = packaged_root / "skills" / "genomilab"
+        focused = packaged_root / "skills" / "journal"
         focused.mkdir(parents=True)
         (packaged_root / "SKILL.md").write_text("# Genomi\n", encoding="utf-8")
-        (focused / "SKILL.md").write_text("# GenomiLab\n", encoding="utf-8")
+        (focused / "SKILL.md").write_text("# Journal\n", encoding="utf-8")
         codex_root = self.genomi_home / ".codex"
         codex_root.mkdir()
 
@@ -345,7 +345,7 @@ class GenomiInstallHostSkillLinkTests(GenomiRuntimeTestCase):
             packaged_root.resolve(),
         )
         self.assertEqual(
-            (codex_root / "skills" / "genomi-genomilab").resolve(),
+            (codex_root / "skills" / "genomi-journal").resolve(),
             focused.resolve(),
         )
 

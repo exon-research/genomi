@@ -9,9 +9,11 @@ from ._constants import (
     CLAIM_LIKE_ENTRY_TYPES,
     JournalError,
     JsonObject,
+    NOTEBOOK_PRIVACY_SCOPES,
 )
 from ._helpers import (
     _all_matching_entries,
+    _assert_entry_type_allowed,
     _assert_links_allowed,
     _compact_entry,
     _connect,
@@ -37,6 +39,7 @@ from ._helpers import (
     _optional_text,
     _public_notebook,
     _required_text,
+    scope_label,
     _selected_scopes,
     _tokens,
     _validate_amendment_type,
@@ -75,6 +78,7 @@ def append_entry(
 
     selected_scope = _validate_scope(scope)
     normalized_type = _validate_entry_type(entry_type)
+    _assert_entry_type_allowed(selected_scope, normalized_type)
     _assert_links_allowed(selected_scope, normalized_links)
     normalized_status = _normalize_decision_status(decision_status)
     warnings: list[str] = []
@@ -241,7 +245,7 @@ def search_entries(
     return {
         "status": "completed",
         "query": {
-            "scope": scope or "session_and_project",
+            "scope": scope_label(scope),
             "text": text,
             "target": normalized_target,
             "tags": requested_tags,
@@ -256,12 +260,25 @@ def search_entries(
     }
 
 
-def summarize_notebook(*, scope: str | None = None, limit: int = 8) -> JsonObject:
-    entries = _all_matching_entries(scope)
+def summarize_notebook(
+    *,
+    scope: str | None = None,
+    target: object = None,
+    tags: object = None,
+    limit: int = 8,
+) -> JsonObject:
+    requested_tags = sorted(set(_normalize_tags(tags)))
+    requested_target = _normalize_target(target) if target not in (None, "") else None
+    entries = [
+        entry
+        for entry in _all_matching_entries(scope)
+        if _entry_matches(entry, entry_type=None, tags=requested_tags, target=requested_target, tokens=[])
+    ]
     selected_limit = max(1, int(limit or 8))
-    observations = [entry for entry in entries if entry["entry_type"] == "observation"]
-    decisions = [entry for entry in entries if entry["entry_type"] == "decision"]
-    contradictions = [entry for entry in entries if entry["entry_type"] == "contradiction"]
+
+    def of_type(entry_type: str) -> list[JsonObject]:
+        return [_compact_entry(entry) for entry in entries if entry["entry_type"] == entry_type][:selected_limit]
+
     unresolved = [
         entry
         for entry in entries
@@ -269,13 +286,19 @@ def summarize_notebook(*, scope: str | None = None, limit: int = 8) -> JsonObjec
     ]
     return {
         "status": "completed",
-        "scope": scope or "session_and_project",
+        "scope": scope_label(scope),
+        **({"target": requested_target} if requested_target is not None else {}),
+        **({"tags": requested_tags} if requested_tags else {}),
         "entry_count": len(entries),
         "summary": {
-            "key_observations": [_compact_entry(entry) for entry in observations[:selected_limit]],
-            "decisions": [_compact_entry(entry) for entry in decisions[:selected_limit]],
-            "contradictions": [_compact_entry(entry) for entry in contradictions[:selected_limit]],
+            "patient_reports": of_type("patient_report"),
+            "plans": of_type("plan"),
+            "key_observations": of_type("observation"),
+            "hypotheses": of_type("hypothesis"),
+            "decisions": of_type("decision"),
+            "contradictions": of_type("contradiction"),
             "unresolved_questions": [_compact_entry(entry) for entry in unresolved[:selected_limit]],
+            "summaries": of_type("summary"),
             "most_used_evidence_sources": _most_used_evidence_sources(entries, selected_limit),
         },
     }
@@ -326,7 +349,7 @@ def export_memory_artifact(*, scope: str | None = None, include_private_evidence
         "status": "completed",
         "format": "memos-compatible-json",
         "generated_at": _now(),
-        "scope": scope or "session_and_project",
+        "scope": scope_label(scope),
         "privacy": {
             "private_evidence_included": include_private_evidence,
             "private_evidence_omitted_count": private_omitted,
@@ -337,19 +360,14 @@ def export_memory_artifact(*, scope: str | None = None, include_private_evidence
 
 
 def journal_inventory() -> JsonObject:
-    session_path = journal_db_path("session")
-    project_path = journal_db_path("project")
+    """Journals that exist independently of any genome approval."""
     return {
-        "session_journal": {
+        f"{scope}_journal": {
             "type": "sqlite",
-            "exists": session_path.exists(),
-            "privacy_scope": "session_private_or_public_target_notes",
-        },
-        "project_journal": {
-            "type": "sqlite",
-            "exists": project_path.exists(),
-            "privacy_scope": "public_target_scoped_notes",
-        },
+            "exists": journal_db_path(scope).exists(),
+            "privacy_scope": NOTEBOOK_PRIVACY_SCOPES[scope],
+        }
+        for scope in ("session", "project")
     }
 
 

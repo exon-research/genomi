@@ -29,9 +29,8 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertEqual(names, DEFAULT_TASK_ENTRY_TOOLS)
         self.assertIn("genomi.parse_source", names)
         self.assertIn("genomi.invoke", names)
-        lab = response["result"]["capability_index"]["genomilab"]
-        self.assertTrue(lab["direct_only"])
-        self.assertIn("genomilab.open_workspace", lab["entry_operations"])
+        journal = response["result"]["capability_index"]["journal"]
+        self.assertTrue(journal["default_complete"])
         self.assertTrue(all(tool["annotations"]["discoveryRole"] in {"entry_tool", "capability_index", "focused_tool"} for tool in tools))
 
         # Explicit capability filter still works for CLI debug / direct browsing.
@@ -52,22 +51,6 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             expanded["result"]["skill_context"]["documents"][0]["content"]
         )
 
-        genomilab = handle_request(
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/list",
-                "params": {"capability": "genomilab"},
-            }
-        )
-        assert genomilab is not None
-        genomilab_guidance = genomilab["result"]["skill_context"]["documents"]
-        self.assertEqual([item["path"] for item in genomilab_guidance], ["skills/genomilab/SKILL.md"])
-        self.assertIn(
-            "Keep the current host agent in control",
-            genomilab_guidance[0]["content"],
-        )
-
         ns_response = handle_request(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"namespace": "active_genome_index"}}
         )
@@ -76,24 +59,15 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertIn("active_genome_index.summarize", ns_names)
         self.assertIn("active_genome_index.classify_callset_qc", ns_names)
 
-    def test_lab_startup_opt_in_preserves_direct_only_dispatch(self):
-        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-        with mock.patch.dict(os.environ, GENOMI_MCP_GENOMILAB="1"):
-            listing = handle_request(request, transport="stdio")["result"]
-            lab = handle_request(dict(request, params={"capability": "genomilab"}), transport="stdio")["result"]
-            names = {tool["name"] for tool in lab["tools"]}
-            self.assertIn("genomilab.submit_plan", names)
-            self.assertEqual({tool["name"] for tool in listing["tools"]}, DEFAULT_TASK_ENTRY_TOOLS | names)
-            self.assertTrue(listing["capability_index"]["genomilab"]["default_complete"])
-            self.assertTrue(lab["skill_context"]["default_complete"])
-        for enabled in ("0", "1"):
-            with mock.patch.dict(os.environ, GENOMI_MCP_GENOMILAB=enabled, GENOMI_MCP_BACKGROUND="1"), \
-                    mock.patch.object(background_jobs, "start_operation_job") as start:
-                reply = handle_request(dict(request, method="tools/call", params={
-                    "name": "genomi.invoke", "arguments": {"tool": "genomilab.open_workspace", "params": {}}
-                }), transport="stdio")["result"]
-                self.assertEqual(json.loads(reply["content"][0]["text"])["error"], "tool_not_dispatchable")
-                start.assert_not_called()
+    def test_direct_tools_are_not_dispatched_through_invoke(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+        with mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"), \
+                mock.patch.object(background_jobs, "start_operation_job") as start:
+            reply = handle_request(dict(request, params={
+                "name": "genomi.invoke", "arguments": {"tool": "journal.summarize", "params": {}}
+            }), transport="stdio")["result"]
+            self.assertEqual(json.loads(reply["content"][0]["text"])["error"], "tool_not_dispatchable")
+            start.assert_not_called()
 
     def test_mcp_rejects_unknown_capability_or_namespace(self) -> None:
         unknown_namespace = handle_request(

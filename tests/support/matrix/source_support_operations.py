@@ -33,7 +33,6 @@ def assert_source_support_operations(
     _assert_source_context_operations(testcase, seen_operations)
     _assert_pgx_support_operations(testcase, contract, ctx, seen_operations)
     _assert_variant_context_operations(testcase, contract, ctx, allele_locus, seen_operations)
-    _assert_decode_evidence_builder(testcase, contract, seen_operations)
     _assert_agi_and_user_context_operations(testcase, contract, source, parsed, seen_operations)
     return seen_operations
 
@@ -138,23 +137,6 @@ def _assert_variant_context_operations(
     )
     seen_operations.add("variant.gather_gene_context")
     testcase.assertEqual(gene_context["query"]["gene"], "MTHFR")
-
-
-def _assert_decode_evidence_builder(
-    testcase: SupportsAssertions,
-    contract: SourceContractCase,
-    seen_operations: set[str],
-) -> None:
-    call_operation(
-        "active_genome_index.approve_access",
-        {"approved_by_user": True, "reason": "representative dashboard evidence build"},
-    )
-    built = call_operation("decode.build_dashboard_evidence", {"panels": ["overview"]})
-    seen_operations.add("decode.build_dashboard_evidence")
-    testcase.assertEqual(built["status"], "completed", built)
-    testcase.assertEqual(built["panels_ready"], ["overview"])
-    overview = built["render_params"]["evidence"]["overview"]["active_genome_index"]
-    testcase.assertEqual(overview["metadata"]["source_format"], contract.expected_format)
 
 
 def _assert_agi_and_user_context_operations(

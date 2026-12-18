@@ -156,8 +156,6 @@ def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> 
         "active_genome_index.summarize",
         "pharmacogenomics.run_pharmcat",
         "pharmacogenomics.preflight_pharmcat",
-        "decode.build_dashboard_evidence",
-        "decode.render_dashboard",
     }:
         return True
     if operation == "variant.resolve":

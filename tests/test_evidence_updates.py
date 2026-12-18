@@ -14,7 +14,7 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 DATA = Path(__file__).resolve().parent / "data"
 GENOME = DATA / "evidence_updates.genome.vcf"
-OTHER_GENOME = DATA / "genomilab_synthetic_patient_a.vcf"
+OTHER_GENOME = DATA / "evidence_updates.other_genome.vcf"
 # The two releases classify the seven variants of GENOME differently in known ways:
 #   1:1000  Uncertain_significance -> Likely_pathogenic          (reclassified)
 #   1:2000  Pathogenic -> Conflicting_classifications            (reclassified)

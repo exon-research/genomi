@@ -429,7 +429,8 @@ Select the focused skill from the user intent:
 - ClinVar discovery: ClinVar skill
 - Specific variant/gene/rsID: variant evidence skill
 - GWAS phenotype plus rsIDs: GWAS Catalog skill
-- All-at-once dashboard / one-shot rundown: decode skill
+- First-pass health screen: health markers skill
+- Continuing an earlier investigation: journal skill
 
 ## Lifecycle: handle `needs_reparse` and `schema_too_new` automatically
 
@@ -455,7 +456,7 @@ The on-disk Active Genome Index was built by an older Genomi runtime than the cu
    that path.
 4. After reparse, call `genomi.describe_context` again to confirm
    `active_genome_index_readiness.status == "complete"`. Then continue the original
-   request (decode, variant lookup, PharmCAT, whatever the user asked for).
+   request (variant lookup, PharmCAT, whatever the user asked for).
 
 **`status: schema_too_new`** (`reason: active_genome_index_schema_too_new`)
 

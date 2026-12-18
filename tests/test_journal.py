@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from genomi.capabilities.journal import journal
 from genomi.operations import OperationError, call_operation, list_operations
+from genomi.operations.registry.errors import JsonObject
 from genomi.runtime import context as runtime_context
 
 
@@ -164,6 +167,140 @@ class JournalTests(unittest.TestCase):
             },
         )
         self.assertEqual(result["entry"]["evidence_links"][0]["evidence_id"], "support-1")
+
+    def _write_vcf(self, name: str, sample: str) -> Path:
+        vcf = Path(name)
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
+            "1\t1000\trs1\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        return vcf.resolve()
+
+    def _append_genome_finding(self, content: str, evidence_id: str) -> JsonObject:
+        return call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "observation",
+                "content": content,
+                "evidence_links": [
+                    {"operation": "active_genome_index.classify_genotype_support", "evidence_id": evidence_id}
+                ],
+            },
+        )
+
+    def test_genome_journal_carries_an_investigation_into_a_later_chat(self) -> None:
+        source = self._write_vcf("genome-one.vcf", "ONE")
+        with mock.patch.dict(os.environ, {"GENOMI_SESSION_ID": "first-chat"}):
+            agi_id = call_operation("genomi.parse_source", {"source": str(source)})["active_genome_index"]["agi_id"]
+            written = self._append_genome_finding("Heterozygous at rs1 with passing support.", "support-rs1")
+            self.assertEqual(written["journal_scope"], "genome")
+            self.assertEqual(written["notebook"]["scope_id"], agi_id)
+            self.assertEqual(written["notebook"]["privacy_scope"], "genome_private_notes")
+
+        with mock.patch.dict(os.environ, {"GENOMI_SESSION_ID": "later-chat"}):
+            before_approval = call_operation("journal.summarize")
+            self.assertEqual(before_approval["scope"], "session_and_project")
+            self.assertEqual(before_approval["entry_count"], 0)
+            with self.assertRaises(OperationError) as raised:
+                call_operation("journal.summarize", {"scope": "genome"})
+            self.assertEqual(raised.exception.code, "active_genome_index_approval_required")
+
+            call_operation("active_genome_index.approve_access", {"approved_by_user": True, "agi_id": agi_id})
+            resumed = call_operation("journal.summarize")
+            self.assertEqual(resumed["scope"], "session_and_project_and_genome")
+            self.assertEqual(resumed["entry_count"], 1)
+            found = call_operation("journal.search_entries", {"scope": "genome", "text": "heterozygous"})
+            self.assertEqual(found["entries"][0]["content"], "Heterozygous at rs1 with passing support.")
+            self.assertEqual(found["entries"][0]["evidence_links"][0]["evidence_id"], "support-rs1")
+
+            amended = call_operation(
+                "journal.append_entry",
+                {"entry_id": found["entries"][0]["entry_id"], "content": "Confirmed in a second chat.", "amendment_type": "note"},
+            )
+            self.assertEqual(amended["journal_scope"], "genome")
+
+    def test_each_genome_keeps_its_own_journal(self) -> None:
+        first = self._write_vcf("genome-one.vcf", "ONE")
+        second = self._write_vcf("genome-two.vcf", "TWO")
+        call_operation("genomi.parse_source", {"source": str(first)})
+        self._append_genome_finding("Finding about the first genome.", "first-support")
+        call_operation("genomi.parse_source", {"source": str(second)})
+        self._append_genome_finding("Finding about the second genome.", "second-support")
+
+        entries = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+        self.assertEqual([entry["content"] for entry in entries], ["Finding about the second genome."])
+
+    def test_removing_a_genome_removes_its_journal(self) -> None:
+        source = self._write_vcf("genome-one.vcf", "ONE")
+        agi_id = call_operation("genomi.parse_source", {"source": str(source)})["active_genome_index"]["agi_id"]
+        self._append_genome_finding("Finding about the genome.", "support")
+        journal_path = journal.journal_db_path("genome")
+        self.assertTrue(journal_path.is_file())
+        self.assertEqual(stat.S_IMODE(journal_path.stat().st_mode), 0o600)
+
+        call_operation("active_genome_index.remove", {"agi_id": agi_id, "confirmed_by_user": True})
+        self.assertFalse(journal_path.exists())
+
+    def test_patient_reports_are_kept_with_the_genome_and_rejected_from_project_journals(self) -> None:
+        with self.assertRaises(OperationError) as raised:
+            call_operation(
+                "journal.append_entry",
+                {"scope": "project", "entry_type": "patient_report", "content": "Mother had early cataracts."},
+            )
+        self.assertEqual(raised.exception.code, "private_evidence_not_allowed")
+
+        self.approve_agi_access()
+        reported = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "patient_report",
+                "content": "Mother had early cataracts.",
+                "target": {"type": "family_history", "hpo_id": "HP:0000518"},
+            },
+        )
+        self.assertEqual(reported["entry"]["entry_type"], "patient_report")
+        self.assertIsNone(reported["entry"]["decision_status"])
+        self.assertEqual(reported["warnings"], [])
+
+        reports = call_operation("journal.summarize", {"scope": "genome"})["summary"]["patient_reports"]
+        self.assertEqual([item["content"] for item in reports], ["Mother had early cataracts."])
+        self.assertEqual(reports[0]["target"]["hpo_id"], "HP:0000518")
+
+    def test_summary_resumes_one_investigation_by_target_or_tag(self) -> None:
+        cataract = {"type": "condition", "label": "cataract"}
+        for entry_type, content, target, tags in (
+            ("plan", "Screen lens genes, then check callability.", cataract, ["cataract"]),
+            ("hypothesis", "A CRYAA variant may contribute.", cataract, ["cataract"]),
+            ("summary", "No supported lens-gene finding yet.", cataract, ["cataract"]),
+            ("hypothesis", "CYP2C19 status may alter clopidogrel response.", {"type": "drug", "label": "clopidogrel"}, ["pgx"]),
+        ):
+            call_operation(
+                "journal.append_entry",
+                {"entry_type": entry_type, "content": content, "target": target, "tags": tags},
+            )
+
+        everything = call_operation("journal.summarize")
+        self.assertEqual(everything["entry_count"], 4)
+        self.assertEqual(len(everything["summary"]["hypotheses"]), 2)
+
+        by_target = call_operation("journal.summarize", {"target": cataract})
+        self.assertEqual(by_target["target"], cataract)
+        self.assertEqual(by_target["entry_count"], 3)
+        thread = by_target["summary"]
+        self.assertEqual([item["content"] for item in thread["plans"]], ["Screen lens genes, then check callability."])
+        self.assertEqual([item["content"] for item in thread["hypotheses"]], ["A CRYAA variant may contribute."])
+        self.assertEqual([item["content"] for item in thread["summaries"]], ["No supported lens-gene finding yet."])
+
+        by_tag = call_operation("journal.summarize", {"tags": ["pgx"]})
+        self.assertEqual(by_tag["tags"], ["pgx"])
+        self.assertEqual(
+            [item["content"] for item in by_tag["summary"]["hypotheses"]],
+            ["CYP2C19 status may alter clopidogrel response."],
+        )
 
     def test_amendments_append_without_overwriting_original_entry(self) -> None:
         created = call_operation(

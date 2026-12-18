@@ -1,8 +1,10 @@
 ---
 name: journal
 description: |
-  Maintain agent-authored investigation memory over Genomi evidence links,
-  reviewed source findings, decisions, contradictions, and unresolved questions.
+  Maintain investigation memory over Genomi evidence links, reviewed source
+  findings, decisions, contradictions, unresolved questions, and what a person
+  reports about themselves. A genome's journal carries an investigation from
+  one chat to the next.
 tools:
   - journal.append_entry
   - journal.search_entries
@@ -26,7 +28,9 @@ agent needs to record reasoning, evidence links, or reviewed source findings.
 
 Record the host agent's observations, hypotheses, decisions, contradictions,
 plans, summaries, and unresolved questions while preserving traceability to
-Genomi operations and evidence identifiers.
+Genomi operations and evidence identifiers. Record what the person states
+about themselves (conditions, symptoms, family history, medications, lab
+values) as `patient_report` entries.
 
 Journal entries are the append-only notebook. Reviewed research records are
 source-memory entries in the evidence DB. They live in the same capability
@@ -43,7 +47,19 @@ reviewed source records passed only when a tool explicitly accepts them.
 - `session`: current chat/session notebook. It may link private/sample evidence
   only after scoped Active Genome Index access is approved for this session.
 - `project`: current workspace notebook. It is public/target-scoped and
-  rejects private/sample evidence links.
+  rejects private/sample evidence links and patient reports.
+- `genome`: the notebook that belongs to the approved, selected genome. It
+  persists across chats, opens only after Active Genome Index access is
+  approved in the current session, and is removed with the genome.
+
+## Continuing an investigation
+
+Give every entry of one investigation the same `target` or tag. In a later
+chat, after the person approves access to their genome, call
+`journal.summarize` with that `target` or `tags` to recover its patient
+reports, plans, hypotheses, decisions, contradictions, open questions and
+summaries. Write a new `summary` entry when the picture changes; amend an
+entry with `amendment_type` `supersession` when it is replaced.
 
 ## Cross-Capability Synthesis
 
@@ -56,9 +72,9 @@ unexamined is a host-agent failure mode.
 
 ### journal.append_entry
 
-**Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or append evidence/amendment to an existing entry.
+**Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 
@@ -70,7 +86,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user or host agent explicitly wants the journal exported for ingestion by another memory system.
 
-**Params**: `scope` (string, one of session | project); `include_private_evidence` (boolean, default false).
+**Params**: `scope` (string, one of session | project | genome); `include_private_evidence` (boolean, default false).
 
 **Result semantics**: Exports journal memory records only; private evidence links are omitted unless explicitly requested and approved.
 
@@ -78,17 +94,17 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The host agent needs to recover recorded investigation state before continuing a multi-tool Genomi analysis.
 
-**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary); `limit` (integer, default 25).
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `limit` (integer, default 25).
 
 **Result semantics**: Returns agent-authored notes and traceability links; journal entries are not source evidence.
 
 ### journal.summarize
 
-**Use when**: The host agent needs a compact state of an ongoing Genomi investigation before deciding next evidence steps.
+**Use when**: The host agent needs a compact state of an ongoing Genomi investigation, or of one investigation selected by `target` or `tags`, before deciding next evidence steps.
 
-**Params**: `scope` (string, one of session | project); `limit` (integer, default 8).
+**Params**: `scope` (string, one of session | project | genome); `target` (object); `tags` (array of string); `limit` (integer, default 8).
 
-**Result semantics**: Summarizes journaled reasoning only; evidence authority remains in the linked Genomi outputs and public sources.
+**Result semantics**: Summarizes journaled reasoning and patient reports only; evidence authority remains in the linked Genomi outputs and public sources.
 
 ## Operating Checks
 

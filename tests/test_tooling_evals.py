@@ -33,12 +33,7 @@ class ToolingEvals(RareVariantTestCase):
         self.costs = []
         discovery = operation_discovery_payload()
         self.defaults = {tool["name"] for tool in discovery["tools"]}
-        self.direct = self.defaults | {
-            tool["name"]
-            for capability, entry in discovery["capability_index"].items()
-            if entry.get("direct_only")
-            for tool in operation_discovery_payload(capability=capability)["tools"]
-        }
+        self.direct = self.defaults
         self.context = MatrixCaseContext(Path.cwd())
 
     prepare = personal.PersonalResearchTests.prepare
@@ -324,13 +319,6 @@ class ToolingEvals(RareVariantTestCase):
             ) as reads,
         ):
             for name, params in (
-                (
-                    "decode.build_dashboard_evidence",
-                    {
-                        "panels": ["overview", "variants", "nutrigenomics", "ancestry"],
-                        "nutrigenomics_domain_ids": ["folate_metabolism"],
-                    },
-                ),
                 (
                     "pharmacogenomics.review_medication",
                     {

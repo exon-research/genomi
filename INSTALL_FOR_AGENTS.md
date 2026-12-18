@@ -686,63 +686,19 @@ MCP server connected in the host?
 
 A few pointers so they can actually use Genomi:
 
-1. **`/genomi decode`** — the one-shot whole-genome dashboard. Codex is the
-   exception: use **`$genomi-decode`** there. Composes
-   every capability into a single HTML report.
-2. **Ask anything in natural language.** The host agent routes through
+1. **Ask anything in natural language.** The host agent routes through
    Genomi's skills and tools; no jargon required.
+2. **Investigations continue across chats.** The journal kept with a genome
+   holds what the user reported, the plan, the findings and the open
+   questions. In a later chat, approve access to the genome and ask to
+   continue.
 3. **Focused capability skills** were dropped into your host's skill
-   directories — including GenomiLab, pharmacogenomics, ancestry, GWAS, rare
+   directories — including pharmacogenomics, ancestry, GWAS, rare
    disease, cancer risk, established health markers, nutrigenomics, ClinVar
    lookup, gnomAD frequencies,
    PRS, functional genomics, sequence utilities, and a journal for
    investigation memory.
 4. **Privacy depends on the host.** Explain where the index lives and what evidence the agent may send to its model. On Muse the host is the cloud VM.
-
-#### Optional: open GenomiLab
-
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Discovery leaves patient authorization unchanged.
-
-GenomiLab uses this same MCP server and the host agent that is already running
-it. Do not install or launch a separate Codex app-server, and do not ask for a
-processing-destination CLI label. Claude Code, Codex, or another compatible MCP
-host owns the conversation, planning, subagents, streaming, follow-ups, and
-native task controls; the GenomiLab portal handles patient onboarding, scoped
-approvals, provider setup, and monitoring committed research events.
-
-Unlike public-only Genomi questions, opening the GenomiLab Research Desk
-requires a current user with a query-ready Active Genome Index selected. If the
-user skipped Step 8, ask for the local genome-source path now and use core
-Genomi intake to prepare and select it. A simple instruction such as “Use this
-VCF for my genome: `/path/to/sample.vcf.gz`” is sufficient on a fresh or
-otherwise unambiguous home; do not introduce a second GenomiLab upload or setup
-flow. Ask which profile owns it only if existing profiles are ambiguous. Once
-the AGI is ready, call
-`genomilab.open_workspace` in the existing task and present its private
-loopback portal link when patient interaction is needed.
-
-For an owner-authorized Paperclip deployment, set
-`GENOMILAB_PAPERCLIP_AUTHORIZATION_CONFIG` to the owner-controlled JSON policy
-file before the host starts `genomi serve`. Never put the Paperclip API key in
-that file or an agent argument; the patient saves it in the portal.
-
-Optional bounded scientific executors are installed Python entry points in the
-fixed `genomi.scientific_executors` group. Set
-`GENOMILAB_ESM_SCIENTIFIC_EXECUTOR` or
-`GENOMILAB_PROTO_SCIENTIFIC_EXECUTOR` to the exact installed entry-point name
-before starting a fresh MCP session. The selectors are non-secret names; they
-do not accept `module:function` imports or shell commands. Leave them unset to
-keep the corresponding scientific operation explicitly unavailable.
-
-The GenomiLab encrypted research store and optional provider credentials need
-a working native OS credential store. SQLite holds the encrypted domain
-records; the OS store holds only encryption/provider key material and prevents
-a copied database from being readable without the local OS account. This does
-not change or duplicate the core AGI/query-store boundary.
 
 ### Step 11: Ask for a Star ⭐
 
@@ -762,7 +718,7 @@ star automatically without consent.
 
 ### Step 12: Congratulations 🎉 — final message
 
-Send something like this (adapt the dashboard line if no genome was
+Send something like this (adapt the first-question line if no genome was
 imported):
 
 ```text
@@ -772,16 +728,11 @@ Day-to-day use: invoke Genomi the way your host lists installed skills.
 The skill calls the Genomi MCP server (`genomi serve`) under the hood and
 keeps session context + tool-use audit in one place.
 
-Try the full one-shot rundown — type:  /genomi decode
+Try a first question — type:  /genomi What does my DNA say about my health?
 
-In Codex, use:  $genomi-decode
-
-The decode skill is the whole-genome dashboard kicker. It sweeps every
-relevant Genomi capability in one shot — variants, ClinVar interpretation,
-pharmacogenomics, ancestry, phenotype risk, rare-disease and cancer
-signals, nutrigenomics, GWAS associations, PRS — then composes a single
-self-contained `Genomi Dashboard.html` with a localhost serve command you
-can open in a browser. One command, full rundown.
+The agent screens established health markers, shows the evidence behind
+each one, and keeps what it finds in a journal stored with your genome, so
+you can pick the investigation up in a later chat.
 
 (Requires an active genome — if you skipped genome import, run
 `parse_source` with your file path first.)

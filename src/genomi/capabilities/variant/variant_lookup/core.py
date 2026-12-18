@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.coordinate_build import require_agi_build
 
 from .context import (
@@ -46,9 +45,6 @@ def lookup_variant(
     include_known_active_genome_indexes: bool = False,
     include_fail: bool = False,
     limit: int = 20,
-    bound_agi_reader: ActiveGenomeIndexReader | None = None,
-    bound_agi_record: JsonObject | None = None,
-    bound_agi_selection: str = "explicit_binding",
     clinvar_library_installed: bool = False,
 ) -> JsonObject:
     """Return deterministic facts for flexible variant-like input.
@@ -60,19 +56,12 @@ def lookup_variant(
 
     bounded_limit = max(1, min(int(limit or 20), 200))
     warnings: list[str] = []
-    if (bound_agi_reader is None) != (bound_agi_record is None):
-        raise ValueError(
-            "bound_agi_reader and bound_agi_record must be supplied together"
-        )
-    if bound_agi_reader is not None and bound_agi_record is not None:
-        runs = [(bound_agi_record, bound_agi_selection)]
-    else:
-        runs = _selected_runs(
-            agi_id=agi_id,
-            include_active_genome_index=include_active_genome_index,
-            include_known_active_genome_indexes=include_known_active_genome_indexes,
-            warnings=warnings,
-        )
+    runs = _selected_runs(
+        agi_id=agi_id,
+        include_active_genome_index=include_active_genome_index,
+        include_known_active_genome_indexes=include_known_active_genome_indexes,
+        warnings=warnings,
+    )
     if runs and str(genome_build or "").lower() in {"", "auto"}:
         genome_build = runs[0][0].get("genome_build") or "GRCh38"
     effective_build = _effective_genome_build(genome_build)
@@ -104,7 +93,6 @@ def lookup_variant(
         include_fail=include_fail,
         limit=bounded_limit,
         warnings=warnings,
-        bound_agi_reader=bound_agi_reader,
     )
     support_context = _support_context(
         all_targets,
@@ -112,7 +100,6 @@ def lookup_variant(
         genome_build=effective_build,
         limit=bounded_limit,
         warnings=warnings,
-        bound_agi_reader=bound_agi_reader,
         opened_agi_readers=opened_agi_readers,
     )
     target_inventory = _target_inventory(

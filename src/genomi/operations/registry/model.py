@@ -253,6 +253,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "sequence.find_restriction_sites": "Using Genomi to find restriction sites",
     "sequence.classify_kozak": "Using Genomi to classify Kozak context",
     "sequence.check_primers": "Using Genomi to check a primer pair",
+    "sequence.verify_protein_substitution": "Using Genomi to verify a protein substitution",
     "genomi.describe_context": "Using Genomi to describe the current context",
     "genomi.set_response_profile": "Using Genomi to set the response tone",
     "genomi.install": "Using Genomi to install or update setup",
@@ -288,8 +289,6 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "pharmacogenomics.validate_outside_call_tsv": "Using Genomi to validate an outside-call TSV",
     "pharmacogenomics.prepare_outside_call_tsv": "Using Genomi to prepare an outside-call TSV",
     "pharmacogenomics.preflight_pharmcat": "Using Genomi to preflight PharmCAT AGI input",
-    "decode.build_dashboard_evidence": "Using Genomi to build dashboard evidence",
-    "decode.render_dashboard": "Using Genomi to render the dashboard",
 }
 
 

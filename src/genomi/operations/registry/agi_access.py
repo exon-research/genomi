@@ -39,7 +39,6 @@ from ...runtime import context as runtime_context
 from ...runtime.context.agi_access import AgiApprovalRequired, open_approved_agi_revision
 from ...runtime.paths import expand_user_path
 from .errors import JsonObject, OperationError
-from .execution import current_execution_context
 
 def _approval_error(action: str) -> OperationError:
     return OperationError(
@@ -168,26 +167,6 @@ def open_agi(
     available — for operations whose AGI use is optional (public-only fallback).
     """
     params = params or {}
-    execution_context = current_execution_context()
-    read_lease = (
-        execution_context.agi_read_lease
-        if execution_context is not None
-        else None
-    )
-    if read_lease is not None:
-        leased_agi_id = str(read_lease.agi_record.get("agi_id") or "")
-        requested_agi_id = str(agi_id or params.get("agi_id") or leased_agi_id)
-        if requested_agi_id != leased_agi_id:
-            raise OperationError(
-                "operation_execution_context_scope_mismatch",
-                "The requested Active Genome Index does not match the execution context.",
-            )
-        if need is not ActiveGenomeIndexNeed.NONE and read_lease.reader.need is not need:
-            raise OperationError(
-                "operation_execution_context_need_mismatch",
-                "The execution context's Active Genome Index reader does not satisfy this operation.",
-            )
-        return read_lease.reader.for_personal_evidence()
     explicit_path = params.get("agi_path")
     if explicit_path not in (None, "") and not agi_id and not params.get("agi_id"):
         run = _registered_run_for_agi_path(explicit_path)
@@ -293,9 +272,6 @@ def require_session_access(action: str) -> None:
 
 def _resolved_index_path(params: JsonObject | None, *, agi_id: str | None = None) -> Path | None:
     """Post-handler readiness checks require the same access as the read."""
-    execution = current_execution_context()
-    if execution is not None and execution.agi_read_lease is not None:
-        return execution.agi_read_lease.reader.agi_path
     run = resolve_agi_record(params, agi_id=agi_id, require_approved=True)
     if not run:
         return None

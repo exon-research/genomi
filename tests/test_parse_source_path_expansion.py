@@ -74,20 +74,17 @@ class ParseSourcePathExpansionTests(GenomiRuntimeTestCase):
         self.assertEqual([q["operation"] for q in questions], ["active_genome_index.move_originals"])
         self.assertEqual(questions[0]["choices"], ["keep_in_place", "move_to_library"])
 
-    def test_decode_uses_digitized_agi_after_profile_assignment_by_source(self) -> None:
+    def test_summary_uses_digitized_agi_after_profile_assignment_by_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "genome.txt"
             _write_23andme(raw)
 
             call_operation("genomi.parse_source", {"source": str(raw)})
-            built = call_operation("decode.build_dashboard_evidence", {"panels": ["overview"]})
+            summary = call_operation("active_genome_index.summarize", {})["active_genome_index"]
 
-        self.assertEqual(built["status"], "completed")
-        self.assertEqual(built["panels_ready"], ["overview"])
-        overview = built["render_params"]["evidence"]["overview"]["active_genome_index"]
-        self.assertEqual(overview["active_genome_index_readiness"]["status"], "completed")
-        self.assertEqual(overview["metadata"]["source_format"], "23andme")
-        self.assertEqual(overview["stats"]["array_call_records"], 1)
+        self.assertEqual(summary["active_genome_index_readiness"]["status"], "completed")
+        self.assertEqual(summary["metadata"]["source_format"], "23andme")
+        self.assertEqual(summary["stats"]["array_call_records"], 1)
 
     def test_reparse_persists_current_agi_record_shape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

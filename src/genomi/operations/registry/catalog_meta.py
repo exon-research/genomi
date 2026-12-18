@@ -56,8 +56,6 @@ WRITE_OPERATIONS = {
     "prs.import_scoring_file",
     "prs.import_reference_genotypes",
     "journal.append_entry",
-    "decode.build_dashboard_evidence",
-    "decode.render_dashboard",
 }
 
 
@@ -79,6 +77,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "sequence.find_restriction_sites",
         "sequence.match_reference",
         "sequence.translate",
+        "sequence.verify_protein_substitution",
         "variant.resolve",
         "variant.find_gene_variants",
         "variant.fetch_rsid_coordinates",
@@ -130,8 +129,6 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "health_markers.relate_measurements",
         "rare_variants.triage_candidates",
         "rare_variants.screen_secondary_findings",
-        "decode.build_dashboard_evidence",
-        "decode.render_dashboard",
     }
 )
 
@@ -356,8 +353,5 @@ def _operation_namespace(name: str) -> str:
     return name.split(".", 1)[0] if "." in name else name
 
 
-# Dispatch authority is independent of discovery. Lab writes stay in the
-# initialized application process, even when a host lists only core tools.
-DIRECT_CAPABILITIES = frozenset(
-    {"genomi", "genomilab", "journal"}
-)
+# Dispatch authority is independent of discovery.
+DIRECT_CAPABILITIES = frozenset({"genomi", "journal"})

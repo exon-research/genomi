@@ -32,7 +32,6 @@ def sizes(obj):
 
 base = operation_discovery_payload()
 print("tools/list", len(base["tools"]), sizes(base))
-print("lab", sizes([t for t in base["tools"] if t["name"].startswith("genomilab.")]))
 exact = {}
 for op in OPERATIONS:
     payload = operation_discovery_payload(operation=op.name)

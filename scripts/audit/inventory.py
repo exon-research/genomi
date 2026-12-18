@@ -2,9 +2,7 @@
 
 import csv
 import json
-import os
 from pathlib import Path
-from unittest.mock import patch
 
 from genomi.operations import (
     EVIDENCE_PRODUCING_OPERATIONS,
@@ -26,8 +24,7 @@ def emit(filename, rows):
 
 
 def main():
-    with patch.dict(os.environ, GENOMI_MCP_GENOMILAB="0"):
-        default = {tool["name"] for tool in operation_discovery_payload()["tools"]}
+    default = {tool["name"] for tool in operation_discovery_payload()["tools"]}
     operations = []
     for op in sorted(OPERATIONS, key=lambda op: op.name):
         definition = op.tool_definition()

@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from genomi.capabilities.decode.panel_adapters import normalize_pgx_panel
 from genomi.capabilities.pharmacogenomics.pharmcat import run_pharmcat
 from genomi.operations import call_operation
 from genomi.runtime import context as runtime_context
@@ -79,11 +78,10 @@ class RealPharmCATJarTests(unittest.TestCase):
         self.assertEqual(result["execution"]["returncode"], 0, result)
         self.assertTrue(result["interpretation_readiness"]["has_report_artifact"], result)
 
-        # Guard the real-format calls-only parse and dashboard adaptation path.
+        # Guard the real-format calls-only parse.
         calls = result["artifacts"]["calls_only"]
         for row in calls["rows"]:
             self.assertIn("Gene", row, result)
-        normalize_pgx_panel(result)
 
 
 if __name__ == "__main__":

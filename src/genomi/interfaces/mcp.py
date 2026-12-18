@@ -91,15 +91,6 @@ def handle_request(
             begin_anonymous_session()
             file_digests.reset_host()
             _FAILED_CALL_COUNTS.clear()
-        try:
-            from ..lab.agent_runtime import configure_mcp_host
-
-            configure_mcp_host(
-                params.get("clientInfo") if isinstance(params, dict) else None,
-                transport=transport,
-            )
-        except RuntimeError as exc:
-            return _error(request_id, -32000, str(exc))
         return _result(
             request_id,
             {
@@ -133,7 +124,7 @@ def handle_request(
             return _error(request_id, -32602, "tools/call arguments must be an object")
         try:
             with file_digests.host_scope():
-                presented = _call_tool(name, dict(arguments), transport=transport)
+                presented = _call_tool(name, dict(arguments))
         except OperationError as exc:
             return _tool_error(request_id, name, arguments, exc)
         except Exception as exc:
@@ -146,13 +137,13 @@ def handle_request(
     return _error(request_id, -32601, f"Method not found: {method}")
 
 
-def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObject:
+def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
     if name != "genomi.invoke":
         require_params_in_input_schema(name, arguments)
     # Tool metadata is local and bounded, just like tools/list. The complete
     # resource inventory can inspect installed data and still runs in a worker.
     discovery = name == "genomi.list_resources" and "tools" in arguments
-    if _background_enabled() and not discovery and name not in BACKGROUND_DIRECT_OPERATIONS and not name.startswith("genomilab."):
+    if _background_enabled() and not discovery and name not in BACKGROUND_DIRECT_OPERATIONS:
         # Validate in the long-lived host. Queue the actual operation, so a
         # fresh worker need not load the dispatcher and validate a second time.
         operation, params = name, arguments
@@ -193,10 +184,7 @@ def _call_tool(name: str, arguments: JsonObject, *, transport: str) -> JsonObjec
             presented["dispatched_tool"] = operation
         return presented
 
-    from ..lab.agent_runtime import agent_transport_scope
-
-    with agent_transport_scope(transport):
-        result = call_operation(name, arguments)
+    result = call_operation(name, arguments)
     return present_result(name, result)
 
 

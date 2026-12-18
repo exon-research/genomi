@@ -43,7 +43,6 @@ def find_gene_variants(
     per_gene_limit: int = DEFAULT_PER_GENE_LIMIT,
     agi_metadata: JsonObject | None = None,
     cursor: str | None = None,
-    allow_continuation: bool = True,
 ) -> JsonObject:
     """Find passing AGI variant records overlapping exact GENCODE genes."""
 
@@ -57,8 +56,7 @@ def find_gene_variants(
     if cursor is not None:
         prefix = cursor.partition("-")[0] if isinstance(cursor, str) else ""
         if (
-            not allow_continuation
-            or not snapshot
+            not snapshot
             or not (0 < len(prefix) <= 18 and prefix.isascii() and prefix.isdecimal())
         ):
             raise InvalidGeneCursor
@@ -252,7 +250,7 @@ def find_gene_variants(
                 "unresolved_genes": gene_resolution["unresolved_genes"],
             }
         )
-    if truncated_genes and allow_continuation and snapshot:
+    if truncated_genes and snapshot:
         result["next_cursor"] = _cursor_for(offset + per_gene_limit, snapshot, gene_resolution)
         next_actions.append({"action": "continue_gene_scan", "operation": OPERATION})
     if variants:

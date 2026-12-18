@@ -2,7 +2,8 @@
 name: sequence
 description: |
   Deterministic sequence utilities for translation, ORFs, restriction sites,
-  Kozak context, primer checks, and local FASTA record matching.
+  Kozak context, primer checks, local FASTA record matching, and protein
+  substitution verification.
 tools:
   - sequence.analyze
   - sequence.match_reference
@@ -11,6 +12,7 @@ tools:
   - sequence.find_restriction_sites
   - sequence.classify_kozak
   - sequence.check_primers
+  - sequence.verify_protein_substitution
 mutating: false
 ---
 
@@ -18,7 +20,8 @@ mutating: false
 
 Use this skill when the user supplies a DNA sequence and asks for ORFs,
 translation, restriction sites, Kozak context, primer checks, local FASTA
-record matching, or simple bench-style sequence QA.
+record matching, or simple bench-style sequence QA, or supplies a reference
+protein sequence and a substitution to check against it.
 
 ## Contract
 
@@ -40,6 +43,9 @@ record matching, or simple bench-style sequence QA.
 - Use `sequence.classify_kozak` for ATG start-context checks.
 - Use `sequence.check_primers` for basic GC, Wallace Tm, self-complementarity,
   and optional template amplicons.
+- Use `sequence.verify_protein_substitution` to check a substitution such as
+  `R175H` against a reference protein sequence before mechanism or
+  effect-prediction work depends on it.
 
 Examples:
 
@@ -47,6 +53,7 @@ Examples:
 - `sequence.find_orfs` with `{"sequence":"AAATGAAATAG","min_aa":1}`
 - `sequence.find_restriction_sites` with `{"sequence":"GAATTCGGATCC","enzymes":["EcoRI","BamHI"]}`
 - `sequence.match_reference` with `{"sequence":"ATGAAATAA","reference_fasta":"refs.fa"}`
+- `sequence.verify_protein_substitution` with `{"protein_sequence":"MKRH","substitution":"p.Arg3His","coding_sequence":"ATGAAACGTCATTAA","coding_change":"c.8G>A"}`
 
 ## Answering
 
@@ -120,4 +127,12 @@ unexamined is a host-agent failure mode.
 **Params**: `sequence` (string, required); `frame` (integer, default 1); `strand` (string, one of forward | reverse, default forward).
 
 **Result semantics**: Computes deterministic sequence facts from the supplied string only; no genome context or external IO is used.
+
+### sequence.verify_protein_substitution
+
+**Use when**: A protein substitution must be confirmed against the reference protein sequence it is numbered on, optionally with the single-base coding change that encodes it.
+
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `coding_sequence` (string); `coding_change` (string).
+
+**Result semantics**: `verified` is true only when every check passes. A mismatch is a completed result that names the observed residue or base. Sequences are compared as supplied and returned only as SHA-256 digests; record the reference source and version yourself.
 

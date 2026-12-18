@@ -14,18 +14,8 @@ authors = [
 ]
 dependencies = [
   "biopython>=1.87",
-  # GenomiLab persists its in-memory SQLite state as an authenticated encrypted
-  # container and stores the encryption key in an OS-backed secret store.
-  "cryptography>=42",
   "google-genai>=2.0.1",
-  # Typed Paperclip client for a fixed public connection probe and separately
-  # authorized investigation-scoped evidence operations.
-  "gxl-paperclip @ git+https://github.com/GXL-ai/paperclip.git@b5571365f0b36847dce42c5d66d2b158a0f871f9",
-  "keyring>=25",
   "jsonschema>=4.23",
-  # Proto prerequisite checks use an isolated, fixed-endpoint child with
-  # explicit user-owned Modal credentials; no Proto tool is deployed or run.
-  "modal==1.5.1",
   "numpy>=1.26",
   "openpyxl>=3.1.5",
   # htslib bindings: parse_source writes a bgzip-compressed canonical VCF
@@ -62,7 +52,6 @@ where = ["src"]
 "genomi.capabilities.analytical_grounding" = ["tool_catalog.json"]
 "genomi.capabilities.ancestry" = ["tool_catalog.json"]
 "genomi.capabilities.clinvar" = ["tool_catalog.json"]
-"genomi.capabilities.decode" = ["tool_catalog.json", "templates/*.html", "templates/vendor/*.js"]
 "genomi.capabilities.functional_genomics" = ["tool_catalog.json"]
 "genomi.capabilities.gnomad" = ["tool_catalog.json"]
 "genomi.capabilities.gwas" = ["tool_catalog.json"]
@@ -77,7 +66,6 @@ where = ["src"]
 "genomi.capabilities.research" = ["tool_catalog.json"]
 "genomi.capabilities.sequence" = ["tool_catalog.json"]
 "genomi.capabilities.variant" = ["tool_catalog.json"]
-"genomi.lab" = ["tool_catalog.json", "static/*.html", "static/*.css", "static/*.js"]
 
 # Keep the canonical agent guidance outside the Python package in the source
 # tree, while installing the same layout under <environment>/share/genomi for
@@ -91,12 +79,9 @@ where = ["src"]
 "share/genomi/skills/ancestry" = ["skills/ancestry/SKILL.md"]
 "share/genomi/skills/clinvar" = ["skills/clinvar/SKILL.md"]
 "share/genomi/skills/conventions" = ["skills/conventions/context-routing.md", "skills/conventions/evidence-quality.md"]
-"share/genomi/skills/decode" = ["skills/decode/SKILL.md"]
 "share/genomi/skills/drug-targets" = ["skills/drug-targets/SKILL.md"]
 "share/genomi/skills/functional-genomics" = ["skills/functional-genomics/SKILL.md"]
 "share/genomi/skills/genomic-inquiry" = ["skills/genomic-inquiry/SKILL.md"]
-"share/genomi/skills/genomilab" = ["skills/genomilab/SKILL.md"]
-"share/genomi/skills/genomilab/agents" = ["skills/genomilab/agents/openai.yaml"]
 "share/genomi/skills/gnomad" = ["skills/gnomad/SKILL.md"]
 "share/genomi/skills/gwas-catalog" = ["skills/gwas-catalog/SKILL.md"]
 "share/genomi/skills/health-markers" = ["skills/health-markers/SKILL.md"]

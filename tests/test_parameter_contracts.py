@@ -7,7 +7,6 @@ import pytest
 from genomi.capabilities.gwas.gwas.phenotype_match import _phenotype_match
 from genomi.capabilities.gwas.gwas.ranking import _pvalue_support_level
 from genomi.operations import OPERATIONS, OperationError, call_operation
-from genomi.operations.registry.handlers_screen_journal import _decode_panel_runner_for_target
 from genomi.operations.registry.table import get_operation
 from genomi.retrieval.hybrid import RetrievalDocument, _fuse_streams
 from genomi.runtime.research_parameters import declared_controls, parameter_groups, research_parameters
@@ -60,25 +59,6 @@ def test_invalid_research_parameters_fail_before_data_access(operation, params):
     with pytest.raises(OperationError) as caught:
         call_operation(operation, params)
     assert caught.value.code == "invalid_params"
-
-
-def test_decode_only_passes_relevant_inputs_to_each_panel(monkeypatch):
-    from genomi.operations.registry import handlers_screen_journal as handlers
-
-    monkeypatch.setattr(handlers, "_run_decode_panel_operation", lambda name, params: params)
-    run = _decode_panel_runner_for_target(None)
-    with scoped("decode.render_dashboard", min_depth=15, min_score_variants=51,
-                min_ancestry_overlap=0.7, common_frequency_min=0.02,
-                skip_ambiguous_palindromic=False, min_evidence_tier="probable"):
-        assert run("clinvar.scan_candidates") == {"min_depth": 15, "common_frequency_min": 0.02}
-        assert run("health_markers.scan_markers") == {"min_depth": 15}
-        assert run("ancestry.estimate_population_context") == {"min_ancestry_overlap": 0.7}
-        assert run("prs.calculate_score", {"pgs_id": "PGS000001"}) == {
-            "skip_ambiguous_palindromic": False, "pgs_id": "PGS000001", "min_score_variants": 51, "min_ancestry_overlap": 0.7,
-        }
-        assert run("nutrigenomics.retrieve_domain_markers") == {"min_evidence_tier": "probable"}
-        assert run("active_genome_index.summarize") == {}
-    assert run("health_markers.scan_markers") == {}
 
 
 def test_gwas_cutoffs_preserve_exact_match_and_extreme_values():

@@ -11,7 +11,8 @@ from genomi.capabilities.sequence.sequence import (
     match_reference_records,
     translate_sequence,
 )
-from genomi.operations import call_operation
+from genomi.capabilities.sequence.protein_substitution import verify_protein_substitution
+from genomi.operations import OperationError, call_operation
 
 
 class SequenceUtilityTests(unittest.TestCase):
@@ -84,6 +85,93 @@ class SequenceUtilityTests(unittest.TestCase):
         result = call_operation("sequence.translate", {"sequence": "ATGTAA"})
 
         self.assertEqual(result["translation"]["amino_acids"], "M*")
+
+
+class ProteinSubstitutionTests(unittest.TestCase):
+    PROTEIN = "MKRHLLW"
+    CODING = "ATGAAACGTCATCTGCTGTGGTAA"
+
+    def test_substitution_matching_the_reference_is_verified_with_digests(self) -> None:
+        result = verify_protein_substitution(protein_sequence=self.PROTEIN, substitution="R3H")
+
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["query"], {"substitution": "R3H", "protein_length": 7})
+        verification = result["verification"]
+        self.assertEqual(verification["observed_residue"], "R")
+        self.assertEqual(len(verification["reference_sequence_sha256"]), 64)
+        self.assertNotEqual(verification["reference_sequence_sha256"], verification["alternate_sequence_sha256"])
+
+    def test_three_letter_and_one_letter_notation_agree(self) -> None:
+        short = verify_protein_substitution(protein_sequence=self.PROTEIN, substitution="R3H")
+        long = verify_protein_substitution(protein_sequence=self.PROTEIN, substitution="p.(Arg3His)")
+
+        self.assertEqual(short["verification"], long["verification"])
+
+    def test_reference_mismatch_reports_the_observed_residue(self) -> None:
+        result = verify_protein_substitution(protein_sequence=self.PROTEIN, substitution="K3H")
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(result["verified"])
+        self.assertFalse(result["verification"]["reference_residue_matches"])
+        self.assertEqual(result["verification"]["observed_residue"], "R")
+
+    def test_position_past_the_sequence_is_reported(self) -> None:
+        result = verify_protein_substitution(protein_sequence=self.PROTEIN, substitution="R30H")
+
+        self.assertFalse(result["verified"])
+        self.assertFalse(result["verification"]["position_in_sequence"])
+        self.assertIsNone(result["verification"]["observed_residue"])
+
+    def test_coding_change_that_encodes_the_substitution(self) -> None:
+        result = verify_protein_substitution(
+            protein_sequence=self.PROTEIN,
+            substitution="R3H",
+            coding_sequence=self.CODING,
+            coding_change="c.8G>A",
+        )
+
+        self.assertTrue(result["verified"])
+        check = result["coding_check"]
+        self.assertTrue(check["coding_sequence_translates_to_protein"])
+        self.assertEqual((check["reference_codon"], check["alternate_codon"]), ("CGT", "CAT"))
+        self.assertEqual(check["codon_number"], 3)
+
+    def test_coding_change_that_encodes_a_different_residue(self) -> None:
+        result = verify_protein_substitution(
+            protein_sequence=self.PROTEIN,
+            substitution="R3H",
+            coding_sequence=self.CODING,
+            coding_change="c.8G>T",
+        )
+
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["coding_check"]["alternate_codon_residue"], "L")
+        self.assertFalse(result["coding_check"]["encodes_substitution"])
+
+    def test_nonsense_substitution(self) -> None:
+        result = verify_protein_substitution(
+            protein_sequence=self.PROTEIN,
+            substitution="p.Trp7Ter",
+            coding_sequence=self.CODING,
+            coding_change="c.21G>A",
+        )
+
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["coding_check"]["alternate_codon_residue"], "*")
+
+    def test_operation_asks_for_input_when_the_substitution_is_malformed(self) -> None:
+        with self.assertRaises(OperationError) as raised:
+            call_operation(
+                "sequence.verify_protein_substitution",
+                {"protein_sequence": self.PROTEIN, "substitution": "R3"},
+            )
+        self.assertEqual(raised.exception.code, "needs_input")
+
+        result = call_operation(
+            "sequence.verify_protein_substitution",
+            {"protein_sequence": self.PROTEIN, "substitution": "R3H"},
+        )
+        self.assertTrue(result["verified"])
 
 
 if __name__ == "__main__":

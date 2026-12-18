@@ -138,7 +138,7 @@ class ScoreAccountingTests(PolygenicScoreTestBase):
                 self._audit(**params)
             self.assertEqual(error.exception.code, "invalid_params")
 
-    def test_score_and_audit_share_the_approved_dashboard_target(self):
+    def test_score_and_audit_share_the_approved_target(self):
         from genomi.runtime import context
 
         self._load({100, 200})

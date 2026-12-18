@@ -311,7 +311,9 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
                 return "GRCh38"
     if operation_name == "journal.append_entry":
         if parameter == "scope":
-            return "session_and_project" if params.get("entry_id") not in (None, "") else "session"
+            from ...capabilities.journal import journal
+
+            return journal.scope_label(None) if params.get("entry_id") not in (None, "") else "session"
         if parameter == "created_by":
             return _SKIP_DEFAULT if params.get("entry_id") not in (None, "") else "host_agent"
         if parameter == "amendment_type":
@@ -334,14 +336,6 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
 
 
 def _default_genome_build_from_approved_agi(params: JsonObject) -> str | None:
-    from .execution import current_execution_context
-
-    execution_context = current_execution_context()
-    if execution_context is not None and execution_context.agi_read_lease is not None:
-        build = _run_genome_build(dict(execution_context.agi_read_lease.agi_record))
-        if build:
-            return build
-
     if params.get("include_active_genome_index") is False and not any(
         params.get(key) for key in ("agi_id", "agi_path", "include_known_active_genome_indexes")
     ):

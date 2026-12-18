@@ -62,11 +62,9 @@ class GenomiInvokeDispatcherTests(unittest.TestCase):
         )
 
     def test_invoke_rejects_base_capability_tool(self) -> None:
-        # Core tools and optional GenomiLab tools execute
-        # directly and must not be reached through the dispatcher.
+        # Core tools execute directly and must not be reached through the dispatcher.
         for name in (
             "genomi.list_resources",
-            "genomilab.open_workspace",
             "journal.append_entry",
         ):
             with self.subTest(tool=name):

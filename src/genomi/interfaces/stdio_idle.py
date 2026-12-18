@@ -41,10 +41,8 @@ def requests(stream: TextIO, *, timeout: float = IDLE_SECONDS) -> Iterator[str]:
                 line = inbox.get(timeout=max(0.0, deadline - time.monotonic()))
                 break
             except queue.Empty:
-                from ..lab.agent_runtime import has_active_workspace
-
                 idle_since = background_jobs.workers_idle_since()
-                if idle_since is None or has_active_workspace():
+                if idle_since is None:
                     deadline = time.monotonic() + timeout
                 elif idle_since + timeout > time.monotonic():
                     deadline = idle_since + timeout

@@ -43,8 +43,8 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
                 self.assertTrue(operation["description"].strip(), operation_name)
 
         self.assertEqual(grouped_names, registered_names)
-        lab = TOOL_CATALOG["capabilities"]["genomilab"]
-        self.assertEqual({t["name"] for t in list_operations(capability="genomilab")}, set(lab["operations"]))
+        journal = TOOL_CATALOG["capabilities"]["journal"]
+        self.assertEqual({t["name"] for t in list_operations(capability="journal")}, set(journal["operations"]))
         # The default tools/list contract exposes base capabilities plus the
         # dispatcher; focused capability tools are loaded at the point of need.
         listed = {tool["name"] for tool in list_operations()}

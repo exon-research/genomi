@@ -18,14 +18,6 @@ from ...active_genome_index.reader import CappedCallset, MultipleSamples
 from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, single_snapshot_batch
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
-from ...lab.agent_artifacts import brief_submission_input_schema
-from ...lab.investigation_rounds import specialist_report_submission_input_schema
-from ...lab.research_artifact_contract import (
-    esm_substitution_analysis_input_schema,
-    proto_blinded_design_input_schema,
-    research_artifact_submission_input_schema,
-    sequence_substitution_verification_input_schema,
-)
 from ...runtime.context.agi_access import AgiApprovalRequired
 from ...runtime.research_parameters import InvalidResearchParameter, research_parameters
 from ...runtime.job_context import requires_single_snapshot
@@ -33,12 +25,6 @@ from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
 from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
 from .coerce import _int, _list_str, _str, _with_defaults_applied
 from .errors import JsonObject, OperationError
-from .execution import (
-    OperationExecutionContext,
-    OperationExecutionContextError,
-    activate_execution_context,
-    reset_execution_context,
-)
 from .model import Operation
 from .handlers_agi_lifecycle import (
     _genomi_approve_agi_access,
@@ -80,27 +66,6 @@ from .handlers_admin import (
     _resources_libraries,
     _resources_list,
     _runtime_check_background_job,
-)
-from .handlers_genomilab import (
-    _genomilab_check_request,
-    _genomilab_create_investigation,
-    _genomilab_execute_request,
-    _genomilab_form_specialist_board,
-    _genomilab_inspect_investigation,
-    _genomilab_list_research_artifacts,
-    _genomilab_list_research_tools,
-    _genomilab_open_workspace,
-    _genomilab_prepare_authorization,
-    _genomilab_record_patient_observations,
-    _genomilab_record_specialist_report,
-    _genomilab_report_specialist_progress,
-    _genomilab_revoke_context,
-    _genomilab_submit_brief,
-    _genomilab_submit_plan,
-    _genomilab_submit_research_artifact,
-    _genomilab_verify_sequence_substitution,
-    _genomilab_run_esm_substitution_analysis,
-    _genomilab_run_proto_blinded_experiment_design,
 )
 from .handlers_evidence_updates import (
     _evidence_updates_compare_finding_snapshot,
@@ -175,8 +140,6 @@ from .handlers_pgx import (
     _pgx_pharmcat_status,
 )
 from .handlers_screen_journal import (
-    _decode_build_dashboard_evidence,
-    _decode_render_dashboard,
     _journal_append_entry,
     _journal_export_memory_artifact,
     _journal_search_entries,
@@ -194,6 +157,7 @@ from .handlers_sequence import (
     _sequence_match_reference_records,
     _sequence_restriction_sites,
     _sequence_translate,
+    _sequence_verify_protein_substitution,
 )
 from .handlers_vcf_variant import (
     _agi_callability,
@@ -246,49 +210,6 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.clear_default_user', _genomi_clear_default_user),
     Operation('active_genome_index.clear_selection', _genomi_clear_selection),
     Operation('genomi.parse_source', _genomi_parse_source),
-    Operation('genomilab.open_workspace', _genomilab_open_workspace),
-    Operation('genomilab.create_investigation', _genomilab_create_investigation),
-    Operation('genomilab.inspect_investigation', _genomilab_inspect_investigation),
-    Operation('genomilab.form_specialist_board', _genomilab_form_specialist_board),
-    Operation('genomilab.report_specialist_progress', _genomilab_report_specialist_progress),
-    Operation(
-        'genomilab.record_specialist_report',
-        _genomilab_record_specialist_report,
-        input_schema=specialist_report_submission_input_schema(),
-    ),
-    Operation('genomilab.prepare_authorization', _genomilab_prepare_authorization),
-    Operation('genomilab.record_patient_observations', _genomilab_record_patient_observations),
-    Operation('genomilab.submit_plan', _genomilab_submit_plan),
-    Operation('genomilab.execute_request', _genomilab_execute_request),
-    Operation('genomilab.check_request', _genomilab_check_request),
-    Operation(
-        'genomilab.submit_brief',
-        _genomilab_submit_brief,
-        input_schema=brief_submission_input_schema(),
-    ),
-    Operation(
-        'genomilab.submit_research_artifact',
-        _genomilab_submit_research_artifact,
-        input_schema=research_artifact_submission_input_schema(),
-    ),
-    Operation(
-        'genomilab.verify_sequence_substitution',
-        _genomilab_verify_sequence_substitution,
-        input_schema=sequence_substitution_verification_input_schema(),
-    ),
-    Operation(
-        'genomilab.run_esm_substitution_analysis',
-        _genomilab_run_esm_substitution_analysis,
-        input_schema=esm_substitution_analysis_input_schema(),
-    ),
-    Operation(
-        'genomilab.run_proto_blinded_experiment_design',
-        _genomilab_run_proto_blinded_experiment_design,
-        input_schema=proto_blinded_design_input_schema(),
-    ),
-    Operation('genomilab.list_research_artifacts', _genomilab_list_research_artifacts),
-    Operation('genomilab.list_research_tools', _genomilab_list_research_tools),
-    Operation('genomilab.revoke_context', _genomilab_revoke_context),
     Operation('active_genome_index.build_reference_pass', _agi_build_reference_pass),
     Operation('active_genome_index.summarize', _agi_summary),
     Operation('active_genome_index.classify_callset_qc', _agi_qc, agi_need=_AGI_REFERENCE),
@@ -349,6 +270,7 @@ OPERATIONS: list[Operation] = [
     Operation('sequence.find_restriction_sites', _sequence_restriction_sites),
     Operation('sequence.classify_kozak', _sequence_kozak_context),
     Operation('sequence.check_primers', _sequence_check_primers),
+    Operation('sequence.verify_protein_substitution', _sequence_verify_protein_substitution),
     Operation('research.inspect_publications', _inspect_publications),
     Operation('research.record', _evidence_record_research),
     Operation('research.query', _evidence_query_research),
@@ -380,8 +302,6 @@ OPERATIONS: list[Operation] = [
     Operation('functional_genomics.query_geo', _screen_query_geo),
     Operation('functional_genomics.import_perturbation_table', _screen_import_table_evidence_records),
     Operation('functional_genomics.compare_gene_perturbation', _screen_answer_gene),
-    Operation('decode.build_dashboard_evidence', _decode_build_dashboard_evidence, agi_need=_AGI_REFERENCE),
-    Operation('decode.render_dashboard', _decode_render_dashboard, agi_need=_AGI_REFERENCE),
 ]
 
 _OPERATION_BY_NAME = {operation.name: operation for operation in OPERATIONS}
@@ -465,55 +385,14 @@ def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: objec
     return result
 
 
-def call_operation(
-    name: str,
-    params: JsonObject | None = None,
-    *,
-    execution_context: OperationExecutionContext | None = None,
-) -> JsonObject:
-    """Dispatch one operation with an optional explicit host context.
-
-    ``execution_context`` is intentionally absent from every tool schema and
-    keyword-only. Clearing/restoring it on every call prevents an embedded
-    host from accidentally lending its process-local resources to an
-    unannotated nested operation.
-    """
+def call_operation(name: str, params: JsonObject | None = None) -> JsonObject:
+    """Dispatch one operation."""
 
     safe_params = {} if params is None else params
     if not isinstance(safe_params, dict):
         raise OperationError("invalid_params", "operation params must be an object")
-    if execution_context is not None and not isinstance(
-        execution_context, OperationExecutionContext
-    ):
-        raise OperationError(
-            "invalid_operation_execution_context",
-            "execution_context must be an OperationExecutionContext issued by an embedded host.",
-        )
-    try:
-        if execution_context is not None:
-            execution_context.validate_call(name, safe_params)
-        execution_token = activate_execution_context(execution_context)
-    except OperationExecutionContextError as exc:
-        raise OperationError(exc.code, str(exc)) from exc
-
-    try:
-        with single_snapshot_batch() if requires_single_snapshot(name, safe_params) else agi_read_scope():
-            result = _call_operation_bound(name, safe_params)
-        if execution_context is not None and isinstance(result, dict):
-            try:
-                annotations = execution_context.validate_call(name, safe_params)
-            except OperationExecutionContextError as exc:
-                raise OperationError(exc.code, str(exc)) from exc
-            for key, value in annotations.items():
-                if key in result:
-                    raise OperationError(
-                        "operation_execution_context_annotation_conflict",
-                        f"The execution context cannot overwrite result field {key!r}.",
-                    )
-                result[key] = value
-        return result
-    finally:
-        reset_execution_context(execution_token)
+    with single_snapshot_batch() if requires_single_snapshot(name, safe_params) else agi_read_scope():
+        return _call_operation_bound(name, safe_params)
 
 
 def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:

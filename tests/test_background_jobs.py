@@ -27,14 +27,14 @@ class BackgroundJobTests(GenomiRuntimeTestCase):
         direct_a = background_jobs.operation_params_digest("active_genome_index.summarize", {})
         invoke_a = background_jobs.operation_params_digest(
             "genomi.invoke",
-            {"tool": "decode.build_dashboard_evidence", "params": {}},
+            {"tool": "health_markers.review_genome", "params": {}},
         )
 
         runtime_context.save_context({"active_agi_id": "agi-b", "agis": {"agi-a": agi_a, "agi-b": agi_b}})
         direct_b = background_jobs.operation_params_digest("active_genome_index.summarize", {})
         invoke_b = background_jobs.operation_params_digest(
             "genomi.invoke",
-            {"tool": "decode.build_dashboard_evidence", "params": {}},
+            {"tool": "health_markers.review_genome", "params": {}},
         )
 
         self.assertNotEqual(direct_a, direct_b)
@@ -86,7 +86,7 @@ class BackgroundJobTests(GenomiRuntimeTestCase):
         target = "health_markers.review_genome"
         same_prefix = "health.markers_review_genome"
         digest = background_jobs.operation_params_digest(target, {})
-        for operation in ("decode.render_dashboard", same_prefix, target):
+        for operation in ("clinvar.scan_candidates", same_prefix, target):
             job_id = background_jobs._new_job_id(operation)
             background_jobs.write_job(
                 background_jobs.jobs_dir() / f"{job_id}.json",

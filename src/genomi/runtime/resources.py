@@ -32,10 +32,7 @@ def list_resources() -> dict[str, Any]:
         },
         "toolset_disclosure": {
             "model": "skill_gated_dispatcher",
-            "default": (
-                "Core tools are genomi.*, research.* and journal.*. "
-                "Expand genomilab for direct calls or set GENOMI_MCP_GENOMILAB=1 at startup."
-            ),
+            "default": "Core tools are genomi.*, research.* and journal.*.",
             "invoke_by_skill": _operations_by_skill(),
         },
         "host_response_profiles": host_response_profiles(),
@@ -53,6 +50,13 @@ def list_resources() -> dict[str, Any]:
                     "title": "Project Journal",
                     **journal_inventory["project_journal"],
                     "best_for": "Workspace/project notes over public-target Genomi evidence.",
+                },
+                {
+                    "id": "genome_journal",
+                    "title": "Genome Journal",
+                    "type": "sqlite",
+                    "privacy_scope": journal.NOTEBOOK_PRIVACY_SCOPES["genome"],
+                    "best_for": "Observations, hypotheses, decisions, and unresolved questions about one approved genome, kept across chats.",
                 },
             ],
             "evidence_storage": [

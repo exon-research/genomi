@@ -280,9 +280,7 @@ comes from Genomi operations and result envelopes.
    select the Active Genome Index before making sample-specific claims.
 3. Identify the user's intent and the matching capability. MCP `tools/list`
    returns the default set (`genomi.*` including `genomi.invoke`, `research.*`,
-   and `journal.*`). Request the `genomilab` capability for direct Lab tools.
-   For fixed-list hosts use `GENOMI_MCP_GENOMILAB=1` at server startup.
-   Every other capability tool is reached by
+   and `journal.*`). Every other capability tool is reached by
    reading `skills/<capability>/SKILL.md` first, then calling
    `genomi.invoke` with the registered operation name, for example
    `genomi.invoke({tool: "variant.resolve", params: {"rsid": "rs429358"}})`.
@@ -290,9 +288,7 @@ comes from Genomi operations and result envelopes.
    Claude Code Skills auto-loads each capability's skill via its YAML
    frontmatter (installed as `~/.claude/skills/genomi-<capability>/`).
 4. Core base tools (`genomi.*`, `research.*`, `journal.*`) are direct-callable
-   from MCP without a skill read. Before using direct `genomilab.*` tools,
-   read `skills/genomilab/SKILL.md`; they are session-bound application writes,
-   not ordinary public evidence calls.
+   from MCP without a skill read.
 5. Call the smallest useful Genomi operation for the question.
 6. Before calling a tool, only provide parameters supplied by the current user
    request, current Genomi context, a previous Genomi result, explicit user
@@ -344,7 +340,7 @@ comes from Genomi operations and result envelopes.
 ## Tool Discovery
 
 - MCP `tools/list`: default tools list (`genomi.*` + `research.*` +
-  `journal.*`). GenomiLab is an opt-in direct toolset.
+  `journal.*`).
 - Capability tools are dispatched at runtime through `genomi.invoke` after
   reading the relevant `skills/<capability>/SKILL.md`. Anthropic Claude Code
   Skills loads each `~/.claude/skills/genomi-<capability>/SKILL.md` based on

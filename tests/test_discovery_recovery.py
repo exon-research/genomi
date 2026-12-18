@@ -159,7 +159,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             record = hit["active_genome_index.classify_region_callability"]
             self.assertIn("min_depth", record["matching_parameters"])
             self.assertTrue(record["description"])
-            self.assertTrue(search("submit_plan")["genomilab.submit_plan"]["direct_only"])
+            self.assertTrue(search("append_entry")["journal.append_entry"]["direct_only"])
             self.assertEqual(search("overlap no_such_parameter_42"), {})
             broad = search(".")
             self.assertEqual(list(broad), sorted(op.name for op in OPERATIONS))

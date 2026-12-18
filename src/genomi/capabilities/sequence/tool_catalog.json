@@ -2,7 +2,7 @@
   "capabilities": {
     "sequence": {
       "title": "Sequence Utilities",
-      "start_when": "The task needs deterministic ORFs, translation, restriction sites, Kozak context, or primer checks.",
+      "start_when": "The task needs deterministic ORFs, translation, restriction sites, Kozak context, primer checks, or a protein substitution checked against a reference sequence.",
       "skill_documents": [
         "skills/sequence/SKILL.md"
       ],
@@ -16,7 +16,8 @@
         "sequence.find_orfs",
         "sequence.find_restriction_sites",
         "sequence.match_reference",
-        "sequence.translate"
+        "sequence.translate",
+        "sequence.verify_protein_substitution"
       ]
     }
   },
@@ -373,6 +374,51 @@
       "produces": [
         "primer_checks",
         "amplicons"
+      ],
+      "context_optional": [],
+      "privacy_scope": "operation_parameters",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "operation_parameters"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "sequence.verify_protein_substitution": {
+      "capability": "sequence",
+      "namespace": "sequence",
+      "description": "Verify one protein substitution against a supplied reference protein sequence, and optionally that a single-base coding change in the supplied coding sequence encodes it.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "protein_sequence": {
+            "type": "string"
+          },
+          "substitution": {
+            "type": "string"
+          },
+          "coding_sequence": {
+            "type": "string"
+          },
+          "coding_change": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "protein_sequence",
+          "substitution"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/sequence/SKILL.md",
+      "area": "sequence",
+      "requires": [
+        "protein_sequence_string"
+      ],
+      "produces": [
+        "substitution_verification",
+        "sequence_digests"
       ],
       "context_optional": [],
       "privacy_scope": "operation_parameters",

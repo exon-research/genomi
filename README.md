@@ -87,10 +87,9 @@ already packaged or otherwise present, the canonical install/update path is
 only for hosts that do not have Genomi yet.
 
 A stdio `genomi serve` process exits after one hour without requests. The
-timer starts after the response or the last local worker finishes. An open
-GenomiLab workspace keeps the session alive. If the host does not reconnect
-automatically, start a new session. HTTP servers run independently of this
-timeout.
+timer starts after the response or the last local worker finishes. If the
+host does not reconnect automatically, start a new session. HTTP servers run
+independently of this timeout.
 
 ### Install on Muse
 
@@ -100,118 +99,28 @@ installer and a private stdio client on your Muse cloud computer.
 You can [copy a selected index in either direction](docs/muse.md) using
 an encrypted `.agi.age` file. Archived originals stay on the sender.
 
-## GenomiLab Local Research Workspace (Developer Preview)
+## Investigations That Continue
 
-Request `tools/list` with `{"capability":"genomilab"}` to load the Lab
-contracts and skill. For hosts with a fixed tool list, set
-`GENOMI_MCP_GENOMILAB=1` in the local MCP server environment and restart the
-host and server. Call `genomilab.*` directly in the same stdio session.
-Discovery leaves patient authorization unchanged.
+A hard question about your own genome rarely fits in one chat. Genomi keeps
+the investigation with the genome, and your agent does the rest.
 
-GenomiLab is the patient-facing disease-investigation application built on
-Genomi. Ask the Claude Code, Codex, or other MCP host that already runs
-`genomi serve` to open the Research Desk. The same long-lived Genomi MCP process
-owns the session-scoped Active Genome Index handle, GenomiLab domain service,
-encrypted research store, and loopback portal. GenomiLab does not discover or
-launch a second embedded agent server.
+- **A journal per genome.** The agent records what you tell it about yourself,
+  its plans, observations, hypotheses, contradictions, open questions and
+  summaries, each linked to the evidence behind it. The journal is stored
+  beside the genome's own files and is deleted with it.
+- **Pick up where you left off.** In a new chat, approve access to your genome
+  and ask the agent to continue. It reads the journal for that condition,
+  gene or medication and carries on from the last summary.
+- **Your agent runs the work.** Planning, subagents, follow-up questions and
+  the written answer belong to Claude Code, Codex or whichever host you use.
+  Genomi supplies the evidence tools and the record.
+- **Checks before claims.** A protein change can be verified against its
+  reference sequence, scored with public effect predictors, and compared with
+  disease, phenotype, drug-target and trial sources before it is used.
 
-A current Genomi user with a query-ready Active Genome Index (AGI) selected is
-required before the Research Desk opens. Genome intake remains a core Genomi
-setup step: the user can simply give the host agent the local VCF, gVCF, or
-other supported genome-source path, and the agent prepares and selects the AGI.
-On a fresh Genomi home, that path alone creates an immediately usable local
-placeholder profile; the patient can rename it later. Only an existing
-ambiguous multi-user home needs a follow-up choice about which profile owns the
-genome. After that, every GenomiLab investigation reuses the active AGI; it
-never asks for another genome upload or copies AGI rows into its own database.
-
-The underlying host owns the conversation, native task lifecycle, planning,
-subagents, tool calls, streaming, follow-ups, resume, and cancellation.
-GenomiLab supplies its focused skill, typed patient-research capabilities,
-scoped authorization, durable evidence/hypothesis/brief records, and validation
-at those boundaries. The web portal is for patient onboarding, molecular-profile
-updates, exact approvals, provider setup, and monitoring committed domain
-events. It does not start, message, or cancel a host task.
-
-For each new investigation, the main host agent chairs a required board of 2–5
-adaptive, non-overlapping native specialist subagents. The chair keeps the
-patient conversation, authorization, private AGI reads, and canonical research
-commits; specialists receive bounded public questions or only the minimum
-approved evidence they need. GenomiLab records the logical board and meaningful
-milestone states for the portal, never raw agent messages, chain of thought, or
-native task identifiers. A resumed investigation reuses its recorded board.
-
-Follow-up information stays in that same host task and investigation. The host
-records the new patient observation, the patient approves the exact context
-change in the portal, and the host reruns only affected evidence before
-committing a superseding hypothesis and revised brief.
-
-Those GenomiLab capabilities go beyond both base Genomi and a general harness:
-they project an approved Patient Molecular Profile, preserve source-separated
-disease evidence, relate public findings to exact patient observations, and
-maintain hypotheses, counterevidence, gaps, confirmation needs, and versioned
-patient/clinician briefs. Paperclip supports a narrow, approved set of
-literature, regulatory, and trial-registry discovery operations. It does not
-provide full-text extraction or claim verification. A Paperclip API key can be
-saved securely and checked with a fixed public `TP53`/PMC/one-result probe, but
-that check alone enables no evidence operation. Investigation use still
-requires the applicable owner-provided deployment policy, patient-data
-contract, and exact just-in-time disclosure approval; without that
-configuration, GenomiLab advertises no live Paperclip route.
-
-Biohub ESM and Proto connection checks remain setup checks and never count as
-scientific execution. GenomiLab separately exposes one bounded ESM
-reference-versus-substitution operation and one bounded Proto blinded
-experiment-design operation only when their respective configured executors
-are local and network-disabled. If an executor is absent, the operation is
-explicitly `unavailable` and creates no artifact. Completed outputs are
-immutable, round-bound nonclinical research artifacts, not evidence: they
-cannot support hypotheses, brief claims, answer-readiness, treatment content,
-or clinician export.
-
-Deployment owners select installed scientific executors by setting
-`GENOMILAB_ESM_SCIENTIFIC_EXECUTOR` and/or
-`GENOMILAB_PROTO_SCIENTIFIC_EXECUTOR` to an exact entry-point name registered
-under the fixed `genomi.scientific_executors` Python entry-point group before a
-fresh MCP session starts. These values are non-secret names, not import paths
-or commands. Unset selectors keep the operation unavailable; an invalid,
-missing, ambiguous, broken, or non-callable selection fails the new
-GenomiLab runtime closed.
-
-Deployment owners who have those Paperclip policy records set
-`GENOMILAB_PAPERCLIP_AUTHORIZATION_CONFIG` to the strict JSON policy file before
-the MCP host starts `genomi serve`. The file contains policy and contract
-records, never the API key; the patient saves that credential in the portal.
-
-The host can inspect those truthful states with
-`genomilab.list_research_tools`; credentials and connect/disconnect actions
-remain in the patient portal.
-
-Provider secrets and the GenomiLab database encryption key use the native OS
-credential store. The research records themselves stay in encrypted SQLite;
-the credential store holds only key material, so a database copied without the
-local OS account's key is not readable. This is a different requirement from
-the core AGI/query stores, which hold local genomic query artifacts under their
-own access boundary and are never duplicated into GenomiLab.
-
-The portal binds to a random loopback-only address and opens with a one-time
-private launch link. Each investigation uses an immutable, consented molecular
-profile snapshot, an exact AGI revision, and a bounded genomic scope. Access is
-revoked when the Genomi MCP workspace session ends or the current Genomi user
-changes. Each local stdio MCP `initialize` handshake starts a new GenomiLab
-workspace session and closes any prior one in that process, even when the
-client name and version are unchanged; hosts should not reinitialize the stdio
-connection in the middle of an investigation turn. HTTP MCP initialization is
-public-tools-only and cannot create or replace the private GenomiLab runtime.
-Durable investigation records remain, but a new private session must renew
-private-context authorization before reading them.
-Optional external providers and biological models are behind explicit
-eligibility and patient-data disclosure gates; connection verification never opens a
-patient-informed route, and unavailable capabilities fail closed.
-
-This remains a research-support developer preview, not a diagnosis or treatment
-product. Findings and proposed clinical implications require appropriate
-clinical confirmation and review.
+Approval is per chat. A new chat sees nothing from a genome's journal until
+you approve that genome again. Findings are research support, not a diagnosis
+or treatment plan, and need clinical confirmation before clinical decisions.
 
 ## Works With Every Agent
 
@@ -332,14 +241,12 @@ Then hand it something bigger:
 > Rank candidate genes by source-backed evidence, cite each call, and
 > show me what's missing before this is worth taking to a clinician.
 
-Or just hand it the whole thing:
+Or come back a week later:
 
-> `/genomi decode`
+> `/genomi` Pick up my cataract investigation where we left off.
 
-One command. The agent sweeps every dashboard capability across your genome —
-variants, ClinVar, pharmacogenomics, ancestry, polygenic scores, and
-nutrigenomics — and serves the result as a self-contained dashboard on
-localhost. Open the URL in a browser.
+The agent reads the journal kept with your genome, shows what was found and
+what is still open, and continues from there.
 
 Behind those, Genomi gives the agent grounded tools across 20,000+ human
 genes, millions of genotype observations from your file, and the public
@@ -428,8 +335,7 @@ include a Living DNA example, even though Genomi supports that export shape.
 Pick a matching participant export, point Genomi at it, and ask questions.
 It is the cleanest way to kick the tires without sequencing yourself.
 
-Genome data is optional for core Genomi public-only genetics questions. A
-query-ready selected Active Genome Index is required to open GenomiLab.
+Genome data is optional for public-only genetics questions.
 
 ## Why We Built This
 

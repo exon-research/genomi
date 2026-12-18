@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from genomi.capabilities.decode.panel_adapters import normalize_pgx_panel
 from genomi.capabilities.pharmacogenomics.pharmcat import (
     _parse_calls_only_tsv,
     build_medication_review_targets,
@@ -22,15 +21,14 @@ _REAL_CALLS_ONLY_TSV = (
 
 
 class PharmCATMatrixTests(unittest.TestCase):
-    def test_parsed_calls_only_rows_map_into_decode_pgx_cards(self) -> None:
+    def test_parsed_calls_only_rows_map_into_sample_matrix_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.report.tsv"
             path.write_text(_REAL_CALLS_ONLY_TSV, encoding="utf-8")
             parsed = _parse_calls_only_tsv(path, max_calls=200)
 
-        rows = normalize_pgx_panel({"sample_pgx_matrix": build_sample_pgx_matrix({"calls_only": parsed})})
+        rows = build_sample_pgx_matrix({"calls_only": parsed})["rows"]
 
-        self.assertIsNotNone(rows)
         by_gene = {row["gene"]: row for row in rows}
         self.assertEqual(by_gene["CYP2C19"]["diplotype"], "*1/*2")
         self.assertEqual(by_gene["CYP2C19"]["phenotype"], "Intermediate Metabolizer")
