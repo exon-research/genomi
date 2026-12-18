@@ -17,6 +17,7 @@ APPEND_ONLY_TABLES = (
     "journal_amendments",
     "journal_entry_citations",
     "journal_entry_genome_snapshots",
+    "journal_genome_snapshot_copies",
 )
 
 # The entry row keeps its content for life. Only its activity time moves.
@@ -45,6 +46,11 @@ create index if not exists journal_entry_citations_cited_idx on journal_entry_ci
 create table if not exists journal_entry_genome_snapshots (
   entry_id text primary key references journal_entries(entry_id),
   agi_snapshot_id text not null
+) without rowid;
+
+create table if not exists journal_genome_snapshot_copies (
+  agi_snapshot_id text primary key,
+  copied_from_agi_snapshot_id text not null
 ) without rowid;
 
 create trigger if not exists journal_entries_keep_content
@@ -107,11 +113,32 @@ def record_genome_snapshot(connection: sqlite3.Connection, entry_id: str, agi_sn
     )
 
 
+def record_snapshot_copy(connection: sqlite3.Connection, agi_snapshot_id: str, copied_from_agi_snapshot_id: str) -> None:
+    """A copied genome index holds the same records as the snapshot it was copied from."""
+    connection.execute(
+        "insert or ignore into journal_genome_snapshot_copies(agi_snapshot_id, copied_from_agi_snapshot_id) values (?, ?)",
+        (agi_snapshot_id, copied_from_agi_snapshot_id),
+    )
+
+
+def snapshots_with_current_content(connection: sqlite3.Connection, agi_snapshot_id: str | None) -> frozenset[str]:
+    """The current genome snapshot and every snapshot it was copied from."""
+    current: set[str] = set()
+    while agi_snapshot_id and agi_snapshot_id not in current:
+        current.add(agi_snapshot_id)
+        row = connection.execute(
+            "select copied_from_agi_snapshot_id from journal_genome_snapshot_copies where agi_snapshot_id = ?",
+            (agi_snapshot_id,),
+        ).fetchone()
+        agi_snapshot_id = row["copied_from_agi_snapshot_id"] if row else None
+    return frozenset(current)
+
+
 def entry_standing(
     connection: sqlite3.Connection,
     entry_id: str,
     *,
-    current_agi_snapshot_id: str | None,
+    current_agi_snapshot_ids: frozenset[str],
 ) -> JsonObject:
     """Fields describing what this entry rests on, present only when they apply."""
     standing: JsonObject = {}
@@ -122,7 +149,7 @@ def entry_standing(
         (entry_id,),
     ).fetchone()
     if snapshot is not None:
-        is_current = snapshot["agi_snapshot_id"] == current_agi_snapshot_id
+        is_current = snapshot["agi_snapshot_id"] in current_agi_snapshot_ids
         standing["genome_snapshot"] = {"agi_snapshot_id": snapshot["agi_snapshot_id"], "is_current": is_current}
         if not is_current:
             reasons.append("recorded_against_earlier_genome_snapshot")
@@ -148,7 +175,7 @@ def entry_standing(
             "select agi_snapshot_id from journal_entry_genome_snapshots where entry_id = ?",
             (row["entry_id"],),
         ).fetchone()
-        if cited_snapshot is not None and cited_snapshot["agi_snapshot_id"] != current_agi_snapshot_id:
+        if cited_snapshot is not None and cited_snapshot["agi_snapshot_id"] not in current_agi_snapshot_ids:
             cited_reasons.append("recorded_against_earlier_genome_snapshot")
         cited_entries.append(
             {

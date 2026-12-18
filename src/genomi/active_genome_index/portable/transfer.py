@@ -2,6 +2,9 @@
 
 The sender pins the ciphertext digest out of band. age authenticates the
 contents to the receiver but anyone with the public recipient can send.
+
+A caller may seal one companion file of its own beside the index, to the
+same recipient and with its own pinned digest.
 """
 
 from __future__ import annotations
@@ -73,10 +76,15 @@ def _overwrite_target(path: Path) -> tuple[int, ...]:
 
 
 def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
-         publication: ContextManager[None], overwrite: bool = False) -> dict:
+         publication: ContextManager[None], overwrite: bool = False,
+         companion: tuple[Path, str] | None = None) -> dict:
+    """``companion`` is a plaintext file and the suffix that replaces ``.agi.age`` in its sealed name."""
     require(destination.name.endswith(".agi.age"), "encrypted_transfer_file_required")
     target = _overwrite_target(destination) if overwrite else None
     require(target is not None or not os.path.lexists(destination), "destination_exists")
+    beside = destination.with_name(destination.name.removesuffix(".agi.age") + companion[1]) if companion else None
+    beside_target = _overwrite_target(beside) if beside and overwrite and os.path.lexists(beside) else None
+    require(beside is None or beside_target is not None or not os.path.lexists(beside), "destination_exists")
     try:
         public = x25519.Recipient.from_str(recipient)
     except RecipientError as exc:
@@ -92,17 +100,30 @@ def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
     with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
         pending = Path(directory) / "encrypted"
         checksum, size = _encrypt(package, pending, public)
+        sealed = {**result, "sha256": checksum, "size_bytes": size}
+        if companion:
+            pending_beside = Path(directory) / "companion"
+            beside_checksum, beside_size = _encrypt(companion[0], pending_beside, public)
+            sealed.update(companion_file_name=beside.name, companion_sha256=beside_checksum, companion_size_bytes=beside_size)
         with publication:
-            if target is not None:
-                require(_overwrite_target(destination) == target, "overwrite_target_changed")
-                os.replace(pending, destination)
-            else:
-                try:
-                    os.link(pending, destination)
-                except FileExistsError as exc:
-                    raise BackupError("destination_exists") from exc
+            if beside_target is not None:
+                require(_overwrite_target(beside) == beside_target, "overwrite_target_changed")
+            _publish(pending, destination, target)
+            if companion:
+                _publish(pending_beside, beside, beside_target)
             _fsync_directory(destination.parent)
-    return {**result, "sha256": checksum, "size_bytes": size}
+    return sealed
+
+
+def _publish(pending: Path, destination: Path, target: tuple[int, ...] | None) -> None:
+    if target is not None:
+        require(_overwrite_target(destination) == target, "overwrite_target_changed")
+        os.replace(pending, destination)
+        return
+    try:
+        os.link(pending, destination)
+    except FileExistsError as exc:
+        raise BackupError("destination_exists") from exc
 
 
 def _encrypt(package: Path, pending: Path, public: x25519.Recipient) -> tuple[str, int]:
@@ -125,9 +146,21 @@ def _encrypt(package: Path, pending: Path, public: x25519.Recipient) -> tuple[st
 def unseal(path: Path, expected: str, home: Path, staging: Path) -> tuple[Backup, int]:
     digest(expected)
     require(path.name.endswith(".agi.age"), "encrypted_transfer_file_required")
-    identity = _identity(home)
     package = staging / "transfer.agi"
-    with _regular_file(path) as encrypted, package.open("xb") as plain:
+    size = _decrypt(path, expected, _identity(home), package)
+    verified = verify(package, None, staging)
+    require(not verified.metadata.get("agi_archive_sha256"), "index_only_required")
+    return verified, size
+
+
+def unseal_companion(path: Path, expected: str, home: Path, plain: Path) -> None:
+    """Decrypt a companion sealed beside an index, pinned by its own digest."""
+    digest(expected)
+    _decrypt(path, expected, _identity(home), plain)
+
+
+def _decrypt(path: Path, expected: str, identity: x25519.Identity, target: Path) -> int:
+    with _regular_file(path) as encrypted, target.open("xb") as plain:
         os.fchmod(plain.fileno(), 0o600)
         stream = _HashedReader(encrypted)
         try:
@@ -135,7 +168,4 @@ def unseal(path: Path, expected: str, home: Path, staging: Path) -> tuple[Backup
         except DecryptError as exc:
             raise BackupError("transfer_decryption_failed") from exc
         require(not encrypted.read(1) and stream.checksum.hexdigest() == expected, "transfer_sha256_mismatch")
-        size = encrypted.tell()
-    verified = verify(package, None, staging)
-    require(not verified.metadata.get("agi_archive_sha256"), "index_only_required")
-    return verified, size
+        return encrypted.tell()

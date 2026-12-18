@@ -251,13 +251,17 @@ On the sending computer, confirm the selected snapshot, local .agi.age path and 
 
 **Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false).
 
-Give the user the ciphertext SHA-256 separately. Only transfer the encrypted file through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
+When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
+
+Give the user each ciphertext SHA-256 separately. Only transfer the encrypted files through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
 ### active_genome_index.restore_transfer
 
 Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
+
+To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 

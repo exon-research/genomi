@@ -1,0 +1,182 @@
+"""A genome's journal travels with an encrypted index transfer and continues on the receiver."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import pyrage
+
+from genomi.operations import call_operation
+from genomi.runtime import context
+from tests.test_agi_transfer import device as device, _export, _invoke, _parse, _restore
+from tests.test_multi_intake import vcf
+
+
+def _write(entry_type, content, **fields):
+    written = call_operation("journal.append_entry", {"scope": "genome", "entry_type": entry_type, "content": content, **fields})
+    return written["entry"]
+
+
+def _investigation():
+    report = _write("patient_report", "Ferritin 640 ug/L on two tests.")
+    finding = _write(
+        "observation",
+        "Heterozygous at rs42.",
+        created_by="iron_reviewer",
+        evidence_links=[{"operation": "active_genome_index.classify_genotype_support", "evidence_id": "support-rs42"}],
+    )
+    brief = _write("summary", "One supported genotype.", cited_entry_ids=[finding["entry_id"]])
+    return report, finding, brief
+
+
+def _restore_with_journal(package, sent, nickname, **overrides):
+    journal = package.with_name(sent["journal_file_name"])
+    return _restore(package, sent["sha256"], nickname,
+                    **{"journal": str(journal), "journal_sha256": sent["journal_sha256"], **overrides})
+
+
+def _genome_entries():
+    return call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+
+
+def test_journal_follows_the_genome_to_the_receiver_and_back(device):
+    original = _parse()
+    desktop = _invoke("prepare_transfer")["recipient"]
+    device("muse")
+    muse = _invoke("prepare_transfer")["recipient"]
+
+    device("desktop")
+    report, finding, brief = _investigation()
+    package = Path("outbound.agi.age")
+    sent = _export(original, muse, package)
+    sealed = Path("outbound.journal.age")
+    assert sent["journal_entry_count"] == 3
+    assert sent["journal_file_name"] == "outbound.journal.age"
+    assert sent["journal_sha256"] == hashlib.sha256(sealed.read_bytes()).hexdigest()
+    assert sent["journal_size_bytes"] == sealed.stat().st_size
+    assert sealed.stat().st_mode & 0o777 == 0o600
+
+    device("muse", "receive")
+    received = _restore_with_journal(package, sent, "Muse owner")
+    assert received["journal_entry_count"] == 3
+    assert received["journal_entries_added"] == 3
+    assert received["agi_id"] != original["agi_id"]
+    carried = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert set(carried) == {report["entry_id"], finding["entry_id"], brief["entry_id"]}
+    for before in (report, finding, brief):
+        after = carried[before["entry_id"]]
+        assert {key: after[key] for key in ("entry_type", "content", "created_by", "created_at", "decision_status")} == {
+            key: before[key] for key in ("entry_type", "content", "created_by", "created_at", "decision_status")
+        }
+        # The copied index holds the same records, so entries written against the sender's snapshot stay current.
+        assert after["genome_snapshot"] == {"agi_snapshot_id": original["agi_snapshot_id"], "is_current": True}
+        assert "review_reasons" not in after
+    assert carried[finding["entry_id"]]["evidence_links"][0]["evidence_id"] == "support-rs42"
+    assert [cited["entry_id"] for cited in carried[brief["entry_id"]]["cited_entries"]] == [finding["entry_id"]]
+
+    # Restoring the same transfer again adds nothing.
+    assert _restore_with_journal(package, sent, "Muse owner")["journal_entries_added"] == 0
+    assert len(_genome_entries()) == 3
+
+    # The investigation continues on the receiver and returns with the index.
+    call_operation("journal.append_entry", {
+        "entry_id": finding["entry_id"], "content": "Depth is below the review threshold.", "amendment_type": "correction",
+    })
+    follow_up = _write("unresolved_question", "Repeat the genotype on a second platform?")
+    remote = context.active_accessible_agi_record()
+    back = Path("return.agi.age")
+    returned = _export(remote, desktop, back)
+    assert returned["journal_entry_count"] == 4
+
+    device("desktop", "receive")
+    restored = _restore_with_journal(back, returned, "Desktop owner")
+    assert restored["journal_entry_count"] == 4
+    assert restored["journal_entries_added"] == 4
+    home = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert set(home) == {report["entry_id"], finding["entry_id"], brief["entry_id"], follow_up["entry_id"]}
+    assert all(entry["genome_snapshot"]["is_current"] for entry in home.values())
+    assert [amendment["content"] for amendment in home[finding["entry_id"]]["amendments"]] == [
+        "Depth is below the review threshold."
+    ]
+    assert home[brief["entry_id"]]["review_reasons"] == ["cited_entry_corrected"]
+
+
+def test_transfer_without_journal_entries_writes_no_journal_file(device):
+    original = _parse()
+    recipient = _invoke("prepare_transfer")["recipient"]
+    package = Path("plain.agi.age")
+    sent = _export(original, recipient, package)
+    assert sent["journal_entry_count"] == 0
+    assert "journal_file_name" not in sent
+    assert not Path("plain.journal.age").exists()
+
+    device("muse")
+    muse = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    sent = _export(original, muse, Path("muse.agi.age"))
+    device("muse")
+    received = _restore(Path("muse.agi.age"), sent["sha256"], "Muse owner")
+    assert received["journal_entry_count"] == 0
+    assert received["journal_entries_added"] == 0
+
+
+def test_an_existing_journal_file_is_replaced_only_with_the_file_overwrite_confirmation(device):
+    original = _parse()
+    recipient = _invoke("prepare_transfer")["recipient"]
+    _investigation()
+    package = Path("outbound.agi.age")
+    first = _export(original, recipient, package)
+    sealed = Path("outbound.journal.age")
+
+    package.unlink()
+    _export(original, recipient, package, rejected=True)
+    assert not package.exists()
+    assert hashlib.sha256(sealed.read_bytes()).hexdigest() == first["journal_sha256"]
+
+    package.write_bytes(b"earlier export")
+    _write("plan", "Check HFE next.")
+    replaced = _export(original, recipient, package, overwrite_file_confirmed_by_user=True)
+    assert replaced["journal_entry_count"] == 4
+    assert replaced["journal_sha256"] == hashlib.sha256(sealed.read_bytes()).hexdigest()
+    assert replaced["journal_sha256"] != first["journal_sha256"]
+
+
+def test_restore_keeps_nothing_when_the_journal_is_not_the_one_sealed_with_the_index(device):
+    device("muse")
+    public = _invoke("prepare_transfer")["recipient"]
+
+    device("desktop")
+    original = _parse()
+    _investigation()
+    package = Path("first.agi.age")
+    sent = _export(original, public, package)
+
+    other = call_operation("genomi.parse_source", {
+        "source": vcf("other.vcf", "1 77 rs77 C T . PASS . GT:DP:GQ 0/1:30:60")["path"],
+        "user_nickname": "Desktop owner",
+        "storage_mode": "compact",
+    })
+    assert other["status"] == "completed"
+    _write("observation", "A different genome.", decision_status="supported")
+    other_sent = _export(context.active_accessible_agi_record(), public, Path("second.agi.age"))
+
+    malformed = pyrage.encrypt(json.dumps({"entries": "not records"}).encode(), [pyrage.x25519.Recipient.from_str(public)])
+    Path("malformed.journal.age").write_bytes(malformed)
+
+    device("muse", "receive")
+    attempts = {
+        "transfer_journal_mismatch": {"journal": "second.journal.age", "journal_sha256": other_sent["journal_sha256"]},
+        "transfer_sha256_mismatch": {"journal": "first.journal.age", "journal_sha256": "0" * 64},
+        "invalid_transfer_journal": {
+            "journal": "malformed.journal.age", "journal_sha256": hashlib.sha256(malformed).hexdigest(),
+        },
+    }
+    for reason, journal in attempts.items():
+        rejected = _restore(package, sent["sha256"], "Muse owner", **journal, rejected=True)
+        assert rejected["reason"] == reason
+        assert context.load_registry()["agis"] == {}
+    _restore(package, sent["sha256"], "Muse owner", journal="first.journal.age", rejected=True)
+    assert context.load_registry()["agis"] == {}
+
+    received = _restore_with_journal(package, sent, "Muse owner")
+    assert received["journal_entries_added"] == 3

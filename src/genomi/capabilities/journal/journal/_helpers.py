@@ -31,7 +31,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._standing import STANDING_SCHEMA, entry_standing
+from ._standing import STANDING_SCHEMA, entry_standing, snapshots_with_current_content
 
 
 def journal_db_path(scope: str) -> Path:
@@ -74,8 +74,16 @@ def _all_matching_entries(scope: str | None, *, include_private_evidence: bool |
             continue
         with _connect(path) as connection:
             _init_schema(connection)
-            for row in connection.execute("select entry_id from journal_entries order by created_at desc"):
-                entries.append(_hydrate_entry(connection, row["entry_id"], include_private_evidence=include_private))
+            current = _current_agi_snapshot_ids(connection, selected_scope)
+            for row in connection.execute("select entry_id from journal_entries order by created_at desc").fetchall():
+                entries.append(
+                    _hydrate_entry(
+                        connection,
+                        row["entry_id"],
+                        include_private_evidence=include_private,
+                        current_agi_snapshot_ids=current,
+                    )
+                )
     entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     return entries
 
@@ -238,7 +246,13 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
     return None
 
 
-def _hydrate_entry(connection: sqlite3.Connection, entry_id: str, *, include_private_evidence: bool) -> JsonObject:
+def _hydrate_entry(
+    connection: sqlite3.Connection,
+    entry_id: str,
+    *,
+    include_private_evidence: bool,
+    current_agi_snapshot_ids: frozenset[str] | None = None,
+) -> JsonObject:
     row = connection.execute(
         """
         select journal_entries.*, notebooks.scope, notebooks.scope_id, notebooks.privacy_scope as notebook_privacy_scope
@@ -282,12 +296,23 @@ def _hydrate_entry(connection: sqlite3.Connection, entry_id: str, *, include_pri
         "superseded_by": entry.get("superseded_by"),
         "evidence_links": links,
         "amendments": amendments,
-        **entry_standing(connection, entry_id, current_agi_snapshot_id=_current_agi_snapshot_id(entry["scope"])),
+        **entry_standing(
+            connection,
+            entry_id,
+            current_agi_snapshot_ids=(
+                _current_agi_snapshot_ids(connection, entry["scope"])
+                if current_agi_snapshot_ids is None
+                else current_agi_snapshot_ids
+            ),
+        ),
     }
 
 
-def _current_agi_snapshot_id(scope: str) -> str | None:
-    return str(_approved_genome()["agi_snapshot_id"]) if scope == "genome" else None
+def _current_agi_snapshot_ids(connection: sqlite3.Connection, scope: str) -> frozenset[str]:
+    """Read once per journal: the approved genome's snapshot and those it was copied from."""
+    if scope != "genome":
+        return frozenset()
+    return snapshots_with_current_content(connection, str(_approved_genome()["agi_snapshot_id"]))
 
 
 def _notebook_for_entry(connection: sqlite3.Connection, entry_id: str) -> JsonObject:

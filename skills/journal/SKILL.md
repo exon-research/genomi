@@ -76,6 +76,10 @@ unresolved or unsupported, or was written against an earlier genome snapshot.
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
 
+A genome's journal can follow an encrypted index transfer to another
+computer. `active_genome_index.export_transfer` seals it beside the index
+and `active_genome_index.restore_transfer` adds its entries on arrival.
+
 ## Work shared between subagents
 
 When subagents each review one area, give each a `created_by` name and have

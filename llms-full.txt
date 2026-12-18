@@ -916,9 +916,16 @@ a persistent writable directory and enough space for your choices.
 
 A copy includes private observations and any retained read evidence. The
 source computer keeps its index, original files and archives. The copy
-excludes archived originals, research journals, other profiles, reference
-libraries, private keys and session approvals. It does not sync later
-changes. The restored index resides on the receiving computer, which is
+excludes archived originals, session and project journals, other profiles,
+reference libraries, private keys and session approvals. It does not sync
+later changes.
+
+If that genome's own journal has entries, the export writes it as a second
+encrypted file beside the index, such as `outbound.journal.age`, with its
+own SHA-256. It holds what you reported about yourself and the notes of
+your investigations. Restore it with the index to continue them on the
+receiving computer, or leave it behind to copy the index alone.
+ The restored index resides on the receiving computer, which is
 a cloud VM for Muse. Its operator's storage and backup policies apply.
 If you want all copies to remain on your own hardware, skip the transfer.
 
@@ -931,12 +938,13 @@ If you want all copies to remain on your own hardware, skip the transfer.
 3. **Copy the encrypted file.** Choose a file transfer method available
    on both computers, such as a private drive you already use. If the
    file fits, you can use an attachment where supported. Confirm that
-   destination before sending. Only the encrypted file needs to travel.
-   Keep the sender's SHA-256 receipt separately from that file.
+   destination before sending. Only the encrypted files need to travel.
+   Keep the sender's SHA-256 receipts separately from those files.
 4. **Restore in Muse.** Supply the downloaded file path and the sender's
    checksum through a trusted channel. Confirm the profile nickname and
-   ask Muse to restore and summarize the copy. Compare its snapshot ID
-   with the export receipt. No reparse or connection to the sender is
+   ask Muse to restore and summarize the copy. Supply the journal file
+   and its checksum as well to bring the investigation along. Compare
+   the snapshot ID with the export receipt. No reparse or connection to the sender is
    needed. Later sessions require fresh approval.
 5. **Copy back.** Prepare a recipient on the desktop, export from Muse
    to a new file such as `return.agi.age`, and repeat the checks. Select
@@ -977,6 +985,12 @@ job in the same session. These tools only handle local files.
 | Receiver | `active_genome_index.prepare_transfer` | `{}` |
 | Sender | `active_genome_index.export_transfer` | `agi_snapshot_id`, `destination`, `recipient`, `confirmed_by_user` |
 | Receiver | `active_genome_index.restore_transfer` | `backup`, `sha256`, `user_nickname`, `confirmed_by_user` |
+
+Export reports `journal_entry_count`. With entries it also reports
+`journal_file_name` and `journal_sha256`. Pass that file and digest to
+restore as `journal` and `journal_sha256`. Restore accepts a journal only
+with the index it was sealed with, adds the entries the receiving journal
+lacks and never changes an entry it already holds.
 
 The file is a standard age-encrypted portable AGI. Each Genomi home
 stores an X25519 identity in `transfer/identity.agekey` with owner-only
@@ -2383,13 +2397,17 @@ On the sending computer, confirm the selected snapshot, local .agi.age path and 
 
 **Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false).
 
-Give the user the ciphertext SHA-256 separately. Only transfer the encrypted file through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
+When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
+
+Give the user each ciphertext SHA-256 separately. Only transfer the encrypted files through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
 ### active_genome_index.restore_transfer
 
 Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
+
+To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 
@@ -5093,6 +5111,10 @@ unresolved or unsupported, or was written against an earlier genome snapshot.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
+
+A genome's journal can follow an encrypted index transfer to another
+computer. `active_genome_index.export_transfer` seals it beside the index
+and `active_genome_index.restore_transfer` adds its entries on arrival.
 
 ## Work shared between subagents
 

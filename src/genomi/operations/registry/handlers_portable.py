@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from pathlib import Path
+from typing import Callable
 
 from ...active_genome_index.archive import ArchiveError
 from ...active_genome_index.portable import BackupError
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
+from ...capabilities.journal import journal
 from ...runtime.context import agi_portable
 from ...active_genome_index._agi_readiness import (
     ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew,
 )
 from .errors import JsonObject, OperationError
+
+
+JOURNAL_TRANSFER_SUFFIX = ".journal.age"
 
 
 def _requested(params: JsonObject, *keys: str) -> list[str]:
@@ -64,8 +70,36 @@ def _agi_prepare_transfer(params: JsonObject) -> JsonObject:
 
 def _agi_export_transfer(params: JsonObject) -> JsonObject:
     snapshot, destination, recipient = _requested(params, "agi_snapshot_id", "destination", "recipient")
-    return _perform(agi_portable.export_transfer, snapshot, destination, recipient,
-                    overwrite=params.get("overwrite_file_confirmed_by_user") is True)
+
+    def write_journal(path: Path) -> JsonObject:
+        try:
+            return journal.write_genome_records(path, agi_snapshot_id=snapshot)
+        except journal.JournalError as exc:
+            raise BackupError(exc.code) from exc
+
+    result = _perform(agi_portable.export_transfer, snapshot, destination, recipient,
+                      overwrite=params.get("overwrite_file_confirmed_by_user") is True,
+                      companion=(write_journal, JOURNAL_TRANSFER_SUFFIX))
+    for key in ("file_name", "sha256", "size_bytes"):
+        if f"companion_{key}" in result:
+            result[f"journal_{key}"] = result.pop(f"companion_{key}")
+    return result
+
+
+def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) -> Callable[[], JsonObject]:
+    """Refuse a journal that is malformed or belongs to another index before the index is kept."""
+    try:
+        keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id)
+    except journal.JournalError as exc:
+        raise BackupError(exc.code) from exc
+
+    def keep_journal() -> JsonObject:
+        try:
+            return keep()
+        except (journal.JournalError, sqlite3.Error, OSError) as exc:
+            raise BackupError("transfer_journal_not_restored") from exc
+
+    return keep_journal
 
 
 def _agi_restore_transfer(params: JsonObject) -> JsonObject:
@@ -75,4 +109,8 @@ def _agi_restore_transfer(params: JsonObject) -> JsonObject:
     target = None
     if params.get("overwrite_index_confirmed_by_user") is True:
         target, = _requested(params, "replace_agi_snapshot_id")
-    return _perform(agi_portable.restore_transfer, path, expected, nickname.strip(), replace_agi_snapshot_id=target)
+    carried = None
+    if "journal" in params or "journal_sha256" in params:
+        carried = tuple(_requested(params, "journal", "journal_sha256"))
+    return _perform(agi_portable.restore_transfer, path, expected, nickname.strip(), replace_agi_snapshot_id=target,
+                    companion=carried, read_companion=_read_transfer_journal)

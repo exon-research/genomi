@@ -15,9 +15,16 @@ a persistent writable directory and enough space for your choices.
 
 A copy includes private observations and any retained read evidence. The
 source computer keeps its index, original files and archives. The copy
-excludes archived originals, research journals, other profiles, reference
-libraries, private keys and session approvals. It does not sync later
-changes. The restored index resides on the receiving computer, which is
+excludes archived originals, session and project journals, other profiles,
+reference libraries, private keys and session approvals. It does not sync
+later changes.
+
+If that genome's own journal has entries, the export writes it as a second
+encrypted file beside the index, such as `outbound.journal.age`, with its
+own SHA-256. It holds what you reported about yourself and the notes of
+your investigations. Restore it with the index to continue them on the
+receiving computer, or leave it behind to copy the index alone.
+ The restored index resides on the receiving computer, which is
 a cloud VM for Muse. Its operator's storage and backup policies apply.
 If you want all copies to remain on your own hardware, skip the transfer.
 
@@ -30,12 +37,13 @@ If you want all copies to remain on your own hardware, skip the transfer.
 3. **Copy the encrypted file.** Choose a file transfer method available
    on both computers, such as a private drive you already use. If the
    file fits, you can use an attachment where supported. Confirm that
-   destination before sending. Only the encrypted file needs to travel.
-   Keep the sender's SHA-256 receipt separately from that file.
+   destination before sending. Only the encrypted files need to travel.
+   Keep the sender's SHA-256 receipts separately from those files.
 4. **Restore in Muse.** Supply the downloaded file path and the sender's
    checksum through a trusted channel. Confirm the profile nickname and
-   ask Muse to restore and summarize the copy. Compare its snapshot ID
-   with the export receipt. No reparse or connection to the sender is
+   ask Muse to restore and summarize the copy. Supply the journal file
+   and its checksum as well to bring the investigation along. Compare
+   the snapshot ID with the export receipt. No reparse or connection to the sender is
    needed. Later sessions require fresh approval.
 5. **Copy back.** Prepare a recipient on the desktop, export from Muse
    to a new file such as `return.agi.age`, and repeat the checks. Select
@@ -76,6 +84,12 @@ job in the same session. These tools only handle local files.
 | Receiver | `active_genome_index.prepare_transfer` | `{}` |
 | Sender | `active_genome_index.export_transfer` | `agi_snapshot_id`, `destination`, `recipient`, `confirmed_by_user` |
 | Receiver | `active_genome_index.restore_transfer` | `backup`, `sha256`, `user_nickname`, `confirmed_by_user` |
+
+Export reports `journal_entry_count`. With entries it also reports
+`journal_file_name` and `journal_sha256`. Pass that file and digest to
+restore as `journal` and `journal_sha256`. Restore accepts a journal only
+with the index it was sealed with, adds the entries the receiving journal
+lacks and never changes an entry it already holds.
 
 The file is a standard age-encrypted portable AGI. Each Genomi home
 stores an X25519 identity in `transfer/identity.agekey` with owner-only

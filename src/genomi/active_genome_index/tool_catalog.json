@@ -1210,7 +1210,8 @@
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
-          "repeat_support", "threshold_comparison"
+          "repeat_support",
+          "threshold_comparison"
         ],
         "properties": {
           "agi_snapshot_id": {
@@ -1332,7 +1333,7 @@
     "active_genome_index.export_transfer": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Encrypt an approved AGI for a verified recipient, excluding archived originals.",
+      "description": "Encrypt an approved AGI for a verified recipient, excluding archived originals. A genome journal with entries is sealed beside it as a .journal.age file with its own digest.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1386,7 +1387,7 @@
     "active_genome_index.restore_transfer": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Verify and decrypt an index-only transfer and select it for the confirmed local profile.",
+      "description": "Verify and decrypt an index-only transfer and select it for the confirmed local profile. A journal sealed with that index is added to the genome's journal.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1402,6 +1403,13 @@
             "$ref": "#/schema_fragments/properties/local_path"
           },
           "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "journal": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "journal_sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
           },

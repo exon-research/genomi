@@ -45,6 +45,7 @@ from ._helpers import (
     scope_label,
     _selected_scopes,
     _approved_genome,
+    _current_agi_snapshot_ids,
     _tokens,
     _validate_amendment_type,
     _validate_entry_type,
@@ -229,8 +230,14 @@ def search_entries(
             continue
         with _connect(path) as connection:
             _init_schema(connection)
-            for row in connection.execute("select entry_id from journal_entries order by created_at desc"):
-                entry = _hydrate_entry(connection, row["entry_id"], include_private_evidence=runtime_context.agi_access_approved())
+            current = _current_agi_snapshot_ids(connection, selected_scope)
+            for row in connection.execute("select entry_id from journal_entries order by created_at desc").fetchall():
+                entry = _hydrate_entry(
+                    connection,
+                    row["entry_id"],
+                    include_private_evidence=runtime_context.agi_access_approved(),
+                    current_agi_snapshot_ids=current,
+                )
                 if _entry_matches(
                     entry,
                     entry_type=normalized_type,

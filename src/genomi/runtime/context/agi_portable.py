@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import tempfile
+from typing import Callable
 
 from ...active_genome_index import archive, portable
 from ...active_genome_index.portable.container import digest, require
@@ -45,7 +46,10 @@ def prepare_transfer() -> dict:
     return transfer.prepare(paths.genomi_data_root())
 
 
-def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrite: bool = False) -> dict:
+def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrite: bool = False,
+                    companion: tuple[Callable[[Path], dict], str] | None = None) -> dict:
+    """Seal the approved index. ``companion`` writes one file of the caller's own for this genome,
+    sealed beside the index under the given suffix when the caller wrote anything."""
     from ...active_genome_index.portable import transfer
 
     run = _approved_revision(snapshot)
@@ -59,8 +63,12 @@ def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrit
             yield
 
     with tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
-        return transfer.seal(run, paths.expand_user_path(destination), recipient, Path(staging),
-                             publication=publication(), overwrite=overwrite)
+        plain = Path(staging) / "companion"
+        carried = companion[0](plain) if companion else {}
+        sealed = transfer.seal(run, paths.expand_user_path(destination), recipient, Path(staging),
+                               publication=publication(), overwrite=overwrite,
+                               companion=(plain, companion[1]) if os.path.lexists(plain) else None)
+        return {**sealed, **carried}
 
 
 @dataclass(frozen=True)
@@ -84,14 +92,25 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
         return _Replacement(user["user_id"], agi_id, snapshot, agi_access_status(agi_id)["approved_at"])
 
 
-def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None) -> dict:
+def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
+                     companion: tuple[str, str] | None = None,
+                     read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None) -> dict:
+    """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
+    the snapshot the index was copied from and returns what to run once the index is selected and approved,
+    so a companion that is malformed or belongs to another index stops the restore before anything is kept."""
     from ...active_genome_index.portable import transfer
 
     target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
     home = ensure_private_directory(paths.genomi_data_root())
     with tempfile.TemporaryDirectory(dir=home) as staging:
         verified, size = transfer.unseal(paths.expand_user_path(backup), sha256, home, Path(staging))
-        return {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
+        plain = None
+        if companion:
+            plain = Path(staging) / "companion"
+            transfer.unseal_companion(paths.expand_user_path(companion[0]), companion[1], home, plain)
+        keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"]) if read_companion else None
+        restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
+        return {**restored, **(keep_companion() if keep_companion else {})}
 
 
 def export_backup(snapshot: str, destination: str) -> dict:

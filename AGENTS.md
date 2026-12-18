@@ -98,7 +98,6 @@ Edit this section only with explicit owner approval.
 
 17. Progressive disclosure has a concrete contract.
    The root `SKILL.md` is static startup guidance and lists default tools.
-   GenomiLab contracts are optional in discovery and always direct-only.
    Default tools expose full metadata without expansion. If a category has only
    default tools, the capability catalog must say it is default-complete and
    include the full default tool definitions. Focused expansion by capability
@@ -212,8 +211,8 @@ Edit this section only with explicit owner approval.
 29. Broad changes require independent functionality review.
    For AGI or capability-wide changes, spawn independent review/test agents in
    separate worktrees when feasible. Give each agent one functionality scope
-   (for example AGI, PRS, ancestry, ClinVar, pharmacogenomics, decode, or
-   source intake), enough context to review the whole behavior, and an explicit
+   (for example AGI, PRS, ancestry, ClinVar, pharmacogenomics, or source
+   intake), enough context to review the whole behavior, and an explicit
    instruction to inspect functionality rather than only the latest diff. Use
    public fixtures for reproducible CI coverage; inspect private genome files
    only when the current session explicitly approves that exact path.
@@ -222,8 +221,8 @@ Edit this section only with explicit owner approval.
    Public sample-derived fixtures, including PGP-HMS-derived minimal fakes,
    should cover every supported input form and the downstream capabilities that
    consume parsed AGI records. A parser fixture that only proves ingestion is
-   not enough when PRS, ancestry, ClinVar, pharmacogenomics, variant lookup, or
-   decode depend on the resulting record behavior.
+   not enough when PRS, ancestry, ClinVar, pharmacogenomics, or variant lookup
+   depend on the resulting record behavior.
 
 31. Data-source libraries live in `genomi.runtime.libraries`.
    Shared public/reference assets, live APIs, derived panels, and per-key caches

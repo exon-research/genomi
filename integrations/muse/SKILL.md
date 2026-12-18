@@ -32,10 +32,13 @@ the receiving computer and profile. On that computer call
 against the receiving session, the approved snapshot and a local
 `.agi.age` file. Call `active_genome_index.export_transfer`. Hand off only
 the encrypted file by the user's chosen method. Have the receiver obtain
-the sender's SHA-256 separately. Never ask for a private key.
+the sender's SHA-256 separately. Never ask for a private key. If the
+export reports `journal_file_name`, that second encrypted file carries the
+genome's journal. Offer to send it too, with its own `journal_sha256`.
 
 On receipt confirm the selected file, sender's digest and profile before
-`active_genome_index.restore_transfer`. Compare the returned snapshot ID
+`active_genome_index.restore_transfer`. Pass a received journal file as
+`journal` with `journal_sha256`. Compare the returned snapshot ID
 with the sender's receipt and call `active_genome_index.summarize` in the
 same session. The source stays intact. To return a copy, switch the roles
 and use the original owner's profile on the computer receiving it back.

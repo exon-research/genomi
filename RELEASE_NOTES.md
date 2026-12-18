@@ -25,6 +25,15 @@
   | Research artifacts with method and digests | Journal evidence links carry `operation`, `input_digest` and `output_digest` |
   | Whole-genome dashboard | The host composes the same capability tools in the chat |
 
+- An encrypted index transfer now brings the genome's journal with it.
+  `active_genome_index.export_transfer` writes a second encrypted file,
+  named like the index with `.journal.age`, when the journal has entries.
+  Pass it to `active_genome_index.restore_transfer` as `journal` with its
+  `journal_sha256`. Restore accepts only the journal sealed with that index,
+  adds the entries the receiving journal lacks and keeps every entry it
+  already holds. The index file itself is unchanged. `.agi` backups do not
+  include the journal.
+
 - Samples using the same installed ClinVar file and genome build now share a
   compressed, read-only index. Run `genomi compact-clinvar PATH` to preview an
   existing evidence database. Add `--apply` to verify all ClinVar records and

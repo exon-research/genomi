@@ -38,8 +38,10 @@ Start on the receiving computer with `active_genome_index.prepare_transfer`.
 Confirm its public recipient on the sending computer. Export only the
 approved snapshot with `active_genome_index.export_transfer`. Copy the
 resulting `.agi.age` through a channel the user selects and confirms.
-Obtain the sender's SHA-256 separately. Confirm the receiver's profile and
-file before `active_genome_index.restore_transfer`. Check the restored
+Obtain the sender's SHA-256 separately. An export may also write a
+`.journal.age` file holding that genome's journal. Send it the same way
+if the user wants their investigations to continue. Confirm the receiver's
+profile and file before `active_genome_index.restore_transfer`. Check the restored
 snapshot against the export receipt and summarize it. Keep the original.
 Reverse sender and receiver for the return trip. Each side keeps its own
 private key. Never place a key, index, source file or observation in a
