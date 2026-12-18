@@ -380,18 +380,21 @@ class JournalTests(unittest.TestCase):
                     "entry_id": finding["entry_id"],
                     "entry_type": "observation",
                     "decision_status": None,
-                    "evidence_link_count": 1,
+                    "evidence_operations": ["active_genome_index.classify_genotype_support"],
                 },
                 {
                     "entry_id": open_question["entry_id"],
                     "entry_type": "hypothesis",
                     "decision_status": "unresolved",
-                    "evidence_link_count": 0,
+                    "evidence_operations": [],
                     "review_reasons": ["unresolved"],
                 },
             ],
         )
         self.assertEqual(brief["entry"]["review_reasons"], ["cited_entry_unresolved"])
+        self.assertEqual(
+            brief["entry"]["cited_evidence_operations"], ["active_genome_index.classify_genotype_support"]
+        )
 
         call_operation(
             "journal.append_entry",
@@ -408,6 +411,205 @@ class JournalTests(unittest.TestCase):
             reasons[brief["entry"]["entry_id"]],
             ["cited_entry_corrected", "cited_entry_unresolved"],
         )
+
+    def test_a_new_version_supersedes_the_earlier_one_and_reports_what_changed(self) -> None:
+        self.approve_agi_access()
+        genotype = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
+        first = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "summary",
+                "content": "One supported genotype.",
+                "cited_entry_ids": [genotype["entry_id"]],
+            },
+        )["entry"]
+        self.assertNotIn("version", first)
+
+        report = call_operation(
+            "journal.append_entry",
+            {"scope": "genome", "entry_type": "patient_report", "content": "Exercise intolerance was newly documented."},
+        )["entry"]
+        literature = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "observation",
+                "content": "A reviewed publication links the gene to exercise intolerance.",
+                "evidence_links": [{"operation": "research.record", "finding_id": "finding-1"}],
+            },
+        )["entry"]
+        second = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "summary",
+                "content": "The genotype and the new symptom point the same way.",
+                "cited_entry_ids": [genotype["entry_id"], report["entry_id"], literature["entry_id"]],
+                "supersedes_entry_id": first["entry_id"],
+            },
+        )
+        self.assertEqual(second["entry"]["version"], 2)
+        self.assertEqual(second["entry"]["supersedes_entry_id"], first["entry_id"])
+        self.assertEqual(
+            second["changes_from_superseded"],
+            {
+                "cited_entry_ids_added": sorted([report["entry_id"], literature["entry_id"]]),
+                "cited_entry_ids_removed": [],
+                "evidence_operations_added": ["research.record"],
+                "evidence_operations_removed": [],
+                "genome_snapshot_changed": False,
+            },
+        )
+
+        state = call_operation("journal.summarize", {"scope": "genome"})
+        self.assertEqual(state["superseded_entry_count"], 1)
+        self.assertEqual([entry["entry_id"] for entry in state["summary"]["summaries"]], [second["entry"]["entry_id"]])
+        earlier = next(
+            entry
+            for entry in call_operation("journal.search_entries", {"scope": "genome", "entry_type": "summary"})["entries"]
+            if entry["entry_id"] == first["entry_id"]
+        )
+        self.assertEqual(earlier["content"], "One supported genotype.")
+        self.assertEqual(earlier["version"], 1)
+        self.assertEqual(earlier["superseded_by"], second["entry"]["entry_id"])
+        self.assertEqual(earlier["review_reasons"], ["superseded"])
+
+        refused = {
+            "entry_already_superseded": {"entry_type": "summary", "supersedes_entry_id": first["entry_id"]},
+            "superseded_entry_type_mismatch": {"entry_type": "hypothesis", "supersedes_entry_id": second["entry"]["entry_id"]},
+            "superseded_entry_not_in_journal": {"entry_type": "summary", "supersedes_entry_id": "entry-unknown"},
+        }
+        for code, params in refused.items():
+            with self.subTest(code=code), self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", {"scope": "genome", "content": "Another version.", **params})
+            self.assertEqual(raised.exception.code, code)
+        self.assertEqual(call_operation("journal.summarize", {"scope": "genome"})["entry_count"], 5)
+
+    def test_an_entry_citing_a_superseded_entry_is_listed_for_review(self) -> None:
+        first = call_operation(
+            "journal.append_entry",
+            {"scope": "session", "entry_type": "hypothesis", "content": "Gene A explains it.", "decision_status": "supported"},
+        )["entry"]
+        brief = call_operation(
+            "journal.append_entry",
+            {"scope": "session", "entry_type": "summary", "content": "Rests on gene A.", "cited_entry_ids": [first["entry_id"]]},
+        )["entry"]
+        second = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "hypothesis",
+                "content": "Gene B explains it better.",
+                "decision_status": "supported",
+                "supersedes_entry_id": first["entry_id"],
+            },
+        )["entry"]
+
+        to_review = call_operation("journal.summarize", {"scope": "session"})["summary"]["entries_to_review"]
+        self.assertEqual([entry["entry_id"] for entry in to_review], [brief["entry_id"]])
+        self.assertEqual(to_review[0]["review_reasons"], ["cited_entry_superseded"])
+        self.assertEqual(to_review[0]["cited_entries"][0]["superseded_by"], second["entry_id"])
+
+    def test_a_repeated_write_under_one_key_records_one_entry(self) -> None:
+        report = {
+            "scope": "session",
+            "entry_type": "observation",
+            "content": "Lp(a) evidence reviewed: no supporting genotype.",
+            "created_by": "cardiology_reviewer",
+            "decision_status": "supported",
+            "deduplication_key": "round-1/cardiology_reviewer",
+        }
+        first = call_operation("journal.append_entry", report)
+        again = call_operation("journal.append_entry", report)
+        self.assertNotIn("already_recorded", first)
+        self.assertIs(again["already_recorded"], True)
+        self.assertEqual(again["entry"]["entry_id"], first["entry"]["entry_id"])
+        self.assertEqual(call_operation("journal.summarize", {"scope": "session"})["entry_count"], 1)
+
+        with self.assertRaises(OperationError) as raised:
+            call_operation("journal.append_entry", {**report, "content": "A different report."})
+        self.assertEqual(raised.exception.code, "deduplication_key_conflict")
+        self.assertEqual(call_operation("journal.summarize", {"scope": "session"})["entry_count"], 1)
+
+        project = call_operation("journal.append_entry", {**report, "scope": "project"})
+        self.assertNotEqual(project["entry"]["entry_id"], first["entry"]["entry_id"])
+
+    def test_summary_lists_the_targets_under_investigation(self) -> None:
+        iron = {"type": "condition", "label": "hemochromatosis"}
+        clotting = {"type": "condition", "label": "thrombophilia"}
+        for target, content in ((iron, "Check HFE."), (clotting, "Check F5."), (iron, "Ferritin is raised.")):
+            call_operation(
+                "journal.append_entry",
+                {"scope": "session", "entry_type": "plan", "content": content, "target": target},
+            )
+        call_operation("journal.append_entry", {"scope": "session", "entry_type": "protocol_note", "content": "No target."})
+
+        overview = call_operation("journal.summarize", {"scope": "session"})
+        self.assertEqual(
+            [(listed["target"], listed["entry_count"]) for listed in overview["targets"]],
+            [(iron, 2), (clotting, 1)],
+        )
+        self.assertNotIn("targets", call_operation("journal.summarize", {"scope": "session", "target": iron}))
+
+    def test_work_the_host_computed_itself_is_recorded_but_is_not_genomi_evidence(self) -> None:
+        model_run = {
+            "operation": "host.esm_substitution_analysis",
+            "input_digest": "0" * 64,
+            "output_digest": "1" * 64,
+            "linked_payload": {"method": "masked marginal log-likelihood ratio", "model": "esm2_t33_650M", "version": "2.0.0"},
+        }
+        artifact = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "protocol_note",
+                "content": "Ran a protein language model on the reference and substituted sequences.",
+                "evidence_links": [model_run],
+            },
+        )["entry"]
+        self.assertIs(artifact["evidence_links"][0]["host_supplied"], True)
+        self.assertEqual(artifact["evidence_links"][0]["linked_payload"]["model"], "esm2_t33_650M")
+
+        claim = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "hypothesis",
+                "content": "The substitution is damaging.",
+                "evidence_links": [model_run],
+            },
+        )
+        self.assertEqual(claim["entry"]["decision_status"], "unresolved")
+        self.assertEqual(
+            claim["warnings"], ["claim_like_entry_with_only_host_supplied_links:decision_status_set_unresolved"]
+        )
+
+        verified = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "observation",
+                "content": "The substitution matches the reference residue.",
+                "evidence_links": [{"operation": "sequence.verify_protein_substitution", "input_digest": "0" * 64}],
+            },
+        )
+        self.assertIsNone(verified["entry"]["decision_status"])
+        self.assertNotIn("host_supplied", verified["entry"]["evidence_links"][0])
+
+        brief = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "session",
+                "entry_type": "summary",
+                "content": "Verified change; the model output is context only.",
+                "cited_entry_ids": [verified["entry"]["entry_id"], artifact["entry_id"]],
+            },
+        )["entry"]
+        self.assertEqual(brief["cited_evidence_operations"], ["sequence.verify_protein_substitution"])
+        cited = {entry["entry_id"]: entry for entry in brief["cited_entries"]}
+        self.assertEqual(cited[artifact["entry_id"]]["evidence_operations"], [])
+        self.assertEqual(cited[artifact["entry_id"]]["host_supplied_operations"], ["host.esm_substitution_analysis"])
 
     def test_a_summary_cites_only_entries_of_its_own_journal(self) -> None:
         self.approve_agi_access()

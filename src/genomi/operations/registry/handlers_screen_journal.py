@@ -118,6 +118,8 @@ def _journal_append_entry(params: JsonObject) -> JsonObject:
             amendment_type=params.get("amendment_type"),
             rationale=params.get("rationale"),
             cited_entry_ids=params.get("cited_entry_ids"),
+            supersedes_entry_id=params.get("supersedes_entry_id"),
+            deduplication_key=params.get("deduplication_key"),
         )
     except journal.JournalError as exc:
         raise _journal_error(exc) from exc

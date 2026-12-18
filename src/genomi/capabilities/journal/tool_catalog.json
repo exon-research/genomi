@@ -32,7 +32,7 @@
     "journal.append_entry": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Append a new journal entry, including a fact the person reports about themselves or a summary citing the entries it rests on, or append evidence links and/or an amendment to an existing entry. Recorded entries are never edited or removed.",
+      "description": "Append a new journal entry, including a fact the person reports about themselves, a summary citing the entries it rests on, or a new version that supersedes an earlier entry, or append evidence links and/or an amendment to an existing entry. Recorded entries are never edited or removed.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -131,6 +131,12 @@
               "type": "string"
             },
             "uniqueItems": true
+          },
+          "supersedes_entry_id": {
+            "type": "string"
+          },
+          "deduplication_key": {
+            "type": "string"
           },
           "decision_status": {
             "type": "string",
@@ -288,7 +294,7 @@
     "journal.summarize": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Summarize journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, entries to review, contributors, and commonly linked evidence sources.",
+      "description": "Summarize current journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, entries to review, contributors, and commonly linked evidence sources. Without a target it also lists the targets under investigation.",
       "input_schema": {
         "type": "object",
         "properties": {

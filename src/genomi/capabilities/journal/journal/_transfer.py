@@ -19,6 +19,7 @@ from ._standing import record_genome_snapshot, record_snapshot_copy
 
 _RECORD_ID = re.compile(r"(entry|link|amendment)_[0-9a-f]{32}")
 _SNAPSHOT_ID = re.compile(r"agi-snapshot-sha256-[a-f0-9]{64}")
+_SHA256 = re.compile(r"[a-f0-9]{64}")
 _LINK_TEXT_FIELDS = ("evidence_id", "finding_id", "coverage_state", "input_digest", "output_digest", "source_url")
 
 
@@ -78,6 +79,9 @@ def _entry_record(connection, row) -> JsonObject:
     snapshot = connection.execute(
         "select agi_snapshot_id from journal_entry_genome_snapshots where entry_id = ?", (entry_id,)
     ).fetchone()
+    key = connection.execute(
+        "select deduplication_key, request_sha256 from journal_entry_keys where entry_id = ?", (entry_id,)
+    ).fetchone()
     return {
         "entry_id": entry_id,
         "entry_type": row["entry_type"],
@@ -90,6 +94,8 @@ def _entry_record(connection, row) -> JsonObject:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "agi_snapshot_id": snapshot["agi_snapshot_id"] if snapshot else None,
+        "superseded_by": row["superseded_by"],
+        "deduplication_key": dict(key) if key else None,
         "evidence_links": [
             {
                 "link_id": link["link_id"],
@@ -144,8 +150,16 @@ def _validate(records: object) -> None:
     for entry in entries:
         check(set(entry) == {
             "entry_id", "entry_type", "title", "content", "decision_status", "target", "tags", "created_by",
-            "created_at", "updated_at", "agi_snapshot_id", "evidence_links", "amendments", "cited_entry_ids",
+            "created_at", "updated_at", "agi_snapshot_id", "superseded_by", "deduplication_key",
+            "evidence_links", "amendments", "cited_entry_ids",
         })
+        check(entry["superseded_by"] is None or entry["superseded_by"] in entry_ids)
+        key = entry["deduplication_key"]
+        check(key is None or (
+            isinstance(key, dict) and set(key) == {"deduplication_key", "request_sha256"}
+            and text(key["deduplication_key"]) and isinstance(key["request_sha256"], str)
+            and bool(_SHA256.fullmatch(key["request_sha256"]))
+        ))
         check(entry["entry_type"] in ENTRY_TYPES and text(entry["content"]) and optional_text(entry["title"]))
         check(entry["decision_status"] is None or entry["decision_status"] in DECISION_STATUSES)
         check(isinstance(entry["target"], dict) and isinstance(entry["tags"], list) and all(text(tag) for tag in entry["tags"]))
@@ -224,6 +238,22 @@ def _merge(records: JsonObject) -> JsonObject:
                 connection.execute(
                     "insert or ignore into journal_entry_citations(entry_id, cited_entry_id) values (?, ?)",
                     (entry["entry_id"], cited_entry_id),
+                )
+            if entry["superseded_by"]:
+                connection.execute(
+                    "update journal_entries set superseded_by = ? where entry_id = ? and superseded_by is null",
+                    (entry["superseded_by"], entry["entry_id"]),
+                )
+            if entry["deduplication_key"]:
+                connection.execute(
+                    """
+                    insert or ignore into journal_entry_keys(notebook_id, deduplication_key, entry_id, request_sha256)
+                    values (?, ?, ?, ?)
+                    """,
+                    (
+                        notebook_id, entry["deduplication_key"]["deduplication_key"], entry["entry_id"],
+                        entry["deduplication_key"]["request_sha256"],
+                    ),
                 )
         for copy in records["copied_snapshots"]:
             record_snapshot_copy(connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"])

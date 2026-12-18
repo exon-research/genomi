@@ -56,10 +56,16 @@ reviewed source records passed only when a tool explicitly accepts them.
 
 Give every entry of one investigation the same `target` or tag. In a later
 chat, after the person approves access to their genome, call
-`journal.summarize` with that `target` or `tags` to recover its patient
+`journal.summarize` without a target to list the `targets` under
+investigation, then with one `target` or `tags` to recover its patient
 reports, plans, hypotheses, decisions, contradictions, open questions and
-summaries. Write a new `summary` entry when the picture changes; amend an
-entry with `amendment_type` `supersession` when it is replaced.
+summaries.
+
+When the picture changes, write the new hypothesis or summary with
+`supersedes_entry_id` naming the version it replaces. The result reports
+its `version` and `changes_from_superseded`. `journal.summarize` shows
+current versions; earlier versions stay readable through
+`journal.search_entries`.
 
 Recorded entries, evidence links and amendments are never edited or removed.
 A change is a new amendment or a new entry.
@@ -72,6 +78,13 @@ the current state of every cited entry, and `review_reasons` when something
 the entry rests on has changed: a cited entry was corrected or superseded, is
 unresolved or unsupported, or was written against an earlier genome snapshot.
 `journal.summarize` lists those entries under `entries_to_review`.
+
+Each cited entry lists the Genomi operations behind it as
+`evidence_operations`. A link that names anything else, such as a model the
+host ran itself, is returned with `host_supplied` and listed apart as
+`host_supplied_operations`. Record such work with its method, model,
+version and digests in the link. A claim resting only on host-supplied
+links is recorded as `unresolved`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
@@ -87,6 +100,10 @@ it write its findings as entries. `journal.summarize` lists `contributors`,
 and `journal.search_entries` with `created_by` returns one contributor's
 entries. The summary that combines them cites their entries.
 
+Give each subagent report a `deduplication_key`, such as
+`round-1/cardiology_reviewer`. A repeated write under the same key returns
+the entry already recorded, and a different report under that key is refused.
+
 ## Cross-Capability Synthesis
 
 A scope-limited result from this capability is not a final user-facing answer
@@ -100,7 +117,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `supersedes_entry_id` (string); `deduplication_key` (string); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 

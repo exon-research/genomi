@@ -83,22 +83,35 @@ def test_journal_follows_the_genome_to_the_receiver_and_back(device):
         "entry_id": finding["entry_id"], "content": "Depth is below the review threshold.", "amendment_type": "correction",
     })
     follow_up = _write("unresolved_question", "Repeat the genotype on a second platform?")
+    revision = {"cited_entry_ids": [finding["entry_id"]], "supersedes_entry_id": brief["entry_id"],
+                "deduplication_key": "brief/2"}
+    revised = _write("summary", "The genotype needs repeating before it is used.", **revision)
     remote = context.active_accessible_agi_record()
     back = Path("return.agi.age")
     returned = _export(remote, desktop, back)
-    assert returned["journal_entry_count"] == 4
+    assert returned["journal_entry_count"] == 5
 
     device("desktop", "receive")
     restored = _restore_with_journal(back, returned, "Desktop owner")
-    assert restored["journal_entry_count"] == 4
-    assert restored["journal_entries_added"] == 4
+    assert restored["journal_entry_count"] == 5
+    assert restored["journal_entries_added"] == 5
     home = {entry["entry_id"]: entry for entry in _genome_entries()}
-    assert set(home) == {report["entry_id"], finding["entry_id"], brief["entry_id"], follow_up["entry_id"]}
+    assert set(home) == {
+        report["entry_id"], finding["entry_id"], brief["entry_id"], follow_up["entry_id"], revised["entry_id"],
+    }
     assert all(entry["genome_snapshot"]["is_current"] for entry in home.values())
     assert [amendment["content"] for amendment in home[finding["entry_id"]]["amendments"]] == [
         "Depth is below the review threshold."
     ]
-    assert home[brief["entry_id"]]["review_reasons"] == ["cited_entry_corrected"]
+    # Versions and exactly-once keys arrive with the entries.
+    assert home[brief["entry_id"]]["superseded_by"] == revised["entry_id"]
+    assert home[revised["entry_id"]]["version"] == 2
+    assert home[revised["entry_id"]]["review_reasons"] == ["cited_entry_corrected"]
+    repeated = call_operation("journal.append_entry", {
+        "scope": "genome", "entry_type": "summary", "content": "The genotype needs repeating before it is used.", **revision,
+    })
+    assert repeated["already_recorded"] is True
+    assert repeated["entry"]["entry_id"] == revised["entry_id"]
 
 
 def test_transfer_without_journal_entries_writes_no_journal_file(device):

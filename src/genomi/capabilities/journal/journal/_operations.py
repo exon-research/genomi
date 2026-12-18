@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 
 from ....runtime.parameters.evidence import EXPANSION_WEIGHT
@@ -13,7 +14,16 @@ from ._constants import (
     JsonObject,
     NOTEBOOK_PRIVACY_SCOPES,
 )
-from ._standing import normalize_cited_entry_ids, record_citations, record_genome_snapshot
+from ._origin import is_genomi_operation
+from ._standing import (
+    changes_from_superseded,
+    entry_recorded_under_key,
+    normalize_cited_entry_ids,
+    record_citations,
+    record_entry_key,
+    record_genome_snapshot,
+    record_supersession,
+)
 from ._helpers import (
     _all_matching_entries,
     _assert_entry_type_allowed,
@@ -69,13 +79,20 @@ def append_entry(
     amendment_type: str | None = None,
     rationale: str | None = None,
     cited_entry_ids: object = None,
+    supersedes_entry_id: str | None = None,
+    deduplication_key: str | None = None,
 ) -> JsonObject:
     normalized_links = [_normalize_link(link) for link in (evidence_links or [])]
     cited = normalize_cited_entry_ids(cited_entry_ids)
+    superseded_entry_id = _optional_text(supersedes_entry_id)
+    key = _optional_text(deduplication_key)
 
     if entry_id not in (None, ""):
-        if cited:
-            raise JournalError("invalid_params", "cited_entry_ids are recorded when an entry is created.")
+        if cited or superseded_entry_id or key:
+            raise JournalError(
+                "invalid_params",
+                "cited_entry_ids, supersedes_entry_id and deduplication_key are recorded when an entry is created.",
+            )
         return _append_to_existing_entry(
             entry_id=_required_text(entry_id, "entry_id"),
             scope=scope,
@@ -91,16 +108,47 @@ def append_entry(
     _assert_links_allowed(selected_scope, normalized_links)
     normalized_status = _normalize_decision_status(decision_status)
     warnings: list[str] = []
-    if normalized_type in CLAIM_LIKE_ENTRY_TYPES and not normalized_links and not cited and normalized_status is None:
+    genomi_links = [link for link in normalized_links if is_genomi_operation(link["operation"])]
+    if normalized_type in CLAIM_LIKE_ENTRY_TYPES and not genomi_links and not cited and normalized_status is None:
         normalized_status = "unresolved"
-        warnings.append("claim_like_entry_without_evidence_links:decision_status_set_unresolved")
+        warnings.append(
+            "claim_like_entry_with_only_host_supplied_links:decision_status_set_unresolved"
+            if normalized_links
+            else "claim_like_entry_without_evidence_links:decision_status_set_unresolved"
+        )
 
     entry_id = _new_id("entry")
     now = _now()
     path = journal_db_path(selected_scope)
+    request_sha256 = hashlib.sha256(
+        _json_dumps(
+            {
+                "entry_type": normalized_type,
+                "title": _optional_text(title),
+                "content": _required_text(content, "content"),
+                "decision_status": normalized_status,
+                "target": _normalize_target(target),
+                "tags": _normalize_tags(tags),
+                "created_by": _optional_text(created_by) or "host_agent",
+                "evidence_links": normalized_links,
+                "cited_entry_ids": sorted(cited),
+                "supersedes_entry_id": superseded_entry_id,
+            }
+        ).encode("utf-8")
+    ).hexdigest()
     with _connect(path) as connection:
         _init_schema(connection)
         notebook = _ensure_notebook(connection, selected_scope)
+        recorded = entry_recorded_under_key(connection, notebook["notebook_id"], key, request_sha256) if key else None
+        if recorded is not None:
+            return {
+                "status": "completed",
+                "journal_scope": selected_scope,
+                "notebook": _public_notebook(notebook),
+                "entry": _hydrate_entry(connection, recorded, include_private_evidence=_include_private_evidence()),
+                "warnings": [],
+                "already_recorded": True,
+            }
         connection.execute(
             """
             insert into journal_entries(
@@ -128,6 +176,12 @@ def append_entry(
         record_citations(connection, entry_id, notebook["notebook_id"], cited)
         if selected_scope == "genome":
             record_genome_snapshot(connection, entry_id, str(_approved_genome()["agi_snapshot_id"]))
+        changes: JsonObject | None = None
+        if superseded_entry_id:
+            record_supersession(connection, entry_id, notebook["notebook_id"], normalized_type, superseded_entry_id)
+            changes = changes_from_superseded(connection, entry_id, superseded_entry_id)
+        if key:
+            record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
         entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
 
     return {
@@ -135,6 +189,7 @@ def append_entry(
         "journal_scope": selected_scope,
         "notebook": _public_notebook(notebook),
         "entry": entry,
+        **({"changes_from_superseded": changes} if changes is not None else {}),
         "warnings": warnings,
     }
 
@@ -303,20 +358,37 @@ def summarize_notebook(
     ]
     selected_limit = max(1, int(limit or 8))
 
+    current = [entry for entry in entries if not entry.get("superseded_by")]
+
     def of_type(entry_type: str) -> list[JsonObject]:
-        return [_compact_entry(entry) for entry in entries if entry["entry_type"] == entry_type][:selected_limit]
+        return [_compact_entry(entry) for entry in current if entry["entry_type"] == entry_type][:selected_limit]
 
     unresolved = [
         entry
-        for entry in entries
+        for entry in current
         if entry["entry_type"] == "unresolved_question" or entry.get("decision_status") in {"unresolved", "unsupported"}
     ]
+    by_target: dict[str, JsonObject] = {}
+    for entry in entries:
+        if entry.get("target"):
+            listed = by_target.setdefault(
+                _json_dumps(entry["target"]),
+                {"target": entry["target"], "entry_count": 0, "latest_entry_at": entry["created_at"]},
+            )
+            listed["entry_count"] += 1
+            listed["latest_entry_at"] = max(listed["latest_entry_at"], entry["created_at"])
     return {
         "status": "completed",
         "scope": scope_label(scope),
         **({"target": requested_target} if requested_target is not None else {}),
         **({"tags": requested_tags} if requested_tags else {}),
         "entry_count": len(entries),
+        "superseded_entry_count": len(entries) - len(current),
+        **(
+            {"targets": sorted(by_target.values(), key=lambda item: item["latest_entry_at"], reverse=True)[:selected_limit]}
+            if requested_target is None
+            else {}
+        ),
         "summary": {
             "patient_reports": of_type("patient_report"),
             "plans": of_type("plan"),
@@ -326,7 +398,7 @@ def summarize_notebook(
             "contradictions": of_type("contradiction"),
             "unresolved_questions": [_compact_entry(entry) for entry in unresolved[:selected_limit]],
             "summaries": of_type("summary"),
-            "entries_to_review": [_compact_entry(entry) for entry in entries if entry.get("review_reasons")][:selected_limit],
+            "entries_to_review": [_compact_entry(entry) for entry in current if entry.get("review_reasons")][:selected_limit],
             "contributors": [
                 {"created_by": name, "entry_count": count}
                 for name, count in sorted(Counter(str(entry["created_by"]) for entry in entries).items())

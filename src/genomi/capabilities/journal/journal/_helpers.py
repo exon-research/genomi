@@ -31,6 +31,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
+from ._origin import is_genomi_operation
 from ._standing import STANDING_SCHEMA, entry_standing, snapshots_with_current_content
 
 
@@ -344,6 +345,7 @@ def _link_response(link: JsonObject, *, include_private_evidence: bool) -> JsonO
         "source_url": link.get("source_url"),
         "linked_payload": payload,
         "created_at": link["created_at"],
+        **({} if is_genomi_operation(link["operation"]) else {"host_supplied": True}),
     }
     if _is_private_evidence_link(response) and not include_private_evidence:
         return {
@@ -528,7 +530,18 @@ def _compact_entry(entry: JsonObject) -> JsonObject:
         "evidence_link_count": len(entry.get("evidence_links") or []),
         "created_by": entry.get("created_by"),
         "created_at": entry.get("created_at"),
-        **{key: entry[key] for key in ("genome_snapshot", "cited_entries", "review_reasons") if key in entry},
+        **{
+            key: entry[key]
+            for key in (
+                "version",
+                "supersedes_entry_id",
+                "genome_snapshot",
+                "cited_entries",
+                "cited_evidence_operations",
+                "review_reasons",
+            )
+            if key in entry
+        },
     }
 
 

@@ -119,7 +119,9 @@ the investigation with the genome, and your agent does the rest.
   disease, phenotype, drug-target and trial sources before it is used.
 - **A record that stays honest.** Journal entries are never edited or removed.
   A summary names the entries it rests on, and Genomi flags it when one of
-  them is later corrected or when the genome index has been rebuilt since.
+  them is later corrected or replaced, or when the genome index has been
+  rebuilt since. A new version of a hypothesis or summary reports what
+  changed from the one before.
 - **Genomi does not upload your genome.** Public sources are asked only about the
   gene, variant, drug or condition your agent names. Your genotypes are read
   on the computer that holds them.
