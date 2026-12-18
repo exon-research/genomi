@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+from unittest import mock
+
 from genomi.capabilities.ancestry import policy as ancestry_policy
 from genomi.operations import all_operations, call_operation
 
@@ -503,6 +506,44 @@ class GenomiRuntimeAnnotationsTests(GenomiRuntimeTestCase):
         explicit_defaults = {item["parameter"] for item in explicit["defaults_applied"]}
         self.assertNotIn("mode", explicit_defaults)
         self.assertNotIn("min_aa", explicit_defaults)
+
+    def test_tools_that_read_a_genome_reach_the_network_only_for_selected_public_targets(self) -> None:
+        genome_readers_on_the_network = {
+            tool["name"]: tool["annotations"]
+            for tool in all_operations()
+            if tool["annotations"].get("dependencyContract", {}).get("externalNetwork")
+            and any(access.startswith("active_genome_index") for access in tool["annotations"]["dataAccess"])
+        }
+
+        self.assertEqual(sorted(genome_readers_on_the_network), ["pharmacogenomics.review_medication"])
+        review = genome_readers_on_the_network["pharmacogenomics.review_medication"]
+        self.assertEqual(review["privacyScope"], "target_scoped")
+        self.assertIn("selected_public_targets", review["dataAccess"])
+
+    def test_medication_review_asks_public_sources_only_about_the_targets_the_host_named(self) -> None:
+        genome = Path(self._home_tmp.name) / "outbound.vcf"
+        genome.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "10\t94781859\trs4244285\tG\tA\t50\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        call_operation("genomi.parse_source", {"source": str(genome)})
+        self.approve_access()
+        completed = {"status": "completed", "summary": {}, "raw_calls": [], "record_research_payloads": []}
+        sources = "genomi.capabilities.pharmacogenomics"
+        with (
+            mock.patch(f"{sources}.clinpgx.lookup_clinpgx", return_value={"source": {"source_id": "clinpgx"}, **completed}) as clinpgx,
+            mock.patch(f"{sources}.pgxdb.lookup_pgxdb", return_value={"source": {"source_id": "pgxdb"}, **completed}) as pgxdb,
+            mock.patch(f"{sources}.fda_pgx.lookup_fda_pgx", return_value={"source": {"source_id": "fda_pgx"}, **completed}) as fda,
+        ):
+            call_operation("pharmacogenomics.review_medication", {"drug": "clopidogrel", "gene": "CYP2C19"})
+
+        for lookup in (clinpgx, pgxdb, fda):
+            sent = lookup.call_args.kwargs
+            self.assertEqual(sent["drug"], "clopidogrel")
+            self.assertEqual(sent["gene"], "CYP2C19")
+            self.assertIsNone(sent.get("rsid"))
 
 
 if __name__ == "__main__":

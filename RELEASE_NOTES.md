@@ -11,7 +11,11 @@
   | Investigation, plan, hypotheses, gaps and brief records | `journal.append_entry` with `scope` `genome`; `journal.summarize` by `target` or `tags` returns one investigation's patient reports, plans, observations, hypotheses, decisions, contradictions, open questions and summaries |
   | Patient observations | `patient_report` journal entries, kept in the session or genome journal and refused by project journals |
   | Workspace authorization and revocation | `active_genome_index.approve_access` and `revoke_access`; a genome's journal opens only after approval in the current chat and is deleted with the genome |
-  | Specialist board and progress reports | The host's own subagents; each records findings as journal entries under its `created_by` name |
+  | Specialist board and progress reports | The host's own subagents; each records findings as journal entries under its `created_by` name. `journal.summarize` lists `contributors` and `journal.search_entries` filters by `created_by` |
+  | Immutable investigation records | Journal entries, evidence links and amendments are append-only in the journal database itself; an edit or delete is refused |
+  | Profile snapshots bound to an investigation | Each genome-journal entry records the genome snapshot it was written against and reports whether that snapshot is still current |
+  | Brief validation against cited evidence | `cited_entry_ids` on `journal.append_entry`: a summary may cite only entries of its own journal. Every read returns the cited entries' current state and `review_reasons`; `journal.summarize` lists `entries_to_review` |
+  | Approval of each outbound provider request | No tool sends genotypes to a network source. Public sources receive only the gene, variant, drug or condition named in the call |
   | Plan requests and request polling | Direct tool calls and `genomi.check_background_job` |
   | Sequence-substitution verification | `sequence.verify_protein_substitution`, which also checks the coding change against a supplied coding sequence |
   | ESM substitution analysis | `variant.fetch_effect_predictions` (AlphaMissense, LOFTEE, gnomAD constraint) |

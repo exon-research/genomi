@@ -91,7 +91,9 @@ approved IDs. Restart the host if the server is missing.
 Use `journal.append_entry` with `scope` `genome` for what the person reports
 about themselves and for findings worth keeping. After access to the genome
 is approved in a later chat, `journal.summarize` with the same `target` or
-`tags` recovers the investigation. The host owns planning and subagents.
+`tags` recovers the investigation. The host owns planning and subagents;
+each subagent writes entries under its own `created_by`, and a `summary`
+names the entries it rests on in `cited_entry_ids`.
 
 ## Default Tools
 

@@ -32,7 +32,7 @@
     "journal.append_entry": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Append a new journal entry, including a fact the person reports about themselves, or append evidence links and/or an amendment to an existing entry.",
+      "description": "Append a new journal entry, including a fact the person reports about themselves or a summary citing the entries it rests on, or append evidence links and/or an amendment to an existing entry. Recorded entries are never edited or removed.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -125,6 +125,13 @@
               "additionalProperties": true
             }
           },
+          "cited_entry_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
           "decision_status": {
             "type": "string",
             "enum": [
@@ -190,7 +197,7 @@
     "journal.search_entries": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Token-search journal entries by scope, target, tag, entry type, and text.",
+      "description": "Token-search journal entries by scope, target, tag, entry type, contributor, and text.",
       "input_schema": {
         "x_genomi_property_groups": [
           "search_ranking"
@@ -249,6 +256,9 @@
               "patient_report"
             ]
           },
+          "created_by": {
+            "type": "string"
+          },
           "limit": {
             "$ref": "#/schema_fragments/properties/limit_25"
           }
@@ -278,7 +288,7 @@
     "journal.summarize": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Summarize journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, and commonly linked evidence sources.",
+      "description": "Summarize journal state, optionally for one target or tag set, into patient reports, plans, observations, hypotheses, decisions, contradictions, unresolved questions, summaries, entries to review, contributors, and commonly linked evidence sources.",
       "input_schema": {
         "type": "object",
         "properties": {

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+
 from ....runtime.parameters.evidence import EXPANSION_WEIGHT
 from ....runtime import context as runtime_context
 from ....retrieval import hybrid as retrieval_hybrid
@@ -11,6 +13,7 @@ from ._constants import (
     JsonObject,
     NOTEBOOK_PRIVACY_SCOPES,
 )
+from ._standing import normalize_cited_entry_ids, record_citations, record_genome_snapshot
 from ._helpers import (
     _all_matching_entries,
     _assert_entry_type_allowed,
@@ -41,6 +44,7 @@ from ._helpers import (
     _required_text,
     scope_label,
     _selected_scopes,
+    _approved_genome,
     _tokens,
     _validate_amendment_type,
     _validate_entry_type,
@@ -63,10 +67,14 @@ def append_entry(
     entry_id: str | None = None,
     amendment_type: str | None = None,
     rationale: str | None = None,
+    cited_entry_ids: object = None,
 ) -> JsonObject:
     normalized_links = [_normalize_link(link) for link in (evidence_links or [])]
+    cited = normalize_cited_entry_ids(cited_entry_ids)
 
     if entry_id not in (None, ""):
+        if cited:
+            raise JournalError("invalid_params", "cited_entry_ids are recorded when an entry is created.")
         return _append_to_existing_entry(
             entry_id=_required_text(entry_id, "entry_id"),
             scope=scope,
@@ -82,7 +90,7 @@ def append_entry(
     _assert_links_allowed(selected_scope, normalized_links)
     normalized_status = _normalize_decision_status(decision_status)
     warnings: list[str] = []
-    if normalized_type in CLAIM_LIKE_ENTRY_TYPES and not normalized_links and normalized_status is None:
+    if normalized_type in CLAIM_LIKE_ENTRY_TYPES and not normalized_links and not cited and normalized_status is None:
         normalized_status = "unresolved"
         warnings.append("claim_like_entry_without_evidence_links:decision_status_set_unresolved")
 
@@ -116,6 +124,9 @@ def append_entry(
         )
         for link in normalized_links:
             _insert_link(connection, entry_id, link, now)
+        record_citations(connection, entry_id, notebook["notebook_id"], cited)
+        if selected_scope == "genome":
+            record_genome_snapshot(connection, entry_id, str(_approved_genome()["agi_snapshot_id"]))
         entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
 
     return {
@@ -197,6 +208,7 @@ def search_entries(
     tag: str | None = None,
     tags: object = None,
     entry_type: str | None = None,
+    created_by: str | None = None,
     limit: int = 25,
     semantic_context: object = None,
 ) -> JsonObject:
@@ -219,7 +231,14 @@ def search_entries(
             _init_schema(connection)
             for row in connection.execute("select entry_id from journal_entries order by created_at desc"):
                 entry = _hydrate_entry(connection, row["entry_id"], include_private_evidence=runtime_context.agi_access_approved())
-                if _entry_matches(entry, entry_type=normalized_type, tags=requested_tags, target=normalized_target, tokens=filter_tokens):
+                if _entry_matches(
+                    entry,
+                    entry_type=normalized_type,
+                    tags=requested_tags,
+                    target=normalized_target,
+                    tokens=filter_tokens,
+                    created_by=_optional_text(created_by),
+                ):
                     entries.append(entry)
     entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     selected_limit = max(1, int(limit or 25))
@@ -250,6 +269,7 @@ def search_entries(
             "target": normalized_target,
             "tags": requested_tags,
             "entry_type": normalized_type,
+            **({"created_by": _optional_text(created_by)} if _optional_text(created_by) else {}),
             "limit": selected_limit,
         },
         "count": min(len(entries), selected_limit),
@@ -299,6 +319,11 @@ def summarize_notebook(
             "contradictions": of_type("contradiction"),
             "unresolved_questions": [_compact_entry(entry) for entry in unresolved[:selected_limit]],
             "summaries": of_type("summary"),
+            "entries_to_review": [_compact_entry(entry) for entry in entries if entry.get("review_reasons")][:selected_limit],
+            "contributors": [
+                {"created_by": name, "entry_count": count}
+                for name, count in sorted(Counter(str(entry["created_by"]) for entry in entries).items())
+            ],
             "most_used_evidence_sources": _most_used_evidence_sources(entries, selected_limit),
         },
     }

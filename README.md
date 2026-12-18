@@ -117,6 +117,12 @@ the investigation with the genome, and your agent does the rest.
 - **Checks before claims.** A protein change can be verified against its
   reference sequence, scored with public effect predictors, and compared with
   disease, phenotype, drug-target and trial sources before it is used.
+- **A record that stays honest.** Journal entries are never edited or removed.
+  A summary names the entries it rests on, and Genomi flags it when one of
+  them is later corrected or when the genome index has been rebuilt since.
+- **Genomi does not upload your genome.** Public sources are asked only about the
+  gene, variant, drug or condition your agent names. Your genotypes are read
+  on the computer that holds them.
 
 Approval is per chat. A new chat sees nothing from a genome's journal until
 you approve that genome again. Findings are research support, not a diagnosis

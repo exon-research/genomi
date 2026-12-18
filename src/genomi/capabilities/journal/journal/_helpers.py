@@ -31,6 +31,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
+from ._standing import STANDING_SCHEMA, entry_standing
 
 
 def journal_db_path(scope: str) -> Path:
@@ -159,6 +160,7 @@ def _init_schema(connection: sqlite3.Connection) -> None:
 
         create index if not exists journal_amendments_entry_idx on journal_amendments(entry_id);
         """
+        + STANDING_SCHEMA
     )
 
 
@@ -280,7 +282,12 @@ def _hydrate_entry(connection: sqlite3.Connection, entry_id: str, *, include_pri
         "superseded_by": entry.get("superseded_by"),
         "evidence_links": links,
         "amendments": amendments,
+        **entry_standing(connection, entry_id, current_agi_snapshot_id=_current_agi_snapshot_id(entry["scope"])),
     }
+
+
+def _current_agi_snapshot_id(scope: str) -> str | None:
+    return str(_approved_genome()["agi_snapshot_id"]) if scope == "genome" else None
 
 
 def _notebook_for_entry(connection: sqlite3.Connection, entry_id: str) -> JsonObject:
@@ -417,8 +424,11 @@ def _entry_matches(
     tags: list[str],
     target: JsonObject | None,
     tokens: list[str],
+    created_by: str | None = None,
 ) -> bool:
     if entry_type and entry.get("entry_type") != entry_type:
+        return False
+    if created_by and entry.get("created_by") != created_by:
         return False
     entry_tags = {str(tag).lower() for tag in entry.get("tags") or []}
     if tags and not {tag.lower() for tag in tags}.issubset(entry_tags):
@@ -491,7 +501,9 @@ def _compact_entry(entry: JsonObject) -> JsonObject:
         "target": entry.get("target") or {},
         "tags": entry.get("tags") or [],
         "evidence_link_count": len(entry.get("evidence_links") or []),
+        "created_by": entry.get("created_by"),
         "created_at": entry.get("created_at"),
+        **{key: entry[key] for key in ("genome_snapshot", "cited_entries", "review_reasons") if key in entry},
     }
 
 

@@ -61,6 +61,28 @@ reports, plans, hypotheses, decisions, contradictions, open questions and
 summaries. Write a new `summary` entry when the picture changes; amend an
 entry with `amendment_type` `supersession` when it is replaced.
 
+Recorded entries, evidence links and amendments are never edited or removed.
+A change is a new amendment or a new entry.
+
+## Summaries that cite their entries
+
+Pass `cited_entry_ids` when a `summary`, `decision` or `hypothesis` rests on
+earlier entries of the same journal. Each read returns `cited_entries` with
+the current state of every cited entry, and `review_reasons` when something
+the entry rests on has changed: a cited entry was corrected or superseded, is
+unresolved or unsupported, or was written against an earlier genome snapshot.
+`journal.summarize` lists those entries under `entries_to_review`.
+
+Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
+genome index they were written against, and whether it is still current.
+
+## Work shared between subagents
+
+When subagents each review one area, give each a `created_by` name and have
+it write its findings as entries. `journal.summarize` lists `contributors`,
+and `journal.search_entries` with `created_by` returns one contributor's
+entries. The summary that combines them cites their entries.
+
 ## Cross-Capability Synthesis
 
 A scope-limited result from this capability is not a final user-facing answer
@@ -74,7 +96,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `decision_status` (string, one of supported | unresolved | unsupported | superseded); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | supersession | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 
@@ -94,7 +116,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The host agent needs to recover recorded investigation state before continuing a multi-tool Genomi analysis.
 
-**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `limit` (integer, default 25).
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `created_by` (string); `limit` (integer, default 25).
 
 **Result semantics**: Returns agent-authored notes and traceability links; journal entries are not source evidence.
 

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -300,6 +302,153 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(
             [item["content"] for item in by_tag["summary"]["hypotheses"]],
             ["CYP2C19 status may alter clopidogrel response."],
+        )
+
+    def test_recorded_entries_cannot_be_edited_or_removed(self) -> None:
+        self.approve_agi_access()
+        entry = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
+        call_operation("journal.append_entry", {"entry_id": entry["entry_id"], "content": "Seen again.", "amendment_type": "note"})
+
+        statements = (
+            ("update journal_entries set content = 'rewritten' where entry_id = ?", (entry["entry_id"],)),
+            ("update journal_entries set decision_status = 'supported' where entry_id = ?", (entry["entry_id"],)),
+            ("delete from journal_entries where entry_id = ?", (entry["entry_id"],)),
+            ("update journal_evidence_links set evidence_id = 'other' where entry_id = ?", (entry["entry_id"],)),
+            ("delete from journal_evidence_links where entry_id = ?", (entry["entry_id"],)),
+            ("update journal_amendments set content = 'rewritten' where entry_id = ?", (entry["entry_id"],)),
+            ("delete from journal_amendments where entry_id = ?", (entry["entry_id"],)),
+            ("update journal_entry_genome_snapshots set agi_snapshot_id = 'other' where entry_id = ?", (entry["entry_id"],)),
+        )
+        with contextlib.closing(sqlite3.connect(journal.journal_db_path("genome"))) as connection:
+            for statement, values in statements:
+                with self.subTest(statement=statement), self.assertRaisesRegex(
+                    sqlite3.DatabaseError, "journal_records_are_append_only"
+                ):
+                    connection.execute(statement, values)
+
+        kept = call_operation("journal.search_entries", {"scope": "genome"})["entries"][0]
+        self.assertEqual(kept["content"], "Heterozygous at rs1.")
+        self.assertEqual(kept["evidence_links"][0]["evidence_id"], "support-rs1")
+        self.assertEqual([amendment["content"] for amendment in kept["amendments"]], ["Seen again."])
+
+    def test_genome_entries_are_bound_to_the_genome_snapshot_they_were_written_against(self) -> None:
+        self.approve_agi_access()
+        snapshot_id = runtime_context.active_accessible_agi_record()["agi_snapshot_id"]
+        entry = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
+        self.assertEqual(entry["genome_snapshot"], {"agi_snapshot_id": snapshot_id, "is_current": True})
+        self.assertNotIn("review_reasons", entry)
+
+        rebuilt = {**runtime_context.active_accessible_agi_record(), "agi_snapshot_id": "agi-snapshot-sha256-rebuilt"}
+        with mock.patch.object(runtime_context, "active_accessible_agi_record", return_value=rebuilt):
+            later = call_operation("journal.summarize", {"scope": "genome"})["summary"]
+        self.assertEqual(
+            later["entries_to_review"][0]["genome_snapshot"],
+            {"agi_snapshot_id": snapshot_id, "is_current": False},
+        )
+        self.assertEqual(later["entries_to_review"][0]["review_reasons"], ["recorded_against_earlier_genome_snapshot"])
+
+        project = call_operation(
+            "journal.append_entry",
+            {"scope": "project", "entry_type": "protocol_note", "content": "Public protocol note."},
+        )["entry"]
+        self.assertNotIn("genome_snapshot", project)
+
+    def test_a_summary_stands_on_the_entries_it_cites(self) -> None:
+        self.approve_agi_access()
+        finding = self._append_genome_finding("Heterozygous at rs1.", "support-rs1")["entry"]
+        open_question = call_operation(
+            "journal.append_entry",
+            {"scope": "genome", "entry_type": "hypothesis", "content": "rs1 may explain the raised ferritin."},
+        )["entry"]
+        self.assertEqual(open_question["decision_status"], "unresolved")
+
+        brief = call_operation(
+            "journal.append_entry",
+            {
+                "scope": "genome",
+                "entry_type": "summary",
+                "content": "One supported genotype and one open hypothesis.",
+                "cited_entry_ids": [finding["entry_id"], open_question["entry_id"]],
+            },
+        )
+        self.assertEqual(brief["warnings"], [])
+        self.assertIsNone(brief["entry"]["decision_status"])
+        self.assertEqual(
+            brief["entry"]["cited_entries"],
+            [
+                {
+                    "entry_id": finding["entry_id"],
+                    "entry_type": "observation",
+                    "decision_status": None,
+                    "evidence_link_count": 1,
+                },
+                {
+                    "entry_id": open_question["entry_id"],
+                    "entry_type": "hypothesis",
+                    "decision_status": "unresolved",
+                    "evidence_link_count": 0,
+                    "review_reasons": ["unresolved"],
+                },
+            ],
+        )
+        self.assertEqual(brief["entry"]["review_reasons"], ["cited_entry_unresolved"])
+
+        call_operation(
+            "journal.append_entry",
+            {
+                "entry_id": finding["entry_id"],
+                "content": "The call fails depth review.",
+                "amendment_type": "correction",
+            },
+        )
+        to_review = call_operation("journal.summarize", {"scope": "genome"})["summary"]["entries_to_review"]
+        reasons = {entry["entry_id"]: entry["review_reasons"] for entry in to_review}
+        self.assertEqual(reasons[finding["entry_id"]], ["corrected"])
+        self.assertEqual(
+            reasons[brief["entry"]["entry_id"]],
+            ["cited_entry_corrected", "cited_entry_unresolved"],
+        )
+
+    def test_a_summary_cites_only_entries_of_its_own_journal(self) -> None:
+        self.approve_agi_access()
+        project_note = call_operation(
+            "journal.append_entry",
+            {"scope": "project", "entry_type": "protocol_note", "content": "Public protocol note."},
+        )["entry"]
+        for cited in ([project_note["entry_id"]], ["entry-that-does-not-exist"]):
+            with self.subTest(cited=cited), self.assertRaises(OperationError) as raised:
+                call_operation(
+                    "journal.append_entry",
+                    {"scope": "genome", "entry_type": "summary", "content": "Unanchored brief.", "cited_entry_ids": cited},
+                )
+            self.assertEqual(raised.exception.code, "cited_entry_not_in_journal")
+        self.assertEqual(call_operation("journal.summarize", {"scope": "genome"})["entry_count"], 0)
+
+    def test_contributors_are_listed_and_their_entries_found(self) -> None:
+        for created_by, content in (
+            ("cardiology_reviewer", "Lp(a) evidence reviewed."),
+            ("cardiology_reviewer", "9p21 evidence reviewed."),
+            ("pharmacogenomics_reviewer", "CYP2C19 evidence reviewed."),
+        ):
+            call_operation(
+                "journal.append_entry",
+                {"scope": "session", "entry_type": "protocol_note", "content": content, "created_by": created_by},
+            )
+        call_operation("journal.append_entry", {"scope": "session", "entry_type": "plan", "content": "Review three areas."})
+
+        self.assertEqual(
+            call_operation("journal.summarize", {"scope": "session"})["summary"]["contributors"],
+            [
+                {"created_by": "cardiology_reviewer", "entry_count": 2},
+                {"created_by": "host_agent", "entry_count": 1},
+                {"created_by": "pharmacogenomics_reviewer", "entry_count": 1},
+            ],
+        )
+        found = call_operation("journal.search_entries", {"scope": "session", "created_by": "cardiology_reviewer"})
+        self.assertEqual(found["query"]["created_by"], "cardiology_reviewer")
+        self.assertEqual(
+            sorted(entry["content"] for entry in found["entries"]),
+            ["9p21 evidence reviewed.", "Lp(a) evidence reviewed."],
         )
 
     def test_amendments_append_without_overwriting_original_entry(self) -> None:

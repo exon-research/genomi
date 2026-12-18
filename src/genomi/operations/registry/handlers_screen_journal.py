@@ -117,6 +117,7 @@ def _journal_append_entry(params: JsonObject) -> JsonObject:
             created_by=params.get("created_by"),
             amendment_type=params.get("amendment_type"),
             rationale=params.get("rationale"),
+            cited_entry_ids=params.get("cited_entry_ids"),
         )
     except journal.JournalError as exc:
         raise _journal_error(exc) from exc
@@ -131,6 +132,7 @@ def _journal_search_entries(params: JsonObject) -> JsonObject:
             tag=params.get("tag"),
             tags=params.get("tags"),
             entry_type=params.get("entry_type"),
+            created_by=params.get("created_by"),
             limit=_int(params, "limit", 25),
             semantic_context=params.get("semantic_context"),
         )
