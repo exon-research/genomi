@@ -62,6 +62,7 @@ def _inventory_users(registry: JsonObject) -> list[JsonObject]:
                 "default": described.get("default"),
                 "active_agi_id": described.get("active_agi_id"),
                 "agi_ids": described.get("agi_ids") or [],
+                **({"agi_previous_ids": described["agi_previous_ids"]} if described.get("agi_previous_ids") else {}),
             }
         )
     return users
@@ -76,8 +77,11 @@ def _agi_user_links(users: list[JsonObject]) -> dict[str, list[JsonObject]]:
             "default": user.get("default"),
             "active": False,
         }
-        for agi_id in user.get("agi_ids") or []:
+        previous = user.get("agi_previous_ids", [])
+        for agi_id in [*user["agi_ids"], *previous]:
             ref = dict(user_ref)
+            if agi_id in previous:
+                ref["previous"] = True
             ref["active"] = str(user.get("active_agi_id") or "") == str(agi_id)
             links.setdefault(str(agi_id), []).append(ref)
     return links

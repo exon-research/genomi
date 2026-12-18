@@ -1347,6 +1347,10 @@
             "type": "boolean",
             "const": true
           },
+          "overwrite_file_confirmed_by_user": {
+            "type": "boolean",
+            "default": false
+          },
           "recipient": {
             "type": "string",
             "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
@@ -1386,6 +1390,14 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "replace_agi_snapshot_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "overwrite_index_confirmed_by_user": {
+            "type": "boolean",
+            "default": false
+          },
           "backup": {
             "$ref": "#/schema_fragments/properties/local_path"
           },

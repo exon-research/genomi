@@ -15,6 +15,7 @@ from typing import BinaryIO, ContextManager
 
 from pyrage import DecryptError, EncryptError, IdentityError, RecipientError, decrypt_io, encrypt_io, x25519
 
+from ...runtime.file_digests import fingerprint
 from ...runtime.private_storage import _fsync_directory, ensure_private_directory
 from . import Backup, export, verify
 from .container import BackupError, _regular_file, digest, require
@@ -62,10 +63,20 @@ class _HashedReader:
         return block
 
 
+def _overwrite_target(path: Path) -> tuple[int, ...]:
+    try:
+        stamp = fingerprint(path)
+    except FileNotFoundError as exc:
+        raise BackupError("overwrite_target_missing") from exc
+    require(stat.S_ISREG(stamp[2]), "regular_file_required")
+    return stamp
+
+
 def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
-         publication: ContextManager[None]) -> dict:
+         publication: ContextManager[None], overwrite: bool = False) -> dict:
     require(destination.name.endswith(".agi.age"), "encrypted_transfer_file_required")
-    require(not os.path.lexists(destination), "destination_exists")
+    target = _overwrite_target(destination) if overwrite else None
+    require(target is not None or not os.path.lexists(destination), "destination_exists")
     try:
         public = x25519.Recipient.from_str(recipient)
     except RecipientError as exc:
@@ -78,7 +89,25 @@ def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
     package = staging / "transfer.agi"
     result = export(detached, package, staging)
     require(not result["includes_archive"], "index_only_required")
-    with tempfile.NamedTemporaryFile(dir=destination.parent) as encrypted, package.open("rb") as plain:
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        pending = Path(directory) / "encrypted"
+        checksum, size = _encrypt(package, pending, public)
+        with publication:
+            if target is not None:
+                require(_overwrite_target(destination) == target, "overwrite_target_changed")
+                os.replace(pending, destination)
+            else:
+                try:
+                    os.link(pending, destination)
+                except FileExistsError as exc:
+                    raise BackupError("destination_exists") from exc
+            _fsync_directory(destination.parent)
+    return {**result, "sha256": checksum, "size_bytes": size}
+
+
+def _encrypt(package: Path, pending: Path, public: x25519.Recipient) -> tuple[str, int]:
+    with pending.open("xb+") as encrypted, package.open("rb") as plain:
+        os.fchmod(encrypted.fileno(), 0o600)
         try:
             encrypt_io(plain, encrypted, [public])
         except EncryptError as exc:
@@ -90,13 +119,7 @@ def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
         checksum = hashlib.sha256()
         for block in iter(lambda: encrypted.read(1024 * 1024), b""):
             checksum.update(block)
-        with publication:
-            try:
-                os.link(encrypted.name, destination)
-                _fsync_directory(destination.parent)
-            except FileExistsError as exc:
-                raise BackupError("destination_exists") from exc
-    return {**result, "sha256": checksum.hexdigest(), "size_bytes": size}
+        return checksum.hexdigest(), size
 
 
 def unseal(path: Path, expected: str, home: Path, staging: Path) -> tuple[Backup, int]:

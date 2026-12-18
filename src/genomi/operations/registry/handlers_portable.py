@@ -23,9 +23,9 @@ def _requested(params: JsonObject, *keys: str) -> list[str]:
     return [params[key] for key in keys]
 
 
-def _perform(operation, *args) -> JsonObject:
+def _perform(operation, *args, **kwargs) -> JsonObject:
     try:
-        return operation(*args)
+        return operation(*args, **kwargs)
     except (OperationError, ActiveGenomeIndexNeedsMigration, ActiveGenomeIndexNeedsReparse, ActiveGenomeIndexSchemaTooNew):
         raise
     except (BackupError, ArchiveError) as exc:
@@ -64,9 +64,15 @@ def _agi_prepare_transfer(params: JsonObject) -> JsonObject:
 
 def _agi_export_transfer(params: JsonObject) -> JsonObject:
     snapshot, destination, recipient = _requested(params, "agi_snapshot_id", "destination", "recipient")
-    return _perform(agi_portable.export_transfer, snapshot, destination, recipient)
+    return _perform(agi_portable.export_transfer, snapshot, destination, recipient,
+                    overwrite=params.get("overwrite_file_confirmed_by_user") is True)
 
 
 def _agi_restore_transfer(params: JsonObject) -> JsonObject:
     path, expected, nickname = _requested(params, "backup", "sha256", "user_nickname")
-    return _perform(agi_portable.restore_transfer, path, expected, nickname.strip())
+    if "replace_agi_snapshot_id" in params and params.get("overwrite_index_confirmed_by_user") is not True:
+        raise OperationError("confirmation_required", "Confirm replacement of the selected index separately.")
+    target = None
+    if params.get("overwrite_index_confirmed_by_user") is True:
+        target, = _requested(params, "replace_agi_snapshot_id")
+    return _perform(agi_portable.restore_transfer, path, expected, nickname.strip(), replace_agi_snapshot_id=target)

@@ -70,12 +70,14 @@ def describe_user(user: JsonObject | None, *, registry: JsonObject | None = None
     if not isinstance(user, dict):
         return None
     normalized = _normalize_user_record(user)
+    previous = normalized.get("agi_previous_ids", [])
     payload: JsonObject = {
         "user_id": normalized.get("user_id"),
         "nickname": normalized.get("nickname"),
         "default": bool(normalized.get("default")),
         "active_agi_id": normalized.get("active_agi_id"),
-        "agi_ids": list(normalized.get("agi_ids") or []),
+        "agi_ids": [key for key in normalized["agi_ids"] if key not in previous],
+        **({"agi_previous_ids": previous} if previous else {}),
         "created_at": normalized.get("created_at"),
         "updated_at": normalized.get("updated_at"),
     }
@@ -84,7 +86,7 @@ def describe_user(user: JsonObject | None, *, registry: JsonObject | None = None
         payload["active_genome_index"] = describe_agi_record(reg.get("agis", {}).get(str(normalized.get("active_agi_id") or "")))
         payload["genomes"] = [
             describe_agi_record(reg.get("agis", {}).get(str(agi_id))) or {"agi_id": str(agi_id)}
-            for agi_id in normalized.get("agi_ids", [])
+            for agi_id in payload["agi_ids"]
         ]
     return payload
 

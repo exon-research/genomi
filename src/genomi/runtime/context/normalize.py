@@ -263,19 +263,23 @@ def _normalize_user_record(record: JsonObject, user_id_hint: str | None = None) 
         for item in (record.get("agi_ids") if isinstance(record.get("agi_ids"), list) else [])
         if str(item)
     ]
+    previous = list(dict.fromkeys(key for key in record.get("agi_previous_ids", []) if key in agi_ids))
     active_agi_id = record.get("active_agi_id")
     if active_agi_id not in (None, ""):
         active_text = str(active_agi_id)
         if active_text not in agi_ids:
             agi_ids.append(active_text)
     else:
-        active_text = agi_ids[0] if agi_ids else None
+        active_text = next((key for key in agi_ids if key not in previous), None)
+    if active_text in previous:
+        previous.remove(active_text)
     return {
         "user_id": str(user_id),
         "nickname": nickname,
         "default": bool(record.get("default", False)),
         "active_agi_id": active_text,
         "agi_ids": list(dict.fromkeys(agi_ids)),
+        **({"agi_previous_ids": previous} if previous else {}),
         "created_at": record.get("created_at") or now,
         "updated_at": record.get("updated_at") or now,
         **({"default_set_at": record.get("default_set_at")} if record.get("default_set_at") else {}),
@@ -305,6 +309,10 @@ def _ensure_user_record(registry_or_users: JsonObject, *, nickname: str) -> Json
         "created_at": now,
         "updated_at": now,
     }
+    # Renaming a profile preserves its ID. Reusing its old nickname must
+    # never displace the profile or its genome ownership records.
+    if user["user_id"] in users:
+        raise ValueError("user_id_conflict")
     users[user["user_id"]] = user
     return user
 

@@ -80,3 +80,14 @@ def test_encrypted_transfer_workers_keep_the_sending_and_receiving_homes_separat
     result = _agi("classify_region_callability", region="1:41-80")
     assert result["agi_snapshot_id"] == saved["agi_snapshot_id"]
     assert result["covered_bases"] == 20
+
+    use("desktop")
+    recipient = _agi("prepare_transfer")["recipient"]
+    use("muse")
+    returned = _agi("export_transfer", agi_snapshot_id=restored["agi_snapshot_id"], recipient=recipient,
+                    confirmed_by_user=True, destination=path, overwrite_file_confirmed_by_user=True)
+    use("desktop")
+    replaced = _agi("restore_transfer", backup=path, sha256=returned["sha256"], user_nickname="Owner",
+                    confirmed_by_user=True, replace_agi_snapshot_id=snapshot, overwrite_index_confirmed_by_user=True)
+    assert replaced["previous_agi_snapshot_id"] == snapshot
+    assert _agi("classify_region_callability", region="1:41-80")["agi_snapshot_id"] == returned["agi_snapshot_id"]

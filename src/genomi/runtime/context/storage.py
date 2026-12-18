@@ -177,6 +177,8 @@ def _validate_registry(value: JsonObject) -> None:
                 raise ValueError("invalid_agi_registry")
             if name == "users" and (not isinstance(row.get("agi_ids"), list)
                                     or not all(isinstance(agi, str) for agi in row["agi_ids"])
+                                    or not isinstance(row.get("agi_previous_ids", []), list)
+                                    or not all(isinstance(agi, str) for agi in row.get("agi_previous_ids", []))
                                     or not isinstance(row.get("nickname"), str)):
                 raise ValueError("invalid_agi_registry")
             if name == "agis" and "agi_member_digests" in row and (

@@ -39,8 +39,24 @@ If you want all copies to remain on your own hardware, skip the transfer.
    needed. Later sessions require fresh approval.
 5. **Copy back.** Prepare a recipient on the desktop, export from Muse
    to a new file such as `return.agi.age`, and repeat the checks. Select
-   the original desktop owner's nickname. The new snapshot is selected
-   alongside the existing one. Copies do not merge or overwrite data.
+   the original desktop owner's nickname. By default, Genomi selects
+   the incoming copy and keeps the existing index alongside it.
+
+### Replace a file or an index
+
+Either direction supports two independent choices. Confirm each one separately.
+
+- **On export**, you can replace an existing `.agi.age` file. Check the exact
+  path. Once replaced, the previous encrypted file is gone. Keep a separate
+  copy if you need it.
+- **On restore**, you can replace the receiving profile's selected index.
+  Approve that index in the receiving session and confirm its snapshot ID
+  and profile. Genomi keeps the previous index and any archived originals
+  under the same owner. Keep the previous index ID from the receipt. To
+  recover it, ask the agent to select that ID for the same profile and
+  approve access before reading it.
+
+Neither choice deletes the sending index or merges observations.
 
 If the checksum fails, compare against the original sender's receipt and
 recopy the file. Computing a replacement digest from the download cannot

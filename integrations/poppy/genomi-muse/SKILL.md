@@ -44,3 +44,10 @@ snapshot against the export receipt and summarize it. Keep the original.
 Reverse sender and receiver for the return trip. Each side keeps its own
 private key. Never place a key, index, source file or observation in a
 Poppy request.
+
+Use a new file and keep both indexes by default. Get separate confirmation
+for each overwrite. Name the exact encrypted file before replacing it
+permanently. On restore, confirm the receiving profile and its approved
+snapshot before replacing the selection. Give the user the previous index
+ID for recovery. Follow the installed Active Genome Index skill for each
+step and update first if the requested option is missing.

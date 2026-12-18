@@ -347,6 +347,8 @@ def _replace_user_agi_ids(registry: JsonObject, replacements: dict[str, str]) ->
             active_id = replacements.get(active_id, active_id)
             if active_id in known_agis and active_id not in ids:
                 ids.append(active_id)
-            user["active_agi_id"] = active_id if active_id in known_agis else (ids[0] if ids else None)
+            user["active_agi_id"] = active_id if active_id in known_agis else None
+        if user.get("agi_previous_ids"):
+            user["agi_previous_ids"] = [replacements.get(key, key) for key in user["agi_previous_ids"]]
         user["agi_ids"] = ids
         user["updated_at"] = _now()

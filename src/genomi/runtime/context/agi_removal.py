@@ -244,7 +244,7 @@ def _remove_agi_from_users(registry: JsonObject, agi_id: str) -> None:
             continue
         user["agi_ids"] = [str(item) for item in user.get("agi_ids", []) if str(item) and str(item) != agi_id]
         if str(user.get("active_agi_id") or "") == agi_id:
-            user["active_agi_id"] = user["agi_ids"][0] if user["agi_ids"] else None
+            user["active_agi_id"] = None  # Normalization selects the next current index.
         user["updated_at"] = _now()
 
 

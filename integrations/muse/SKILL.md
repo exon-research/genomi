@@ -29,7 +29,7 @@ Explain that Muse stores the restored index on its cloud computer. Confirm
 the receiving computer and profile. On that computer call
 `active_genome_index.prepare_transfer`. Give the user only the public
 `recipient` for the sender. On the sending computer confirm the recipient
-against the receiving session, the approved snapshot and a new local
+against the receiving session, the approved snapshot and a local
 `.agi.age` file. Call `active_genome_index.export_transfer`. Hand off only
 the encrypted file by the user's chosen method. Have the receiver obtain
 the sender's SHA-256 separately. Never ask for a private key.
@@ -39,3 +39,9 @@ On receipt confirm the selected file, sender's digest and profile before
 with the sender's receipt and call `active_genome_index.summarize` in the
 same session. The source stays intact. To return a copy, switch the roles
 and use the original owner's profile on the computer receiving it back.
+
+Use a new file and keep both indexes by default. Ask separately before
+replacing an existing file (`overwrite_file_confirmed_by_user`) and before
+replacing the receiving profile's approved selection
+(`overwrite_index_confirmed_by_user` and its exact `replace_agi_snapshot_id`).
+Report the previous index ID for recovery. The replaced file is lost.

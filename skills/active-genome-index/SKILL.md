@@ -247,9 +247,9 @@ On the receiving computer, return the public age recipient for this Genomi home.
 
 ### active_genome_index.export_transfer
 
-On the sending computer, confirm the selected snapshot, new local .agi.age path and exact public recipient from the receiver. A copy contains sensitive indexed observations, including retained read evidence, without archived originals.
+On the sending computer, confirm the selected snapshot, local .agi.age path and exact public recipient from the receiver. Use a new file by default. Set `overwrite_file_confirmed_by_user` only after separate confirmation to replace the existing file at that path permanently. A copy contains sensitive indexed observations, including retained read evidence, without archived originals.
 
-**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required).
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false).
 
 Give the user the ciphertext SHA-256 separately. Only transfer the encrypted file through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
@@ -257,7 +257,9 @@ Give the user the ciphertext SHA-256 separately. Only transfer the encrypted fil
 
 Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false).
+
+By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 
 ### active_genome_index.inspect_reads
 

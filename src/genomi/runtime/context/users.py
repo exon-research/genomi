@@ -255,7 +255,7 @@ def _assign_owner(registry, user, run, source, *, root):
                 raise ValueError("approved_snapshot_required_for_transfer")
             other["agi_ids"] = [key for key in other["agi_ids"] if key != agi_id]
             if other.get("active_agi_id") == agi_id:
-                other["active_agi_id"] = other["agi_ids"][0] if other["agi_ids"] else None
+                other["active_agi_id"] = None  # Normalization selects the next current index.
             other["updated_at"] = _now()
 
 

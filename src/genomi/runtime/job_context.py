@@ -132,6 +132,8 @@ def requires_single_snapshot(operation: str, params: JsonObject) -> bool:
 
 
 def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> bool:
+    if operation == "active_genome_index.restore_transfer":
+        return bool(params.get("replace_agi_snapshot_id"))
     if operation == "genomi.search_indexes":
         return bool(params.get("include_private_metadata"))
     if operation == "genomi.parse_source":
@@ -180,7 +182,8 @@ def _target_agi_record(params: JsonObject) -> JsonObject | None:
     from . import context as runtime_context
 
     source = params.get("source")
-    snapshot = params.get("agi_snapshot_id") or (source.get("base_agi_snapshot_id") if isinstance(source, dict) else None)
+    snapshot = (params.get("agi_snapshot_id") or params.get("replace_agi_snapshot_id")
+                or (source.get("base_agi_snapshot_id") if isinstance(source, dict) else None))
     if snapshot:
         # Publication may advance the selection. Keep the job bound to the
         # approved input revision through final delivery, including revocation.

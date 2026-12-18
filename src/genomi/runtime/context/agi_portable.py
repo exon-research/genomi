@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import tempfile
@@ -12,13 +13,14 @@ from ...active_genome_index.portable.container import digest, require
 from .. import paths
 from ..job_context import require_job_revision
 from ..private_storage import ensure_private_directory
-from .agi_access import active_accessible_agi_record
+from .agi_access import active_accessible_agi_record, agi_access_status
 from .agi_originals import original_digests
 from .agi_detached import DetachedSnapshot, register_detached
 from .agi_registry import require_registered_agi_revision
 from .normalize import (
     _attach_agi_to_user,
     _ensure_user_record,
+    _find_user,
     _grant_agi_access,
 )
 from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
@@ -43,7 +45,7 @@ def prepare_transfer() -> dict:
     return transfer.prepare(paths.genomi_data_root())
 
 
-def export_transfer(snapshot: str, destination: str, recipient: str) -> dict:
+def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrite: bool = False) -> dict:
     from ...active_genome_index.portable import transfer
 
     run = _approved_revision(snapshot)
@@ -58,16 +60,38 @@ def export_transfer(snapshot: str, destination: str, recipient: str) -> dict:
 
     with tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
         return transfer.seal(run, paths.expand_user_path(destination), recipient, Path(staging),
-                             publication=publication())
+                             publication=publication(), overwrite=overwrite)
 
 
-def restore_transfer(backup: str, sha256: str, nickname: str) -> dict:
+@dataclass(frozen=True)
+class _Replacement:
+    user_id: str
+    agi_id: str
+    agi_snapshot_id: str
+    approved_at: str
+
+
+def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
+    with context_authority_lock():
+        run = _approved_revision(snapshot)
+        registry = load_registry()
+        user = _find_user(registry, nickname)
+        agi_id = run["agi_id"]
+        require(user and user["nickname"].casefold() == nickname.casefold()
+                and user.get("active_agi_id") == agi_id
+                and registry["agis"][agi_id].get("agi_snapshot_id") == snapshot,
+                "replacement_target_mismatch")
+        return _Replacement(user["user_id"], agi_id, snapshot, agi_access_status(agi_id)["approved_at"])
+
+
+def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None) -> dict:
     from ...active_genome_index.portable import transfer
 
+    target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
     home = ensure_private_directory(paths.genomi_data_root())
     with tempfile.TemporaryDirectory(dir=home) as staging:
         verified, size = transfer.unseal(paths.expand_user_path(backup), sha256, home, Path(staging))
-        return {**_publish(verified, nickname, home), "sha256": sha256, "size_bytes": size}
+        return {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
 
 
 def export_backup(snapshot: str, destination: str) -> dict:
@@ -112,7 +136,7 @@ def restore_backup(backup: str, sha256: str, nickname: str) -> dict:
             return _publish(verified, nickname, home)
 
 
-def _publish(verified: portable.Backup, nickname: str, home: Path) -> dict:
+def _publish(verified: portable.Backup, nickname: str, home: Path, target: _Replacement | None = None) -> dict:
     # Importing all archived blocks may take minutes. Recheck ownership
     # under the authority lock after the content-addressed import.
     with context_authority_lock():
@@ -122,10 +146,19 @@ def _publish(verified: portable.Backup, nickname: str, home: Path) -> dict:
         registry = load_registry()
         context = load_context()
         user = _owner(registry, verified, nickname)
+        if target:
+            require(_replacement_target(nickname, target.agi_snapshot_id) == target, "replacement_target_changed")
+            require(verified.metadata["agi_snapshot_id"] != target.agi_snapshot_id, "same_agi_snapshot")
         previously_registered = set(registry["agis"])
         staged = DetachedSnapshot(verified.metadata, verified.agi_path, verified.contents.agi_artifact_sha256, "portable")
         run = register_detached(registry, staged, home)
         agi_id = run["agi_id"]
+        if target:
+            # Keep the old project and its ownership intact. Never reuse its
+            # ID for incoming data, since session approvals are keyed by ID.
+            user["agi_ids"] = [agi_id if key == target.agi_id else key
+                               for key in user["agi_ids"] if key != agi_id] + [target.agi_id]
+            user.setdefault("agi_previous_ids", []).append(target.agi_id)
         _attach_agi_to_user(user, agi_id, make_active=True)
         context["active_user_id"] = user["user_id"]
         context["active_agi_id"] = agi_id
@@ -139,4 +172,7 @@ def _publish(verified: portable.Backup, nickname: str, home: Path) -> dict:
             if agi_id not in previously_registered:
                 discard_unpublished_project(agi_id, home)
             raise
-    return {**verified.result(), "agi_id": agi_id}
+    result = {**verified.result(), "agi_id": agi_id}
+    if target:
+        result.update(previous_agi_id=target.agi_id, previous_agi_snapshot_id=target.agi_snapshot_id)
+    return result
