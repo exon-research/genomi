@@ -67,7 +67,7 @@ see what your agent can now do.
 
 ## For LLM Agents
 
-On Muse, use the home check below, then go directly to [Muse setup](#muse-setup).
+On Muse, check the installed skill first. Go directly to [Muse setup](#muse-setup) for installation or [Existing Muse installations](#existing-muse-installations) for updates. Skip the generic update command below.
 
 Hey agent — you're installing Genomi for your user today. This is fun work:
 in a few minutes you're going to hand your assistant something it has never
@@ -318,13 +318,14 @@ command -v bgzip || echo "missing bgzip; on Linux install the tabix package"
 ### Muse setup
 
 For a Muse computer, use this section with the setup choices in Steps 0.5–4
-and the verification below. Use the Muse installer for both initial
-setup and updates. It applies Q3 through MCP after setup. Explain that this is a
+and the verification below. For updates go directly to
+[Existing Muse installations](#existing-muse-installations). The Muse
+installer applies Q3 through MCP after setup. Explain that this is a
 cloud installation before offering to copy personal data. A Poppy skill
 provides public instructions. Run scripts only with user permission.
 
 Ask the usual three questions about libraries, the persistent data
-directory, and explanation style. Check Python 3.10+, Git, venv and disk
+directory, and explanation style. Check Python 3.11+, Git, venv and disk
 space on the VM. Use `setup-only` if the user chooses to defer all
 reference downloads. A transfer can require multiple times the package
 size in temporary space. Set `GENOMI_HOME` to the absolute path selected
@@ -339,11 +340,7 @@ export GENOMI_HOME
 umask 077
 mkdir -p "$GENOMI_HOME"
 repo="$GENOMI_HOME/genomi"
-if [ -d "$repo/.git" ]; then
-  git -C "$repo" pull --ff-only
-else
-  git clone https://github.com/exon-research/genomi.git "$repo"
-fi
+git clone https://github.com/exon-research/genomi.git "$repo"
 cd "$repo"
 if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv
@@ -374,6 +371,55 @@ Report a discovery or execution limitation if Muse cannot load the skill
 or run the client. Once verified, offer the [encrypted index transfer](https://github.com/exon-research/genomi/blob/master/docs/muse.md)
 in either direction. A new user can instead supply a genome file on
 the VM and follow Step 8. Skip genome access entirely for public questions.
+
+### Existing Muse installations
+
+Open the installed `genomi` skill in Muse's custom skills directory.
+Follow its update instructions. Run `python3 muse_update.py check` there
+for an explicit request. The script uses the linked home and installer
+settings. It compares the checkout with the public master branch and
+installs only the confirmed revision. Reload the skill and reconnect
+MCP after success. Stop here for an existing installation.
+
+**First update from a skill without the updater.** Locate the existing
+home from the skill's `genomi` link to `$GENOMI_HOME/bin/genomi`. Reuse
+the skill parent directory and Python environment. Verify a clean
+`master` checkout in `$GENOMI_HOME/genomi` with the official HTTPS origin.
+Use the previous library choice if known. Older installs did not record
+the purpose, so otherwise use `genomi.check_libraries` to collect installed
+local reference IDs (exclude online services and templates). Join the
+IDs with commas, or use `setup-only` if none are installed. Leave
+the response profile in place. Show the user the library choice, current
+commit and public tip from the following commands.
+
+```bash
+cd "$GENOMI_HOME/genomi"
+git rev-parse HEAD
+git ls-remote --exit-code https://github.com/exon-research/genomi.git refs/heads/master
+```
+
+After confirmation only, close Genomi sessions. Set `current_commit` and
+`latest_commit` to those exact full hashes, `SKILL_PARENT` to the existing
+custom skills directory and `LIBRARIES` as above. Use the existing venv
+interpreter and the managed-Python fallback above where needed.
+
+```bash
+set -eu
+export GENOMI_HOME
+test "$(git symbolic-ref HEAD)" = refs/heads/master
+test "$(git config --local --get remote.origin.url)" = https://github.com/exon-research/genomi.git
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD)" = "$current_commit"
+git fetch --no-tags https://github.com/exon-research/genomi.git refs/heads/master
+test "$(git rev-parse FETCH_HEAD)" = "$latest_commit"
+git merge --ff-only "$latest_commit"
+test "$(git rev-parse HEAD)" = "$latest_commit"
+.venv/bin/python scripts/install_for_agents.py --muse --libraries "$LIBRARIES" \
+  --genomi-home "$GENOMI_HOME" --host-skill-dir "$SKILL_PARENT"
+```
+
+Stop on a failed check. If the revision changed, check again and get new
+confirmation. Verify a fresh Muse session after installation.
 
 ### Step 5: Source checkout
 

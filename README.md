@@ -96,6 +96,8 @@ independently of this timeout.
 Ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json`.
 The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
 installer and a private stdio client on your Muse cloud computer.
+Say “Update Genomi” to check for a new version and confirm the update.
+Muse keeps your settings and offers a reminder during use at most once a day.
 You can [copy a selected index in either direction](docs/muse.md) using
 an encrypted `.agi.age` file. Archived originals stay on the sender.
 

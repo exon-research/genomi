@@ -4,7 +4,26 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import subprocess
 import sys
+
+
+def record_muse_install(repo: Path, home: Path, args) -> None:
+    """Record only reusable setup choices after both verification steps pass."""
+    from genomi.runtime.private_storage import atomic_write_private_json
+
+    settings = {
+        "libraries": args.libraries.strip().lower(),
+        "python": os.path.abspath(sys.executable),  # Preserve the venv symlink.
+        "skip_package": args.skip_package,
+    }
+    if args.pharmcat_version:
+        settings["pharmcat_version"] = args.pharmcat_version
+    if (repo / ".git").exists():
+        settings["installed_commit"] = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True,
+        ).strip()
+    atomic_write_private_json(home / "muse-install.json", settings, private_root=home)
 
 
 def install_muse(repo: Path, command: Path, *, parent: Path, profile: str | None) -> None:
@@ -27,6 +46,7 @@ def install_muse(repo: Path, command: Path, *, parent: Path, profile: str | None
         "genomi": command,
         "GUIDE.md": repo / "SKILL.md",
         "muse_session.py": source / "muse_session.py",
+        "muse_update.py": source / "muse_update.py",
         "SKILL.md": source / "SKILL.md",
     }
     for name, target in links.items():

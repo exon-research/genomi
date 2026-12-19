@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 class Session:
@@ -53,6 +54,12 @@ class Session:
 @contextmanager
 def session(command: Path | None = None):
     """A fresh server for each context. Never reuse a VM-wide chat grant."""
+    if command is None and Path(__file__).absolute().with_name("muse_update.py").is_symlink():
+        from muse_update import update
+
+        notice = update(if_due=True)
+        if notice["status"] in {"update_available", "setup_incomplete"}:
+            print(json.dumps({"genomi_muse_update": notice}), file=sys.stderr)
     command = (command or Path(__file__).absolute().with_name("genomi")).resolve(strict=True)
     env = dict(os.environ)
     for key in ("GENOMI_CONTEXT", "GENOMI_SESSION_ID", "CODEX_THREAD_ID",

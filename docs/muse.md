@@ -11,6 +11,23 @@ should be. Setup only is enough to restore an index. Some later questions
 need additional libraries. Muse needs permission to run Python and Git,
 a persistent writable directory and enough space for your choices.
 
+## Update Genomi on Muse
+
+Say **“Update Genomi”** or **“更新 Genomi”** in Muse. It checks GitHub
+immediately, shows you the proposed version and asks before installing.
+Your library selection, storage location, Python environment and current
+answer style carry over. The update runs on the Muse computer. You can
+leave your other computer off.
+
+During ordinary use, Muse checks the public Genomi branch at most once
+every 24 hours. Reminders appear in the chat when you use Genomi. You
+can decline and ask again later. No genome or index is needed for a check.
+
+For installations made before update reminders, tell Muse once to
+“Update Genomi using https://www.genomiagent.com/.well-known/poppy.json”.
+The [upgrade instructions](../INSTALL_FOR_AGENTS.md#existing-muse-installations)
+cover that first update.
+
 ## Copy an existing Active Genome Index
 
 A copy includes private observations and any retained read evidence. The

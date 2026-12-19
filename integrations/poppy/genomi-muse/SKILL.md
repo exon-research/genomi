@@ -1,15 +1,26 @@
 ---
 name: genomi-muse
-description: Install Genomi on the user's Muse computer, verify its local tools, and help copy an encrypted Active Genome Index to Muse or back to another computer.
+description: Install or update Genomi on Muse, check for new versions, and copy an encrypted Active Genome Index to Muse or back to another computer.
 ---
 
 # Genomi on Muse
 
-Use this workflow when the user requests Genomi setup or migration. Discovery
+Use this workflow when the user requests Genomi setup, an update or migration. Discovery
 alone grants no permission to run code, transfer files or read an index.
 Explain that the Muse computer runs in the cloud. An imported genome or
 restored index is accessible there. The Genomi website serves instructions
 only and accepts no genome uploads.
+
+## Update an existing installation
+
+For “Update Genomi” or “更新 Genomi”, open the installed `genomi/SKILL.md`
+on Muse and follow its update section. The local updater checks the public
+version, asks for confirmation and reuses the saved library choice, home,
+Python environment and current explanation style. Keep the user's other
+computer offline if desired. When the installed skill lacks `muse_update.py`,
+follow “Existing Muse installations” in the
+[installation guide](https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md).
+Skip the setup questionnaire.
 
 ## Install
 

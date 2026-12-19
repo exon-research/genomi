@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_genome_source(args)
 
     if args.muse:
-        from _install_muse import install_muse
+        from _install_muse import install_muse, record_muse_install
 
         parent = Path(args.host_skill_dir[0]) if args.host_skill_dir else Path.home() / "workspace/custom-skills"
         install_muse(REPO_ROOT, genomi_command, parent=parent, profile=args.response_profile)
@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         _verify("$GENOMI_HOME/bin/genomi tools", [str(genomi_command), "tools"])
 
     genomi_home = genomi_home_path()
+    if args.muse:
+        record_muse_install(REPO_ROOT, genomi_home, args)
     print("")
     print("Genomi install complete.")
     print(f"  GENOMI_HOME: {genomi_home}")
