@@ -53,6 +53,12 @@ reviewed source records passed only when a tool explicitly accepts them.
   persists across chats, opens only after Active Genome Index access is
   approved in the current session, and is removed with the genome.
 
+Every journal file is encrypted on disk, and its key is kept apart from it.
+`sealed_store_key_unavailable` means this computer does not hold the key: the
+file was copied from elsewhere, or the key was removed. `sealed_store_unreadable`
+means the file was altered. Tell the person; do not delete or replace the
+file. A journal moves between computers with an encrypted index transfer.
+
 ## Continuing an investigation
 
 Give every entry of one investigation the same `target` or tag. In a later

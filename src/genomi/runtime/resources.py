@@ -54,7 +54,7 @@ def list_resources() -> dict[str, Any]:
                 {
                     "id": "genome_journal",
                     "title": "Genome Journal",
-                    "type": "sqlite",
+                    "type": "sealed_sqlite",
                     "privacy_scope": journal.NOTEBOOK_PRIVACY_SCOPES["genome"],
                     "best_for": "Observations, hypotheses, decisions, and unresolved questions about one approved genome, kept across chats.",
                 },

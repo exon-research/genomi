@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -180,11 +181,19 @@ def vcf_content_hash(vcf_path: str | Path) -> str | None:
     if not path.is_file():
         return None
     resolved = path.resolve(strict=False)
-    try:
-        stat = resolved.stat()
-    except OSError:
-        return None
-    return _cached_file_sha256(str(resolved), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+    for waited in (False, True):
+        try:
+            stat = resolved.stat()
+        except OSError:
+            return None
+        unsettled = stat.st_ctime_ns + _SETTLED_NANOSECONDS - time.time_ns()
+        if not 0 < unsettled <= _SETTLED_NANOSECONDS:
+            return _cached_file_sha256(str(resolved), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+        if waited or stat.st_size < _WAIT_RATHER_THAN_READ_TWICE_BYTES:
+            break
+        # Reading a large file twice costs more than waiting for it to be still, once.
+        time.sleep(unsettled / 1_000_000_000)
+    return _file_sha256(str(resolved))
 
 
 def run_work_dir(vcf_path: str | Path, root: str | Path | None = None) -> Path:
@@ -402,9 +411,19 @@ def _first_sample_from_header(path: Path) -> str | None:
     return None
 
 
+# A file system stamps a change with a coarse clock, so a file changed twice within one tick looks
+# unchanged. A digest is remembered by those stamps only once the file has been still for longer.
+_SETTLED_NANOSECONDS = 1_000_000_000
+_WAIT_RATHER_THAN_READ_TWICE_BYTES = 8 * 1_048_576
+
+
 @lru_cache(maxsize=256)
 def _cached_file_sha256(path: str, size: int, mtime_ns: int, ctime_ns: int, inode: int) -> str | None:
     del size, mtime_ns, ctime_ns, inode
+    return _file_sha256(path)
+
+
+def _file_sha256(path: str) -> str | None:
     digest = hashlib.sha256()
     try:
         with Path(path).open("rb") as handle:

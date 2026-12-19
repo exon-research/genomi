@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import sqlite3
@@ -11,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from genomi.capabilities.journal import journal
+from genomi.capabilities.journal.journal import _store as journal_store
 from genomi.operations import OperationError, call_operation, list_operations
 from genomi.operations.registry.errors import JsonObject
 from genomi.runtime import context as runtime_context
@@ -486,7 +486,7 @@ class JournalTests(unittest.TestCase):
             ("update notebooks set scope_id = 'another-genome'", ()),
             ("delete from notebooks", ()),
         )
-        with contextlib.closing(sqlite3.connect(journal.journal_db_path("genome"))) as connection:
+        with journal_store._connect(journal.journal_db_path("genome")) as connection:
             for statement, values in statements:
                 with self.subTest(statement=statement), self.assertRaisesRegex(
                     sqlite3.DatabaseError, "journal_records_are_append_only"

@@ -188,13 +188,18 @@ def _validate_registry(value: JsonObject) -> None:
 
 
 def save_context(context: JsonObject, root: str | Path | None = None) -> JsonObject:
+    from .privacy_activity import record_staged_privacy_events, take_staged_privacy_events
+
     with context_authority_lock(root):
-        return _save_context_at_path_locked(
+        staged = take_staged_privacy_events(context)
+        saved = _save_context_at_path_locked(
             context,
             context_path(root),
             root,
             stamp_updated_at=True,
         )
+        record_staged_privacy_events(staged, root)
+        return saved
 
 
 def save_registry(registry: JsonObject, root: str | Path | None = None) -> JsonObject:
@@ -214,7 +219,10 @@ def save_context_and_registry(
     holder completes the same generation before exposing either store.
     """
 
+    from .privacy_activity import record_staged_privacy_events, take_staged_privacy_events
+
     with context_authority_lock(root):
+        staged = take_staged_privacy_events(context)
         normalized_context = _normalize_context(context, root)
         normalized_context["updated_at"] = _now()
         normalized_registry = _normalize_registry(registry)
@@ -237,6 +245,7 @@ def save_context_and_registry(
             stamp_updated_at=False,
         )
         transaction_path.unlink(missing_ok=True)
+        record_staged_privacy_events(staged, root)
         return normalized_context, normalized_registry
 
 

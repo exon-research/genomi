@@ -263,6 +263,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
                 "active_genome_index.clear_default_user",
                 "active_genome_index.rename_user",
                 "active_genome_index.list",
+                "active_genome_index.list_privacy_activity",
                 "active_genome_index.migrate",
                 "active_genome_index.archive_originals",
                 "active_genome_index.extract_originals",

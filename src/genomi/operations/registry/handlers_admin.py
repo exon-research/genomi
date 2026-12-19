@@ -116,9 +116,12 @@ def _genomi_install(params: JsonObject) -> JsonObject:
 
     registry_result = runtime_context.reconcile_current_agi_registry()
     migration = _migrate_stale_genomes()
+    from ...capabilities.journal.journal import seal_earlier_journals
+
+    journal_sealing = seal_earlier_journals()
 
     return {
-        "status": "partial" if install_result.get("status") == "partial" or migration["skipped"] else "completed",
+        "status": "partial" if "partial" in (install_result.get("status"), journal_sealing["status"]) or migration["skipped"] else "completed",
         "genomi_home": str(genomi_data_root()),
         "libraries_requested": libraries,
         "install_scope": _genomi_install_scope(),
@@ -127,6 +130,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
         "install": install_result,
         "reindex": reindex_result,
         "agi_migration": migration,
+        "journal_sealing": journal_sealing,
         "registry": registry_result,
         "active_response_profile": active_profile,
         "library_inventory": library_inventory(),

@@ -4,11 +4,13 @@ import shutil
 from pathlib import Path
 
 from ..paths import genomi_data_root
+from ..sealed_sqlite import forget_sealed_store_keys, sealed_store_key_ids
 from .agi_inference import infer_agi_record
 from .agi_records import describe_user
 from .agi_registry import find_agi_by_intake_source
 from .agi_summary import describe_context
 from .normalize import AGI_ACCESS_KEY, JsonObject, _find_user, _now
+from .privacy_activity import GENOME_ACCESS_REVOKED, stage_privacy_event
 from .storage import (
     context_authority_lock,
     load_context,
@@ -234,8 +236,8 @@ def _resolve_removal_target(
 
 def _remove_agi_access_grant(context: JsonObject, agi_id: str) -> None:
     grants = context.get(AGI_ACCESS_KEY)
-    if isinstance(grants, dict):
-        grants.pop(agi_id, None)
+    if isinstance(grants, dict) and grants.pop(agi_id, None) is not None:
+        stage_privacy_event(context, GENOME_ACCESS_REVOKED, agi_id=agi_id, basis="genome_removed")
 
 
 def _remove_agi_from_users(registry: JsonObject, agi_id: str) -> None:
@@ -339,7 +341,12 @@ def _remove_agi_artifacts(
             continue
         try:
             if path.is_dir():
-                shutil.rmtree(path)
+                sealed = sealed_store_key_ids(path)
+                try:
+                    shutil.rmtree(path)
+                finally:
+                    # A key goes only once its store is gone: a removal that fails leaves a journal still there readable.
+                    forget_sealed_store_keys([key_id for store, key_id in sealed.items() if not store.exists()])
             else:
                 path.unlink()
         except FileNotFoundError:

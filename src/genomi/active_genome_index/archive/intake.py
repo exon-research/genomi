@@ -37,6 +37,7 @@ from .objects import (
     encoded,
     fingerprint,
     regular_file,
+    wait_out_stamp_tick,
 )
 from .streams import SourceHash, verify_entries
 
@@ -93,6 +94,8 @@ def _capture(
 ) -> Entry:
     if path.is_dir() and not is_genome_bundle_directory(path):
         raise ArchiveError("agi_archive_unsupported_directory")
+    if path.is_file():
+        wait_out_stamp_tick(path)
     files, directories = _inventory(path, budget)
     # Reuse the intake's stat-keyed digest for ordinary files. An incorrect
     # selection must not introduce any new blocks to the object store.

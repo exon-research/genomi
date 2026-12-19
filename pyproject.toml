@@ -7,13 +7,17 @@ name = "genomi"
 version = "0.1.0"
 description = "Agent-facing genomics runtime for private genome source analysis and evidence-grounded DNA research."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [
   { name = "Exon Research" }
 ]
 dependencies = [
   "biopython>=1.87",
+  # A journal is sealed on disk with AES-256-GCM, and its key is kept in the
+  # operating system's keyring when the machine has one.
+  "cryptography>=42",
+  "keyring>=24",
   "google-genai>=2.0.1",
   "jsonschema>=4.23",
   "numpy>=1.26",

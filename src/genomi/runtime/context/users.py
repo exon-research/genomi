@@ -220,7 +220,10 @@ def _assign_user_genome_locked(
         context["active_agi_id"] = target_agi_id
         context.setdefault("agis", {})[target_agi_id] = registry["agis"][target_agi_id]
         if source:
-            _grant_agi_access(context, target_agi_id, reason="User supplied a genome source path in this session.")
+            _grant_agi_access(
+                context, target_agi_id, reason="User supplied a genome source path in this session.",
+                basis="genome_source_supplied",
+            )
         save_context_and_registry(context, registry, root)
     else:
         save_registry(registry, root)

@@ -195,7 +195,7 @@ def _publish(verified: portable.Backup, nickname: str, home: Path, target: _Repl
         context["active_agi_id"] = agi_id
         context.setdefault("agis", {})[agi_id] = run
         context["shared_evidence_db"] = run["shared_evidence_db"]
-        _grant_agi_access(context, agi_id, reason="User restored this AGI backup in this session.")
+        _grant_agi_access(context, agi_id, reason="User restored this AGI backup in this session.", basis="backup_restored")
         try:
             save_context_and_registry(context, registry)
         except BaseException:

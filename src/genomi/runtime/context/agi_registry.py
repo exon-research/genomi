@@ -19,6 +19,7 @@ from .normalize import (
     _normalize_agi_revision_record,
     _now,
 )
+from .privacy_activity import GENOME_ACCESS_REVOKED, stage_privacy_event
 from .storage import (
     context_authority_lock,
     load_context,
@@ -283,7 +284,8 @@ def _reconcile_current_agi_registry_locked(
         grants = context.get(AGI_ACCESS_KEY)
         if isinstance(grants, dict):
             for old_id in replacements:
-                grants.pop(old_id, None)
+                if grants.pop(old_id, None) is not None:
+                    stage_privacy_event(context, GENOME_ACCESS_REVOKED, agi_id=old_id, basis="index_replaced")
         new_active_id = str(context.get("active_agi_id") or "")
         if new_active_id in agis:
             context.setdefault("agis", {})[new_active_id] = agis[new_active_id]

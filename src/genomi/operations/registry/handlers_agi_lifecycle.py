@@ -119,6 +119,15 @@ def _genomi_list_agis(_: JsonObject) -> JsonObject:
     return runtime_context.list_active_genome_index_inventory()
 
 
+def _genomi_list_privacy_activity(params: JsonObject) -> JsonObject:
+    from ...runtime.context.privacy_activity import MOST_LISTED, list_privacy_activity
+
+    limit = params.get("limit", 50)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MOST_LISTED:
+        raise OperationError("invalid_params", f"limit is a whole number from 1 to {MOST_LISTED}.")
+    return list_privacy_activity(limit=limit)
+
+
 def _genomi_select_user(params: JsonObject) -> JsonObject:
     target = _str(params, "user_id", "") or _str(params, "nickname", "")
     if not target:

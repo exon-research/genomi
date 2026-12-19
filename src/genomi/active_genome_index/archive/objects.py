@@ -16,6 +16,7 @@ import re
 import stat
 import sys
 import tempfile
+import time
 import zlib
 
 from isal import isal_zlib
@@ -111,6 +112,18 @@ def decoded(tag: bytes, data: bytes, limit: int) -> bytes:
 
 def fingerprint(st: os.stat_result) -> tuple[int, ...]:
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+# A file system stamps a change with a coarse clock: two changes within one tick carry the same
+# stamps. A person's source file is read only once the tick of its last change has passed, so a
+# change during the read is stamped later and seen.
+_STAMP_TICK_NANOSECONDS = 50_000_000
+
+
+def wait_out_stamp_tick(path: Path) -> None:
+    unsettled = path.lstat().st_ctime_ns + _STAMP_TICK_NANOSECONDS - time.time_ns()
+    if 0 < unsettled <= _STAMP_TICK_NANOSECONDS:
+        time.sleep(unsettled / 1_000_000_000)
 
 
 @contextmanager

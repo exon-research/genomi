@@ -201,6 +201,17 @@ def _assert_agi_and_user_context_operations(
     testcase.assertEqual(revoked["status"], "completed")
     testcase.assertTrue(revoked["revoked_all"])
 
+    activity = call_operation("active_genome_index.list_privacy_activity", {"limit": 50})["privacy_activity"]
+    seen_operations.add("active_genome_index.list_privacy_activity")
+    # Withdrawing every approval lists one ending for each index the chat could read, after the approval just given.
+    given = next(index for index, event in enumerate(activity) if event["kind"] == "genome_access_approved")
+    testcase.assertEqual(activity[given]["basis"], "approval_given")
+    testcase.assertGreaterEqual(given, 1)
+    testcase.assertEqual(
+        {(event["kind"], event["basis"], event["in_this_chat"]) for event in activity[:given]},
+        {("genome_access_revoked", "approval_withdrawn", True)},
+    )
+
     reapproved = call_operation(
         "active_genome_index.approve_access",
         {"approved_by_user": True, "nickname": renamed, "reason": "source matrix support restore"},

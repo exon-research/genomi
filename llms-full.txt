@@ -1182,7 +1182,7 @@ advice informational and recommending clinical confirmation for decisions.
 </p>
 
 <p align="center">
-  <a href="https://www.python.org/downloads/"><img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=111827"></a>
+  <a href="https://www.python.org/downloads/"><img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=111827"></a>
   <a href="https://github.com/exon-research/genomi/releases/tag/v0.1.0"><img alt="Version" src="https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square&labelColor=111827"></a>
   <a href="https://modelcontextprotocol.io/"><img alt="MCP" src="https://img.shields.io/badge/MCP-agent--native-7C3AED?style=flat-square&labelColor=111827"></a>
   <a href="SKILL.md"><img alt="Skill" src="https://img.shields.io/badge/skill-agent--ready-0E7490?style=flat-square&labelColor=111827"></a>
@@ -2177,6 +2177,7 @@ tools:
   - active_genome_index.clear_selection
   - active_genome_index.revoke_access
   - active_genome_index.list
+  - active_genome_index.list_privacy_activity
   - active_genome_index.migrate
   - active_genome_index.archive_originals
   - active_genome_index.extract_originals
@@ -2333,6 +2334,14 @@ List users and Active Genome Index records.
 **Use when**: The user asks what AGIs or users exist, or gives a vague AGI lifecycle request that needs disambiguation before selecting exact records.
 
 **Result semantics**: Returns structured `users` and `active_genome_indexes`; AGI records include IDs, hashes, names, typed source references, source metadata, linked users, readiness, and artifact availability. It does not approve private reads.
+
+### active_genome_index.list_privacy_activity
+
+**Use when**: The person asks what they approved, what left this computer, or what Genomi looked up for them.
+
+**Params**: `limit` (integer [1, 500] = 50).
+
+**Result semantics**: `privacy_activity` lists events newest first. `genome_access_approved` names the index and its `basis` (`approval_given`, `genome_source_supplied`, `backup_restored` or `reanalysis_confirmed`), with `read_target_counts` and `public_lookups` when the approval was limited. `genome_access_revoked` names the index and its `basis` (`approval_withdrawn`, `selection_cleared`, `genome_removed` or `index_replaced`). `public_lookups_held_for_approval` marks a chat with no genome that holds each lookup. `public_lookup_approved` and `public_lookup_run` name the operation and the `sources` it may reach; a run is listed before it is sent and says whether `approval` was for `this_request` or `not_required`. `public_lookup_failed` follows a run whose call ended in an error, with the error code as `outcome`. `in_this_chat` marks this chat's events. No request, result or digest of one is kept. `events_kept` counts the events on this computer.
 
 ### active_genome_index.migrate
 
@@ -3421,10 +3430,21 @@ protein sequence and a substitution to check against it.
 - Use `sequence.run_substitution_model` and
   `sequence.run_experiment_design_model` to run a protein model or an
   experiment design model the person installed on this computer. Genomi
-  checks the substitution first. The model receives the substitution, the
-  reference and substituted sequences and, for a design, the objective, arm
-  classes and readouts. It runs in its own process, in an empty directory,
-  without the server's environment variables. `model_run.network_isolation`
+  checks the substitution first. A substitution model receives the
+  substitution and the reference and substituted sequences, and answers with
+  `metric`, `reference_score`, `alternate_score` and `delta`, the alternate
+  minus the reference. A design model is blinded: it receives the
+  substitution, the objective, the arm classes and the readouts, and no
+  sequence. Its design comes back as `blinded_arm_labels`, which Genomi deals
+  afresh as `arm_01`, `arm_02` and so on, so a label says nothing about its
+  arm; `quality_controls`, picked from a fixed list; and `analysis_plan`, a
+  list of comparisons, each a `readout` you asked for, a `contrast` of two
+  arm labels and a `statistic` from a fixed list. A design holds no text a
+  model wrote: write the protocol's prose yourself. The objective is research
+  wording; one that states a diagnosis or directs care is refused. A model
+  runs in its own
+  process, in an empty directory, without the server's environment
+  variables. `model_run.network_isolation`
   says how that process was kept off the network:
   `network_namespace_without_interfaces` means the operating system gave it
   no network; `python_socket_calls_refused` means only Python's own socket
@@ -3528,15 +3548,15 @@ unexamined is a host-agent failure mode.
 
 **Params**: `protein_sequence` (string, required); `substitution` (string, required); `model` (string).
 
-**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer is numbers, booleans and identifiers; a model that returns sentences is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
+**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer holds exactly `metric`, `reference_score`, `alternate_score` and `delta`; a model that returns anything else is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
 
 ### sequence.run_experiment_design_model
 
 **Use when**: The person installed an experiment design model on this computer and wants a design for testing one checked substitution.
 
-**Params**: `protein_sequence` (string, required); `substitution` (string, required); `objective` (string, required); `required_arm_classes` (array of string, required); `readouts` (array of string, required); `model` (string).
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `objective` (string, required); `readouts` (array of string, required); `required_arm_classes` (array of string, default ['assay_negative_control', 'functional_loss_control', 'test_variant', 'wild_type_reference']); `model` (string).
 
-**Result semantics**: `model_run.answer` holds the design as numbers, booleans and identifiers. `installed_models` lists the models offered through the `genomi.experiment_design_models` entry point group. The design is a proposal for a laboratory to review.
+**Result semantics**: `model_run.answer` holds `blinded_arm_labels` (`arm_01` onward, dealt afresh each run), `quality_controls` and `analysis_plan` (comparisons of `readout`, `contrast` and `statistic`), each list in one fixed order. Quality controls are from: `biological_replicates`, `blinding_integrity_check`, `dose_response_linearity`, `expression_level_normalisation`, `negative_control_baseline`, `plate_position_randomisation`, `positive_control_window`, `replicate_concordance`, `sequence_verification_of_constructs`, `signal_to_background_ratio`, `technical_replicates`, `z_prime_factor`. Statistics are from: `dose_response_fit`, `effect_size_with_confidence_interval`, `equivalence_test`, `fold_change`, `kruskal_wallis_test`, `linear_mixed_model`, `log2_fold_change`, `mann_whitney_u_test`, `mean_difference`, `median_difference`, `one_way_anova`, `welch_t_test`. Without `required_arm_classes` the design compares `assay_negative_control`, `functional_loss_control`, `test_variant` and `wild_type_reference`. `installed_models` lists the models offered through the `genomi.experiment_design_models` entry point group. The design is a proposal for a laboratory to review.
 
 ---
 
@@ -5133,6 +5153,12 @@ reviewed source records passed only when a tool explicitly accepts them.
 - `genome`: the notebook that belongs to the approved, selected genome. It
   persists across chats, opens only after Active Genome Index access is
   approved in the current session, and is removed with the genome.
+
+Every journal file is encrypted on disk, and its key is kept apart from it.
+`sealed_store_key_unavailable` means this computer does not hold the key: the
+file was copied from elsewhere, or the key was removed. `sealed_store_unreadable`
+means the file was altered. Tell the person; do not delete or replace the
+file. A journal moves between computers with an encrypted index transfer.
 
 ## Continuing an investigation
 

@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from . import _clinical_wording_terms as terms
-from ._wording_words import is_identifier, names_person
+from ._wording_words import is_identifier, names_person, skip
 
 _TOKEN = re.compile(r"[a-z0-9µ*][a-z0-9_*'/+%&-]*(?:\.[a-z0-9_*]+)*|[^\sa-z0-9]")
 _SENTENCE_ENDS = frozenset({".", "!", "?", "¶"})
@@ -18,6 +18,8 @@ _LINK = re.compile(r"\[([^\]\n]{1,200})\]\([^)\n]{0,300}\)")
 _QUOTES = re.compile(r"[\"“”«»„‟]|(?<!\w)['‘’]|['‘’](?!\w)")
 # A wrapped line runs on. A line ends its sentence after a full stop, before a list item or across a blank line.
 _LINE_ENDS_SENTENCE = re.compile(r"(?<=[.!?:;])[ ]*\n|\n[ ]*\n|\n(?=[ ]*(?:[-*•·>#]|[0-9]+[.)]))")
+# "She's diabetic", "it's clear that ...".
+_CONTRACTED_IS = re.compile(r"\b(he|she|it|that|there|what)'s\b")
 _LINE_BREAKS = re.compile(r"[\x85  ]|\r\n?")
 _TABS = re.compile(r"[\t\x0b\x0c]")
 # No rule looks further than this, so a text of any length is read in time linear in its length.
@@ -25,6 +27,7 @@ _SENTENCE_TOKENS = 240
 _CLAUSE_TOKENS = 80
 _OVERLAP_TOKENS = 20
 _HEADING_TOKENS = 4
+_TOPIC_TOKENS = 8
 _KNOWN_WORDS = frozenset().union(*(
     {word for word in value if isinstance(word, str)} for value in vars(terms).values() if isinstance(value, frozenset)
 ))
@@ -43,7 +46,8 @@ def fold(text: str, *, lines_are_sentences: bool = False) -> str:
         if unicodedata.category(character) not in _HIDDEN
     )
     folded = _QUOTES.sub("", visible.translate(terms.LOOKALIKES).casefold().replace("’", "'"))
-    return folded.replace("can't", "cannot").replace("won't", "will not").replace("n't", " not")
+    spelled = folded.replace("can't", "cannot").replace("won't", "will not").replace("n't", " not")
+    return _CONTRACTED_IS.sub(r"\1 is", spelled.replace("'s got ", " has ").replace("'s been ", " has been ").replace("'ll ", " will "))
 
 
 def _tokens(text: str, *, lines_are_sentences: bool = False) -> list[str]:
@@ -158,6 +162,7 @@ class Reading:
     clause: list[str]
     sentence: list[str]
     heading: list[str] = field(default_factory=list)  # a short clause before a colon or a dash: "Dx", "next step"
+    topic: list[str] = field(default_factory=list)  # what stands before a colon or a dash, short or not
     arrow: bool = False  # set off by ">" or "→": "clopidogrel -> prasugrel"
     opens: bool = True  # may be an instruction: it does not continue a clause that has its own subject and verb
     attributed: bool = False  # reports what a source or the person said
@@ -176,7 +181,7 @@ def clause_readings(sentence: Sentence) -> Iterator[Reading]:
     tokens = sentence.tokens
     split = _split_clauses(tokens)
     names_source = any(
-        token in terms.SOURCE_NAMES or token in terms.SOURCE_NOUNS or token in terms.ATTRIBUTION_VERBS
+        token.removesuffix("'s") in terms.SOURCE_NAMES or token in terms.SOURCE_NOUNS or token in terms.ATTRIBUTION_VERBS
         or token.startswith(("pmid", "rcv", "vcv", "scv")) for token in tokens
     )
     person = names_person(tokens)
@@ -187,6 +192,8 @@ def clause_readings(sentence: Sentence) -> Iterator[Reading]:
         lead in terms.SUBJECT_OPENERS or lead in terms.PERSON_PRONOUNS or lead in terms.PERSON_NOUNS
         or lead in terms.FIRST_PERSON or any(token in terms.FINITE for token in first)
     )
+    # "Do not tell them to stop or start ...": what "or" adds to a denied instruction is denied with it.
+    forbids = any(token in {"not", "never"} for token in first[:skip(first, 0, terms.LEAD_INS)])
     # What a source said covers its whole stretch of the sentence, up to a "but" or a semicolon on either side.
     stretch, stretches = 0, []
     for before, _ in split:
@@ -198,13 +205,16 @@ def clause_readings(sentence: Sentence) -> Iterator[Reading]:
     obliged = False  # an earlier clause said what the person or their clinician must do: "... must use X and avoid Y"
     for position, (before, clause) in enumerate(split):
         attributed = stretches[position] in reported
-        heading = previous if before in terms.LABEL_MARKS and len(previous) <= _HEADING_TOKENS and previous_mark not in terms.LABEL_MARKS else []
+        labelled = before in terms.LABEL_MARKS and previous_mark not in terms.LABEL_MARKS
         yield Reading(
             clause=clause,
             sentence=tokens,
-            heading=heading,
+            heading=previous if labelled and len(previous) <= _HEADING_TOKENS else [],
+            topic=previous if labelled and len(previous) <= _TOPIC_TOKENS else [],
             arrow=before in {">", "→"},
-            opens=position == 0 or before in terms.FRESH_CLAUSE_BREAKS or before in {"(", ")"} or instructs or obliged,
+            opens=position == 0 or before in terms.FRESH_CLAUSE_BREAKS or before in {"(", ")"} or obliged
+            or (position == 1 and before == "," and lead in terms.SUBORDINATORS)
+            or (instructs and not (forbids and before in {"or", "nor"})),
             attributed=attributed,
             names_source=names_source,
             names_person=person,
@@ -232,6 +242,8 @@ def _attributes(clause: list[str]) -> bool:
         elif token == "own" and following in terms.OWN_ACCOUNT:
             return True
         elif token in terms.ALWAYS_REPORTED or (token in terms.STATEMENT_NOUNS and index and clause[index - 1] in terms.POSSESSIVE_PERSONS):
+            return True
+        elif token in terms.STANDING_WRITTEN and any(word in terms.QUOTED_WORDING for word in clause[:3]):
             return True
         elif token in terms.ATTRIBUTION_VERBS and not any(word in terms.OWN_VOICE for word in clause[max(0, index - 3):index]):
             return True

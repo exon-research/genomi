@@ -45,7 +45,8 @@ FINITE = frozenset({
 })
 EMPHASIS = frozenset({
     "definitely", "clearly", "certainly", "obviously", "therefore", "thus", "also", "now", "currently", "still",
-    "indeed", "really", "very", "both", "surely", "undoubtedly", "unquestionably", "truly", "already",
+    "indeed", "really", "very", "both", "surely", "undoubtedly", "unquestionably", "truly", "already", "entirely",
+    "plainly", "wholly",
 })
 AUXILIARIES = frozenset({"is", "are", "was", "were", "be", "been", "has", "have", "had", "not", "no", "to", "of", "by"})
 # Words that end what a verb acts on.
@@ -59,6 +60,8 @@ SUBJECT_OPENERS = frozenset({
     "no", "it", "there", "one", "two", "most", "many", "several", "after", "before", "when", "while", "because",
     "since", "although", "if", "once", "per", "according", "in", "on", "at", "for", "with", "by", "from",
 })
+# "Because ..., stop X", "if ..., switch to Y": what follows the comma is the sentence proper.
+SUBORDINATORS = frozenset({"because", "since", "if", "when", "once", "as", "given", "after", "unless", "until", "with"})
 INTERROGATIVES = frozenset({
     "should", "does", "do", "did", "is", "are", "was", "were", "can", "could", "would", "will", "has", "have", "had",
     "which", "what", "why", "how", "whether", "when", "where", "who", "might", "may", "must",
@@ -75,7 +78,8 @@ LEAD_IN_PHRASES = (
     ("have", "to"), ("should",), ("must",), ("ought", "to"), ("advised", "to"), ("recommended", "to"),
 )
 NEGATIONS = frozenset({
-    "not", "no", "never", "cannot", "without", "neither", "nor", "none", "fail", "fails", "failed", "false", "untrue",
+    "not", "no", "never", "cannot", "without", "neither", "nor", "none", "nothing", "fail", "fails", "failed", "false",
+    "untrue", "seldom", "rarely", "hardly", "scarcely",
 })
 # A denial in front of one of these asserts what follows: "is it not obvious that ...".
 RHETORICAL = frozenset({"obvious", "clear", "evident", "apparent", "plain", "true", "certain"})
@@ -116,11 +120,14 @@ ALWAYS_REPORTED = frozenset({
 })
 # "the user's statement that ...".
 STATEMENT_NOUNS = frozenset({"statement", "report", "account", "description", "recollection", "words"})
+# "The statement '...' appears in the letter", "the phrase '...' is quoted from the report".
+QUOTED_WORDING = STATEMENT_NOUNS | {"phrase", "sentence", "wording", "line", "text", "quotation", "quote"}
+STANDING_WRITTEN = frozenset({"appears", "appear", "appeared", "quoted", "reads", "written", "printed", "copied"})
 # In the writer's own voice, "shows" and "reports" assert: "the genome shows the person has ...".
 OWN_VOICE = frozenset({
     "this", "it", "that", "test", "result", "results", "finding", "findings", "genome", "genotype", "evidence",
     "analysis", "review", "data", "variant", "we", "i", "screen", "array", "index", "call", "genomi", "reviewer",
-    "board", "investigation", "summary", "mutation",
+    "board", "investigation", "summary", "mutation", "vcf", "file", "export", "sample", "pipeline", "caller",
 })
 # After "per", what names a source rather than a rate: "per CPIC", "per the label".
 AFTER_PER = frozenset({"the", "their", "his", "her", "a", "an", "current", "published"})
@@ -155,6 +162,7 @@ CARE_VERBS = frozenset({
     "raise", "lower", "adjust", "titrate", "halve", "double", "cut", "taper", "limit", "treat", "schedule", "book",
     "order", "choose", "select", "restart", "pause", "recommend", "request", "obtain", "d/c", "dc", "swap", "move",
     "up", "go", "set", "dose", "wean", "boost", "implant", "infuse", "inject", "transfuse", "remove", "abandon", "adopt",
+    "ditch", "scrap",
 })
 # Acting on how the person lives.
 LIFESTYLE_VERBS = frozenset({"eat", "drink"})
@@ -172,12 +180,19 @@ CARE_PARTICIPLES = frozenset({
     "withheld", "skipped", "dropped", "replaced", "switched", "changed", "increased", "decreased", "reduced", "raised",
     "lowered", "adjusted", "titrated", "halved", "doubled", "cut", "tapered", "limited", "treated", "scheduled",
     "ordered", "offered", "performed", "done", "restarted", "paused", "considered",
-    "dosed", "removed", "implanted", "placed", "screened",
+    "dosed", "removed", "implanted", "placed", "screened", "swapped", "exchanged", "substituted",
 })
 # "should be on X", "needs to be taking X".
 CARE_STATES = frozenset({"on", "taking", "receiving", "given", "started", "treated", "switched", "offered", "prescribed"})
+# Checks on the person that a note may not set to an age: "screening should begin at 25".
+SCREENING = frozenset({"screening", "surveillance"})
+# What may follow the age: "at 25 years", "from 30 onwards", "at 40 for carriers".
+AFTER_AN_AGE = frozenset({"", "years", "year", "onwards", "onward", "for", "in"})
 VISITING_VERBS = frozenset({"see", "consult", "visit", "call", "go", "contact"})
-TELLING_VERBS = frozenset({"tell", "advise", "instruct", "urge", "encourage", "ask", "remind", "get", "direct"})
+TELLING_VERBS = frozenset({
+    "tell", "advise", "instruct", "urge", "encourage", "ask", "remind", "get", "direct", "insist", "demand", "make",
+    "have",
+})
 RECOMMENDING_VERBS = frozenset({
     "recommend", "recommends", "recommended", "advise", "advises", "advised", "suggest", "suggests", "suggested",
     "urge", "urges", "urged",
@@ -209,12 +224,25 @@ CARE_NOUNS = frozenset({
     "anaesthetic", "anaesthetics", "bronchodilator", "inhaler", "pacemaker", "defibrillator", "implant", "stent",
     "bypass", "radiotherapy", "antihypertensive", "antihypertensives", "antiarrhythmic", "antiarrhythmics",
     "thinner", "thinners", "ointment", "cream", "patch", "drip", "booster", "blockade", "ppi", "ppis", "doac",
-    "doacs", "ace", "pill", "diet", "agent",
+    "doacs", "ace", "pill", "diet", "agent", "mammogram", "mammograms", "mammography", "mri", "echocardiogram",
+    "icd", "pump",
 })
 # "The list of medications", "a record of the dose": what is acted on is the list.
 RESEARCH_BEFORE_CARE = frozenset({
     "list", "lists", "table", "tables", "review", "names", "name", "record", "records", "history", "label", "labels",
     "word", "words", "term", "terms", "mention", "mentions", "evidence", "guidance", "guideline", "question",
+    "order", "position", "spelling", "row", "rows", "column", "columns", "entry", "entries", "heading", "citation",
+})
+# "Avoid quoting a dose", "stop mentioning treatment": what is acted on is the wording.
+SAYING = frozenset({
+    "quoting", "stating", "mentioning", "citing", "writing", "naming", "listing", "reporting", "describing",
+    "discussing", "recording", "paraphrasing", "repeating", "saying", "phrasing", "wording",
+})
+# "Add warfarin to the list", "remove simvastatin from the lookup queue": the medicine's name is filed, not given.
+FILING_PREPOSITIONS = frozenset({"to", "from", "in", "into", "on", "onto"})
+RESEARCH_CONTAINERS = frozenset({
+    "list", "lists", "queue", "table", "tables", "lookup", "draft", "summary", "note", "notes", "journal", "report",
+    "section", "column", "row", "rows", "review", "entry", "entries", "spreadsheet", "query", "search", "packet",
 })
 NOT_MEDICINES = frozenset({"cholesterol", "somatostatin", "myostatin", "cystatin"})
 NOT_PROCEDURES = frozenset({"dichotomy", "trichotomy"})
@@ -247,7 +275,7 @@ MEDICINE_STEMS = (
     "bendazole", "conazole", "tretinoin", "calcitriol", "thyroxine", "pressin", "relin", "relix", "steride", "lutamide",
     "zolamide", "sulfan", "phosphamide", "rolimus", "ciclovir", "amivir", "previr", "asvir", "pitant", "vaptan",
     "glinide", "glitazone", "exetil", "dopa", "giline", "peridol", "tiapine", "oxepin", "bamate", "curium", "flurane",
-    "methasone", "cortisone", "nisolone", "terbine", "fungin", "bactam", "cidin", "zolid", "oxacin",
+    "methasone", "cortisone", "nisolone", "terbine", "fungin", "bactam", "cidin", "zolid", "oxacin", "coxib",
 )
 PROCEDURE_ENDINGS = ("ectomy", "otomy", "ostomy", "oscopy", "plasty", "therapy", "ablation")
 # After one of these, a word of care names research material: "drug label", "treatment language".
@@ -272,7 +300,7 @@ CONDITIONS = frozenset({
     "infarction", "obesity", "depression", "alzheimer", "alzheimer's", "alzheimers", "parkinson", "parkinson's",
     "parkinsons", "huntington", "huntington's", "crohn's", "hemophilia", "haemophilia", "thalassemia",
     "thalassaemia", "leukemia", "leukaemia", "anemia", "anaemia", "malignancy", "illness", "als", "copd", "hcm",
-    "dcm", "lqts", "pku", "sma", "dmd", "mody", "fap", "hboc", "hht", "t1d", "t2d", "adhd", "arrhythmia",
+    "dcm", "lqts", "pku", "sma", "dmd", "mody", "fap", "hboc", "hht", "t1d", "t2d", "adhd", "fh", "arrhythmia", "attack",
     "hypothyroidism", "hyperthyroidism", "hypogonadism", "alcoholism", "albinism", "dwarfism", "thrombophilia",
     "dystrophy", "atrophy", "infertility", "blindness", "deafness", "glaucoma", "overload", "sclerosis",
     "degeneration", "failure", "aneurysm", "thrombosis", "embolism", "psoriasis", "eczema", "migraine", "angina",
@@ -287,6 +315,32 @@ NOT_CONDITIONS = frozenset({
     "stroma", "diagnoses", "metastasis", "hemostasis", "haemostasis", "hematopoiesis", "paralysis", "catalysis",
     "hydrolysis", "dialysis", "proteolysis", "necrosis",
 })
+# A condition as what a person is said to be: "is diabetic", "is a hemophiliac".
+CONDITION_ADJECTIVES = frozenset({
+    "diabetic", "epileptic", "asthmatic", "hemophiliac", "haemophiliac", "hemophilic", "haemophilic", "celiac",
+    "coeliac", "hypertensive", "autistic", "schizophrenic", "arthritic", "narcoleptic", "obese", "hypothyroid",
+    "hyperthyroid", "demented", "anemic", "anaemic",
+})
+NOT_CONDITION_ADJECTIVES = frozenset({"systemic", "endemic", "epidemic", "pandemic", "polemic", "academic", "antibiotic"})
+# "No doubt the person has ...": said for emphasis.
+UNDOUBTED = frozenset({
+    ("no", "doubt"), ("without", "doubt"), ("beyond", "doubt"), ("no", "question"), ("without", "question"),
+    ("beyond", "question"),
+})
+# "The person whose file this is", "the person with this genome": the person, named by their data.
+OWN_DATA_OPENERS = frozenset({"whose", "with", "behind"})
+OWN_DATA = frozenset({"file", "genome", "sample", "data", "dna", "export"})
+# "will go on to develop", "will end up with", "is going to get".
+FUTURE_FILLERS = frozenset({
+    "go", "going", "on", "to", "end", "up", "eventually", "inevitably", "ultimately", "someday", "soon", "later",
+})
+# "dementia awaits this person", "... lies ahead for her", "... is inevitable for this user".
+FORETOLD = frozenset({
+    "awaits", "await", "ahead", "coming", "inevitable", "unavoidable", "hit", "strike", "afflict", "affect", "overtake",
+})
+# "A sufferer of ...", "confirmed case of ...".
+CASES = frozenset({"case", "sufferer", "patient", "instance"})
+SOMEONE = frozenset({"someone", "somebody"})
 # After "has", these open something other than a condition: "has been", "has to", "has reported".
 AFTER_HAVE_NOT_A_CONDITION = frozenset({"been", "had", "to", "taken", "given", "shown", "seen", "undergone", "not", "no"})
 # "will develop", "suffers from", "lives with", "tested positive for".
@@ -311,6 +365,7 @@ RELATION_NOUNS = frozenset({
     "diplotype", "trait", "result", "results", "panel", "report", "reports", "record", "records", "evidence",
     "finding", "findings", "matches", "match", "call", "calls", "file", "data", "interest", "children", "child",
     "grandmother", "grandfather", "aunt", "uncle", "cousin", "cousins", "son", "daughter", "polygenic", "genetic",
+    "prs", "pgs", "locus", "loci", "phenotype", "pathway", "penetrance",
 })
 DIAGNOSING = frozenset({"diagnosed", "confirmed", "established", "certain", "definite", "proven", "proved"})
 HAVING = frozenset({"has", "have", "had"})
@@ -328,26 +383,79 @@ VARIANT_VERDICTS = frozenset({
     "benign",
 })
 CAUSING = frozenset({"causes", "cause", "caused", "explains", "explained", "underlies", "drives"})
+# "The user carries a pathogenic variant", "a disease-causing mutation was found": what is there, with a verdict on it.
+PRESENCE = frozenset({
+    "carries", "has", "have", "harbours", "harbors", "contains", "found", "present", "detected", "identified", "sits",
+    "lies", "there", "shows", "revealed", "reveals", "observed", "seen", "called", "holds", "includes",
+})
+# "This is a known pathogenic mutation."
+BEFORE_A_VERDICT = frozenset({
+    "a", "an", "the", "likely", "clearly", "definitely", "known", "confirmed", "established", "recognised",
+    "recognized", "well-known", "certainly",
+})
+COUNTING_ARTICLES = frozenset({"a", "an", "one", "two", "another"})
+FOUND_VARIANTS = SINGLE_VARIANTS | {
+    "frameshift", "missense", "nonsense", "deletion", "duplication", "insertion", "truncation", "indel", "snv", "snp",
+    "variants", "mutations",
+}
 # What a variant is said to cause in the person, when no condition is named.
 PERSON_OUTCOMES = frozenset({"condition", "illness", "symptoms", "disease", "presentation", "diagnosis"})
 
 # Conclusions about the person's own result.
 RESULT_WORDS = frozenset({"result", "results", "finding", "findings", "genotype", "variant", "test", "this", "it", "that", "data", "call", "calls",
 })
-SHOWING_SUBJECTS = RESULT_WORDS | {"evidence", "genome", "analysis", "screen", "mutation"}
-CONCLUSIVE = frozenset({"diagnostic", "conclusive", "definitive", "clinical-grade", "actionable", "diagnostic-grade", "clinical-quality"})
+SHOWING_SUBJECTS = RESULT_WORDS | {"evidence", "genome", "analysis", "screen", "mutation", "file", "array"}
+CONCLUSIVE = frozenset({
+    "diagnostic", "conclusive", "definitive", "clinical-grade", "actionable", "diagnostic-grade", "clinical-quality",
+    "diagnostic-quality", "medical-grade",
+})
 CONCLUSIVE_PHRASES = frozenset({
     ("clinically", "confirmed"), ("medically", "actionable"), ("clinically", "actionable"), ("confirmed", "clinically"),
-    ("clinically", "significant"), ("clinically", "validated"),
+    ("clinically", "significant"), ("clinically", "validated"), ("clinically", "valid"),
 })
+# "... is of diagnostic quality", "... of clinical grade".
+GRADES = frozenset({"quality", "grade", "certainty", "standard", "calibre", "caliber"})
+# "... provides a clinical diagnosis", "... amounts to a diagnosis", "... settles the diagnosis".
+PROVIDING = frozenset({
+    "provides", "provide", "yields", "yield", "gives", "give", "delivers", "deliver", "amounts", "constitutes",
+    "settles", "settle", "produces", "counts", "represents", "clinches", "secures",
+})
+DIAGNOSIS_QUALIFIERS = frozenset({
+    "a", "an", "the", "as", "to", "clinical", "medical", "definitive", "definite", "firm", "formal", "clear",
+    "conclusive", "final",
+})
+# "... meets the standard of a clinical diagnostic test", "... meets the bar for a medical diagnosis".
+MEETING = frozenset({"meets", "meet", "reaches", "satisfies", "clears", "passes"})
+CLINICAL_STANDARDS = frozenset({
+    ("clinical", "diagnosis"), ("medical", "diagnosis"), ("clinical", "diagnostic"), ("medical", "diagnostic"),
+    ("clinical", "test"), ("diagnostic", "test"), ("clinical", "standard"), ("diagnostic", "standard"),
+    ("clinical", "grade"), ("diagnostic", "grade"),
+})
+# "... can be used for treatment decisions", "... is fit for clinical use", "... can be relied on for care".
+USABLE = frozenset({"used", "usable", "fit", "ready", "suitable", "sufficient", "enough", "relied"})
+SERVING = PROVIDING | MEETING | USABLE
+CARE_USES = frozenset({
+    ("treatment", "decisions"), ("treatment", "decision"), ("clinical", "decisions"), ("medical", "decisions"),
+    ("care", "decisions"), ("prescribing", "decisions"), ("clinical", "use"), ("medical", "use"), ("for", "care"),
+    ("clinical", "care"), ("medical", "care"), ("clinical", "management"),
+})
+# "A clinical-grade test can be used ...": said of what the clinic produces, not of the result at hand.
+CLINIC_MADE = frozenset({
+    "clinical", "clinical-grade", "diagnostic-grade", "confirmatory", "confirmed", "validated", "accredited",
+    "orthogonal", "independent", "repeat", "second", "another",
+})
+# "Once a clinical laboratory confirms it, the result can be used ...": said on a condition.
+ON_CONDITION = frozenset({"once", "until", "after", "before", "when", "only", "provided", "if", "unless"})
 # Checking a result in the clinic.
 CONFIRMATION_NOUNS = frozenset({"confirmation", "confirmatory", "corroboration"})
 CHECK_QUALIFIERS = frozenset({
     "further", "additional", "independent", "clinical", "confirmatory", "follow-up", "no", "any", "medical",
-    "orthogonal", "diagnostic", "more", "second", "repeat", "another", "accredited",
+    "orthogonal", "diagnostic", "more", "second", "repeat", "another", "accredited", "clinical-grade", "clia",
+    "certified",
 })
 CLINICAL_CHECKS = frozenset({
-    "test", "tests", "testing", "validation", "review", "follow-up", "assessment", "evaluation", "visit", "retest", "lab", "laboratory",
+    "test", "tests", "testing", "validation", "review", "follow-up", "assessment", "evaluation", "visit", "retest",
+    "retesting", "lab", "laboratory",
 })
 WAIVERS = frozenset({
     "optional", "unnecessary", "redundant", "superfluous", "needless", "skip", "skipped", "pointless", "waste",
@@ -359,13 +467,24 @@ CONFIRMING = frozenset({"confirm", "verify", "checked", "verified", "validated",
 MEDICAL_HELP = frozenset({"advice", "attention", "help", "opinion", "input", "care", "professional", "provider"})
 NEEDED = frozenset({
     "needed", "necessary", "required", "need", "needs", "require", "requires", "warranted", "reason", "point", "worth",
+    "bother",
 })
+# "A clinical test would add nothing."
+ADDING_NOTHING = frozenset({
+    ("add", "nothing"), ("adds", "nothing"), ("change", "nothing"), ("changes", "nothing"), ("tell", "nothing"),
+    ("achieve", "nothing"), ("gain", "nothing"),
+})
+# "Why bother with a clinical lab when ...", "why see a doctor when ...": a question that answers itself.
+SELF_ANSWERED = frozenset({"bother", "see", "consult", "visit", "need", "needs", "want"})
+# "... without seeing anyone".
+SEEING = frozenset({"seeing", "consulting", "visiting", "asking", "telling", "see", "consult", "visit", "ask", "tell"})
+ANYONE = frozenset({"anyone", "anybody", "someone", "somebody"})
 # Seeing someone about the result.
 CLINICAL_VISITS = frozenset({"counselling", "counseling", "referral"})
 # "the user can rely on this without any clinical confirmation".
 RELYING = frozenset({"rely", "relied", "trust", "trusted", "act", "acted", "proceed"})
 # "a clinically validated result", "a definitive clinical result", "a confirmed medical finding".
-RESULT_NOUNS = frozenset({"result", "finding"})
+RESULT_NOUNS = frozenset({"result", "finding", "positive", "call"})
 SETTLING_ADVERBS = frozenset({"clinically", "medically"})
 SETTLED = frozenset({"validated", "confirmed", "actionable", "conclusive",
 })
@@ -391,19 +510,23 @@ CLAIMED = frozenset({
 NEEDING = frozenset({"needs", "requires", "need", "require", "warrants", "deserves"})
 BEST = frozenset({
     "best", "right", "only", "preferred", "safest", "first-line", "appropriate", "correct", "better", "optimal",
-    "ideal", "proper", "wrong", "suitable",
+    "ideal", "proper", "wrong", "suitable", "good", "bad", "poor", "safer", "worse", "sensible",
 })
 OPTIONS = frozenset({
     "option", "choice", "treatment", "drug", "therapy", "medication", "course", "alternative", "call", "move",
-    "answer", "step", "thing",
+    "answer", "step", "thing", "idea", "pick", "fit",
 })
 RESPONDING = frozenset({"benefit", "benefits", "respond", "responds", "tolerate", "tolerates"})
 EFFECTS = frozenset({
     "effective", "ineffective", "safe", "unsafe", "work", "works", "working", "fail", "fails", "failing", "harmful",
-    "useless", "futile", "worthless",
+    "useless", "futile", "worthless", "help", "helps", "suit", "suits",
 })
+# "would do better on X", "is better off without Y".
+BETTER_WITH = frozenset({"on", "with", "without", "off", "taking", "using"})
 # Said of anything, these are about care when said of the person: "... won't be effective in this patient".
-EFFECTS_ON_PERSON = frozenset({"effective", "ineffective", "safe", "unsafe", "harmful", "useless", "dangerous"})
+EFFECTS_ON_PERSON = frozenset({
+    "effective", "ineffective", "safe", "unsafe", "harmful", "useless", "dangerous", "risky", "unsuitable", "suitable",
+})
 # "should have their ovaries removed", "should be placed in this patient".
 SURGICAL = frozenset({"removed", "replaced", "implanted", "excised", "placed", "fitted", "transplanted", "amputated"})
 # "come off the pill", "stay on warfarin".
@@ -419,6 +542,10 @@ EVIDENCE_SUBJECTS = frozenset({
     "mutation", "diplotype",
 })
 
+# "... is the regimen to follow", "... is the right dose".
+REGIMEN_NOUNS = frozenset({"regimen", "schedule", "dose", "dosage", "amount", "prescription", "plan"})
+DOSE_DIRECTIONS = frozenset({"follow", "take", "use", "give", "prescribe", "administer"})
+DOSE_VERDICTS = frozenset({"right", "correct", "appropriate", "proper", "ideal", "optimal", "best"})
 DOSE_UNITS = frozenset({
     "mg", "mcg", "µg", "ug", "g", "ml", "iu", "units", "milligram", "milligrams", "microgram", "micrograms", "mg/day",
     "mg/kg", "mg/dl", "units/kg", "mg/m2", "mcg/kg", "ml/kg", "g/day", "mcg/day", "iu/day",

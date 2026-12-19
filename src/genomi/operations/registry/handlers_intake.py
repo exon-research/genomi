@@ -171,7 +171,11 @@ def _keep_journal_of_earlier_index(parsed: JsonObject, intake_path: Path, base: 
         if not extended and not same_path:
             continue
         if not runtime_context.agi_access_approved(earlier):
-            if journal.genome_journal_entry_count(Path(earlier["project_dir"]), str(earlier["agi_id"])):
+            try:
+                kept_apart = journal.genome_journal_entry_count(Path(earlier["project_dir"]), str(earlier["agi_id"]))
+            except (journal.JournalError, sqlite3.Error, OSError):
+                kept_apart = 1  # A journal that does not open here may still hold entries.
+            if kept_apart:
                 parsed.setdefault("warnings", []).append({
                     "code": "earlier_index_journal_not_kept:ask_user_to_approve_earlier_index_then_parse_again",
                     "earlier_agi_id": earlier["agi_id"],

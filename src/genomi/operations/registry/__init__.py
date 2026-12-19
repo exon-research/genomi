@@ -135,6 +135,7 @@ from .handlers_agi_lifecycle import (
     _genomi_clear_selection,
     _genomi_describe_context,
     _genomi_rename_user,
+    _genomi_list_privacy_activity,
     _genomi_revoke_agi_access,
     _genomi_select_user,
     _genomi_set_default_user,

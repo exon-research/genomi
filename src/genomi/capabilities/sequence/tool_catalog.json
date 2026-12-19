@@ -480,7 +480,7 @@
     "sequence.run_experiment_design_model": {
       "capability": "sequence",
       "namespace": "sequence",
-      "description": "Run an experiment design model installed on this machine, in a process without network access, on one checked protein substitution.",
+      "description": "Run a blinded experiment design model installed on this machine, in a process without network access, for one checked protein substitution. The model is given no sequence, and its design holds no text it wrote.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -491,21 +491,34 @@
             "type": "string"
           },
           "objective": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 500
           },
           "required_arm_classes": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,99}$"
             },
-            "maxItems": 12
+            "minItems": 1,
+            "maxItems": 12,
+            "uniqueItems": true,
+            "default": [
+              "assay_negative_control",
+              "functional_loss_control",
+              "test_variant",
+              "wild_type_reference"
+            ]
           },
           "readouts": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,99}$"
             },
-            "maxItems": 12
+            "minItems": 1,
+            "maxItems": 12,
+            "uniqueItems": true
           },
           "model": {
             "type": "string"
@@ -515,7 +528,6 @@
           "protein_sequence",
           "substitution",
           "objective",
-          "required_arm_classes",
           "readouts"
         ],
         "additionalProperties": false

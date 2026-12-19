@@ -137,6 +137,7 @@ def set_active_agi_from_source(
                 context,
                 agi_id,
                 reason="User supplied a genome source path in this session.",
+                basis="genome_source_supplied",
             )
         save_context_and_registry(context, registry, root)
         return run
@@ -168,6 +169,10 @@ def clear_active_genome_index(*, forget_active_genome_indexes: bool = False, roo
         previous = context.get("active_agi_id")
         context["active_agi_id"] = None
         context["active_user_id"] = None
+        from .privacy_activity import GENOME_ACCESS_REVOKED, stage_privacy_event
+
+        for ended_agi_id in context.get(AGI_ACCESS_KEY) or {}:
+            stage_privacy_event(context, GENOME_ACCESS_REVOKED, agi_id=str(ended_agi_id), basis="selection_cleared")
         context[AGI_ACCESS_KEY] = {}
         if forget_active_genome_indexes:
             context["agis"] = {}

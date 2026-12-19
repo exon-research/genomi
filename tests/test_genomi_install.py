@@ -64,6 +64,23 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
         self.assertTrue(commands)
         self.assertTrue(all(command.startswith("genomi install --libraries ") for command in commands))
 
+    def test_install_seals_a_journal_written_by_an_earlier_genomi(self) -> None:
+        from genomi.capabilities.journal import journal
+        from genomi.capabilities.journal.journal import _store
+
+        call_operation("journal.append_entry", {"scope": "project", "entry_type": "observation", "content": "A note."})
+        path = journal.journal_db_path("project")
+        with _store._connect(path) as connection:
+            path.write_bytes(connection.serialize())
+        # As this computer was before its earlier journals were listed.
+        (self.genomi_home / "journals" / "earlier-journals.json").unlink()
+        self.assertEqual(call_operation("genomi.install", {})["journal_sealing"], {
+            "status": "completed", "sealed_journal_count": 1, "not_sealed_journal_count": 0, "waiting_for_folder_count": 0,
+        })
+        self.assertTrue(path.read_bytes().startswith(b"GENOMI-SEALED-SQLITE"))
+        found = call_operation("journal.search_entries", {"scope": "project"})["entries"]
+        self.assertEqual([entry["content"] for entry in found], ["A note."])
+
     def test_install_schedules_only_a_pinned_agi_even_after_source_removal(self) -> None:
         run = registered_snapshot(self.genomi_home)
         with mock.patch("genomi.runtime.background_jobs.start_operation_job", return_value={

@@ -38,6 +38,7 @@ from .handlers_agi_lifecycle import (
     _genomi_move_originals,
     _genomi_remove_agi,
     _genomi_rename_user,
+    _genomi_list_privacy_activity,
     _genomi_revoke_agi_access,
     _genomi_select_user,
     _genomi_set_default_user,
@@ -191,6 +192,7 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.approve_access', _genomi_approve_agi_access),
     Operation('active_genome_index.revoke_access', _genomi_revoke_agi_access),
     Operation('active_genome_index.list', _genomi_list_agis),
+    Operation('active_genome_index.list_privacy_activity', _genomi_list_privacy_activity),
     Operation('active_genome_index.migrate', _agi_migrate),
     Operation('active_genome_index.archive_originals', _agi_archive_originals),
     Operation('active_genome_index.extract_originals', _agi_extract_originals),
@@ -425,14 +427,15 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
     operation = get_operation(name)
     safe_params = params
     try:
-        session_gates.require_public_lookup_approval(operation, safe_params)
         with research_parameters(operation.input_schema.get('properties', {}), safe_params) as overrides, \
                 session_gates.approved_reads(operation, safe_params) as withheld_for:
             if any(safe_params.get(key) for key in ("matches", "db", "shared_db")):
                 from .agi_access import require_artifact_access
 
                 require_artifact_access(safe_params)
-            result = operation.handler(safe_params)
+            # The last gate: a request refused above was never the person's to approve or to see as sent.
+            with session_gates.public_lookup(operation, safe_params):
+                result = operation.handler(safe_params)
             if overrides and isinstance(result, dict):
                 result = dict(result, research_parameters=overrides)
             if withheld_for and isinstance(result, dict):

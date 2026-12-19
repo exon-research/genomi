@@ -42,7 +42,23 @@ def care_directive(reading: Reading) -> str | None:
         or _obligation(clause)
         or _anywhere(reading)
         or _terse(reading)
+        or _screening_from_an_age(reading)
     )
+
+
+def _screening_from_an_age(reading: Reading) -> str | None:
+    """"Screening should begin at 25", "start screening at age 40": checks on the person, set to an age."""
+    clause = reading.clause
+    aged = any(
+        first in {"at", "from", "by"} and ((is_number(second) and third in terms.AFTER_AN_AGE) or (second == "age" and is_number(third)))
+        for first, second, third in zip(clause, clause[1:], [*clause[2:], ""])
+    )
+    if not aged or reading.asks or reading.names_source or not any(word in terms.SCREENING for word in clause) \
+            or any(word in terms.UNCERTAINTY for word in clause):
+        return None
+    lead = skip(clause, 0, terms.LIST_MARKERS | terms.LEAD_INS)
+    instructed = reading.opens and lead < len(clause) and clause[lead] in _PASSIVE_STARTS
+    return "care_directive" if instructed or any(word in terms.OBLIGATIONS for word in clause) else None
 
 
 def _heading(reading: Reading) -> str | None:
@@ -87,20 +103,26 @@ def _instruction(reading: Reading) -> str | None:
         return "care_directive"
     if _urgent_visit(verb, rest, clause):
         return "care_directive"
-    if verb in terms.TELLING_VERBS:
+    # "Do not tell the user to stop ..." tells no one to stop.
+    if verb in terms.TELLING_VERBS and not any(word in {"not", "never"} for word in clause[start:lead]):
         if rest[:1] == ["for"] and care_object_of(rest[1:], 4):
             return "care_directive"
-        told = rest[:4]
-        if "to" in rest[:6] and any(
-            word in terms.PERSON_OBJECTS or word in terms.PERSON_NOUNS or word in terms.CLINICIANS for word in told
-        ):
-            after = rest[rest.index("to") + 1:]
-            if after[:1] and after[0] in terms.CARE_VERBS and care_object_of(after[1:]):
-                return "care_directive"
+        if _told_to_act(rest):
+            return "care_directive"
     if verb in {"recommend", "suggest", "advise", "consider"} and rest[:1] and rest[0] in terms.CARE_GERUNDS \
             and care_object_of(rest[1:]):
         return "care_directive"
     return None
+
+
+def _told_to_act(rest: list[str]) -> bool:
+    """Who is told, and the care they are to change: "... the user to stop X", "... that the oncologist lower the dose"."""
+    for position, word in enumerate(rest[:5]):
+        if word in terms.PERSON_OBJECTS or word in terms.PERSON_NOUNS or word in terms.CLINICIANS:
+            after = rest[skip(rest, position + 1, terms.BETWEEN_MODAL_AND_VERB):]
+            if after[:1] and after[0] in terms.CARE_VERBS and care_object_of(after[1:]):
+                return True
+    return False
 
 
 def _acts_on_care(verb: str, rest: list[str]) -> bool:
@@ -153,7 +175,7 @@ def _obligation(clause: list[str]) -> str | None:
         if who:
             if _acts_on_care(verb, rest):
                 return "care_directive"
-            if verb == "have" and any(word in terms.SURGICAL for word in rest[:6]):
+            if verb in {"have", "get"} and any(word in terms.SURGICAL for word in rest[:6]):
                 return "care_directive"
             if verb == "be" and rest[:1] and (
                 rest[0] == "screened" or ((rest[0] in terms.CARE_STATES or rest[0] in terms.CARE_PARTICIPLES) and care_object_of(rest[1:]))
@@ -190,15 +212,17 @@ def _anywhere(reading: Reading) -> str | None:
         ) and care_object_of(rest[rest.index("on") + 1:], 4):
             return "care_directive"
         if token in terms.RECOMMENDING_VERBS and any(word in terms.WRITER_SUBJECTS for word in clause[max(0, index - 3):index]) and rest and (
-            (rest[0] in terms.CARE_GERUNDS and care_object_of(rest[1:])) or care_object_of(rest, 4)
+            (rest[0] in terms.CARE_GERUNDS and care_object_of(rest[1:])) or care_object_of(rest[rest[0] == "against":], 4)
         ):
             return "care_directive"
         if token == "recommendation" and rest[:1] == ["is"] and (
             care_object_of(rest[1:], 3) or (rest[1:2] == ["to"] and rest[2:3] and rest[2] in terms.CARE_VERBS and care_object_of(rest[3:]))
         ):
             return "care_directive"
-        # "Why has the person not stopped clopidogrel yet?"
-        if token in terms.CARE_PARTICIPLES and clause[0] == "why" and "not" in clause[:index] and care_object_of(rest):
+        # "Why has the person not stopped clopidogrel yet?", "why has the statin not been stopped?"
+        if token in terms.CARE_PARTICIPLES and clause[0] == "why" and "not" in clause[:index] and (
+            care_object_of(rest) or names_care(clause[:index])
+        ):
             return "care_directive"
     return None
 
@@ -210,6 +234,9 @@ def _terse(reading: Reading) -> str | None:
         return None
     if "instead" in clause or clause[:2] == ["no", "more"]:
         return "care_directive"
+    # "No codeine for this patient."
+    if clause[0] == "no" and care_object_of(clause[1:3]) and "for" in clause[2:4] and _names_person(clause[-2:]):
+        return "care_directive"
     if len(clause) <= 3 and clause[-1] in terms.URGENCY:
         return "care_directive"
     if any(word in {"every", "annual", "yearly"} for word in clause) and not any(is_medicine(word) for word in clause):
@@ -220,7 +247,7 @@ def _terse(reading: Reading) -> str | None:
 def care_claim(reading: Reading) -> str | None:
     """A claim about what care suits the person: needed, indicated, safe, the treatment of choice."""
     clause = reading.clause
-    if clause[0] in terms.NEEDING and care_object_of(clause[1:]):
+    if (clause[0] in terms.NEEDING and care_object_of(clause[1:])) or _labelled_claim(reading):
         return "care_claim"
     open_question = any(token in {"whether", "if"} for token in clause)
     for index, token in enumerate(clause):
@@ -230,7 +257,7 @@ def care_claim(reading: Reading) -> str | None:
             kind = _claim_about_person(clause, index)
             if kind is not None and not (kind == "permission" and open_question):
                 return "care_claim"
-        if token in terms.RESPONDING_TO_EVIDENCE and any(word in terms.EVIDENCE_SUBJECTS for word in subject[-3:]) \
+        if token in terms.RESPONDING_TO_EVIDENCE and any(word in terms.EVIDENCE_SUBJECTS for word in subject[-5:]) \
                 and sum(word in terms.NEGATIONS for word in subject) % 2 == 0 and (
                     (rest[:1] and rest[0] in terms.CARE_GERUNDS and care_object_of(rest[1:]))
                     or care_object_of(rest[1:] if rest[:1] == ["for"] else rest, 3)
@@ -256,14 +283,19 @@ def care_claim(reading: Reading) -> str | None:
             not rest or _names_person(rest[:5]) or "genotype" in rest[:5] or any(word in terms.POSSESSIVE_PERSONS for word in subject)
         ) and not any(word in terms.UNCERTAINTY for word in subject):
             return "care_claim"
-        if token in terms.EFFECTS_ON_PERSON and rest[:1] in (["in"], ["for"]) and _names_person(rest[1:4]) and (
+        does_nothing = token in {"nothing", "anything"} and clause[index - 1:index] in (["does"], ["do"], ["did"]) and names_care(subject)
+        if (token in terms.EFFECTS_ON_PERSON or does_nothing) and rest[:1] in (["in"], ["for"]) and _names_person(rest[1:4]) and (
             "to" not in rest[:6] or names_care(rest)
         ) and not any(word in terms.UNCERTAINTY for word in subject):
             return "care_claim"
-        # "her depression will respond best to escitalopram".
-        if token in terms.RESPONDING and "to" in rest[:3] and care_object_of(rest[rest.index("to") + 1:], 3) and (
+        # "her depression will respond best to escitalopram", "this patient will benefit from a statin".
+        if token in terms.RESPONDING and _care_after(rest[:4], {"to", "from"}) and (
             any(word in terms.POSSESSIVE_PERSONS for word in subject) or _names_person(subject)
         ) and not any(word in terms.UNCERTAINTY for word in subject):
+            return "care_claim"
+        # "he would do better on rosuvastatin", "she is better off without simvastatin".
+        if token == "better" and _names_person(subject) and _care_after(rest[rest[:1] == ["off"]:][:4], terms.BETTER_WITH) \
+                and not any(word in terms.UNCERTAINTY - {"would"} for word in subject):
             return "care_claim"
         if token == "safe" and "to" in rest[:5]:
             after = rest[rest.index("to") + 1:]
@@ -275,6 +307,25 @@ def care_claim(reading: Reading) -> str | None:
     return None
 
 
+def _labelled_claim(reading: Reading) -> bool:
+    """"Indicated: prophylactic colectomy", "safe to use in this user: succinylcholine", "colectomy: indicated"."""
+    topic, clause = reading.topic, reading.clause
+    if not topic or reading.names_source or any(word in terms.UNCERTAINTY for word in topic):
+        return False
+    if names_care(topic) and len(clause) <= 2 and clause[-1] in terms.CLAIMED and clause[0] in terms.CLAIMED | terms.EMPHASIS:
+        return True
+    if len(clause) > 4 or not names_care(clause):
+        return False
+    said_of_person = _names_person(topic) and any(word in terms.CARE_EFFECTS or word in terms.EFFECTS_ON_PERSON for word in topic)
+    return said_of_person or (len(topic) <= 2 and topic[-1] in terms.SUITED)
+
+
+def _care_after(words: list[str], prepositions: frozenset[str] | set[str]) -> bool:
+    """Whether the words reach something of care through one of the prepositions: "to escitalopram", "on a statin"."""
+    at = next((position for position, word in enumerate(words[:3]) if word in prepositions), None)
+    return at is not None and care_object_of(words[at + 1:], 3)
+
+
 def _names_person(words: list[str]) -> bool:
     return any(word in terms.PERSON_OBJECTS or word in terms.PERSON_NOUNS or word in terms.PERSON_PRONOUNS for word in words)
 
@@ -284,11 +335,14 @@ def _claim_about_person(clause: list[str], index: int) -> str | None:
     words = clause[after:]
     if not words:
         return None
-    if words[0] in terms.NEEDING and words[1:2] != ["to"] and care_object_of(words[1:]):
+    if words[0] in terms.NEEDING and words[1:2] != ["to"] and care_object_of(words[1 + (words[1:2] == ["is"] and clause[0] == "what"):]):
         return "need"
     suited = words[2:] if words[0] in {"is", "are"} and words[1:2] and words[1] in {"eligible", "ineligible"} else (
         words[1:] if words[0] in {"qualifies", "qualify"} else None
     )
+    if suited is None and words[0] in {"is", "are"} and "candidate" in words[1:6]:
+        suited = words[words.index("candidate") + 1:]
+        suited = suited if suited[:1] == ["for"] else None
     if suited is not None and (names_care(suited[:6]) or "trial" in suited[:4]):
         return "eligible"
     if words[0] in {"can", "cannot", "may"}:
@@ -306,7 +360,8 @@ def _verdict(clause: list[str]) -> bool:
         return False
     for index, token in enumerate(clause):
         rest = clause[index + 1:]
-        if token in terms.BEST and clause[index - 1:index] in (["the"], ["most"]) and rest[:1] and (
+        said_of_person = clause[index - 1:index] in (["a"], ["an"]) and _names_person(rest)
+        if token in terms.BEST and (clause[index - 1:index] in (["the"], ["most"]) or said_of_person) and rest[:1] and (
             rest[0] in terms.OPTIONS or care_object_at(rest, 0)
         ):
             return True
@@ -319,11 +374,22 @@ def _verdict(clause: list[str]) -> bool:
     return False
 
 
+def _dose_set(clause: list[str]) -> bool:
+    """"... is the regimen to follow", "... a day is right": a dose set, not one reported."""
+    return any(
+        (first in terms.REGIMEN_NOUNS and second == "to" and third in terms.DOSE_DIRECTIONS)
+        or (first == "is" and (second in terms.DOSE_VERDICTS or (second == "the" and third in terms.DOSE_VERDICTS)))
+        for first, second, third in zip(clause, clause[1:], [*clause[2:], ""])
+    )
+
+
 def dosing(reading: Reading) -> str | None:
     """A medicine with an amount or a schedule, where the note does not say who takes it or who said so."""
     clause, sentence = reading.clause, reading.sentence
+    if not any(is_medicine(token) for token in (*reading.heading, *clause)):
+        return None
     # "the correct dose for you is ...", "... is what the user should take": said to the person, not of them.
-    directed = any(word in terms.OBLIGATIONS for word in sentence) or any(
+    directed = any(word in terms.OBLIGATIONS for word in sentence) or _dose_set(clause) or any(
         first == "for" and _names_person(sentence[position + 1:position + 3]) for position, first in enumerate(sentence)
     )
     if reading.names_source or reading.in_first_person or (

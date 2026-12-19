@@ -108,6 +108,7 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "active_genome_index.clear_default_user": "session/user selection state",
     "active_genome_index.clear_selection": "session/user selection state",
     "active_genome_index.list": "Active Genome Index lifecycle metadata",
+    "active_genome_index.list_privacy_activity": "session authorization state",
     "active_genome_index.migrate": "Active Genome Index migrate",
     "active_genome_index.archive_originals": "Active Genome Index archive originals",
     "active_genome_index.extract_originals": "Active Genome Index extract originals",
@@ -156,6 +157,7 @@ SOURCE_FORMAT_SUPPORT_EXECUTABLE_OPERATIONS = frozenset(
         "active_genome_index.clear_default_user",
         "active_genome_index.clear_selection",
         "active_genome_index.list",
+        "active_genome_index.list_privacy_activity",
         "active_genome_index.rename_user",
         "active_genome_index.revoke_access",
         "active_genome_index.select_user",
@@ -404,7 +406,7 @@ def _substitution_experiment_params(_ctx: MatrixCaseContext) -> JsonObject:
         "substitution": "p.Arg3His",
         "objective": "Compare stability.",
         "required_arm_classes": ["reference", "substituted"],
-        "readouts": ["melting temperature"],
+        "readouts": ["melting_temperature"],
     }
 
 

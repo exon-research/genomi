@@ -213,6 +213,13 @@ machine paths used for intake, local grants, unrelated history, installed
 libraries and research journals. A restored snapshot has no link to the old
 machine's original paths. Selection and private reads remain session-scoped.
 
+A journal file is encrypted as a whole. Its key is kept in the operating
+system keyring when the machine has one, and otherwise in a private file
+under `store-keys` in Genomi's data root, never beside the journal. A copy
+of the journal file alone cannot be read, on this machine or another. To
+move a genome's journal to another computer, use an encrypted transfer,
+which carries its entries.
+
 **Backups and local archives contain sensitive genetic data and are
 unencrypted.** Raw deliveries can contain identifying names and metadata.
 Keep them on protected storage. A local archive on the same disk cannot

@@ -277,6 +277,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "active_genome_index.move_originals": "Moving confirmed originals into Genomi storage",
     "active_genome_index.approve_access": "Using Genomi to approve Active Genome Index access",
     "active_genome_index.revoke_access": "Using Genomi to revoke Active Genome Index access",
+    "active_genome_index.list_privacy_activity": "Using Genomi to list approvals and public lookups",
     "genomi.invoke": "Using Genomi to dispatch a capability tool",
     "genomi.list_resources": "Using Genomi to list public capabilities",
     "genomi.check_libraries": "Using Genomi to check installed libraries",

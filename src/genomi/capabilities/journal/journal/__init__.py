@@ -23,6 +23,8 @@ from ._reading import (
     search_entries,
     summarize_notebook,
 )
+from ._clinical_wording import first_clinical_statement
+from ._sealing import seal_earlier_journals
 from ._store import journal_db_path, scope_label
 from ._writing import append_entry
 from ._transfer import (
@@ -34,6 +36,8 @@ from ._transfer import (
 )
 
 __all__ = [
+    "first_clinical_statement",
+    "seal_earlier_journals",
     "AMENDMENT_TYPES",
     "CLAIM_LIKE_ENTRY_TYPES",
     "DECISION_STATUSES",

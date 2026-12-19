@@ -226,3 +226,25 @@ def test_variant_checkpoint_revalidates_inputs_and_output_bytes(tmp_path):
     reference.write_text(">1\n" + "T" * 300 + "\n")
     with pytest.raises(ValueError, match="M5"):
         derive()
+
+
+def test_a_file_rewritten_in_place_within_one_clock_tick_gets_a_new_digest(tmp_path, monkeypatch):
+    import os
+
+    from genomi.runtime import paths
+
+    source = tmp_path / "calls.vcf"
+    source.write_bytes(b"first")
+    before = source.stat()
+    monkeypatch.setattr(paths.time, "time_ns", lambda: before.st_ctime_ns + 1_000_000)  # a millisecond after the write
+    first = paths.vcf_content_hash(source)
+    # The same size, modification time and change time: nothing a file system records tells the two apart.
+    source.write_bytes(b"other")
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    monkeypatch.setattr(type(source), "stat", lambda self, **_: before)
+    assert paths.vcf_content_hash(source) != first
+    # Once the file has been still for longer than a clock tick, its digest is read once and remembered.
+    monkeypatch.setattr(paths.time, "time_ns", lambda: before.st_ctime_ns + 5_000_000_000)
+    read = []
+    monkeypatch.setattr(paths, "_file_sha256", lambda path: read.append(path) or "digest")
+    assert [paths.vcf_content_hash(source), paths.vcf_content_hash(source)] == ["digest", "digest"] and len(read) == 1

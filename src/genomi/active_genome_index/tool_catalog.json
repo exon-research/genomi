@@ -25,6 +25,7 @@
         "active_genome_index.extract_originals",
         "active_genome_index.inspect_reads",
         "active_genome_index.list",
+        "active_genome_index.list_privacy_activity",
         "active_genome_index.migrate",
         "active_genome_index.move_originals",
         "active_genome_index.prepare_transfer",
@@ -627,6 +628,39 @@
       "produces": [
         "active_genome_index_records",
         "user_registry_metadata"
+      ],
+      "context_optional": [],
+      "privacy_scope": "metadata_only",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [],
+      "data_access": [
+        "local_artifact_metadata"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.list_privacy_activity": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "List what the person approved and which public lookups Genomi ran on this computer, newest first, without the content of any request or result.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "context",
+      "requires": [],
+      "produces": [
+        "privacy_activity"
       ],
       "context_optional": [],
       "privacy_scope": "metadata_only",

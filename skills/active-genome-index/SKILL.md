@@ -22,6 +22,7 @@ tools:
   - active_genome_index.clear_selection
   - active_genome_index.revoke_access
   - active_genome_index.list
+  - active_genome_index.list_privacy_activity
   - active_genome_index.migrate
   - active_genome_index.archive_originals
   - active_genome_index.extract_originals
@@ -178,6 +179,14 @@ List users and Active Genome Index records.
 **Use when**: The user asks what AGIs or users exist, or gives a vague AGI lifecycle request that needs disambiguation before selecting exact records.
 
 **Result semantics**: Returns structured `users` and `active_genome_indexes`; AGI records include IDs, hashes, names, typed source references, source metadata, linked users, readiness, and artifact availability. It does not approve private reads.
+
+### active_genome_index.list_privacy_activity
+
+**Use when**: The person asks what they approved, what left this computer, or what Genomi looked up for them.
+
+**Params**: `limit` (integer [1, 500] = 50).
+
+**Result semantics**: `privacy_activity` lists events newest first. `genome_access_approved` names the index and its `basis` (`approval_given`, `genome_source_supplied`, `backup_restored` or `reanalysis_confirmed`), with `read_target_counts` and `public_lookups` when the approval was limited. `genome_access_revoked` names the index and its `basis` (`approval_withdrawn`, `selection_cleared`, `genome_removed` or `index_replaced`). `public_lookups_held_for_approval` marks a chat with no genome that holds each lookup. `public_lookup_approved` and `public_lookup_run` name the operation and the `sources` it may reach; a run is listed before it is sent and says whether `approval` was for `this_request` or `not_required`. `public_lookup_failed` follows a run whose call ended in an error, with the error code as `outcome`. `in_this_chat` marks this chat's events. No request, result or digest of one is kept. `events_kept` counts the events on this computer.
 
 ### active_genome_index.migrate
 

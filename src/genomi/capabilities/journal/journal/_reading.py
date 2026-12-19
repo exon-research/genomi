@@ -7,6 +7,7 @@ from collections import Counter
 from ....retrieval import hybrid as retrieval_hybrid
 from ....retrieval import semantic as retrieval_semantic
 from ....runtime.parameters.evidence import EXPANSION_WEIGHT
+from ....runtime.sealed_sqlite import sealed_key_storage
 from ._constants import (
     NOTEBOOK_PRIVACY_SCOPES,
     JournalError,
@@ -263,8 +264,9 @@ def journal_inventory() -> JsonObject:
     """Journals that exist independently of any genome approval."""
     return {
         f"{scope}_journal": {
-            "type": "sqlite",
+            "type": "sealed_sqlite",
             "exists": journal_db_path(scope).exists(),
+            "key_storage": sealed_key_storage(journal_db_path(scope)),
             "privacy_scope": NOTEBOOK_PRIVACY_SCOPES[scope],
         }
         for scope in ("session", "project")

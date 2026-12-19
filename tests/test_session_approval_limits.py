@@ -452,3 +452,65 @@ def test_under_read_targets_an_index_is_still_brought_up_to_date_and_an_empty_re
         assert call_operation("variant.resolve", {"rsid": "rs42", "limit": limit})["genome_not_read"]["reason"] == (
             "outside_approved_read_targets"
         )
+
+
+def test_the_person_can_list_what_they_approved_and_which_lookups_ran_without_their_content(genome, lookups, tmp_path, monkeypatch):
+    request = {"chrom": "1", "pos": 23, "ref": "A", "alt": "G"}
+    assert call_operation("gnomad.fetch_population_frequency", request)["frequency"] == 0.01
+    approve(read_targets={"rsids": ["rs42"], "genes": ["BRCA2"]}, confirm_public_lookups=True)
+    held = refused("gnomad.fetch_population_frequency", request).details["public_lookup"]
+    call_operation("active_genome_index.approve_access", {
+        "approved_by_user": True, "public_lookup_request_sha256": held["request_sha256"],
+    })
+    # A request another limit refuses was never sent: it is not listed, and the approval is still there to use.
+    assert refused("gnomad.fetch_population_frequency", {**request, "db": "elsewhere.sqlite"}).code != "public_lookup_approval_required"
+    call_operation("gnomad.fetch_population_frequency", request)
+    call_operation("active_genome_index.revoke_access", {})
+
+    def listed(**params):
+        events = call_operation("genomi.invoke", {"tool": "active_genome_index.list_privacy_activity", "params": params})
+        return [{name: value for name, value in event.items() if name != "at"} for event in events["privacy_activity"]]
+
+    lookup = {"operation": "gnomad.fetch_population_frequency", "sources": ["gnomad_api"], "in_this_chat": True}
+    assert listed() == [
+        {"kind": "genome_access_revoked", "agi_id": genome, "basis": "approval_withdrawn", "in_this_chat": True},
+        {"kind": "public_lookup_run", **lookup, "approval": "this_request"},
+        {"kind": "public_lookup_approved", **lookup},
+        {"kind": "genome_access_approved", "agi_id": genome, "basis": "approval_given", "in_this_chat": True,
+         "public_lookups": "confirm_each", "read_target_counts": {"genes": 1, "rsids": 1, "alleles": 0}},
+        {"kind": "public_lookup_run", **lookup, "approval": "not_required"},
+        {"kind": "genome_access_approved", "agi_id": genome, "basis": "genome_source_supplied", "in_this_chat": True},
+    ]
+    assert [event["kind"] for event in listed(limit=2)] == ["genome_access_revoked", "public_lookup_run"]
+    # A lookup is listed before it is sent, and again if the call then fails.
+    approve(agi_id=genome)
+    with monkeypatch.context() as patch:
+        operation = table.get_operation("gnomad.fetch_population_frequency")
+
+        def unavailable(params):
+            raise OperationError("source_unavailable", "gnomAD did not answer.")
+
+        patch.setitem(table._OPERATION_BY_NAME, operation.name, dataclasses.replace(operation, handler=unavailable))
+        assert refused("gnomad.fetch_population_frequency", request).code == "source_unavailable"
+    assert listed(limit=2) == [
+        {"kind": "public_lookup_failed", "operation": operation.name, "outcome": "source_unavailable", "in_this_chat": True},
+        {"kind": "public_lookup_run", **lookup, "approval": "not_required"},
+    ]
+    # Clearing the selection ends an approval, and that is listed.
+    call_operation("active_genome_index.clear_selection", {})
+    assert listed(limit=1) == [{"kind": "genome_access_revoked", "agi_id": genome, "basis": "selection_cleared", "in_this_chat": True}]
+    assert refused("active_genome_index.list_privacy_activity", {"limit": 0}).code == "invalid_params"
+    # The record holds names of operations and sources: nothing asked, and nothing that gives it away.
+    record = tmp_path / "home" / "privacy_activity.jsonl"
+    assert record.stat().st_mode & 0o777 == 0o600
+    kept = record.read_text()
+    assert not any(word in kept for word in ('"pos"', '"chrom"', "rs42", "BRCA2", held["request_sha256"]))
+    # A later chat sees the same events as another chat's.
+    monkeypatch.setenv("GENOMI_SESSION_ID", "a-later-chat")
+    assert [event["in_this_chat"] for event in listed(limit=3)] == [False, False, False]
+    # Holding lookups in a chat with no genome, and removing a genome a chat may read, are listed too.
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True, "confirm_public_lookups": True})
+    assert listed(limit=1) == [{"kind": "public_lookups_held_for_approval", "in_this_chat": True}]
+    approve(agi_id=genome)
+    call_operation("active_genome_index.remove", {"agi_id": genome, "confirmed_by_user": True})
+    assert listed(limit=1) == [{"kind": "genome_access_revoked", "agi_id": genome, "basis": "genome_removed", "in_this_chat": True}]

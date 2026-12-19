@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import os
+import contextlib
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
 from ....runtime import context as runtime_context
 from ....runtime.paths import genomi_data_root
-from ....runtime.private_storage import PRIVATE_FILE_MODE
-from ....runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS, connect_sqlite
+from ....runtime.sealed_sqlite import SealedStoreError, open_sealed_sqlite
+from ....runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS
 from ._constants import (
     JOURNAL_DB_NAME,
     JOURNALS_DIR_NAME,
@@ -68,19 +69,17 @@ def _notebook_entry_rows(connection: sqlite3.Connection, scope: str) -> list[sql
     ).fetchall()
 
 
-def _connect(path: Path) -> sqlite3.Connection:
-    # Notes about a person are private files. SQLite gives its sidecar files
-    # the mode of the database they belong to.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.close(os.open(path, os.O_CREAT | os.O_WRONLY, PRIVATE_FILE_MODE))
-    os.chmod(path, PRIVATE_FILE_MODE)
-    return connect_sqlite(
-        path,
-        timeout_seconds=LONG_WRITE_BUSY_TIMEOUT_SECONDS,
-        create_parent=True,
-        wal=True,
-        foreign_keys=True,
-    )
+@contextlib.contextmanager
+def _connect(path: Path) -> Iterator[sqlite3.Connection]:
+    """A journal is only ever encrypted on disk, and its key is kept apart from it."""
+    from ._sealing import list_earlier_journals_once
+
+    list_earlier_journals_once()
+    try:
+        with open_sealed_sqlite(path, lock_timeout_seconds=LONG_WRITE_BUSY_TIMEOUT_SECONDS) as connection:
+            yield connection
+    except SealedStoreError as exc:
+        raise JournalError(exc.code, str(exc)) from exc
 
 
 def _init_schema(connection: sqlite3.Connection) -> None:

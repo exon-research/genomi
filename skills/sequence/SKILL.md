@@ -51,10 +51,21 @@ protein sequence and a substitution to check against it.
 - Use `sequence.run_substitution_model` and
   `sequence.run_experiment_design_model` to run a protein model or an
   experiment design model the person installed on this computer. Genomi
-  checks the substitution first. The model receives the substitution, the
-  reference and substituted sequences and, for a design, the objective, arm
-  classes and readouts. It runs in its own process, in an empty directory,
-  without the server's environment variables. `model_run.network_isolation`
+  checks the substitution first. A substitution model receives the
+  substitution and the reference and substituted sequences, and answers with
+  `metric`, `reference_score`, `alternate_score` and `delta`, the alternate
+  minus the reference. A design model is blinded: it receives the
+  substitution, the objective, the arm classes and the readouts, and no
+  sequence. Its design comes back as `blinded_arm_labels`, which Genomi deals
+  afresh as `arm_01`, `arm_02` and so on, so a label says nothing about its
+  arm; `quality_controls`, picked from a fixed list; and `analysis_plan`, a
+  list of comparisons, each a `readout` you asked for, a `contrast` of two
+  arm labels and a `statistic` from a fixed list. A design holds no text a
+  model wrote: write the protocol's prose yourself. The objective is research
+  wording; one that states a diagnosis or directs care is refused. A model
+  runs in its own
+  process, in an empty directory, without the server's environment
+  variables. `model_run.network_isolation`
   says how that process was kept off the network:
   `network_namespace_without_interfaces` means the operating system gave it
   no network; `python_socket_calls_refused` means only Python's own socket
@@ -158,13 +169,13 @@ unexamined is a host-agent failure mode.
 
 **Params**: `protein_sequence` (string, required); `substitution` (string, required); `model` (string).
 
-**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer is numbers, booleans and identifiers; a model that returns sentences is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
+**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer holds exactly `metric`, `reference_score`, `alternate_score` and `delta`; a model that returns anything else is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
 
 ### sequence.run_experiment_design_model
 
 **Use when**: The person installed an experiment design model on this computer and wants a design for testing one checked substitution.
 
-**Params**: `protein_sequence` (string, required); `substitution` (string, required); `objective` (string, required); `required_arm_classes` (array of string, required); `readouts` (array of string, required); `model` (string).
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `objective` (string, required); `readouts` (array of string, required); `required_arm_classes` (array of string, default ['assay_negative_control', 'functional_loss_control', 'test_variant', 'wild_type_reference']); `model` (string).
 
-**Result semantics**: `model_run.answer` holds the design as numbers, booleans and identifiers. `installed_models` lists the models offered through the `genomi.experiment_design_models` entry point group. The design is a proposal for a laboratory to review.
+**Result semantics**: `model_run.answer` holds `blinded_arm_labels` (`arm_01` onward, dealt afresh each run), `quality_controls` and `analysis_plan` (comparisons of `readout`, `contrast` and `statistic`), each list in one fixed order. Quality controls are from: `biological_replicates`, `blinding_integrity_check`, `dose_response_linearity`, `expression_level_normalisation`, `negative_control_baseline`, `plate_position_randomisation`, `positive_control_window`, `replicate_concordance`, `sequence_verification_of_constructs`, `signal_to_background_ratio`, `technical_replicates`, `z_prime_factor`. Statistics are from: `dose_response_fit`, `effect_size_with_confidence_interval`, `equivalence_test`, `fold_change`, `kruskal_wallis_test`, `linear_mixed_model`, `log2_fold_change`, `mann_whitney_u_test`, `mean_difference`, `median_difference`, `one_way_anova`, `welch_t_test`. Without `required_arm_classes` the design compares `assay_negative_control`, `functional_loss_control`, `test_variant` and `wild_type_reference`. `installed_models` lists the models offered through the `genomi.experiment_design_models` entry point group. The design is a proposal for a laboratory to review.
 

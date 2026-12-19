@@ -63,7 +63,9 @@ def reanalyze(snapshot, reference):
             _attach_agi_to_user(user, agi_id, make_active=True)
             context.update(active_agi_id=agi_id, active_user_id=user["user_id"])
             context.setdefault("agis", {})[agi_id] = run
-            _grant_agi_access(context, agi_id, reason="User confirmed reanalysis of the approved archive.")
+            _grant_agi_access(
+                context, agi_id, reason="User confirmed reanalysis of the approved archive.", basis="reanalysis_confirmed",
+            )
             try:
                 save_context_and_registry(context, registry)
             except BaseException:

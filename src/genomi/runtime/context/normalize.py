@@ -387,13 +387,19 @@ def _grant_agi_access(
     agi_id: str,
     *,
     reason: str,
+    basis: str,
+    **limits: object,
 ) -> None:
+    """Approve one chat to read one genome. `basis` names what the person did that approved it."""
+    from .privacy_activity import GENOME_ACCESS_APPROVED, stage_privacy_event
+
     context.setdefault(AGI_ACCESS_KEY, {})[agi_id] = {
         "approved": True,
         "approved_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
         "scope": "session",
         "reason": reason,
     }
+    stage_privacy_event(context, GENOME_ACCESS_APPROVED, agi_id=agi_id, basis=basis, **limits)
 
 
 def _empty_agi_access_status(agi_id: object | None) -> JsonObject:

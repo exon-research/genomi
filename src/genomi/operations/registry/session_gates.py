@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Iterator
 
 from ...runtime.context import agi_access
+from ...runtime.context.privacy_activity import PUBLIC_LOOKUP_FAILED, PUBLIC_LOOKUP_RUN, record_privacy_event
 from .errors import JsonObject, OperationError
 from .model import Operation
 
@@ -224,26 +225,45 @@ def outside_read_targets(targets: JsonObject) -> OperationError:
     )
 
 
-def require_public_lookup_approval(operation: Operation, params: JsonObject) -> None:
-    """Hold a network lookup until the person has approved this exact request."""
+_OUTCOME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+@contextmanager
+def public_lookup(operation: Operation, params: JsonObject) -> Iterator[None]:
+    """Hold a network lookup until the person has approved this exact request, and list the one that runs."""
     sources = network_sources(operation)
-    if not sources or not agi_access.confirms_public_lookups():
+    if not sources:
+        yield
         return
     request = {"operation": operation.name, "params": params, "sources": sources}
     request_sha256 = hashlib.sha256(
         json.dumps(request, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     ).hexdigest()
-    if agi_access.take_public_lookup_approval(request_sha256, request):
-        return
-    raise OperationError(
-        "public_lookup_approval_required",
-        "This session sends each public lookup only after the person approves that request.",
-        details={
-            "public_lookup": {**request, "request_sha256": request_sha256},
-            "next_actions": [{
-                "action": "ask_user_to_approve_this_public_lookup",
-                "operation": "active_genome_index.approve_access",
-                "params": {"approved_by_user": True, "public_lookup_request_sha256": request_sha256},
-            }],
-        },
+    held = agi_access.confirms_public_lookups()
+    if held and not agi_access.take_public_lookup_approval(request_sha256, request):
+        raise OperationError(
+            "public_lookup_approval_required",
+            "This session sends each public lookup only after the person approves that request.",
+            details={
+                "public_lookup": {**request, "request_sha256": request_sha256},
+                "next_actions": [{
+                    "action": "ask_user_to_approve_this_public_lookup",
+                    "operation": "active_genome_index.approve_access",
+                    "params": {"approved_by_user": True, "public_lookup_request_sha256": request_sha256},
+                }],
+            },
+        )
+    # Listed before the handler runs: a lookup cut short after it was sent is still listed.
+    record_privacy_event(
+        PUBLIC_LOOKUP_RUN, operation=operation.name, sources=sources, approval="this_request" if held else "not_required",
     )
+    try:
+        yield
+    except OperationError as exc:
+        record_privacy_event(
+            PUBLIC_LOOKUP_FAILED, operation=operation.name, outcome=exc.code if _OUTCOME.fullmatch(exc.code) else "refused",
+        )
+        raise
+    except BaseException:
+        record_privacy_event(PUBLIC_LOOKUP_FAILED, operation=operation.name, outcome="failed")
+        raise

@@ -15,6 +15,7 @@ from .normalize import (
     _find_user,
     _grant_agi_access,
 )
+from .privacy_activity import GENOME_ACCESS_REVOKED, PUBLIC_LOOKUP_APPROVED, PUBLIC_LOOKUPS_HELD, record_privacy_event, stage_privacy_event
 from .storage import context_authority_lock, context_scope, load_context, load_registry, save_context
 
 if TYPE_CHECKING:
@@ -108,6 +109,7 @@ def approve_agi_access(
                 **earlier, "public_lookups": earlier.get("public_lookups") or {"pending": {}, "approved": []},
             }
             save_context(context, root)
+            record_privacy_event(PUBLIC_LOOKUPS_HELD, root=root)
             return {
                 "status": "completed",
                 "active_agi_id": None,
@@ -120,6 +122,9 @@ def approve_agi_access(
             context,
             target_agi_id,
             reason=reason or "User approved Active Genome Index access for this session.",
+            basis="approval_given",
+            read_target_counts={name: len(named) for name, named in read_targets.items()} if read_targets else None,
+            public_lookups="confirm_each" if confirm_public_lookups else None,
         )
         earlier = _limits(context)
         limits: JsonObject = {}
@@ -145,10 +150,10 @@ def revoke_agi_access(*, agi_id: str | None = None, root: str | Path | None = No
         if not isinstance(grants, dict):
             grants = {}
             context[AGI_ACCESS_KEY] = grants
-        if agi_id:
-            grants.pop(str(agi_id), None)
-        else:
-            grants.clear()
+        revoked = [str(agi_id)] if agi_id else list(grants)
+        for revoked_agi_id in revoked:
+            if grants.pop(revoked_agi_id, None) is not None:
+                stage_privacy_event(context, GENOME_ACCESS_REVOKED, agi_id=revoked_agi_id, basis="approval_withdrawn")
         save_context(context, root)
         return {
             "status": "completed",
@@ -271,6 +276,9 @@ def approve_public_lookup(request_sha256: str, root: str | Path | None = None) -
         request = lookups["pending"].pop(request_sha256)
         lookups["approved"].append(request_sha256)
         save_context(context, root)
+        record_privacy_event(
+            PUBLIC_LOOKUP_APPROVED, root=root, operation=request.get("operation"), sources=request.get("sources"),
+        )
         return {"status": "completed", "approved_public_lookup": {**request, "request_sha256": request_sha256}}
 
 
