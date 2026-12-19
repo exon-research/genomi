@@ -55,7 +55,7 @@ class Source:
     """Where a source's bytes (or endpoint) come from. Fields used depend on Kind.
 
     - OFFLINE: ``urls`` (one per target), optional ``user_agent``.
-    - GITHUB_RELEASE_TAG freshness: ``github_release_api`` (+ optional ``version`` pin).
+    - GITHUB_RELEASE_TAG freshness: ``github_releases`` (+ optional ``version`` pin).
     - PINNED_SHA: ``urls`` + ``sha256`` (+ ``version``), Linux-x64 binaries / tarballs.
     - ONLINE: ``api_base`` (used for the reachability probe; per-call URLs live in the
       capability, which asks the manager only "is this source available?").
@@ -64,7 +64,7 @@ class Source:
     """
 
     urls: tuple[str, ...] = ()
-    github_release_api: str | None = None
+    github_releases: str | None = None
     api_base: str | None = None
     sha256: str | None = None
     version: str | None = None

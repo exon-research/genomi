@@ -21,6 +21,7 @@ import tempfile
 import json
 import os
 import platform
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -755,52 +756,56 @@ def _refresh_github_release(
     output = _resolve(spec.targets[0], root)
     output.parent.mkdir(parents=True, exist_ok=True)
     manifest_path = _manifest_path(output)
+    base = spec.source.github_releases
+    if not base:
+        raise ValueError("Missing GitHub releases URL")
     version = overrides.get("pharmcat_version")
     installed_tag = (read_manifest(manifest_path) or {}).get("pharmcat_version") if output.is_file() else None
+    url = f"{base}/latest"
     try:
-        release = _fetch_github_release(spec, version)
-    except (urllib.error.URLError, OSError) as exc:
-        if output.is_file() and not force:
-            payload = {
-                "status": "cached",
-                "library": spec.id,
-                "output": str(output),
-                "freshness": "source_unavailable",
-                "source_status": _source_status(spec.source.github_release_api or "", exc),
-            }
-            if installed_tag:
-                payload["pharmcat_version"] = installed_tag
-            return payload
-        raise
-    latest_tag = release.get("tag_name")
-    if output.is_file() and not force and installed_tag and latest_tag and installed_tag == latest_tag:
-        return {"status": "up_to_date", "library": spec.id, "output": str(output), "pharmcat_version": latest_tag}
+        if version:
+            tag = version
+        else:
+            # GitHub's public latest-release redirect identifies the stable tag
+            # without consuming the shared anonymous REST API quota.
+            request = urllib.request.Request(url, headers={"User-Agent": _user_agent(spec)}, method="HEAD")
+            with urllib.request.urlopen(request, timeout=60) as response:
+                location = response.geturl()
+            prefix = f"{base}/tag/"
+            if not location.startswith(prefix):
+                raise ValueError("Unexpected PharmCAT release URL")
+            tag = location[len(prefix):]
+        if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2}(?:-[a-zA-Z0-9.-]+)?", tag):
+            raise ValueError("Invalid PharmCAT release tag")
+        if installed_tag == tag and not force:
+            return {"status": "up_to_date", "library": spec.id, "output": str(output), "pharmcat_version": tag}
 
-    asset = _select_pharmcat_jar_asset(release)
-    if asset is None:
-        raise ValueError("PharmCAT release does not contain an all-in-one JAR asset.")
-    try:
-        source_fetch.download(asset["browser_download_url"], output, user_agent=_user_agent(spec))
+        asset = f"pharmcat-{tag[1:]}-all.jar"
+        url = f"{base}/download/{tag}/{asset}"
+        with tempfile.TemporaryDirectory(dir=output.parent) as staging:
+            candidate = Path(staging) / asset
+            source_fetch.download(url, candidate, user_agent=_user_agent(spec))
+            transforms.verify_executable_jar(candidate)
+            candidate.replace(output)
     except (urllib.error.URLError, OSError) as exc:
-        if output.is_file() and not force:
-            payload = {
-                "status": "cached",
-                "library": spec.id,
-                "output": str(output),
-                "pharmcat_version": installed_tag or latest_tag,
-                "freshness": "download_unavailable",
-                "source_status": _source_status(str(asset["browser_download_url"]), exc),
-            }
-            return payload
-        raise
+        if not output.is_file() or force:
+            raise
+        return {
+            "status": "cached",
+            "library": spec.id,
+            "output": str(output),
+            **({"pharmcat_version": installed_tag} if installed_tag else {}),
+            "freshness": "source_unavailable" if url == f"{base}/latest" else "download_unavailable",
+            "source_status": _source_status(url, exc),
+        }
     write_manifest(
         manifest_path,
         {
             "library": spec.id,
-            "source_url": str(asset["browser_download_url"]),
+            "source_url": url,
             "output": str(output),
-            "transform": f"Downloaded {asset['name']} from PharmCAT release {latest_tag or 'unknown'}.",
-            "pharmcat_version": latest_tag,
+            "transform": f"Downloaded {asset} from PharmCAT release {tag}.",
+            "pharmcat_version": tag,
             "downloaded_at_utc": utc_now(),
         },
     )
@@ -808,39 +813,9 @@ def _refresh_github_release(
         "status": "updated" if installed_tag else "completed",
         "library": spec.id,
         "output": str(output),
-        "pharmcat_version": latest_tag,
-        "pharmcat_asset": asset["name"],
+        "pharmcat_version": tag,
+        "pharmcat_asset": asset,
     }
-
-
-def _fetch_github_release(spec: LibrarySpec, version: str | None) -> dict[str, Any]:
-    if version:
-        url = f"https://api.github.com/repos/PharmGKB/PharmCAT/releases/tags/{version}"
-    else:
-        url = spec.source.github_release_api or ""
-    request = urllib.request.Request(
-        url, headers={"User-Agent": _user_agent(spec), "Accept": "application/vnd.github+json"}
-    )
-    with urllib.request.urlopen(request, timeout=60) as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise ValueError(f"GitHub releases API returned an unexpected payload from {url}")
-    return payload
-
-
-def _select_pharmcat_jar_asset(release: dict[str, Any]) -> dict[str, Any] | None:
-    assets = release.get("assets") or []
-    if not isinstance(assets, list):
-        return None
-    candidates = [a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)]
-    for asset in candidates:
-        name = str(asset.get("name") or "")
-        if name.startswith("pharmcat-") and name.endswith("-all.jar"):
-            return asset
-    for asset in candidates:
-        if str(asset.get("name") or "").endswith(".jar"):
-            return asset
-    return None
 
 
 def _tar_compression(url: str) -> str:

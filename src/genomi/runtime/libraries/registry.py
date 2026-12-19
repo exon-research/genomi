@@ -17,6 +17,8 @@ from .spec import Freshness, Kind, LibrarySpec, Source, Transform
 
 USER_AGENT = "Genomi installer/0.1 (+https://www.genomiagent.com/)"
 
+CELLMARKER_HUMAN_HOME = "https://bio-bigdata.hrbmu.edu.cn/CellMarker2.0/"
+
 # Pinned binary/panel releases. Bump version+sha256 here to ship a newer build.
 _MINIMAP2_VERSION = "2.28"
 _BWA_MEM2_VERSION = "2.2.1"
@@ -223,7 +225,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         kind=Kind.OFFLINE,
         size_class="~10 MB",
         purposes=("cell-and-tissue",),
-        source=Source(urls=("https://bio-bigdata.hrbmu.edu.cn/CellMarker/CellMarker_download_files/file/Cell_marker_Human.xlsx",)),
+        source=Source(urls=(CELLMARKER_HUMAN_HOME + "CellMarker_download_files/file/Cell_marker_Human.xlsx",)),
         transform=Transform.XLSX_TO_TSV,
         targets=(_p("reference", "cell-markers", "CellMarker2_human_markers.normalized.tsv"),),
         required_paths=(_p("reference", "cell-markers", "CellMarker2_human_markers.normalized.tsv"),),
@@ -247,7 +249,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
                 "https://pharmcat.clinpgx.org/using/Running-PharmCAT-Pipeline/",
                 "https://pharmcat.clinpgx.org/using/VCF-Requirements/",
             ),
-            github_release_api="https://api.github.com/repos/PharmGKB/PharmCAT/releases/latest",
+            github_releases="https://github.com/PharmGKB/PharmCAT/releases",
             user_agent=USER_AGENT,
         ),
         freshness=Freshness.GITHUB_RELEASE_TAG,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import tempfile
 import unittest
@@ -282,6 +283,23 @@ class RefreshTests(unittest.TestCase):
         with mock.patch("genomi.runtime.libraries.manager.sys.platform", "darwin"):
             result = manager.refresh("minimap2-binary", root=self.root)
         self.assertEqual(result["status"], "not_applicable")
+
+    def test_cellmarker_download_and_normalized_rows_use_the_same_release(self) -> None:
+        from openpyxl import Workbook
+
+        book = Workbook()
+        book.active.append(["cell_name", "Symbol"])
+        book.active.append(["T cell", "CD3D"])
+        data = io.BytesIO()
+        book.save(data)
+        data.seek(0)
+        data.headers = {"ETag": "markers"}
+        with mock.patch("urllib.request.urlopen", return_value=data) as request:
+            result = manager.refresh("cellmarker-human", root=self.root)
+        home = "https://bio-bigdata.hrbmu.edu.cn/CellMarker2.0/"
+        self.assertEqual(request.call_args.args[0].full_url, home + "CellMarker_download_files/file/Cell_marker_Human.xlsx")
+        row = Path(result["output"]).read_text().splitlines()[1].split("\t")
+        self.assertEqual((row[0], row[1], row[-1]), ("T cell", "CD3D", home))
 
     def test_refresh_xlsx_uses_cached_output_when_freshness_source_unavailable(self) -> None:
         spec = registry.get("cellmarker-human")

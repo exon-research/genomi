@@ -18,6 +18,7 @@ import os
 import shutil
 import tarfile
 import time
+import zipfile
 from pathlib import Path
 
 
@@ -181,6 +182,8 @@ def xlsx_to_tsv(source: Path, output: Path) -> None:
     """Normalize the CellMarker 2.0 human XLSX export to a Genomi marker TSV."""
     from openpyxl import load_workbook
 
+    from .registry import CELLMARKER_HUMAN_HOME
+
     output.parent.mkdir(parents=True, exist_ok=True)
     workbook = load_workbook(source, read_only=True, data_only=True)
     worksheet = workbook[workbook.sheetnames[0]]
@@ -223,10 +226,21 @@ def xlsx_to_tsv(source: Path, output: Path) -> None:
                     "lineage_context": value(row, "tissue_type") or value(row, "tissue_class"),
                     "marker_strength": value(row, "cancer_type") or value(row, "cell_type"),
                     "record_id": value(row, "cellontology_id") or f"CellMarker2.0:{row_number}",
-                    "reference": "https://bio-bigdata.hrbmu.edu.cn/CellMarker/",
+                    "reference": CELLMARKER_HUMAN_HOME,
                 }
             )
     tmp.replace(output)
+
+
+def verify_executable_jar(path: Path) -> None:
+    """Reject an error page, incomplete archive or non-executable JAR before publication."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            manifest = archive.read("META-INF/MANIFEST.MF")
+            if not any(line.startswith(b"Main-Class: ") for line in manifest.splitlines()) or archive.testzip():
+                raise ValueError("Invalid executable JAR")
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError("Invalid executable JAR") from exc
 
 
 def extract_named_binary(tarball: Path, install_dir: Path, binary_name: str, *, compression: str = "bz2") -> Path:
