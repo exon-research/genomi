@@ -10,6 +10,7 @@ from .agi_registry import _find_agi, _find_agi_by_intake_source, require_registe
 from .agi_selection import active_agi_record
 from .normalize import (
     AGI_ACCESS_KEY,
+    AGI_REMOVED_AT_KEY,
     JsonObject,
     _empty_agi_access_status,
     _find_user,
@@ -199,8 +200,11 @@ def agi_access_status(
     if not target:
         return {**_empty_agi_access_status(None), **_limits_status(state)}
     grant = _grant(state, target)
-    # An approval is for a registered index. Once that index is removed, nothing is approved.
-    if grant is not None and not _genome_withheld.get() and target in (load_registry(root).get("agis") or {}):
+    # An approval is for a registered index. Once that index is removed, nothing is approved,
+    # and an approval from before the removal does not open an index registered again under the same id.
+    registry = load_registry(root) if grant is not None and not _genome_withheld.get() else {}
+    removed_at = (registry.get(AGI_REMOVED_AT_KEY) or {}).get(target) or ""
+    if target in (registry.get("agis") or {}) and str(grant.get("approved_at") or "") > removed_at:
         return {
             "agi_id": target,
             "approved": True,
@@ -280,6 +284,33 @@ def approve_public_lookup(request_sha256: str, root: str | Path | None = None) -
             PUBLIC_LOOKUP_APPROVED, root=root, operation=request.get("operation"), sources=request.get("sources"),
         )
         return {"status": "completed", "approved_public_lookup": {**request, "request_sha256": request_sha256}}
+
+
+def access_target(
+    *,
+    agi_id: str | None = None,
+    source: str | Path | None = None,
+    user_id: str | None = None,
+    nickname: str | None = None,
+    root: str | Path | None = None,
+) -> JsonObject | None:
+    """The index an approval with these names would open, as Genomi itself knows it."""
+    try:
+        run = _resolve_access_target(
+            load_registry(root), load_context(root),
+            agi_id=agi_id, source=source, user_id=user_id, nickname=nickname, root=root,
+        )
+    except (KeyError, OSError, ValueError):
+        return None
+    if not isinstance(run, dict) or not run.get("agi_id"):
+        return None
+    intake = run.get("agi_intake_source_path")
+    return {
+        "agi_id": str(run["agi_id"]),
+        "source_file_name": Path(str(intake)).name if intake else None,
+        "source_format": run.get("agi_source_format"),
+        "created_at": run.get("created_at"),
+    }
 
 
 def _resolve_access_target(

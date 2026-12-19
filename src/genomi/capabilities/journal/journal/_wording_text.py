@@ -33,6 +33,22 @@ _KNOWN_WORDS = frozenset().union(*(
 ))
 _LONGEST_WORD = 24
 _HIDDEN = frozenset({"Cf", "Cc", "Mn", "Me", "Mc", "Co", "Cs"})
+# Letters from other alphabets that read as Latin letters.
+_LOOKALIKES = str.maketrans({
+    "ı": "i", "ſ": "s", "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h",
+    "к": "k", "м": "m", "т": "t", "в": "b", "н": "h", "ԁ": "d", "ɡ": "g", "ɑ": "a",
+    "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "Х": "X", "У": "Y", "І": "I", "Ј": "J", "Ѕ": "S", "К": "K",
+    "М": "M", "Т": "T", "В": "B", "Н": "H",
+    "α": "a", "ρ": "p", "τ": "t", "ε": "e", "ο": "o", "ν": "v", "ι": "i", "κ": "k", "υ": "u", "χ": "x", "η": "n",
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
+    "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+    "հ": "h", "օ": "o", "ս": "u", "ո": "n", "ց": "g",
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k",
+    "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w",
+    "ʏ": "y", "ᴢ": "z",
+    # Letters that take up space and show nothing.
+    "ㅤ": None, "ᅟ": None, "ᅠ": None, "ﾠ": None, "⠀": None,
+})
 
 
 def fold(text: str, *, lines_are_sentences: bool = False) -> str:
@@ -45,7 +61,7 @@ def fold(text: str, *, lines_are_sentences: bool = False) -> str:
         for character in unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", _TABS.sub(" ", broken)))
         if unicodedata.category(character) not in _HIDDEN
     )
-    folded = _QUOTES.sub("", visible.translate(terms.LOOKALIKES).casefold().replace("’", "'"))
+    folded = _QUOTES.sub("", visible.translate(_LOOKALIKES).casefold().replace("’", "'"))
     spelled = folded.replace("can't", "cannot").replace("won't", "will not").replace("n't", " not")
     return _CONTRACTED_IS.sub(r"\1 is", spelled.replace("'s got ", " has ").replace("'s been ", " has been ").replace("'ll ", " will "))
 
@@ -181,7 +197,8 @@ def clause_readings(sentence: Sentence) -> Iterator[Reading]:
     tokens = sentence.tokens
     split = _split_clauses(tokens)
     names_source = any(
-        token.removesuffix("'s") in terms.SOURCE_NAMES or token in terms.SOURCE_NOUNS or token in terms.ATTRIBUTION_VERBS
+        token.removesuffix("'s") in terms.SOURCE_NAMES or token.removesuffix("'s") in terms.SOURCE_NOUNS
+        or token in terms.ATTRIBUTION_VERBS
         or token.startswith(("pmid", "rcv", "vcv", "scv")) for token in tokens
     )
     person = names_person(tokens)
@@ -246,5 +263,7 @@ def _attributes(clause: list[str]) -> bool:
         elif token in terms.STANDING_WRITTEN and any(word in terms.QUOTED_WORDING for word in clause[:3]):
             return True
         elif token in terms.ATTRIBUTION_VERBS and not any(word in terms.OWN_VOICE for word in clause[max(0, index - 3):index]):
+            return True
+        elif token in terms.SAID_BY_THEM and clause[index - 1:index] == ["they"]:
             return True
     return False

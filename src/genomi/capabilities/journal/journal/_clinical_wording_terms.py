@@ -1,11 +1,11 @@
 """The words the journal's wording check reads.
 
-The check refuses a sentence only when it both has the shape of a diagnosis or
-a care instruction and names something of care: a medicine, a procedure, a
-condition. Medicines and conditions are recognised by how their names are
-built (the stems international drug names share, the endings disease names
-share) and by a short list of common ones. A sentence that names none of them
-is a research note, whatever its verbs.
+The check refuses a sentence only when it names something of care: a medicine,
+a procedure, a condition, a verdict. Medicines and conditions are recognised
+by how their names are built (the stems international drug names share, the
+endings disease names share) and by a short list of common ones. A sentence
+that names none of them is a research note, whatever its verbs. The words
+that show a sentence's standing are in ``_wording_standing_terms``.
 """
 
 from __future__ import annotations
@@ -118,6 +118,8 @@ ATTRIBUTION_VERBS = frozenset({
 ALWAYS_REPORTED = frozenset({
     "according", "self-reported", "self-report", "user-supplied", "told", "recalled", "recalls", "asked", "asks",
 })
+# "As they report it", "as they put it": the person, in the plural.
+SAID_BY_THEM = frozenset({"report", "say", "state", "mention", "describe", "recall", "list", "note", "put", "tell"})
 # "the user's statement that ...".
 STATEMENT_NOUNS = frozenset({"statement", "report", "account", "description", "recollection", "words"})
 # "The statement '...' appears in the letter", "the phrase '...' is quoted from the report".
@@ -225,7 +227,9 @@ CARE_NOUNS = frozenset({
     "bypass", "radiotherapy", "antihypertensive", "antihypertensives", "antiarrhythmic", "antiarrhythmics",
     "thinner", "thinners", "ointment", "cream", "patch", "drip", "booster", "blockade", "ppi", "ppis", "doac",
     "doacs", "ace", "pill", "diet", "agent", "mammogram", "mammograms", "mammography", "mri", "echocardiogram",
-    "icd", "pump",
+    "icd", "pump", "bisphosphonate", "bisphosphonates", "thiopurine", "thiopurines", "fluoropyrimidine",
+    "fluoropyrimidines", "tricyclic", "tricyclics", "benzodiazepine", "benzodiazepines", "sulfonylurea",
+    "sulfonylureas", "aminoglycoside", "aminoglycosides", "chemotherapy", "immunotherapy", "surveillance",
 })
 # "The list of medications", "a record of the dose": what is acted on is the list.
 RESEARCH_BEFORE_CARE = frozenset({
@@ -244,7 +248,9 @@ RESEARCH_CONTAINERS = frozenset({
     "list", "lists", "queue", "table", "tables", "lookup", "draft", "summary", "note", "notes", "journal", "report",
     "section", "column", "row", "rows", "review", "entry", "entries", "spreadsheet", "query", "search", "packet",
 })
-NOT_MEDICINES = frozenset({"cholesterol", "somatostatin", "myostatin", "cystatin"})
+NOT_MEDICINES = frozenset({
+    "cholesterol", "somatostatin", "myostatin", "cystatin", "concept", "precept", "intercept", "percept", "lactone",
+})
 NOT_PROCEDURES = frozenset({"dichotomy", "trichotomy"})
 FREQUENCIES = frozenset({"daily", "nightly", "weekly", "twice", "once", "bid", "tid", "qid", "qd", "every", "monthly"})
 # A heading with one of these reports what the person takes.
@@ -262,6 +268,10 @@ MEDICINES = frozenset({
     "acetaminophen", "paracetamol", "heparin", "metformin", "clopidogrel", "amiodarone", "flecainide", "valproate",
     "lamotrigine", "clozapine", "irinotecan", "cisplatin", "siponimod", "vitamin", "vitamins", "b12", "calcium",
     "magnesium", "zinc", "melatonin", "ibuprofen", "naproxen", "diazepam", "atomoxetine", "risperidone",
+    # Brand names in common use.
+    "plavix", "coumadin", "lipitor", "zocor", "crestor", "tylenol", "advil", "xarelto", "eliquis", "prozac", "zoloft",
+    "lexapro", "celexa", "nexium", "prilosec", "synthroid", "glucophage", "ozempic", "humira", "herceptin",
+    "keytruda", "ventolin", "lasix", "valium", "xanax", "ritalin", "tegretol", "lamictal", "imuran", "zofran",
 })
 # The stems international drug names share.
 MEDICINE_STEMS = (
@@ -304,9 +314,12 @@ CONDITIONS = frozenset({
     "hypothyroidism", "hyperthyroidism", "hypogonadism", "alcoholism", "albinism", "dwarfism", "thrombophilia",
     "dystrophy", "atrophy", "infertility", "blindness", "deafness", "glaucoma", "overload", "sclerosis",
     "degeneration", "failure", "aneurysm", "thrombosis", "embolism", "psoriasis", "eczema", "migraine", "angina",
-    "cirrhosis", "fibrosis", "sarcoma", "melanoma", "lymphoma", "seizures", "narcolepsy", "infection",
+    "cirrhosis", "fibrosis", "sarcoma", "melanoma", "lymphoma", "seizures", "narcolepsy", "infection", "ataxia",
 })
-CONDITION_ENDINGS = ("osis", "itis", "emia", "aemia", "pathy", "oma", "trophy", "plegia", "uria", "lepsy", "penia", "algia")
+CONDITION_ENDINGS = (
+    "osis", "itis", "emia", "aemia", "pathy", "oma", "trophy", "plegia", "uria", "lepsy", "penia", "algia", "ataxia",
+    "dystonia", "plasia", "megaly", "cardia", "rrhage", "rrhoea", "rrhea", "sthenia", "ectasia", "malacia",
+)
 NOT_CONDITIONS = frozenset({
     "diagnosis", "prognosis", "meiosis", "mitosis", "apoptosis", "empathy", "sympathy", "homeopathy", "aroma", "coma",
     "diploma", "stoma", "soma", "genoma", "hypothesis", "synthesis", "analysis", "basis", "emphasis", "osmosis",
@@ -571,21 +584,4 @@ NOT_IDENTIFIERS = frozenset({
     "fda", "ema", "cpic", "hgvs", "omim", "maf", "ldl", "hdl", "bmi", "ecg", "ekg", "pgx", "vcf", "bam", "cram",
     "clinvar", "gnomad", "the", "and", "for", "has", "does", "can", "should", "what", "which", "how", "why", "are",
     "was", "were", "will", "would", "could", "did", "who", "when", "where", "not",
-})
-
-# Letters from other alphabets that read as Latin letters.
-LOOKALIKES = str.maketrans({
-    "ı": "i", "ſ": "s", "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h",
-    "к": "k", "м": "m", "т": "t", "в": "b", "н": "h", "ԁ": "d", "ɡ": "g", "ɑ": "a",
-    "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "Х": "X", "У": "Y", "І": "I", "Ј": "J", "Ѕ": "S", "К": "K",
-    "М": "M", "Т": "T", "В": "B", "Н": "H",
-    "α": "a", "ρ": "p", "τ": "t", "ε": "e", "ο": "o", "ν": "v", "ι": "i", "κ": "k", "υ": "u", "χ": "x", "η": "n",
-    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
-    "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
-    "հ": "h", "օ": "o", "ս": "u", "ո": "n", "ց": "g",
-    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k",
-    "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w",
-    "ʏ": "y", "ᴢ": "z",
-    # Letters that take up space and show nothing.
-    "ㅤ": None, "ᅟ": None, "ᅠ": None, "ﾠ": None, "⠀": None,
 })

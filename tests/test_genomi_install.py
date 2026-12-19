@@ -66,14 +66,16 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
 
     def test_install_seals_a_journal_written_by_an_earlier_genomi(self) -> None:
         from genomi.capabilities.journal import journal
-        from genomi.capabilities.journal.journal import _store
+        from genomi.capabilities.journal.journal import _sealing, _store
+        from genomi.runtime import store_keys
 
         call_operation("journal.append_entry", {"scope": "project", "entry_type": "observation", "content": "A note."})
         path = journal.journal_db_path("project")
         with _store._connect(path) as connection:
             path.write_bytes(connection.serialize())
         # As this computer was before its earlier journals were listed.
-        (self.genomi_home / "journals" / "earlier-journals.json").unlink()
+        store_keys.forget_key(_sealing.list_key_id())
+        (self.genomi_home / "journals" / "earlier-journals.sealed").unlink()
         self.assertEqual(call_operation("genomi.install", {})["journal_sealing"], {
             "status": "completed", "sealed_journal_count": 1, "not_sealed_journal_count": 0, "waiting_for_folder_count": 0,
         })

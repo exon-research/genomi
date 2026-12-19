@@ -13,6 +13,8 @@ CONTEXT_FILE_NAME = "context.json"
 REGISTRY_FILE_NAME = "registry.json"
 SESSIONS_DIR_NAME = "sessions"
 AGI_ACCESS_KEY = "agi_access"
+# When each removed index was removed. An approval given before its index was removed approves nothing.
+AGI_REMOVED_AT_KEY = "agi_removed_at"
 GENOMI_CONTEXT_ENV = "GENOMI_CONTEXT"
 GENOMI_SESSION_ENV = "GENOMI_SESSION_ID"
 GENOMI_CONTEXT_POLICY_ENV = "GENOMI_CONTEXT_POLICY"
@@ -157,6 +159,10 @@ def _normalize_registry(value: JsonObject) -> JsonObject:
     value["agi_revisions"] = agi_revisions
     value["users"] = users
     value["default_user_id"] = default_user_id
+    removed_at = value.get(AGI_REMOVED_AT_KEY)
+    value[AGI_REMOVED_AT_KEY] = {
+        str(agi_id): str(instant) for agi_id, instant in removed_at.items() if isinstance(instant, str)
+    } if isinstance(removed_at, dict) else {}
     response_profile = value.get("response_profile")
     if response_profile in (None, ""):
         value["response_profile"] = None
@@ -382,6 +388,11 @@ def _default_user(registry: JsonObject) -> JsonObject | None:
     return defaults[0] if len(defaults) == 1 else None
 
 
+def access_instant() -> str:
+    """Now, as approvals and removals record it, so that the two can be put in order."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def _grant_agi_access(
     context: JsonObject,
     agi_id: str,
@@ -395,7 +406,7 @@ def _grant_agi_access(
 
     context.setdefault(AGI_ACCESS_KEY, {})[agi_id] = {
         "approved": True,
-        "approved_at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        "approved_at": access_instant(),
         "scope": "session",
         "reason": reason,
     }

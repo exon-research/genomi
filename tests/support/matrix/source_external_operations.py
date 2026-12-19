@@ -244,6 +244,22 @@ def _assert_functional_genomics_fetchers(
     seen_operations.add("functional_genomics.query_geo")
     testcase.assertEqual(geo["status"], "geo_metadata_found")
 
+    study = {
+        "protocolSection": {
+            "identificationModule": {"nctId": "NCT00000001", "briefTitle": "A registered study"},
+            "statusModule": {"overallStatus": "RECRUITING"},
+        }
+    }
+    with mock.patch(
+        "genomi.capabilities.research.source_search.fetch_json_with_trace",
+        return_value={"totalCount": 7, "studies": [study]},
+    ):
+        trials = call_operation("research.fetch_source_records", {"source": "clinicaltrials_gov", "query": "hemochromatosis"})
+    seen_operations.add("research.fetch_source_records")
+    testcase.assertEqual(trials["coverage_state"], "data_returned", trials)
+    testcase.assertEqual(trials["records"][0]["record_id"], "NCT00000001")
+    testcase.assertEqual(trials["matching_record_count"], 7)
+
 
 def _assert_phenotype_fetchers(
     testcase: SupportsAssertions,

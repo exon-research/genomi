@@ -35,6 +35,32 @@
       "data_access": ["supplied_publication_export"],
       "discovery_role": "focused_tool"
     },
+    "research.fetch_source_records": {
+      "capability": "journal",
+      "namespace": "research",
+      "description": "Find records for a query in one public source: PubMed publications, ClinicalTrials.gov studies or FDA drug labels. No key or account is needed.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "source": {"type": "string", "enum": ["pubmed", "clinicaltrials_gov", "openfda_drug_label"]},
+          "query": {"type": "string", "minLength": 2, "maxLength": 300},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 10}
+        },
+        "required": ["source", "query"],
+        "additionalProperties": false
+      },
+      "skill": "skills/source-research/SKILL.md",
+      "area": "research",
+      "requires": ["search_query"],
+      "produces": ["records", "coverage_state", "source_calls"],
+      "context_optional": [],
+      "privacy_scope": "public_target_only",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": ["pubmed_api", "clinicaltrials_gov_api", "openfda_drug_label_api"],
+      "data_access": ["selected_public_targets"],
+      "discovery_role": "focused_tool"
+    },
     "research.list_sources": {
       "capability": "journal",
       "namespace": "research",

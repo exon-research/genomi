@@ -514,3 +514,52 @@ def test_the_person_can_list_what_they_approved_and_which_lookups_ran_without_th
     approve(agi_id=genome)
     call_operation("active_genome_index.remove", {"agi_id": genome, "confirmed_by_user": True})
     assert listed(limit=1) == [{"kind": "genome_access_revoked", "agi_id": genome, "basis": "genome_removed", "in_this_chat": True}]
+
+
+def test_an_approval_from_before_a_genome_was_removed_does_not_open_it_when_it_is_added_again(genome, monkeypatch):
+    assert call_operation("genomi.describe_context")["active_genome_index_access"]["approved"] is True
+    monkeypatch.setenv("GENOMI_SESSION_ID", "second-chat")
+    approve(agi_id=genome)
+    call_operation("active_genome_index.remove", {"agi_id": genome, "confirmed_by_user": True})
+    source = vcf(
+        "patient.vcf",
+        "1 23 rs42 A G . PASS . GT:DP:GQ 0/1:30:60",
+        "1 99 rs7 C T . PASS . GT:DP:GQ 1/1:30:60",
+    )["path"]
+    assert call_operation("genomi.parse_source", {"source": source})["active_genome_index"]["agi_id"] == genome
+
+    # The first chat approved the index that was removed, not the one the second chat added.
+    monkeypatch.setenv("GENOMI_SESSION_ID", "limited-chat")
+    assert call_operation("genomi.describe_context")["active_genome_index_access"]["approved"] is False
+    approve(agi_id=genome)
+    assert call_operation("genomi.describe_context")["active_genome_index_access"]["approved"] is True
+
+
+def test_an_approval_whose_save_was_interrupted_is_listed_once_the_save_is_completed(tmp_path, monkeypatch):
+    from genomi.runtime.context import storage
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
+    monkeypatch.setenv("GENOMI_SESSION_ID", "interrupted-chat")
+    monkeypatch.delenv("GENOMI_CONTEXT", raising=False)
+    source = vcf("patient.vcf", "1 23 rs42 A G . PASS . GT:DP:GQ 0/1:30:60")["path"]
+    save = storage._save_context_at_path_locked
+    interrupted = []
+
+    def stop_once(*args, **kwargs):
+        if not interrupted and (tmp_path / "home" / storage._AUTHORITY_TRANSACTION_FILE).exists():
+            interrupted.append(True)
+            raise OSError("the disk went away")
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "_save_context_at_path_locked", stop_once)
+    with pytest.raises((OperationError, OSError)):
+        call_operation("genomi.parse_source", {"source": source})
+    assert interrupted
+
+    # The next call completes that save: the approval is live, and it is listed with its own chat and basis.
+    listed = call_operation("active_genome_index.list_privacy_activity")["privacy_activity"]
+    approved = [event for event in listed if event["kind"] == "genome_access_approved"]
+    assert [(event["basis"], event["in_this_chat"]) for event in approved] == [("genome_source_supplied", True)]
+    assert call_operation("genomi.describe_context")["active_genome_index_access"]["approved"] is True

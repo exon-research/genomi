@@ -115,6 +115,7 @@ names the entries it rests on in `cited_entry_ids`.
 ### Public research
 
 - `research.build_target_packet`
+- `research.fetch_source_records`
 - `research.inspect_publications`
 - `research.list_sources`
 - `research.query`

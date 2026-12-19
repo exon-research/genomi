@@ -26,6 +26,13 @@ def _inspect_publications(params: JsonObject) -> JsonObject:
     )
 
 
+def _fetch_source_records(params: JsonObject) -> JsonObject:
+    from ...capabilities.research.source_search import OPERATION, fetch_source_records
+
+    require_params_in_input_schema(OPERATION, params)
+    return fetch_source_records(_str(params, "source"), _str(params, "query").strip(), limit=_int(params, "limit", 10))
+
+
 def _evidence_packet(params: JsonObject) -> JsonObject:
     resolved = _with_context(params, db=True, genome_build=True)
     return intent_research.evidence_packet(

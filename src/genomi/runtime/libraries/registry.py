@@ -387,6 +387,42 @@ _SPECS: tuple[LibrarySpec, ...] = (
         freshness=Freshness.LIVE,
     ),
     LibrarySpec(
+        id="pubmed-eutils",
+        title="PubMed (live NCBI E-utilities)",
+        helps="finds publication records in PubMed for a query, with journal, date, authors and DOI",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+            urls=("https://www.ncbi.nlm.nih.gov/books/NBK25501/",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="clinicaltrials-gov",
+        title="ClinicalTrials.gov (live API)",
+        helps="finds registered clinical studies for a query, with status, phase, conditions and interventions",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://clinicaltrials.gov/api/v2",
+            urls=("https://clinicaltrials.gov/data-api/api",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
+        id="openfda-drug-label",
+        title="openFDA drug labels (live API)",
+        helps="finds FDA drug labels for a query, with product names, manufacturer, date and the sections each label holds",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(
+            api_base="https://api.fda.gov",
+            urls=("https://open.fda.gov/apis/drug/label/",),
+        ),
+        freshness=Freshness.LIVE,
+    ),
+    LibrarySpec(
         id="ensembl-vep-grch37",
         title="Ensembl Variant Effect Predictor, GRCh37 (live REST API)",
         helps="annotates a variant with its transcript consequence, AlphaMissense missense score, and LOFTEE loss-of-function call on GRCh37",

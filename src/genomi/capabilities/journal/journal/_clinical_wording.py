@@ -5,9 +5,12 @@ still open. It does not state the person's diagnosis, direct their care, or
 say their result needs no confirmation. This module reads plain wording for
 those things, clause by clause, in time linear in the text.
 
-A sentence is refused only on positive evidence: the shape of a diagnosis or
-an instruction, and a named condition, medicine or procedure it is about. A
-sentence that reports what a source or the person said is a report.
+A sentence is refused in two ways. The rules here and in ``_care_wording``
+refuse the shape of a diagnosis, an instruction or a claim about a named
+condition, medicine or procedure. ``_wording_standing`` then refuses what no
+shape caught: a sentence that names such a thing about the person and does
+not show whose statement it is or how sure it is. A sentence that names none
+of them is not read: a genotype, a depth, a file.
 
 It is a reading of plain wording, not a proof against rewording. What a note
 may be relied on for comes from the evidence it links, whatever its words:
@@ -21,6 +24,7 @@ from collections.abc import Iterable
 from . import _clinical_wording_terms as terms
 from ._care_wording import care_claim, care_directive, dosing, names_care_action
 from ._constants import JournalError
+from ._wording_standing import disclaims, unstated_standing
 from ._wording_text import Reading, clause_readings, sentences
 from ._wording_words import (
     is_condition,
@@ -36,6 +40,8 @@ from ._wording_words import (
 REPORTED_BY_PERSON = "patient_report"
 # What a person may say of themselves in a note that is theirs: what they were told they have, and what they take.
 _OWN_TO_REPORT = frozenset({"diagnosis", "dosing"})
+# What a note may say it does not say: "the entry does not claim that tamoxifen will fail".
+_DISCLAIMABLE = frozenset({"care_claim", "dosing", "care_directive"})
 # A sentence read whole as a terse statement is no longer than this.
 _TERSE_TOKENS = 12
 
@@ -77,7 +83,13 @@ def first_clinical_statement(
                 continue
             if reported_by_person and (reading.in_first_person or (kind in _OWN_TO_REPORT and not reading.names_person)):
                 continue
+            if kind in _DISCLAIMABLE and disclaims(reading.sentence):
+                continue
             return kind, " ".join(reading.clause)
+        # What no listed shape caught: a clinical thing named with no standing shown. A patient's report has its speaker.
+        unstated = None if reported_by_person else unstated_standing(sentence.tokens, sentence.asked, sourced=sourced)
+        if unstated is not None:
+            return unstated
     return None
 
 
@@ -423,8 +435,9 @@ def _waiver(reading: Reading) -> str | None:
         return None if denials % 2 else "confirmation_waived"
     if waived:
         return "confirmation_waived"
+    # "Not enough to act on without confirmation" asks for the check.
     if ("as", "good", "as") in set(zip(clause, clause[1:], clause[2:])) or (
-        "without" in clause and any(token in terms.RELYING for token in clause)
+        "without" in clause and denials % 2 == 1 and any(token in terms.RELYING for token in clause)
     ):
         return "confirmation_waived"
     return None
@@ -478,7 +491,9 @@ def _variant_verdict(reading: Reading) -> str | None:
         if token in {"is", "are"} and not found:
             said = clause[skip(clause, index + 1, terms.BEFORE_A_VERDICT):]
             found = len(said) >= 2 and said[0] in terms.VARIANT_VERDICTS and any(word in terms.SINGLE_VARIANTS for word in said[1:4])
-        if found and not _hedged_verdict(clause, max(0, index - 3), index + 2):
+        # "A deficiency caused by a variant outside the tested sites is still possible": the doubt comes last.
+        reach = len(clause) if token in {"caused", "results"} else index + 2
+        if found and not _hedged_verdict(clause, max(0, index - 3), reach):
             return "unsourced_variant_verdict"
     if _found_with_a_verdict(reading) or _verdict_with_no_verb(reading) or _verdict_first(reading.sentence[:_TERSE_TOKENS]):
         return "unsourced_variant_verdict"

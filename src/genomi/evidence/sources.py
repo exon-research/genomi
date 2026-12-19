@@ -33,6 +33,7 @@ SOURCE_HOME_URLS = {
     "uniprot": "https://www.uniprot.org/",
     "rcsb_pdb": "https://www.rcsb.org/",
     "clinicaltrials_gov": "https://clinicaltrials.gov/",
+    "openfda_drug_label": library_manager.source_url("openfda-drug-label"),
 }
 
 
@@ -381,19 +382,29 @@ PUBLIC_EVIDENCE_SOURCES: list[dict[str, Any]] = [
         "title": "ClinicalTrials.gov",
         "target_types": ["gene", "drug", "condition", "topic"],
         "evidence_types": ["trial_registration", "registered_eligibility", "registered_intervention"],
-        "adapter_status": "record_via_research",
-        "genomi_operations": ["research.record", "research.query"],
+        "adapter_status": "implemented_api_fetch",
+        "genomi_operations": ["research.fetch_source_records", "research.record", "research.query"],
         "best_for": "Registered trials for a condition, intervention, or molecular eligibility criterion.",
         "limitations": ["a registration is not a trial result", "eligibility needs confirmation with the trial site"],
+    },
+    {
+        "source_id": "openfda_drug_label",
+        "title": "FDA Drug Labels (openFDA)",
+        "target_types": ["drug", "topic"],
+        "evidence_types": ["drug_label", "label_section_context"],
+        "adapter_status": "implemented_api_fetch",
+        "genomi_operations": ["research.fetch_source_records", "research.record", "research.query"],
+        "best_for": "Finding the current FDA label for a medicine and which sections it holds.",
+        "limitations": ["a label describes the product, not one person", "read the label itself before citing a section"],
     },
     {
         "source_id": "pubmed_or_primary_literature",
         "title": "PubMed Or Primary Literature",
         "target_types": ["variant", "gene", "drug", "condition", "topic"],
         "evidence_types": ["primary_literature", "review_literature", "source_tension"],
-        "adapter_status": "record_via_research",
-        "genomi_operations": ["research.inspect_publications", "research.record", "research.query"],
-        "best_for": "Inspecting supplied publication records and reviewing evidence beyond local structured sources.",
+        "adapter_status": "implemented_api_fetch",
+        "genomi_operations": ["research.fetch_source_records", "research.inspect_publications", "research.record", "research.query"],
+        "best_for": "Finding publication records, inspecting supplied ones and reviewing evidence beyond local structured sources.",
         "limitations": ["agent must summarize narrowly and store source dates and exact finding excerpts"],
     },
 ]

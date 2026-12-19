@@ -137,6 +137,11 @@ def sealed_key_storage(path: str | Path) -> str | None:
     return found[1] if found else None
 
 
+def is_sealed(path: str | Path) -> bool:
+    """Whether the file at this path is a sealed store."""
+    return _key_id(Path(path)) is not None
+
+
 def sealed_store_key_ids(directory: str | Path) -> dict[Path, str]:
     """The sealed files directly inside a directory, each with the id of its key."""
     key_ids = {}

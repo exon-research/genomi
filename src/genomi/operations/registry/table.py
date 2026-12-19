@@ -110,6 +110,7 @@ from .handlers_research import (
     _evidence_record_research,
     _evidence_query_research,
     _evidence_search_research,
+    _fetch_source_records,
     _inspect_publications,
 )
 from .handlers_evidence_phenotype import (
@@ -280,6 +281,7 @@ OPERATIONS: list[Operation] = [
     Operation('sequence.run_substitution_model', _sequence_run_substitution_model),
     Operation('sequence.run_experiment_design_model', _sequence_run_experiment_design_model),
     Operation('research.inspect_publications', _inspect_publications),
+    Operation('research.fetch_source_records', _fetch_source_records),
     Operation('research.record', _evidence_record_research),
     Operation('research.query', _evidence_query_research),
     Operation('research.search', _evidence_search_research),

@@ -25,6 +25,7 @@ DEFAULT_TASK_ENTRY_TOOLS = {
     "journal.search_entries",
     "journal.summarize",
     "research.build_target_packet",
+    "research.fetch_source_records",
     "research.inspect_publications",
     "research.list_sources",
     "research.query",

@@ -21,6 +21,7 @@
         "research.build_target_packet",
         "research.list_sources",
         "research.inspect_publications",
+        "research.fetch_source_records",
         "research.query",
         "research.record",
         "research.search"

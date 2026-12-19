@@ -170,16 +170,27 @@ and the `clause` it read. Every text field is read: content, title, tags,
 target keys and values, `created_by`, `deduplication_key`, `rationale` and
 each link's identifiers and `linked_payload`.
 
-A sentence is refused when it has that form and names a condition, a
-medicine, a procedure or a dose. These are recorded:
+A sentence that names a condition, a medicine, a dose, a procedure or a
+verdict about the person must say whose statement it is or how sure it is.
+"The person takes warfarin." is refused; "The person reports taking
+warfarin." is recorded. These are recorded:
 
 - what a source says, with the source named ("CPIC recommends …", "The
   laboratory report states …", "ClinVar classifies …");
-- what the person said ("The person reports taking …", "self-reported");
+- what the person or their clinician said ("The person reports taking …",
+  "self-reported", "Her GP prescribed …");
 - what is open, hedged or denied ("may be …", "it is not known whether …",
-  "this is not a diagnosis");
-- instructions about the analysis ("Stop the scan if the library is
-  missing").
+  "this is not a diagnosis", "does not establish …");
+- an open question about evidence or mechanism;
+- work on the analysis ("Stop the scan if the library is missing", "Next:
+  look up …");
+- what a gene, a variant or a score relates to in general ("Variants in HFE
+  are associated with haemochromatosis.");
+- that a result needs clinical confirmation or is for a clinician to decide.
+
+A sentence that names none of these things is not read this way: a
+genotype, a depth, a coordinate, a file. A name alone, as a title or a tag,
+is recorded.
 
 A statement of what a variant is or causes ("This variant is pathogenic.")
 is refused with `variant_verdict_without_source` unless the sentence names

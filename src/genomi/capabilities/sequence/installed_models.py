@@ -44,7 +44,14 @@ MAX_ANSWER_BYTES = 262_144
 _RESULT_KEYS = {"method", "model", "answer", "provenance"}
 _PROVENANCE_KEYS = {"execution_location", "network_access", "source_label", "source_version", "source_record_id"}
 # A model names things with identifiers. Sentences are not part of an answer.
-_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,47}")
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,39}")
+# An identifier names one thing. More words than this in one would be a phrase.
+_MOST_WORDS_IN_AN_IDENTIFIER = 4
+_WORD = re.compile(r"[A-Za-z]{3,}")
+_WORD_BREAKS = re.compile(r"[._/\-]+|(?<=[a-z])(?=[A-Z])")
+# The name a package gives its model's entry point.
+_ENTRY_POINT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,39}")
+_NETWORK_ISOLATIONS = ("network_namespace_without_interfaces", "python_socket_calls_refused")
 # An arm class or a readout the host names.
 _DESIGN_NAME = re.compile(r"[a-z][a-z0-9_]{0,99}")
 # The metric a substitution model names.
@@ -160,7 +167,8 @@ def _run(
             "substitution_not_verified",
             "The substitution must replace the reference residue at that position with another residue.",
         )
-    offered = [entry.name for entry in metadata.entry_points(group=group)]
+    # A model whose entry point is not a plain name is not offered: its name would reach the host as text.
+    offered = [entry.name for entry in metadata.entry_points(group=group) if _is_entry_point_name(entry.name)]
     installed = sorted(set(offered))
     result: dict[str, Any] = {
         "operation": operation,
@@ -234,6 +242,9 @@ def _answer(group: str, name: str, request: dict[str, Any]) -> dict[str, Any]:
             answer = json.loads(answer_file.read_text(encoding="utf-8"), parse_constant=_not_finite)
         except (ValueError, RecursionError) as exc:
             raise ModelRunRefused("model_answer_invalid", "The installed model did not return JSON.") from exc
+    if network_isolation not in _NETWORK_ISOLATIONS:
+        # Only the runner writes on that channel. Anything else there came from code that ran before it.
+        raise ModelRunRefused("model_run_failed", "The installed model's process did not report how it left the network.")
     provenance = answer.get("provenance") if isinstance(answer, dict) else None
     if not isinstance(answer, dict) or set(answer) != _RESULT_KEYS or not isinstance(provenance, dict) \
             or set(provenance) != _PROVENANCE_KEYS \
@@ -244,8 +255,13 @@ def _answer(group: str, name: str, request: dict[str, Any]) -> dict[str, Any]:
             "model_answer_invalid",
             "An installed model returns exactly method, model, answer and provenance. method, model and the "
             "provenance values execution_location, network_access, source_label, source_version and "
-            "source_record_id are identifiers. answer is an object.",
+            "source_record_id are identifiers of at most 40 characters and four words. answer is an object.",
         )
+    named = " ".join(
+        _WORD_BREAKS.sub(" ", value) for value in (answer["method"], answer["model"], *provenance.values())
+    )
+    if first_clinical_statement(named, sourced=False) is not None:
+        raise ModelRunRefused("model_answer_invalid", "The names an installed model returns state nothing about a person.")
     if provenance["execution_location"] != "local" or provenance["network_access"] != "disabled":
         raise ModelRunRefused(
             "model_did_not_run_locally", "An installed model must attest local execution without network access."
@@ -342,7 +358,14 @@ def _not_finite(constant: str) -> float:
 
 
 def _is_identifier(value: object) -> bool:
-    return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
+    return (
+        isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
+        and len(_WORD.findall(_WORD_BREAKS.sub(" ", value))) <= _MOST_WORDS_IN_AN_IDENTIFIER
+    )
+
+
+def _is_entry_point_name(value: object) -> bool:
+    return isinstance(value, str) and _ENTRY_POINT_NAME.fullmatch(value) is not None and _is_identifier(value)
 
 
 def _is_model_name(value: object) -> bool:

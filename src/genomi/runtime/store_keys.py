@@ -48,9 +48,9 @@ def find_key(key_id: str) -> tuple[bytes, str] | None:
         return known
 
 
-def create_key() -> tuple[str, bytes, str]:
-    """A new key under a new id, kept in the keyring when the machine has one."""
-    key_id, key = secrets.token_hex(16), secrets.token_bytes(KEY_BYTES)
+def create_key(key_id: str | None = None) -> tuple[str, bytes, str]:
+    """A new key, under a new id unless one is given, kept in the keyring when the machine has one."""
+    key_id, key = key_id or secrets.token_hex(16), secrets.token_bytes(KEY_BYTES)
     with _GUARD:
         storage = OS_KEYRING if _to_keyring(key_id, key) else _to_key_file(key_id, key)
         _KNOWN[key_id] = (key, storage)

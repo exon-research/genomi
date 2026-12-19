@@ -26,6 +26,7 @@ PUBLIC_LOOKUP_APPROVED = "public_lookup_approved"
 PUBLIC_LOOKUPS_HELD = "public_lookups_held_for_approval"
 PUBLIC_LOOKUP_RUN = "public_lookup_run"
 PUBLIC_LOOKUP_FAILED = "public_lookup_failed"
+APPROVAL_CONFIRMED_BY_PERSON = "approval_confirmed_by_person"
 MOST_LISTED = 500
 
 _FILE_NAME = "privacy_activity.jsonl"
@@ -53,17 +54,26 @@ def take_staged_privacy_events(context: JsonObject) -> list[JsonObject]:
     return staged if isinstance(staged, list) else []
 
 
+def stamp_staged_privacy_events(staged: list[JsonObject], root: str | Path | None) -> list[JsonObject]:
+    """Say when and in which chat each event happened, so that whoever completes the save records it as it was."""
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return [{"at": at, "chat": _chat(root), **event} for event in staged]
+
+
 def record_staged_privacy_events(staged: list[JsonObject], root: str | Path | None) -> None:
     for event in staged:
-        record_privacy_event(root=root, **event)
+        if isinstance(event, dict) and isinstance(event.get("kind"), str):
+            record_privacy_event(root=root, **event)
 
 
-def record_privacy_event(kind: str, *, root: str | Path | None = None, **names: object) -> None:
+def record_privacy_event(
+    kind: str, *, root: str | Path | None = None, at: str | None = None, chat: str | None = None, **names: object
+) -> None:
     """Keep one event. What a person approves or a lookup returns never depends on this record."""
     try:
         event = {
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "chat": _chat(root),
+            "at": at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "chat": chat or _chat(root),
             "kind": kind,
             **{name: value for name, value in names.items() if value is not None},
         }

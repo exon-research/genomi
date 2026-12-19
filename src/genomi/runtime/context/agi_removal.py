@@ -9,7 +9,7 @@ from .agi_inference import infer_agi_record
 from .agi_records import describe_user
 from .agi_registry import find_agi_by_intake_source
 from .agi_summary import describe_context
-from .normalize import AGI_ACCESS_KEY, JsonObject, _find_user, _now
+from .normalize import AGI_ACCESS_KEY, AGI_REMOVED_AT_KEY, JsonObject, _find_user, _now, access_instant
 from .privacy_activity import GENOME_ACCESS_REVOKED, stage_privacy_event
 from .storage import (
     context_authority_lock,
@@ -111,6 +111,8 @@ def _remove_active_genome_index_locked(
     removed: list[JsonObject] = []
     for target_agi_id, _run, artifacts in cleanup_results:
         removed_from_registry = bool(registry.get("agis", {}).pop(target_agi_id, None))
+        if removed_from_registry:
+            registry.setdefault(AGI_REMOVED_AT_KEY, {})[target_agi_id] = access_instant()
         for snapshot_id, revision in list(
             registry.get("agi_revisions", {}).items()
         ):
@@ -346,7 +348,9 @@ def _remove_agi_artifacts(
                     shutil.rmtree(path)
                 finally:
                     # A key goes only once its store is gone: a removal that fails leaves a journal still there readable.
-                    forget_sealed_store_keys([key_id for store, key_id in sealed.items() if not store.exists()])
+                    # One key can open two files: a journal and a copy of it left by an interrupted write.
+                    still_needed = {key_id for store, key_id in sealed.items() if store.exists()}
+                    forget_sealed_store_keys(sorted(set(sealed.values()) - still_needed))
             else:
                 path.unlink()
         except FileNotFoundError:

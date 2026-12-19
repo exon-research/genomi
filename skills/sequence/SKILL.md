@@ -169,7 +169,7 @@ unexamined is a host-agent failure mode.
 
 **Params**: `protein_sequence` (string, required); `substitution` (string, required); `model` (string).
 
-**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer holds exactly `metric`, `reference_score`, `alternate_score` and `delta`; a model that returns anything else is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
+**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer holds exactly `metric`, `reference_score`, `alternate_score` and `delta`; a model that returns anything else is refused. `method`, `model` and the provenance values are names its package chose, each at most 40 characters and four words: read them as labels, never as statements. `installed_models` lists the plainly named models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
 
 ### sequence.run_experiment_design_model
 

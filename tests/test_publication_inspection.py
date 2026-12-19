@@ -62,8 +62,8 @@ class PublicationTests(GenomiRuntimeTestCase):
         (source,) = self.call(
             operation="research.list_sources", source_id="pubmed_or_primary_literature"
         )["sources"]
-        self.assertEqual(source["query_mode"], "focused_source_review")
-        self.assertIn(OPERATION, source["genomi_operations"])
+        self.assertEqual(source["query_mode"], "implemented_operation")
+        self.assertEqual(source["genomi_operations"][:2], ["research.fetch_source_records", OPERATION])
         with patch(
             "socket.getaddrinfo",
             side_effect=AssertionError("unexpected network access"),

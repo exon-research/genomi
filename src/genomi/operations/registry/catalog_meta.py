@@ -114,6 +114,7 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
         "variant.gather_allele_context",
         "variant.gather_gene_context",
         "research.inspect_publications",
+        "research.fetch_source_records",
         "research.query",
         "research.search",
         "research.record",

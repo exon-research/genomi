@@ -138,8 +138,16 @@ def reads_personal_data(operation: Operation) -> bool:
     )
 
 
-def network_sources(operation: Operation) -> list[str]:
-    return [source for source in operation.external_io if not source.startswith(_LOCAL_SOURCES)]
+# Operations that reach one of their sources per call, with the parameter that names it.
+_SOURCE_NAMED_BY = {"research.fetch_source_records": "source"}
+
+
+def network_sources(operation: Operation, params: JsonObject | None = None) -> list[str]:
+    sources = [source for source in operation.external_io if not source.startswith(_LOCAL_SOURCES)]
+    named = (params or {}).get(_SOURCE_NAMED_BY.get(operation.name, ""))
+    if isinstance(named, str) and f"{named}_api" in sources:
+        return [f"{named}_api"]
+    return sources
 
 
 def _within_targets(operation: Operation, params: JsonObject, targets: JsonObject) -> bool:
@@ -231,7 +239,7 @@ _OUTCOME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 @contextmanager
 def public_lookup(operation: Operation, params: JsonObject) -> Iterator[None]:
     """Hold a network lookup until the person has approved this exact request, and list the one that runs."""
-    sources = network_sources(operation)
+    sources = network_sources(operation, params)
     if not sources:
         yield
         return

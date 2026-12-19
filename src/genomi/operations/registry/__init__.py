@@ -208,6 +208,7 @@ from .handlers_research import (
     _evidence_record_research,
     _evidence_query_research,
     _evidence_search_research,
+    _fetch_source_records,
     _inspect_publications,
 )
 from .handlers_evidence_phenotype import (

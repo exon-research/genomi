@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -89,9 +90,12 @@ def fetch_json_with_trace(
             call["error"] = f"URL error: {exc.reason}"
         except TimeoutError as exc:
             call["error"] = f"timeout: {exc}"
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            call["error"] = f"parse error: {exc}"
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+            call["error"] = f"parse error: {type(exc).__name__}"
             return None
+        except http.client.HTTPException as exc:
+            # A reply cut short or malformed on the wire.
+            call["error"] = f"HTTP exchange failed: {type(exc).__name__}"
         except OSError as exc:
             call["error"] = f"I/O error: {exc}"
         if attempt == 0:

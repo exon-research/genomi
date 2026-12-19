@@ -19,10 +19,13 @@ from ..operations import (
 from ..runtime import background_jobs, context, file_digests
 from .presentation import present_error, present_result
 from .evidence_view import job_evidence_view
+from .person_confirmation import StdioPeer, confirm_with_person, settle_confirmation
 
 JsonObject = dict[str, Any]
 JSONRPC_VERSION = "2.0"
 MCP_PROTOCOL_VERSION = "2024-11-05"
+# The version in which a server may put a question to the host's user.
+MCP_PROTOCOL_VERSION_WITH_PROMPTS = "2025-06-18"
 BACKGROUND_DIRECT_OPERATIONS = {"genomi.check_background_job"}
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 8765
@@ -32,20 +35,23 @@ MAX_HTTP_REQUEST_BYTES = 64 * 1024 * 1024
 def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None, stderr: TextIO | None = None) -> int:
     from .stdio_idle import requests
 
-    input_stream = stdin if stdin is not None else requests(sys.stdin)
     output_stream = stdout or sys.stdout
     error_stream = stderr or sys.stderr
+    peer = StdioPeer(stdin if stdin is not None else requests(sys.stdin), output_stream)
     print("[genomi] starting MCP server on stdio", file=error_stream, flush=True)
-    for line in input_stream:
+    for line in peer:
         line = line.strip()
         if not line:
             continue
         try:
             request = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             _write(output_stream, _error(None, -32700, f"Parse error: {exc}"))
             continue
-        response = handle_request(request, transport="stdio")
+        if not isinstance(request, dict):
+            _write(output_stream, _error(None, -32600, "Invalid Request: a request is one JSON object."))
+            continue
+        response = handle_request(request, transport="stdio", peer=peer)
         if response is not None:
             _write(output_stream, response)
     return 0
@@ -74,7 +80,7 @@ def make_http_server(host: str = DEFAULT_HTTP_HOST, port: int = DEFAULT_HTTP_POR
 
 
 def handle_request(
-    request: JsonObject, *, transport: str = "in_process"
+    request: JsonObject, *, transport: str = "in_process", peer: StdioPeer | None = None
 ) -> JsonObject | None:
     request_id = request.get("id")
     method = request.get("method")
@@ -91,10 +97,16 @@ def handle_request(
             begin_anonymous_session()
             file_digests.reset_host()
             _FAILED_CALL_COUNTS.clear()
+        requested = params.get("protocolVersion")
+        # Only the stdio server can put a question to the host's user.
+        with_prompts = peer is not None and isinstance(requested, str) and requested >= MCP_PROTOCOL_VERSION_WITH_PROMPTS
+        if peer is not None:
+            offered = params.get("capabilities")
+            peer.asks_person = with_prompts and isinstance(offered, dict) and isinstance(offered.get("elicitation"), dict)
         return _result(
             request_id,
             {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": MCP_PROTOCOL_VERSION_WITH_PROMPTS if with_prompts else MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "genomi", "version": "0.1.0"},
             },
@@ -123,8 +135,10 @@ def handle_request(
         if not isinstance(arguments, dict):
             return _error(request_id, -32602, "tools/call arguments must be an object")
         try:
+            accepted = confirm_with_person(peer, name, arguments)
             with file_digests.host_scope():
                 presented = _call_tool(name, dict(arguments))
+            settle_confirmation(peer, accepted, presented)
         except OperationError as exc:
             return _tool_error(request_id, name, arguments, exc)
         except Exception as exc:

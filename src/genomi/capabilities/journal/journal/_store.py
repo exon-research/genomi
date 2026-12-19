@@ -72,9 +72,11 @@ def _notebook_entry_rows(connection: sqlite3.Connection, scope: str) -> list[sql
 @contextlib.contextmanager
 def _connect(path: Path) -> Iterator[sqlite3.Connection]:
     """A journal is only ever encrypted on disk, and its key is kept apart from it."""
-    from ._sealing import list_earlier_journals_once
+    from ._sealing import list_earlier_journals_once, seal_listed_journal
 
     list_earlier_journals_once()
+    # A listed earlier journal that could not be sealed when it was listed is sealed when it is next used.
+    seal_listed_journal(path)
     try:
         with open_sealed_sqlite(path, lock_timeout_seconds=LONG_WRITE_BUSY_TIMEOUT_SECONDS) as connection:
             yield connection
@@ -82,8 +84,19 @@ def _connect(path: Path) -> Iterator[sqlite3.Connection]:
         raise JournalError(exc.code, str(exc)) from exc
 
 
+def _run_statements(connection: sqlite3.Connection, script: str) -> None:
+    """Run each statement on its own. A script run whole would end the work around it."""
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            connection.execute(statement)
+            statement = ""
+
+
 def _init_schema(connection: sqlite3.Connection) -> None:
-    connection.executescript(
+    _run_statements(
+        connection,
         """
         create table if not exists notebooks (
           notebook_id text primary key,

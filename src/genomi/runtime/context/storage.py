@@ -219,10 +219,12 @@ def save_context_and_registry(
     holder completes the same generation before exposing either store.
     """
 
-    from .privacy_activity import record_staged_privacy_events, take_staged_privacy_events
+    from .privacy_activity import (
+        record_staged_privacy_events, stamp_staged_privacy_events, take_staged_privacy_events,
+    )
 
     with context_authority_lock(root):
-        staged = take_staged_privacy_events(context)
+        staged = stamp_staged_privacy_events(take_staged_privacy_events(context), root)
         normalized_context = _normalize_context(context, root)
         normalized_context["updated_at"] = _now()
         normalized_registry = _normalize_registry(registry)
@@ -234,6 +236,7 @@ def save_context_and_registry(
                 "context_path": str(context_path(root).absolute()),
                 "context": normalized_context,
                 "registry": normalized_registry,
+                "privacy_events": staged,
             },
             private_root=genomi_data_root(root),
         )
@@ -331,6 +334,11 @@ def _recover_authority_transaction(root: str | Path | None) -> None:
         stamp_updated_at=False,
     )
     transaction_path.unlink(missing_ok=True)
+    # The save that was interrupted is complete now, so what it approved or ended is listed as it happened.
+    from .privacy_activity import record_staged_privacy_events
+
+    events = transaction.get("privacy_events")
+    record_staged_privacy_events(events if isinstance(events, list) else [], root)
 
 
 def get_response_profile_id(registry: JsonObject) -> str | None:

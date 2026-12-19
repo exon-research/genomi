@@ -5,6 +5,7 @@ description: |
   finding write-back before interpretation or answer synthesis.
 tools:
   - research.inspect_publications
+  - research.fetch_source_records
   - research.list_sources
   - research.build_target_packet
   - gnomad.fetch_population_frequency
@@ -69,6 +70,14 @@ call can omit `db`. Choose `private` explicitly for personal findings.
 **Params**: `export` (path, required); `pmids` (array of string); `include_abstracts` (boolean, default false); `offset` (integer, default 0, at least 0); `limit` (integer [1, 20] = 5).
 
 **Result semantics**: Record numbers are one-based within the file. Page with `next_offset` over matching records in file order. A missing field or ID only describes the supplied export. The file hash identifies the input. It does not verify its origin or freshness. Check linked notices and the original paper before making claims.
+
+### research.fetch_source_records
+
+**Use when**: Finding publications, registered studies or drug labels on a public target. `pubmed` takes a PubMed query, `clinicaltrials_gov` free terms, and `openfda_drug_label` an openFDA search such as `openfda.generic_name:clopidogrel`; its terms must all match unless the query uses `AND`, `OR` or brackets itself. Put no personal detail in `query`.
+
+**Params**: `source` (string, required, one of pubmed | clinicaltrials_gov | openfda_drug_label); `query` (string, required); `limit` (integer [1, 25] = 10).
+
+**Result semantics**: `records` are the source's own, in its order, each with `record_id` and `url`; `matching_record_count` is the source's total for the query. A label record lists the `sections` the label holds, not their text. Read a record at its `url` before recording a finding from it. `in_scope_empty` means this source returned nothing for this query. `source_unavailable` is an evidence gap, not an empty result. `out_of_scope_for_input` means the source refused the query as written.
 
 ### research.list_sources
 
