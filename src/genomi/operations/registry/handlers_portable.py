@@ -95,6 +95,8 @@ def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) 
     try:
         keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id)
     except journal.JournalError as exc:
+        if exc.details:
+            raise OperationError(exc.code, exc.message, details=exc.details) from exc
         raise BackupError(exc.code) from exc
 
     def keep_journal() -> JsonObject:

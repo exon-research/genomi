@@ -132,6 +132,14 @@ EVIDENCE_PRODUCING_OPERATIONS: frozenset[str] = frozenset(
     }
 )
 
+# Operations whose completed call a journal entry may rest on. The records the
+# host itself wrote into research memory are its own words, read back.
+JOURNAL_LINKABLE_OPERATIONS: frozenset[str] = EVIDENCE_PRODUCING_OPERATIONS - {
+    "research.record",
+    "research.query",
+    "research.search",
+}
+
 
 TOP_LEVEL_FUNCTION_SCHEMA_KEYWORDS = ("oneOf", "anyOf", "allOf", "enum", "not")
 

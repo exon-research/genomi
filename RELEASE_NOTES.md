@@ -11,22 +11,26 @@
   | Investigation, plan, hypotheses, gaps and brief records | `journal.append_entry` with `scope` `genome`; `journal.summarize` by `target` or `tags` returns one investigation's patient reports, plans, observations, hypotheses, decisions, contradictions, open questions and summaries |
   | Patient observations | `patient_report` journal entries, kept in the session or genome journal and refused by project journals |
   | Workspace authorization and revocation | `active_genome_index.approve_access` and `revoke_access`; a genome's journal opens only after approval in the current chat and is deleted with the genome |
+  | Authorization for one variant or a bounded gene list | `read_targets` on `active_genome_index.approve_access`, with up to 10 genes, 100 rsIDs and 100 exact alleles. `variant.resolve` and `variant.find_gene_variants` read the genome for those targets only, with bounded row counts. Every other genome read returns `outside_approved_read_targets`, or answers from public sources and reports `genome_not_read`. The limit covers every genome read in the chat and stays until the person's next approval, which reports any limit it drops as `session_limits_removed` |
   | Specialist board and progress reports | The host's own subagents; each records findings as journal entries under its `created_by` name. `journal.summarize` lists `contributors` and `journal.search_entries` filters by `created_by` |
   | Immutable investigation records | Journal entries, evidence links and amendments are append-only in the journal database itself; an edit, a delete or a second record under an existing id is refused |
   | Profile snapshots bound to an investigation | Each genome-journal entry records the genome snapshot it was written against and reports whether that snapshot is still current |
   | Hypothesis and brief versions with a diff | `supersedes_entry_id` on `journal.append_entry` records a new version of the same kind of entry and returns `version` and `changes_from_superseded`. `journal.summarize` shows current versions and counts the superseded ones |
   | Listing a person's investigations | `journal.summarize` without a target lists the `targets` under investigation with entry counts and latest activity |
   | Idempotent specialist reports | `deduplication_key` on `journal.append_entry`: a repeated write returns the recorded entry; a different entry under the same key is refused |
-  | ESM and Proto runs, and research artifacts kept apart from evidence | The host runs the model and records the result as an evidence link with method, model, version and digests. A link that does not name a Genomi operation is returned as `host_supplied`, listed apart from `evidence_operations`, and cannot by itself make a claim other than `unresolved`. `journal.search_entries` with `evidence_operation` lists the entries linked to one operation |
+  | ESM and Proto executors | `sequence.run_substitution_model` and `sequence.run_experiment_design_model` run a model that an installed Python package offers through the `genomi.protein_substitution_models` or `genomi.experiment_design_models` entry point group. Genomi checks the substitution, sends only the two sequences, and runs the model in its own process, away from the server's folder and environment. On Linux that process has no network interface; elsewhere its Python socket calls are refused. `model_run.network_isolation` says which. The answer is exactly `method`, `model`, `answer` and `provenance`, holding numbers and identifiers only. With no model installed the result is `model_not_installed`. Genomi ships no model and calls no remote model service |
+  | Research artifacts kept apart from evidence | A journal link is Genomi evidence only when it names an evidence-producing operation and its `params` match a call that returned evidence in the chat, for the genome the chat may read or for no genome. Genomi then writes the link's `input_digest` and `output_digest` itself. A link to a call that read the genome is private to that genome's journal, and one that read no genome is returned with `genome_not_read`. Any other link (a web source, a model the host ran, an installed-model run, a call recorded on another computer) is returned as `host_supplied`, listed apart from `evidence_operations`, and cannot make a claim `supported`. `journal.search_entries` with `evidence_operation` lists the entries linked to one operation |
   | Brief validation against cited evidence | `cited_entry_ids` on `journal.append_entry`: a summary may cite only entries of its own journal. Every read returns the cited entries' current state and `review_reasons`, which follow citations to any depth; `journal.summarize` lists `entries_to_review` and counts them |
-  | Approval of each outbound provider request | No tool sends genotypes to a network source. Public sources receive only the gene, variant, drug or condition named in the call |
+  | Approval of each outbound provider request | `confirm_public_lookups` on `active_genome_index.approve_access`, with or without a genome. Each operation that contacts a network source is then refused with `public_lookup_approval_required` and the exact operation, parameters and sources. It runs once after the person approves that request by its `request_sha256`. Lookups stay held until the person's next approval. No tool sends genotypes to a network source |
+  | Narrative checks against diagnosis and treatment directives | A genome's journal refuses an entry or amendment that, in the writer's own voice, states the person's diagnosis, directs their care, states a dose, claims what care suits them or waives confirmation, with `diagnosis_or_treatment_directive`, the `statement_kind` and the `clause`. A sentence is refused when it has that form and names a condition, a medicine, a procedure or a dose. It reads every text field, link fields and object keys included, in time proportional to the text, through line breaks, markup, hidden characters and look-alike letters. A statement of what a variant is or causes is refused with `variant_verdict_without_source` unless it names its source or the entry links a call Genomi completed. What a named source or the person said, what is open or denied, and instructions about the analysis are recorded. A `patient_report` keeps what the person says of themselves and refuses a statement about them in another voice. The check reads plain wording and is not a proof against rewording |
+  | Clinician questions | The `clinician_question` entry type: one open question about evidence or mechanism that names a term of an entry it cites and no other identifier, and does not ask whether to start, stop or change care. `journal.summarize` lists `clinician_questions` |
   | Plan requests and request polling | Direct tool calls and `genomi.check_background_job` |
   | Sequence-substitution verification | `sequence.verify_protein_substitution`, which also checks the coding change against a supplied coding sequence |
-  | ESM substitution analysis | `variant.fetch_effect_predictions` (AlphaMissense, LOFTEE, gnomAD constraint) |
+  | Public effect predictions | `variant.fetch_effect_predictions` (AlphaMissense, LOFTEE, gnomAD constraint) |
   | Disease, phenotype, pathway and drug-target evidence | The same `phenotype.*`, `pathway.*`, `variant.*` and `rare_variants.*` tools, called directly |
   | Literature, regulatory, trial-registry, protein and structure sources | `research.list_sources` now lists UniProt, RCSB PDB and ClinicalTrials.gov beside PubMed, ChEMBL and FDA sources; `research.inspect_publications` and `research.record` keep what the host reviewed |
   | Evidence refresh state | `evidence_updates.record_finding_snapshot` and `compare_finding_snapshot` report what changed after a library refresh |
-  | Research artifacts with method and digests | Journal evidence links carry `operation`, `input_digest` and `output_digest` |
+  | Research artifacts with method and digests | Journal evidence links carry the `operation`, the `params` of the call, and the `input_digest` and `output_digest` Genomi writes for it |
   | Whole-genome dashboard | The host composes the same capability tools in the chat |
 
 - An encrypted index transfer now brings the genome's journal with it.
@@ -45,6 +49,37 @@
   `supersedes_entry_id`. The `superseded` decision status and the
   `supersession` amendment type are removed. With `entry_id`,
   `journal.append_entry` accepts an amendment and evidence links only.
+
+- An observation, hypothesis, decision, contradiction or summary is recorded
+  as `supported` only when it links a call Genomi completed in the chat, or
+  cites such entries that do. No other entry type is recorded as
+  `supported`. A link names that call by its `operation` and `params`, and
+  holds no field beyond `operation`, `params`, `evidence_id`, `finding_id`,
+  `coverage_state`, `source_url` and `linked_payload`. A journal carried from
+  another computer keeps that computer's calls as pointers, and lists a
+  carried `supported` entry for review with
+  `supported_on_evidence_not_recorded_on_this_computer`. `input_digest` and
+  `output_digest` are no longer accepted from the host.
+  `journal.search_entries` takes `text` and `tags`; `query` and `tag` are
+  removed. `total_matches` counts every match when host terms rank a limited
+  page.
+
+- A chat's journal returns evidence about a genome only while that genome is
+  the approved one, and chats whose context files share a folder keep
+  separate journals.
+
+- When a person's changed source file is parsed again, or their index is
+  extended with more files, the notes about the earlier index follow it.
+  `genomi.parse_source` reports `journal_entries_kept_from_earlier_index`,
+  and the journal lists those entries for review. Notes follow only between
+  indexes of one profile, and only from an index the chat has approved. When
+  two computers revised the same entry, both revisions are listed for review
+  as `revised_in_parallel`. A carried journal must meet the rules for new
+  entries, or the restore is refused with `transfer_journal_entry_refused`.
+
+- Tidying the registry no longer merges two profiles' indexes parsed from
+  one file path, and no longer passes a chat's approval from a removed index
+  to the one kept.
 
 - Samples using the same installed ClinVar file and genome build now share a
   compressed, read-only index. Run `genomi compact-clinvar PATH` to preview an

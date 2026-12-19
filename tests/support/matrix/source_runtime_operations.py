@@ -103,7 +103,7 @@ def _assert_journal_operations(
     seen_operations.add("journal.append_entry")
     testcase.assertEqual(appended["status"], "completed")
 
-    searched = call_operation("journal.search_entries", {"query": "source matrix", "limit": 5})
+    searched = call_operation("journal.search_entries", {"text": "source matrix", "limit": 5})
     seen_operations.add("journal.search_entries")
     testcase.assertTrue(searched["entries"])
 

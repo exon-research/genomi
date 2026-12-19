@@ -8,121 +8,14 @@ correction or a rebuilt genome index shows on every entry that depended on it.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
-from ._constants import JournalError, JsonObject
-from ._origin import is_genomi_operation
+from ._constants import CLAIM_LIKE_ENTRY_TYPES, JournalError, JsonObject
+from ._values import text_values
+from ._origin import identifies_genomi_result
 
 # Each table with the key that identifies one of its records.
-APPEND_ONLY_TABLES = {
-    "journal_evidence_links": ("link_id",),
-    "journal_amendments": ("amendment_id",),
-    "journal_entry_citations": ("entry_id", "cited_entry_id"),
-    "journal_entry_genome_snapshots": ("entry_id",),
-    "journal_genome_snapshot_copies": ("agi_snapshot_id",),
-    "journal_entry_keys": ("notebook_id", "deduplication_key"),
-}
-
-# The entry row keeps its content for life. Only its activity time moves.
-ENTRY_CONTENT_COLUMNS = (
-    "entry_id",
-    "notebook_id",
-    "entry_type",
-    "title",
-    "content",
-    "decision_status",
-    "target_json",
-    "tags_json",
-    "created_by",
-    "created_at",
-)
-
-STANDING_SCHEMA = """
-create table if not exists journal_entry_citations (
-  entry_id text not null references journal_entries(entry_id),
-  cited_entry_id text not null references journal_entries(entry_id),
-  primary key (entry_id, cited_entry_id)
-) without rowid;
-
-create index if not exists journal_entry_citations_cited_idx on journal_entry_citations(cited_entry_id);
-
-create table if not exists journal_entry_genome_snapshots (
-  entry_id text primary key references journal_entries(entry_id),
-  agi_snapshot_id text not null
-) without rowid;
-
-create table if not exists journal_genome_snapshot_copies (
-  agi_snapshot_id text primary key,
-  copied_from_agi_snapshot_id text not null
-) without rowid;
-
-create table if not exists journal_entry_keys (
-  notebook_id text not null references notebooks(notebook_id),
-  deduplication_key text not null,
-  entry_id text not null references journal_entries(entry_id),
-  request_sha256 text not null,
-  primary key (notebook_id, deduplication_key)
-) without rowid;
-
-create index if not exists journal_entries_superseded_by_idx on journal_entries(superseded_by);
-
-create trigger if not exists journal_entries_supersession_is_final
-before update of superseded_by on journal_entries
-when old.superseded_by is not null
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists journal_entries_successor_is_valid
-before update of superseded_by on journal_entries
-when new.superseded_by is null
-  or exists (select 1 from journal_entries as other where other.superseded_by = new.superseded_by)
-  or not exists (
-    select 1 from journal_entries as successor
-    where successor.entry_id = new.superseded_by
-      and successor.entry_id != old.entry_id
-      and successor.entry_type = old.entry_type
-      and successor.notebook_id = old.notebook_id
-      and successor.superseded_by is not old.entry_id
-  )
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists journal_entries_are_written_once
-before insert on journal_entries
-when exists (select 1 from journal_entries where entry_id = new.entry_id)
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists notebooks_keep_identity
-before update of notebook_id, scope, scope_id on notebooks
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists notebooks_are_kept
-before delete on notebooks
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists journal_entries_keep_content
-before update of {entry_columns} on journal_entries
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists journal_entries_are_kept
-before delete on journal_entries
-begin select raise(abort, 'journal_records_are_append_only'); end;
-""".format(entry_columns=", ".join(ENTRY_CONTENT_COLUMNS)) + "".join(
-    f"""
-create trigger if not exists {table}_are_written_once
-before insert on {table}
-when exists (select 1 from {table} where {" and ".join(f"{column} = new.{column}" for column in key)})
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists {table}_keep_content
-before update on {table}
-begin select raise(abort, 'journal_records_are_append_only'); end;
-
-create trigger if not exists {table}_are_kept
-before delete on {table}
-begin select raise(abort, 'journal_records_are_append_only'); end;
-"""
-    for table, key in APPEND_ONLY_TABLES.items()
-)
-
 _STATUS_REASONS = {"unresolved": "unresolved", "unsupported": "unsupported"}
 
 
@@ -233,10 +126,35 @@ def _entry_operations(connection: sqlite3.Connection, entry_id: str, *, genomi: 
     return {
         row["operation"]
         for row in connection.execute(
-            "select distinct operation from journal_evidence_links where entry_id = ?", (entry_id,)
+            "select distinct operation, input_digest, output_digest from journal_evidence_links where entry_id = ?",
+            (entry_id,),
         )
-        if is_genomi_operation(row["operation"]) is genomi
+        if identifies_genomi_result(dict(row)) is genomi
     }
+
+
+def rest_on_genomi_evidence(connection: sqlite3.Connection, cited_entry_ids: list[str]) -> bool:
+    """Whether a cited finding, or a finding it rests on, links a call Genomi completed.
+
+    Only findings lend their standing: an observation or a claim that is not recorded as unsupported.
+    A plan, a question, a note on method or what the person reports lends none.
+    """
+    seen: set[str] = set()
+    pending = list(cited_entry_ids)
+    while pending:
+        entry_id = pending.pop()
+        if entry_id in seen:
+            continue
+        seen.add(entry_id)
+        row = connection.execute(
+            "select entry_type, decision_status from journal_entries where entry_id = ?", (entry_id,)
+        ).fetchone()
+        if row is None or row["entry_type"] not in CLAIM_LIKE_ENTRY_TYPES or row["decision_status"] == "unsupported":
+            continue
+        if _entry_operations(connection, entry_id, genomi=True):
+            return True
+        pending.extend(cited["entry_id"] for cited in _cited_rows(connection, entry_id))
+    return False
 
 
 def _cited_entry_ids(connection: sqlite3.Connection, entry_id: str) -> list[str]:
@@ -368,9 +286,7 @@ def entry_standing(
 
     cited_entries: list[JsonObject] = []
     for row in _cited_rows(connection, entry_id):
-        cited_reasons = _review_reasons(
-            connection, row["entry_id"], current_agi_snapshot_ids, as_cited=True, visiting=frozenset({entry_id})
-        )
+        cited_reasons = _review_reasons(connection, row["entry_id"], current_agi_snapshot_ids, as_cited=True)
         cited_entries.append(
             {
                 "entry_id": row["entry_id"],
@@ -390,7 +306,7 @@ def entry_standing(
         standing["cited_entries"] = cited_entries
         standing["cited_evidence_operations"] = sorted(_cited_evidence_operations(connection, entry_id))
 
-    reasons = _review_reasons(connection, entry_id, current_agi_snapshot_ids, as_cited=False, visiting=frozenset())
+    reasons = _review_reasons(connection, entry_id, current_agi_snapshot_ids, as_cited=False)
     if reasons:
         standing["review_reasons"] = reasons
     return standing
@@ -402,30 +318,35 @@ def _review_reasons(
     current_agi_snapshot_ids: frozenset[str],
     *,
     as_cited: bool,
-    visiting: frozenset[str],
 ) -> list[str]:
     """What calls an entry into question: its own record and everything it rests on, at any depth.
 
     Read as something another entry rests on, an entry's unsettled decision status counts too.
     """
-    snapshot = _snapshot_id(connection, entry_id)
-    stale = ["recorded_against_earlier_genome_snapshot"] if snapshot and snapshot not in current_agi_snapshot_ids else []
-    own = _own_reasons(connection, entry_id)
-    inherited: list[str] = []
-    for row in _cited_rows(connection, entry_id):
-        if row["entry_id"] in visiting or row["entry_id"] == entry_id:
-            continue
-        inherited.extend(
-            reason if reason.startswith("cited_entry_") else f"cited_entry_{reason}"
-            for reason in _review_reasons(
-                connection, row["entry_id"], current_agi_snapshot_ids, as_cited=True, visiting=visiting | {entry_id}
-            )
-        )
-    if not as_cited:
-        return list(dict.fromkeys([*stale, *own, *inherited]))
-    status = connection.execute("select decision_status from journal_entries where entry_id = ?", (entry_id,)).fetchone()
-    unsettled = [_STATUS_REASONS[status["decision_status"]]] if status["decision_status"] in _STATUS_REASONS else []
-    return list(dict.fromkeys([*own, *unsettled, *stale, *inherited]))
+    def own(of_entry_id: str, *, cited: bool) -> list[str]:
+        snapshot = _snapshot_id(connection, of_entry_id)
+        stale = ["recorded_against_earlier_genome_snapshot"] if snapshot and snapshot not in current_agi_snapshot_ids else []
+        reasons = _own_reasons(connection, of_entry_id)
+        if not cited:
+            return [*stale, *reasons]
+        status = connection.execute(
+            "select decision_status from journal_entries where entry_id = ?", (of_entry_id,)
+        ).fetchone()["decision_status"]
+        return [*reasons, *([_STATUS_REASONS[status]] if status in _STATUS_REASONS else []), *stale]
+
+    reasons = own(entry_id, cited=as_cited)
+    # Each entry it rests on is read once, in the order a reader would follow the citations.
+    seen = {entry_id}
+    following = [iter(_cited_rows(connection, entry_id))]
+    while following:
+        row = next(following[-1], None)
+        if row is None:
+            following.pop()
+        elif row["entry_id"] not in seen:
+            seen.add(row["entry_id"])
+            reasons.extend(f"cited_entry_{reason}" for reason in own(row["entry_id"], cited=True))
+            following.append(iter(_cited_rows(connection, row["entry_id"])))
+    return list(dict.fromkeys(reasons))
 
 
 def _cited_rows(connection: sqlite3.Connection, entry_id: str) -> list[sqlite3.Row]:
@@ -459,12 +380,61 @@ def _version(connection: sqlite3.Connection, entry_id: str) -> int:
         seen.add(entry_id)
 
 
+def _revised_in_parallel(connection: sqlite3.Connection, entry_id: str) -> bool:
+    """Whether this entry descends from one that two copies of the journal revised differently."""
+    seen: set[str] = set()
+    current: str | None = entry_id
+    while current is not None and current not in seen:
+        seen.add(current)
+        set_aside = connection.execute(
+            "select revised_entry_id from journal_parallel_revisions where entry_id = ?", (current,)
+        ).fetchone()
+        if set_aside is not None or (
+            current != entry_id and connection.execute(
+                "select 1 from journal_parallel_revisions where revised_entry_id = ?", (current,)
+            ).fetchone()
+        ):
+            return True
+        earlier = connection.execute("select entry_id from journal_entries where superseded_by = ?", (current,)).fetchone()
+        current = earlier["entry_id"] if earlier else None
+    return False
+
+
 def _own_reasons(connection: sqlite3.Connection, entry_id: str) -> list[str]:
     corrected = connection.execute(
         "select 1 from journal_amendments where entry_id = ? and amendment_type = 'correction'", (entry_id,)
     ).fetchone()
     replaced = connection.execute("select superseded_by from journal_entries where entry_id = ?", (entry_id,)).fetchone()
     return [
+        *(["revised_in_parallel"] if _revised_in_parallel(connection, entry_id) else []),
         *(["corrected"] if corrected else []),
         *(["superseded"] if replaced is not None and replaced["superseded_by"] is not None else []),
+        *(["supported_on_evidence_not_recorded_on_this_computer"] if _support_not_recorded_here(connection, entry_id) else []),
     ]
+
+
+def _support_not_recorded_here(connection: sqlite3.Connection, entry_id: str) -> bool:
+    """A claim another computer recorded as supported, resting on no call this computer completed.
+
+    A write here is refused in that state, so only a carried entry can be in it.
+    """
+    status = connection.execute("select decision_status from journal_entries where entry_id = ?", (entry_id,)).fetchone()
+    return (
+        status is not None and status["decision_status"] == "supported"
+        and not _entry_operations(connection, entry_id, genomi=True)
+        and not rest_on_genomi_evidence(connection, [row["entry_id"] for row in _cited_rows(connection, entry_id)])
+    )
+
+
+def cited_entry_terms(connection: sqlite3.Connection, cited_entry_ids: list[str]) -> list[str]:
+    """The target values and tags of the cited entries: the terms a clinician question may name."""
+    terms: list[str] = []
+    for entry_id in cited_entry_ids:
+        row = connection.execute(
+            "select target_json, tags_json from journal_entries where entry_id = ?", (entry_id,)
+        ).fetchone()
+        if row is not None:
+            terms.extend(text_values(json.loads(row["target_json"] or "{}")))
+            terms.extend(text_values(json.loads(row["tags_json"] or "[]")))
+    return terms
+

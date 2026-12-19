@@ -28,6 +28,7 @@ ENTRY_TYPES = {
     "plan",
     "summary",
     "patient_report",
+    "clinician_question",
 }
 CLAIM_LIKE_ENTRY_TYPES = {"observation", "hypothesis", "decision", "contradiction", "summary"}
 DECISION_STATUSES = {"supported", "unresolved", "unsupported"}
@@ -68,7 +69,8 @@ PRIVATE_PAYLOAD_KEYS = {
 
 
 class JournalError(ValueError):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, details: JsonObject | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details: JsonObject = dict(details or {})

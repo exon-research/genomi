@@ -1,0 +1,155 @@
+"""A journal entry rests on Genomi evidence only through a call that returned evidence in this chat."""
+
+from __future__ import annotations
+
+import dataclasses
+import time
+
+import pytest
+
+from genomi.operations import OperationError, call_operation
+from genomi.operations.registry import table
+from genomi.runtime.context import session_calls
+from tests.test_multi_intake import vcf
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
+    monkeypatch.setenv("GENOMI_SESSION_ID", "first-chat")
+    monkeypatch.delenv("GENOMI_CONTEXT", raising=False)
+    return monkeypatch
+
+
+def parse(name: str, nickname: str, rs42: str = "0/1") -> str:
+    source = vcf(name, f"1 23 rs42 A G . PASS . GT:DP:GQ {rs42}:30:60", "1 99 rs7 C T . PASS . GT:DP:GQ 1/1:30:60")["path"]
+    return call_operation("genomi.parse_source", {"source": source, "user_nickname": nickname})["active_genome_index"]["agi_id"]
+
+
+def write(entry_type="observation", content="rs42 was read.", **fields):
+    return call_operation("journal.append_entry", {"scope": "genome", "entry_type": entry_type, "content": content, **fields})
+
+
+def refusal(**fields) -> str:
+    with pytest.raises(OperationError) as raised:
+        write(**fields)
+    return raised.value.code
+
+
+def returning(monkeypatch, name: str, result: dict) -> None:
+    operation = table.get_operation(name)
+    monkeypatch.setitem(table._OPERATION_BY_NAME, name, dataclasses.replace(operation, handler=lambda params: dict(result)))
+
+
+RS42 = {"operation": "variant.resolve", "params": {"rsid": "rs42"}}
+
+
+def test_a_call_backs_notes_about_the_genome_it_read_and_no_other(chat):
+    parse("alice.vcf", "Alice")
+    call_operation("variant.resolve", RS42["params"])
+    link, = write(evidence_links=[RS42], decision_status="supported")["entry"]["evidence_links"]
+    assert "host_supplied" not in link and "genome_not_read" not in link and len(link["output_digest"]) == 64
+
+    parse("bob.vcf", "Bob", rs42="1/1")
+    assert refusal(evidence_links=[RS42]) == "evidence_link_call_not_completed_in_this_session"
+    call_operation("variant.resolve", RS42["params"])
+    assert write(evidence_links=[RS42], decision_status="supported")["entry"]["decision_status"] == "supported"
+
+
+def test_a_call_that_read_no_genome_is_linked_as_public_evidence(chat):
+    parse("alice.vcf", "Alice")
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True, "read_targets": {"rsids": ["rs42"]}})
+    withheld = {"operation": "variant.resolve", "params": {"rsid": "rs7"}}
+    assert call_operation("variant.resolve", withheld["params"])["genome_not_read"]["reason"] == "outside_approved_read_targets"
+    link, = write(content="rs7 was looked up in public sources.", evidence_links=[withheld])["entry"]["evidence_links"]
+    assert link["genome_not_read"] is True
+    # Public evidence may be kept in the workspace journal. Evidence read from a genome may not.
+    project = {"scope": "project", "entry_type": "observation", "content": "rs7 public record."}
+    assert call_operation("journal.append_entry", {**project, "evidence_links": [withheld]})["status"] == "completed"
+    call_operation("variant.resolve", RS42["params"])
+    with pytest.raises(OperationError) as raised:
+        call_operation("journal.append_entry", {**project, "evidence_links": [RS42]})
+    assert raised.value.code == "private_evidence_not_allowed"
+
+
+@pytest.mark.parametrize("result", [
+    {"status": "requires_score_import"},
+    {"status": "out_of_scope_for_input"},
+    {"status": "source_unavailable"},
+    {"status": "partial", "evidence_envelope": {"finding_state": "not_assessed"}},
+    {"status": "completed", "evidence_envelope": {"finding_state": "blocked_missing_library"}},
+])
+def test_a_call_that_returned_no_finding_backs_nothing(chat, result):
+    parse("alice.vcf", "Alice")
+    returning(chat, "variant.resolve", result)
+    call_operation("variant.resolve", RS42["params"])
+    assert refusal(evidence_links=[RS42]) == "evidence_link_call_not_completed_in_this_session"
+
+
+def test_an_empty_finding_in_the_scope_consulted_is_evidence(chat):
+    parse("alice.vcf", "Alice")
+    returning(chat, "variant.resolve", {"evidence_envelope": {"finding_state": "not_observed_in_consulted_scope"}})
+    call_operation("variant.resolve", RS42["params"])
+    assert write(
+        content="No record was returned for rs42 in the sources consulted.", evidence_links=[RS42], decision_status="supported"
+    )["entry"]["decision_status"] == "supported"
+
+
+@pytest.mark.parametrize("operation,params", [
+    ("genomi.describe_context", {}),
+    ("active_genome_index.summarize", {}),
+    ("research.list_sources", {"target_type": "condition"}),
+])
+def test_an_operation_that_returns_no_evidence_is_kept_as_a_pointer(chat, operation, params):
+    parse("alice.vcf", "Alice")
+    call_operation(operation, params)
+    link = {"operation": operation, "params": params}
+    entry = write(content="Context was read.", evidence_links=[link])["entry"]
+    assert entry["evidence_links"][0]["host_supplied"] is True and entry["decision_status"] == "unresolved"
+    assert refusal(evidence_links=[link], decision_status="supported") == "supported_claim_without_genomi_evidence_or_citation"
+
+
+def test_recording_a_call_never_changes_its_outcome(chat, tmp_path):
+    parse("alice.vcf", "Alice")
+    record = session_calls._path(None)
+    returning(chat, "variant.resolve", {"rows": {1: "a", "b": 2}, "status": ["completed"]})
+    assert call_operation("variant.resolve", RS42["params"])["rows"] == {1: "a", "b": 2}
+    record.unlink(missing_ok=True)
+    record.mkdir()
+    assert call_operation("variant.resolve", RS42["params"])["status"] == ["completed"]
+    record.rmdir()
+    record.write_bytes(b"0" * 64 + b"\n")
+    returning(chat, "variant.resolve", {"status": "completed"})
+    call_operation("variant.resolve", RS42["params"])
+    assert write(evidence_links=[RS42])["status"] == "completed"
+
+
+def test_two_chats_whose_context_files_share_a_folder_keep_separate_records(chat, tmp_path):
+    parse("alice.vcf", "Alice")
+    chat.setenv("GENOMI_CONTEXT", str(tmp_path / "shared" / "one.json"))
+    call_operation("variant.resolve", {"rsid": "rs429358"})
+    chat.setenv("GENOMI_CONTEXT", str(tmp_path / "shared" / "two.json"))
+    with pytest.raises(OperationError) as raised:
+        call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "observation", "content": "rs429358 was looked up.",
+            "evidence_links": [{"operation": "variant.resolve", "params": {"rsid": "rs429358"}}],
+        })
+    assert raised.value.code == "evidence_link_call_not_completed_in_this_session"
+
+
+def test_a_long_chain_of_notes_is_written_and_read_in_time_proportional_to_its_length(chat):
+    parse("alice.vcf", "Alice")
+    call_operation("variant.resolve", RS42["params"])
+    first = write(evidence_links=[RS42])["entry"]["entry_id"]
+    earlier = [first, first]
+    started = time.monotonic()
+    for step in range(60):
+        # Each note rests on the two before it: the paths through the chain double with every note.
+        note = write("summary", f"Reading {step} of rs42.", cited_entry_ids=sorted(set(earlier[-2:])))["entry"]["entry_id"]
+        earlier.append(note)
+    call_operation("journal.append_entry", {"entry_id": first, "content": "Depth was low.", "amendment_type": "correction"})
+    last = call_operation("journal.search_entries", {"scope": "genome", "limit": 1, "text": "Reading 59"})["entries"][0]
+    assert last["review_reasons"] == ["cited_entry_corrected"]
+    assert time.monotonic() - started < 20

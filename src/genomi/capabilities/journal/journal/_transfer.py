@@ -8,29 +8,31 @@ from __future__ import annotations
 
 import json
 import os
-import re
-from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from ....runtime.private_storage import PRIVATE_FILE_MODE
-from ._constants import AMENDMENT_TYPES, DECISION_STATUSES, ENTRY_TYPES, JournalError, JsonObject
-from ._helpers import (
+from ._constants import (
     JOURNAL_DB_NAME,
+    JournalError,
+    JsonObject,
+)
+from ._origin import CALL_DIGEST_FIELDS
+from ._standing import record_genome_snapshot, record_snapshot_copy
+from ._transfer_contract import LINK_TEXT_FIELDS as _LINK_TEXT_FIELDS
+from ._transfer_contract import validate_records as _validate
+from ._store import (
     _approved_genome,
     _connect,
     _ensure_notebook,
     _init_schema,
-    _json_dumps,
-    _json_loads,
     journal_db_path,
 )
-from ._standing import record_genome_snapshot, record_snapshot_copy
+from ._values import (
+    _json_dumps,
+    _json_loads,
+)
 
-_RECORD_ID = re.compile(r"(entry|link|amendment)_[0-9a-f]{32}")
-_SNAPSHOT_ID = re.compile(r"agi-snapshot-sha256-[a-f0-9]{64}")
-_SHA256 = re.compile(r"[a-f0-9]{64}")
-_LINK_TEXT_FIELDS = ("evidence_id", "finding_id", "coverage_state", "input_digest", "output_digest", "source_url")
 
 
 def write_genome_records(destination: Path, *, agi_snapshot_id: str) -> JsonObject:
@@ -64,7 +66,7 @@ def read_genome_records(path: Path | None, *, copied_from_agi_snapshot_id: str) 
     _validate(records)
     if records["agi_snapshot_id"] != copied_from_agi_snapshot_id:
         raise JournalError("transfer_journal_mismatch", "The carried journal belongs to another genome snapshot.")
-    return lambda: _merge(records)
+    return lambda: _merge(records, completed_here=False)
 
 
 def carry_replaced_genome_records(replaced_project_dir: Path, replaced_agi_id: str) -> JsonObject:
@@ -76,8 +78,13 @@ def carry_replaced_genome_records(replaced_project_dir: Path, replaced_agi_id: s
     entries, copies = _genome_records(Path(replaced_project_dir) / JOURNAL_DB_NAME, replaced_agi_id)
     if not entries:
         return {"journal_entries_kept_from_replaced_index": 0}
-    merged = _merge({"entries": entries, "copied_snapshots": copies})
+    merged = _merge({"entries": entries, "copied_snapshots": copies}, completed_here=True)
     return {"journal_entries_kept_from_replaced_index": merged["journal_entries_added"]}
+
+
+def genome_journal_entry_count(project_dir: Path, agi_id: str) -> int:
+    """How many journal entries an index's project holds about that genome."""
+    return len(_genome_records(Path(project_dir) / JOURNAL_DB_NAME, agi_id)[0])
 
 
 def keep_entries_current_after_migration(
@@ -119,6 +126,9 @@ def _entry_record(connection, row) -> JsonObject:
     key = connection.execute(
         "select deduplication_key, request_sha256 from journal_entry_keys where entry_id = ?", (entry_id,)
     ).fetchone()
+    parallel = connection.execute(
+        "select revised_entry_id from journal_parallel_revisions where entry_id = ?", (entry_id,)
+    ).fetchone()
     return {
         "entry_id": entry_id,
         "entry_type": row["entry_type"],
@@ -132,6 +142,7 @@ def _entry_record(connection, row) -> JsonObject:
         "updated_at": row["updated_at"],
         "agi_snapshot_id": snapshot["agi_snapshot_id"] if snapshot else None,
         "superseded_by": row["superseded_by"],
+        "parallel_revision_of": parallel["revised_entry_id"] if parallel else None,
         "deduplication_key": dict(key) if key else None,
         "evidence_links": [
             {
@@ -160,109 +171,11 @@ def _entry_record(connection, row) -> JsonObject:
     }
 
 
-def _validate(records: object) -> None:
-    def check(condition: object) -> None:
-        if not condition:
-            raise JournalError("invalid_transfer_journal", "The carried journal does not match the journal record contract.")
+def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
+    """Add the records the approved genome's journal lacks. What it already holds stays as it is.
 
-    def text(value: object) -> bool:
-        return isinstance(value, str) and bool(value.strip())
-
-    def optional_text(value: object) -> bool:
-        return value is None or isinstance(value, str)
-
-    def record_id(value: object, kind: str) -> bool:
-        return isinstance(value, str) and bool(_RECORD_ID.fullmatch(value)) and value.startswith(kind + "_")
-
-    def snapshot_id(value: object) -> bool:
-        return isinstance(value, str) and bool(_SNAPSHOT_ID.fullmatch(value))
-
-    def timestamp(value: object) -> bool:
-        try:
-            return isinstance(value, str) and datetime.fromisoformat(value.replace("Z", "+00:00")) is not None
-        except ValueError:
-            return False
-
-    def acyclic(follows: dict[str, list[str]]) -> bool:
-        """No record leads back to itself through the records it points at."""
-        settled: set[str] = set()
-        for start in follows:
-            if start in settled:
-                continue
-            pending = [(start, iter(follows[start]))]
-            on_path = {start}
-            while pending:
-                node, rest = pending[-1]
-                step = next(rest, None)
-                if step is None:
-                    pending.pop()
-                    on_path.discard(node)
-                    settled.add(node)
-                elif step in on_path:
-                    return False
-                elif step not in settled:
-                    on_path.add(step)
-                    pending.append((step, iter(follows[step])))
-        return True
-
-    check(isinstance(records, dict) and set(records) == {"agi_snapshot_id", "entries", "copied_snapshots"})
-    check(snapshot_id(records["agi_snapshot_id"]))
-    entries, copies = records["entries"], records["copied_snapshots"]
-    check(isinstance(entries, list) and entries and isinstance(copies, list))
-    check(all(isinstance(entry, dict) and record_id(entry.get("entry_id"), "entry") for entry in entries))
-    entry_ids = [entry["entry_id"] for entry in entries]
-    check(len(entry_ids) == len(set(entry_ids)))
-    for entry in entries:
-        check(set(entry) == {
-            "entry_id", "entry_type", "title", "content", "decision_status", "target", "tags", "created_by",
-            "created_at", "updated_at", "agi_snapshot_id", "superseded_by", "deduplication_key",
-            "evidence_links", "amendments", "cited_entry_ids",
-        })
-        check(entry["superseded_by"] is None or entry["superseded_by"] in entry_ids)
-        key = entry["deduplication_key"]
-        check(key is None or (
-            isinstance(key, dict) and set(key) == {"deduplication_key", "request_sha256"}
-            and text(key["deduplication_key"]) and isinstance(key["request_sha256"], str)
-            and bool(_SHA256.fullmatch(key["request_sha256"]))
-        ))
-        check(entry["entry_type"] in ENTRY_TYPES and text(entry["content"]) and optional_text(entry["title"]))
-        check(entry["decision_status"] is None or entry["decision_status"] in DECISION_STATUSES)
-        check(isinstance(entry["target"], dict) and isinstance(entry["tags"], list) and all(text(tag) for tag in entry["tags"]))
-        check(text(entry["created_by"]) and timestamp(entry["created_at"]) and timestamp(entry["updated_at"]))
-        check(snapshot_id(entry["agi_snapshot_id"]))
-        check(isinstance(entry["evidence_links"], list) and isinstance(entry["amendments"], list))
-        for link in entry["evidence_links"]:
-            check(isinstance(link, dict) and set(link) == {"link_id", "operation", *_LINK_TEXT_FIELDS, "linked_payload", "created_at"})
-            check(record_id(link["link_id"], "link") and text(link["operation"]) and timestamp(link["created_at"]))
-            check(all(optional_text(link[field]) for field in _LINK_TEXT_FIELDS) and isinstance(link["linked_payload"], dict))
-        for amendment in entry["amendments"]:
-            check(isinstance(amendment, dict)
-                  and set(amendment) == {"amendment_id", "amendment_type", "content", "rationale", "created_at"})
-            check(record_id(amendment["amendment_id"], "amendment") and amendment["amendment_type"] in AMENDMENT_TYPES)
-            check(text(amendment["content"]) and optional_text(amendment["rationale"]) and timestamp(amendment["created_at"]))
-        cited = entry["cited_entry_ids"]
-        check(isinstance(cited, list) and all(isinstance(item, str) for item in cited))
-        check(len(cited) == len(set(cited)) and set(cited) <= set(entry_ids))
-    # An entry is replaced once, by a different entry of its own kind, and no chain of versions or citations loops.
-    kinds = {entry["entry_id"]: entry["entry_type"] for entry in entries}
-    successors = [entry["superseded_by"] for entry in entries if entry["superseded_by"]]
-    check(len(successors) == len(set(successors)))
-    check(all(kinds[entry["superseded_by"]] == entry["entry_type"] for entry in entries if entry["superseded_by"]))
-    check(acyclic({entry["entry_id"]: [entry["superseded_by"]] if entry["superseded_by"] else [] for entry in entries}))
-    check(acyclic({entry["entry_id"]: entry["cited_entry_ids"] for entry in entries}))
-    for copy in copies:
-        check(isinstance(copy, dict) and set(copy) == {"agi_snapshot_id", "copied_from_agi_snapshot_id"})
-        check(snapshot_id(copy["agi_snapshot_id"]) and snapshot_id(copy["copied_from_agi_snapshot_id"]))
-        check(copy["agi_snapshot_id"] != copy["copied_from_agi_snapshot_id"])
-    check(len({copy["agi_snapshot_id"] for copy in copies}) == len(copies))
-    check(acyclic({
-        **{copy["copied_from_agi_snapshot_id"]: [] for copy in copies},
-        **{copy["agi_snapshot_id"]: [copy["copied_from_agi_snapshot_id"]] for copy in copies},
-    }))
-
-
-def _merge(records: JsonObject) -> JsonObject:
-    """Add the records the approved genome's journal lacks. What it already holds stays as it is."""
+    A link another computer recorded is kept as its pointer: the calls behind it were not completed here.
+    """
     genome = _approved_genome()
     added = 0
     with _connect(journal_db_path("genome")) as connection:
@@ -309,8 +222,17 @@ def _merge(records: JsonObject) -> JsonObject:
                         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            link["link_id"], entry_id, link["operation"], *(link[field] for field in _LINK_TEXT_FIELDS),
-                            _json_dumps(link["linked_payload"]), link["created_at"],
+                            link["link_id"], entry_id, link["operation"],
+                            *((completed_here or field not in CALL_DIGEST_FIELDS) and link[field] or None for field in _LINK_TEXT_FIELDS),
+                            _json_dumps({
+                                **link["linked_payload"],
+                                **(
+                                    {}
+                                    if completed_here or not any(link[field] for field in CALL_DIGEST_FIELDS)
+                                    else {"recorded_on_another_computer": {field: link[field] for field in CALL_DIGEST_FIELDS}}
+                                ),
+                            }),
+                            link["created_at"],
                         ),
                     )
             for amendment in entry["amendments"]:
@@ -334,11 +256,21 @@ def _merge(records: JsonObject) -> JsonObject:
                         (entry_id, cited_entry_id),
                     )
             # An entry both journals revised keeps the version this journal already chose.
+            # The other revision is recorded as made in parallel, so both are listed for review.
             if entry["superseded_by"] and lacks("journal_entries", superseded_by=entry["superseded_by"]):
                 connection.execute(
                     "update journal_entries set superseded_by = ? where entry_id = ? and superseded_by is null",
                     (entry["superseded_by"], entry_id),
                 )
+            parallel = [(entry_id, entry["parallel_revision_of"])] if entry["parallel_revision_of"] else []
+            if entry["superseded_by"] and lacks("journal_entries", entry_id=entry_id, superseded_by=entry["superseded_by"]):
+                parallel.append((entry["superseded_by"], entry_id))
+            for revision_id, revised_entry_id in parallel:
+                if lacks("journal_parallel_revisions", entry_id=revision_id):
+                    connection.execute(
+                        "insert into journal_parallel_revisions(entry_id, revised_entry_id) values (?, ?)",
+                        (revision_id, revised_entry_id),
+                    )
             key = entry["deduplication_key"]
             if key and lacks("journal_entry_keys", notebook_id=notebook_id, deduplication_key=key["deduplication_key"]):
                 connection.execute(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ...capabilities.sequence import protein_substitution, sequence
+from ...capabilities.sequence import installed_models, protein_substitution, sequence
 from .coerce import (
     _int,
     _list_str,
@@ -122,3 +122,28 @@ def _sequence_verify_protein_substitution(params: JsonObject) -> JsonObject:
         coding_sequence=params.get("coding_sequence"),
         coding_change=params.get("coding_change"),
     )
+
+
+def _sequence_run_substitution_model(params: JsonObject) -> JsonObject:
+    try:
+        return installed_models.run_substitution_model(
+            protein_sequence=_str(params, "protein_sequence"),
+            substitution=_str(params, "substitution"),
+            model=params.get("model"),
+        )
+    except installed_models.ModelRunRefused as exc:
+        raise OperationError(exc.code, str(exc)) from exc
+
+
+def _sequence_run_experiment_design_model(params: JsonObject) -> JsonObject:
+    try:
+        return installed_models.run_experiment_design_model(
+            protein_sequence=_str(params, "protein_sequence"),
+            substitution=_str(params, "substitution"),
+            objective=params.get("objective"),
+            required_arm_classes=params.get("required_arm_classes"),
+            readouts=params.get("readouts"),
+            model=params.get("model"),
+        )
+    except installed_models.ModelRunRefused as exc:
+        raise OperationError(exc.code, str(exc)) from exc

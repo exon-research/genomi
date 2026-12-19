@@ -14,6 +14,7 @@ from genomi.capabilities.journal import journal
 from genomi.operations import OperationError, call_operation, list_operations
 from genomi.operations.registry.errors import JsonObject
 from genomi.runtime import context as runtime_context
+from tests.support.journal_links import ran
 
 
 class JournalTests(unittest.TestCase):
@@ -78,7 +79,7 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(session["notebook"]["scope"], "session")
         self.assertEqual(project["notebook"]["scope"], "project")
         self.assertEqual(session["entry"]["decision_status"], "unresolved")
-        self.assertEqual(session["warnings"], ["claim_like_entry_without_evidence_links:decision_status_set_unresolved"])
+        self.assertEqual(session["warnings"], ["claim_like_entry_without_identified_genomi_evidence:decision_status_set_unresolved"])
         self.assertTrue(session["entry"]["entry_id"].startswith("entry_"))
         self.assertTrue(project["entry"]["entry_id"].startswith("entry_"))
 
@@ -92,11 +93,8 @@ class JournalTests(unittest.TestCase):
                 "decision_status": "supported",
                 "evidence_links": [
                     {
-                        "operation": "gwas.compare_variant_associations",
-                        "evidence_id": "GCST-1",
+                        **ran("gwas.compare_variant_associations", "GCST-1", phenotype="LDL cholesterol", variants=["rs7412"]),
                         "coverage_state": "covered",
-                        "input_digest": "in-digest",
-                        "output_digest": "out-digest",
                         "source_url": "https://example.test/gwas",
                     }
                 ],
@@ -113,8 +111,6 @@ class JournalTests(unittest.TestCase):
                         "evidence_id": "packet-1",
                         "finding_id": "finding-1",
                         "coverage_state": "partial",
-                        "input_digest": "packet-in",
-                        "output_digest": "packet-out",
                     }
                 ],
             },
@@ -123,9 +119,26 @@ class JournalTests(unittest.TestCase):
         by_operation = {link["operation"]: link for link in linked["entry"]["evidence_links"]}
         self.assertEqual(by_operation["gwas.compare_variant_associations"]["evidence_id"], "GCST-1")
         self.assertEqual(by_operation["gwas.compare_variant_associations"]["coverage_state"], "covered")
-        self.assertEqual(by_operation["gwas.compare_variant_associations"]["input_digest"], "in-digest")
-        self.assertEqual(by_operation["gwas.compare_variant_associations"]["output_digest"], "out-digest")
         self.assertEqual(by_operation["research.build_target_packet"]["finding_id"], "finding-1")
+        # The journal writes a link's digests itself, from the call the link's params match.
+        from genomi.runtime.context.session_calls import call_sha256
+
+        matched = by_operation["gwas.compare_variant_associations"]
+        params = {"phenotype": "LDL cholesterol", "variants": ["rs7412"]}
+        self.assertEqual(matched["linked_payload"]["params"], params)
+        self.assertEqual(matched["input_digest"], call_sha256("gwas.compare_variant_associations", params))
+        self.assertRegex(matched["output_digest"], "^[0-9a-f]{64}$")
+        self.assertNotIn("host_supplied", matched)
+        # A pointer with no matched call is kept, marked as the host's own.
+        self.assertIs(by_operation["research.build_target_packet"]["host_supplied"], True)
+        self.assertNotIn("input_digest", by_operation["research.build_target_packet"])
+        for link, code in (
+            ({"operation": "variant.resolve", "params": {"rsid": "rs1"}}, "evidence_link_call_not_completed_in_this_session"),
+            ({"operation": "variant.resolve", "output_digest": "1" * 64}, "invalid_params"),
+        ):
+            with self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", {"entry_id": created["entry"]["entry_id"], "evidence_links": [link]})
+            self.assertEqual(raised.exception.code, code)
 
     def test_project_journal_rejects_private_sample_evidence_links(self) -> None:
         with self.assertRaises(OperationError) as raised:
@@ -136,10 +149,7 @@ class JournalTests(unittest.TestCase):
                     "entry_type": "observation",
                     "content": "Sample callability was checked.",
                     "evidence_links": [
-                        {
-                            "operation": "active_genome_index.classify_genotype_support",
-                            "evidence_id": "sample-support-1",
-                        }
+                        ran("active_genome_index.classify_genotype_support", "sample-support-1")
                     ],
                 },
             )
@@ -165,7 +175,7 @@ class JournalTests(unittest.TestCase):
                 "scope": "session",
                 "entry_type": "observation",
                 "content": "Sample callability was checked.",
-                "evidence_links": [{"operation": "active_genome_index.classify_genotype_support", "evidence_id": "support-1"}],
+                "evidence_links": [ran("active_genome_index.classify_genotype_support", "support-1")],
             },
         )
         self.assertEqual(result["entry"]["evidence_links"][0]["evidence_id"], "support-1")
@@ -187,9 +197,7 @@ class JournalTests(unittest.TestCase):
                 "scope": "genome",
                 "entry_type": "observation",
                 "content": content,
-                "evidence_links": [
-                    {"operation": "active_genome_index.classify_genotype_support", "evidence_id": evidence_id}
-                ],
+                "evidence_links": [ran("active_genome_index.classify_genotype_support", evidence_id)],
             },
         )
 
@@ -234,6 +242,118 @@ class JournalTests(unittest.TestCase):
 
         entries = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
         self.assertEqual([entry["content"] for entry in entries], ["Finding about the second genome."])
+
+    def test_a_chat_note_shows_genome_evidence_only_while_that_genome_is_the_approved_one(self) -> None:
+        first = self._write_vcf("genome-one.vcf", "ONE")
+        second = self._write_vcf("genome-two.vcf", "TWO")
+        first_id = call_operation("genomi.parse_source", {"source": str(first)})["active_genome_index"]["agi_id"]
+        link = ran("active_genome_index.classify_genotype_support", "first-support")
+        call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "observation", "content": "Seen in the first genome.", "evidence_links": [link],
+        })
+
+        def session_link() -> dict:
+            return call_operation("journal.search_entries", {"scope": "session"})["entries"][0]["evidence_links"][0]
+
+        self.assertEqual(session_link()["evidence_id"], "first-support")
+        call_operation("genomi.parse_source", {"source": str(second)})
+        self.assertTrue(call_operation("genomi.describe_context")["active_genome_index_access"]["approved"])
+        self.assertEqual(session_link().get("private_evidence_omitted"), True)
+        self.assertNotIn("evidence_id", session_link())
+
+        call_operation("active_genome_index.approve_access", {"approved_by_user": True, "agi_id": first_id})
+        self.assertEqual(session_link()["evidence_id"], "first-support")
+
+    def test_two_chats_that_share_a_folder_keep_separate_session_journals(self) -> None:
+        folder = Path(self._cwd_tmp.name) / "contexts"
+        folder.mkdir()
+        entry_ids = {}
+        for chat in ("one", "two"):
+            with mock.patch.dict(os.environ, {"GENOMI_CONTEXT": str(folder / f"{chat}.json")}):
+                entry_ids[chat] = call_operation("journal.append_entry", {
+                    "scope": "session", "entry_type": "plan", "content": f"Plan of chat {chat}.",
+                })["entry"]["entry_id"]
+        with mock.patch.dict(os.environ, {"GENOMI_CONTEXT": str(folder / "two.json")}):
+            self.assertEqual(journal.journal_db_path("session").parent, folder)
+            found = call_operation("journal.search_entries", {"scope": "session"})["entries"]
+            self.assertEqual([entry["content"] for entry in found], ["Plan of chat two."])
+            self.assertEqual(call_operation("journal.summarize", {"scope": "session"})["entry_count"], 1)
+            with self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", {"entry_id": entry_ids["one"], "content": "A note from chat two."})
+            self.assertEqual(raised.exception.code, "not_found")
+
+    def test_a_changed_source_file_keeps_its_notes_and_lists_them_for_review(self) -> None:
+        source = self._write_vcf("genome.vcf", "ONE")
+        call_operation("genomi.parse_source", {"source": str(source)})
+        self._append_genome_finding("Finding in the first delivery.", "first-support")
+        report = call_operation("journal.append_entry", {
+            "scope": "genome", "entry_type": "patient_report", "content": "Mother had early cataracts.",
+        })["entry"]
+
+        self._write_vcf("genome.vcf", "TWO")
+        parsed = call_operation("genomi.parse_source", {"source": str(source)})
+        self.assertEqual(parsed["journal_entries_kept_from_earlier_index"], 2)
+        summary = call_operation("journal.summarize", {"scope": "genome"})
+        self.assertEqual(summary["entry_count"], 2)
+        self.assertEqual(summary["entries_to_review_count"], 2)
+        kept = {entry["content"]: entry for entry in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+        self.assertEqual(kept["Mother had early cataracts."]["entry_id"], report["entry_id"])
+        for entry in kept.values():
+            self.assertFalse(entry["genome_snapshot"]["is_current"])
+            self.assertEqual(entry["review_reasons"], ["recorded_against_earlier_genome_snapshot"])
+
+        self._append_genome_finding("Finding in the second delivery.", "second-support")
+        again = call_operation("genomi.parse_source", {"source": str(source)})
+        self.assertNotIn("journal_entries_kept_from_earlier_index", again)
+        after = call_operation("journal.summarize", {"scope": "genome"})
+        self.assertEqual((after["entry_count"], after["entries_to_review_count"]), (3, 2))
+
+    def test_notes_do_not_follow_a_source_path_to_another_person_or_an_unapproved_chat(self) -> None:
+        source = self._write_vcf("genome.vcf", "ALICE")
+        call_operation("genomi.parse_source", {"source": str(source), "user_nickname": "Alice"})
+        call_operation("journal.append_entry", {
+            "scope": "genome", "entry_type": "patient_report", "content": "Mother had early cataracts.",
+        })
+
+        # Another person's file at the same path, in another chat.
+        self._write_vcf("genome.vcf", "BOB")
+        with mock.patch.dict(os.environ, {"GENOMI_SESSION_ID": "chat-two"}):
+            other = call_operation("genomi.parse_source", {"source": str(source), "user_nickname": "Bob"})
+            self.assertNotIn("journal_entries_kept_from_earlier_index", other)
+            self.assertNotIn("earlier_index_journal_not_kept", str(other))
+            self.assertEqual(call_operation("journal.search_entries", {"scope": "genome"})["entries"], [])
+
+        # The same person's changed file, in a chat that has not approved the earlier index.
+        self._write_vcf("genome.vcf", "ALICE-AGAIN")
+        with mock.patch.dict(os.environ, {"GENOMI_SESSION_ID": "chat-three"}):
+            parsed = call_operation("genomi.parse_source", {"source": str(source), "user_nickname": "Alice"})
+            self.assertNotIn("journal_entries_kept_from_earlier_index", parsed)
+            held_back = [warning for warning in parsed["warnings"] if warning["code"].startswith("earlier_index_journal_not_kept")]
+            self.assertEqual(
+                [warning["code"] for warning in held_back],
+                ["earlier_index_journal_not_kept:ask_user_to_approve_earlier_index_then_parse_again"],
+            )
+            self.assertEqual(call_operation("journal.search_entries", {"scope": "genome"})["entries"], [])
+            call_operation("active_genome_index.approve_access", {"approved_by_user": True, "agi_id": held_back[0]["earlier_agi_id"]})
+            again = call_operation("genomi.parse_source", {"source": str(source), "user_nickname": "Alice"})
+            self.assertEqual(again["journal_entries_kept_from_earlier_index"], 1)
+            kept = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+            self.assertEqual([entry["content"] for entry in kept], ["Mother had early cataracts."])
+
+    def test_notes_follow_an_index_extended_with_more_of_the_same_persons_files(self) -> None:
+        from tests.test_multi_intake import delivery, group
+
+        calls, copy_number, _events = delivery()
+        call_operation("genomi.parse_source", {"source": calls["path"], "storage_mode": "complete"})
+        base = runtime_context.active_agi_record()
+        call_operation("journal.append_entry", {"scope": "genome", "entry_type": "patient_report", "content": "Ferritin 640."})
+        extended = call_operation("genomi.parse_source", {
+            "source": {**group(copy_number), "base_agi_snapshot_id": base["agi_snapshot_id"]}, "storage_mode": "complete",
+        })
+        self.assertNotEqual(runtime_context.active_agi_record()["agi_id"], base["agi_id"])
+        self.assertEqual(extended["journal_entries_kept_from_earlier_index"], 1)
+        kept = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+        self.assertEqual([entry["content"] for entry in kept], ["Ferritin 640."])
 
     def test_removing_a_genome_removes_its_journal(self) -> None:
         source = self._write_vcf("genome-one.vcf", "ONE")
@@ -488,7 +608,7 @@ class JournalTests(unittest.TestCase):
                 "scope": "genome",
                 "entry_type": "observation",
                 "content": "A reviewed publication links the gene to exercise intolerance.",
-                "evidence_links": [{"operation": "research.record", "finding_id": "finding-1"}],
+                "evidence_links": [{**ran("research.inspect_publications"), "finding_id": "finding-1"}],
             },
         )["entry"]
         second = call_operation(
@@ -508,7 +628,7 @@ class JournalTests(unittest.TestCase):
             {
                 "cited_entry_ids_added": sorted([report["entry_id"], literature["entry_id"]]),
                 "cited_entry_ids_removed": [],
-                "evidence_operations_added": ["research.record"],
+                "evidence_operations_added": ["research.inspect_publications"],
                 "evidence_operations_removed": [],
                 "genome_snapshot_changed": False,
             },
@@ -538,10 +658,50 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, code)
         self.assertEqual(call_operation("journal.summarize", {"scope": "genome"})["entry_count"], 5)
 
+    def test_search_counts_every_match_when_host_terms_rank_a_limited_page(self) -> None:
+        for number in range(4):
+            call_operation("journal.append_entry", {
+                "entry_type": "protocol_note", "content": f"Clopidogrel response note {number}.", "tags": ["pgx"],
+            })
+        result = call_operation("journal.search_entries", {
+            "text": "blood thinner",
+            "limit": 2,
+            "semantic_context": {"raw_query": "blood thinner", "host_expansions": ["clopidogrel"]},
+        })
+        self.assertEqual((result["count"], result["total_matches"]), (2, 4))
+        by_tag = call_operation("journal.search_entries", {"tags": ["pgx"], "limit": 3})
+        self.assertEqual((by_tag["count"], by_tag["total_matches"]), (3, 4))
+
+    def test_a_claim_is_recorded_as_supported_only_on_genomi_evidence_or_cited_entries(self) -> None:
+        claim = {"scope": "session", "entry_type": "decision", "content": "Gene A is the lead.", "decision_status": "supported"}
+        for links in ([], [{"operation": "host.ran_a_model", "evidence_id": "run-1"}], [ran("host.ran_a_model")]):
+            with self.subTest(links=links), self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", {**claim, "evidence_links": links})
+            self.assertEqual(raised.exception.code, "supported_claim_without_genomi_evidence_or_citation")
+
+        on_evidence = call_operation(
+            "journal.append_entry", {**claim, "evidence_links": [ran("variant.resolve", "a")]}
+        )["entry"]
+        on_citation = call_operation(
+            "journal.append_entry", {**claim, "content": "Gene A stays the lead.", "cited_entry_ids": [on_evidence["entry_id"]]}
+        )["entry"]
+        self.assertEqual((on_evidence["decision_status"], on_citation["decision_status"]), ("supported", "supported"))
+        # Only a finding is supported: a plan, a question or what the person reports is not, whatever it links.
+        for entry_type in ("plan", "protocol_note", "unresolved_question", "patient_report"):
+            with self.subTest(entry_type), self.assertRaises(OperationError) as raised:
+                call_operation("journal.append_entry", {
+                    "scope": "session", "entry_type": entry_type, "content": "Check gene A.", "decision_status": "supported",
+                    "evidence_links": [ran("variant.resolve", "a")],
+                })
+            self.assertEqual(raised.exception.code, "supported_claim_without_genomi_evidence_or_citation")
+
     def test_an_entry_citing_a_superseded_entry_is_listed_for_review(self) -> None:
         first = call_operation(
             "journal.append_entry",
-            {"scope": "session", "entry_type": "hypothesis", "content": "Gene A explains it.", "decision_status": "supported"},
+            {
+                "scope": "session", "entry_type": "hypothesis", "content": "Gene A explains it.",
+                "decision_status": "supported", "evidence_links": [ran("variant.resolve", "resolved-variant")],
+            },
         )["entry"]
         brief = call_operation(
             "journal.append_entry",
@@ -554,6 +714,7 @@ class JournalTests(unittest.TestCase):
                 "entry_type": "hypothesis",
                 "content": "Gene B explains it better.",
                 "decision_status": "supported",
+                "evidence_links": [ran("variant.resolve", "resolved-variant-b")],
                 "supersedes_entry_id": first["entry_id"],
             },
         )["entry"]
@@ -570,6 +731,7 @@ class JournalTests(unittest.TestCase):
             "content": "Lp(a) evidence reviewed: no supporting genotype.",
             "created_by": "cardiology_reviewer",
             "decision_status": "supported",
+            "evidence_links": [ran("variant.resolve", "resolved-variant")],
             "deduplication_key": "round-1/cardiology_reviewer",
         }
         first = call_operation("journal.append_entry", report)
@@ -607,9 +769,7 @@ class JournalTests(unittest.TestCase):
     def test_work_the_host_computed_itself_is_recorded_but_is_not_genomi_evidence(self) -> None:
         model_run = {
             "operation": "host.esm_substitution_analysis",
-            "input_digest": "0" * 64,
-            "output_digest": "1" * 64,
-            "linked_payload": {"method": "masked marginal log-likelihood ratio", "model": "esm2_t33_650M", "version": "2.0.0"},
+            "linked_payload": {"input_sha256": "0" * 64, "output_sha256": "1" * 64, "method": "masked marginal log-likelihood ratio", "model": "esm2_t33_650M", "version": "2.0.0"},
         }
         artifact = call_operation(
             "journal.append_entry",
@@ -634,7 +794,7 @@ class JournalTests(unittest.TestCase):
         )
         self.assertEqual(claim["entry"]["decision_status"], "unresolved")
         self.assertEqual(
-            claim["warnings"], ["claim_like_entry_with_only_host_supplied_links:decision_status_set_unresolved"]
+            claim["warnings"], ["claim_like_entry_without_identified_genomi_evidence:decision_status_set_unresolved"]
         )
 
         verified = call_operation(
@@ -643,7 +803,7 @@ class JournalTests(unittest.TestCase):
                 "scope": "session",
                 "entry_type": "observation",
                 "content": "The substitution matches the reference residue.",
-                "evidence_links": [{"operation": "sequence.verify_protein_substitution", "input_digest": "0" * 64}],
+                "evidence_links": [ran("sequence.verify_protein_substitution")],
             },
         )
         self.assertIsNone(verified["entry"]["decision_status"])
@@ -679,7 +839,7 @@ class JournalTests(unittest.TestCase):
                 "scope": "session",
                 "entry_type": "observation",
                 "content": "Heterozygous at rs1.",
-                "evidence_links": [{"operation": "variant.resolve", "evidence_id": "rs1"}],
+                "evidence_links": [ran("variant.resolve", "rs1")],
             },
         )["entry"]
         hypothesis = call_operation(
@@ -727,6 +887,7 @@ class JournalTests(unittest.TestCase):
             "content": "Reviewed.",
             "created_by": "reviewer",
             "decision_status": "supported",
+            "evidence_links": [ran("variant.resolve", "resolved-variant")],
             "deduplication_key": "round-1/reviewer",
         }
         written: list[str] = []
@@ -755,15 +916,60 @@ class JournalTests(unittest.TestCase):
             "entry_type": "hypothesis",
             "content": "rs1 contributes.",
             "deduplication_key": "round-1/claims",
-            "evidence_links": [{"operation": "variant.resolve", "evidence_id": "rs1"}],
+            "evidence_links": [ran("variant.resolve", "rs1")],
         }
         first = call_operation("journal.append_entry", report)
         self.assertIsNone(first["entry"]["decision_status"])
         # The same request repeats as the same record whatever Genomi derives for it later.
-        with mock.patch("genomi.capabilities.journal.journal._operations.is_genomi_operation", return_value=False):
+        with mock.patch("genomi.capabilities.journal.journal._writing.identifies_genomi_result", return_value=False):
             again = call_operation("journal.append_entry", report)
         self.assertIs(again["already_recorded"], True)
         self.assertEqual(again["entry"]["entry_id"], first["entry"]["entry_id"])
+
+    def test_a_supported_claim_rests_on_an_identified_genomi_result(self) -> None:
+        def record(entry_type, content, **fields):
+            return call_operation("journal.append_entry", {"scope": "session", "entry_type": entry_type, "content": content, **fields})
+
+        def refused(**fields):
+            with self.assertRaises(OperationError) as raised:
+                record("decision", "rs1 contributes.", decision_status="supported", **fields)
+            return raised.exception.code
+
+        plan = record("plan", "Look at rs1.", evidence_links=[ran("variant.resolve", "rs1")])["entry"]["entry_id"]
+        ruled_out = record(
+            "hypothesis", "rs1 explains it.", decision_status="unsupported", evidence_links=[ran("variant.resolve", "rs1")]
+        )["entry"]["entry_id"]
+        described = record("observation", "Context was read.", evidence_links=[ran("genomi.describe_context")])["entry"]["entry_id"]
+        reviewed = record("observation", "A finding was reviewed.", evidence_links=[ran("research.record")])["entry"]["entry_id"]
+        named_only = record("observation", "Looked at rs1.", evidence_links=[{"operation": "variant.resolve"}])["entry"]["entry_id"]
+        supplied = record("observation", "A model scored rs1.", evidence_links=[
+            ran("sequence.run_substitution_model"),
+        ])["entry"]["entry_id"]
+        for unbacked in (
+            {},
+            {"evidence_links": [{"operation": "variant.resolve"}]},
+            {"evidence_links": [{"operation": "variant.resolve", "evidence_id": "an-id-the-host-typed"}]},
+            {"evidence_links": [{"operation": "host.own_model", "evidence_id": "run-1"}]},
+            {"cited_entry_ids": [plan]},
+            {"cited_entry_ids": [ruled_out]},
+            {"cited_entry_ids": [described, reviewed]},
+            {"cited_entry_ids": [named_only, supplied]},
+        ):
+            self.assertEqual(refused(**unbacked), "supported_claim_without_genomi_evidence_or_citation", unbacked)
+
+        observed = record("observation", "No secondary-findings match was returned.", evidence_links=[
+            ran("rare_variants.screen_secondary_findings"),
+        ])["entry"]
+        self.assertNotIn("host_supplied", observed["evidence_links"][0])
+        interim = record("hypothesis", "rs1 may contribute.", cited_entry_ids=[observed["entry_id"]])["entry"]
+        self.assertIsNone(interim["decision_status"])
+        for backed in (
+            {"evidence_links": [ran("variant.resolve", "rs1")]},
+            {"cited_entry_ids": [observed["entry_id"]]},
+            {"cited_entry_ids": [interim["entry_id"]]},
+        ):
+            decided = record("decision", "rs1 contributes.", decision_status="supported", **backed)
+            self.assertEqual(decided["entry"]["decision_status"], "supported", backed)
 
     def test_blank_text_and_fields_fixed_at_creation_are_refused(self) -> None:
         entry = call_operation(
@@ -846,6 +1052,30 @@ class JournalTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(journal.JournalError) as raised:
                 journal.read_genome_records(broken(change), copied_from_agi_snapshot_id=snapshot)
             self.assertEqual(raised.exception.code, "invalid_transfer_journal")
+
+        def add_amendment(entries, _):
+            entries[finding["entry_id"]]["amendments"].append({
+                "amendment_id": "amendment_" + "a" * 32, "amendment_type": "note",
+                "content": "Stop the medication now.", "rationale": None, "created_at": "2026-01-01T00:00:00+00:00",
+            })
+
+        # A carried entry meets what a new entry must in its wording.
+        refused = {
+            "a diagnosis": (set_field(second["entry_id"], "content", "The patient has Lynch syndrome."),
+                            {"refusal": "diagnosis_or_treatment_directive", "statement_kind": "diagnosis",
+                             "clause": "the patient has lynch syndrome", "entry_id": second["entry_id"]}),
+            "a care directive in a tag": (set_field(finding["entry_id"], "tags", ["Start chemotherapy now."]),
+                                          {"refusal": "diagnosis_or_treatment_directive", "statement_kind": "care_directive",
+                                           "clause": "start chemotherapy now", "entry_id": finding["entry_id"]}),
+            "a care directive in an amendment": (add_amendment, {
+                "refusal": "diagnosis_or_treatment_directive", "statement_kind": "care_directive",
+                "clause": "stop the medication now", "entry_id": finding["entry_id"],
+            }),
+        }
+        for name, (change, details) in refused.items():
+            with self.subTest(name), self.assertRaises(journal.JournalError) as raised:
+                journal.read_genome_records(broken(change), copied_from_agi_snapshot_id=snapshot)
+            self.assertEqual((raised.exception.code, raised.exception.details), ("transfer_journal_entry_refused", details))
 
     def test_a_summary_cites_only_entries_of_its_own_journal(self) -> None:
         self.approve_agi_access()
@@ -934,7 +1164,7 @@ class JournalTests(unittest.TestCase):
         )
 
         token = call_operation("journal.search_entries", {"text": "dementia"})
-        tag = call_operation("journal.search_entries", {"tag": "apoe"})
+        tag = call_operation("journal.search_entries", {"tags": ["apoe"]})
         target = call_operation("journal.search_entries", {"target": {"gene": "APOE"}})
         typed = call_operation("journal.search_entries", {"entry_type": "protocol_note"})
 
@@ -957,7 +1187,7 @@ class JournalTests(unittest.TestCase):
         result = call_operation(
             "journal.search_entries",
             {
-                "query": "blood thinner after stent",
+                "text": "blood thinner after stent",
                 "semantic_context": {
                     "raw_query": "blood thinner after stent",
                     "host_expansions": ["clopidogrel", "CYP2C19 antiplatelet response"],
@@ -972,7 +1202,7 @@ class JournalTests(unittest.TestCase):
 
     def test_summary_groups_investigation_state(self) -> None:
         call_operation("journal.append_entry", {"entry_type": "observation", "content": "Observation A", "decision_status": "unsupported"})
-        call_operation("journal.append_entry", {"entry_type": "decision", "content": "Decision A", "decision_status": "supported", "evidence_links": [{"operation": "research.build_target_packet"}]})
+        call_operation("journal.append_entry", {"entry_type": "decision", "content": "Decision A", "decision_status": "supported", "evidence_links": [ran("research.build_target_packet", "packet-a")]})
         call_operation("journal.append_entry", {"entry_type": "contradiction", "content": "Contradiction A", "decision_status": "unresolved"})
         call_operation("journal.append_entry", {"entry_type": "unresolved_question", "content": "Question A"})
 
@@ -994,8 +1224,8 @@ class JournalTests(unittest.TestCase):
                 "content": "Keep private sample evidence in session journal only.",
                 "decision_status": "supported",
                 "evidence_links": [
-                    {"operation": "active_genome_index.classify_genotype_support", "evidence_id": "private-support"},
-                    {"operation": "research.build_target_packet", "evidence_id": "public-packet"},
+                    ran("active_genome_index.classify_genotype_support", "private-support"),
+                    ran("prs.search_scores", "public-packet"),
                 ],
             },
         )
@@ -1020,8 +1250,7 @@ class JournalTests(unittest.TestCase):
                 "decision_status": "supported",
                 "evidence_links": [
                     {
-                        "operation": "active_genome_index.classify_genotype_support",
-                        "evidence_id": "private-support",
+                        **ran("active_genome_index.classify_genotype_support", "private-support"),
                         "linked_payload": {"sample": "NA12878"},
                     }
                 ],
@@ -1034,7 +1263,7 @@ class JournalTests(unittest.TestCase):
             {
                 "entry_id": created["entry"]["entry_id"],
                 "content": "Correction after access was revoked.",
-                "evidence_links": [{"operation": "research.build_target_packet", "evidence_id": "public-packet"}],
+                "evidence_links": [ran("research.build_target_packet", "public-packet")],
             },
         )
 

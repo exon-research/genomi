@@ -254,6 +254,8 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "sequence.classify_kozak": "Using Genomi to classify Kozak context",
     "sequence.check_primers": "Using Genomi to check a primer pair",
     "sequence.verify_protein_substitution": "Using Genomi to verify a protein substitution",
+    "sequence.run_substitution_model": "Using Genomi to run an installed protein model",
+    "sequence.run_experiment_design_model": "Using Genomi to run an installed experiment design model",
     "genomi.describe_context": "Using Genomi to describe the current context",
     "genomi.set_response_profile": "Using Genomi to set the response tone",
     "genomi.install": "Using Genomi to install or update setup",

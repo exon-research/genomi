@@ -13,6 +13,8 @@ tools:
   - sequence.classify_kozak
   - sequence.check_primers
   - sequence.verify_protein_substitution
+  - sequence.run_substitution_model
+  - sequence.run_experiment_design_model
 mutating: false
 ---
 
@@ -46,6 +48,20 @@ protein sequence and a substitution to check against it.
 - Use `sequence.verify_protein_substitution` to check a substitution such as
   `R175H` against a reference protein sequence before mechanism or
   effect-prediction work depends on it.
+- Use `sequence.run_substitution_model` and
+  `sequence.run_experiment_design_model` to run a protein model or an
+  experiment design model the person installed on this computer. Genomi
+  checks the substitution first. The model receives the substitution, the
+  reference and substituted sequences and, for a design, the objective, arm
+  classes and readouts. It runs in its own process, in an empty directory,
+  without the server's environment variables. `model_run.network_isolation`
+  says how that process was kept off the network:
+  `network_namespace_without_interfaces` means the operating system gave it
+  no network; `python_socket_calls_refused` means only Python's own socket
+  calls were refused, which a model can get around, so tell the person.
+  `status: "model_not_installed"` means no installed package offers a model;
+  tell the person so. A journal link to either operation is recorded as
+  supplied work, not as Genomi evidence.
 
 Examples:
 
@@ -135,4 +151,20 @@ unexamined is a host-agent failure mode.
 **Params**: `protein_sequence` (string, required); `substitution` (string, required); `coding_sequence` (string); `coding_change` (string).
 
 **Result semantics**: `verified` is true only when every check passes. A mismatch is a completed result that names the observed residue or base. Sequences are compared as supplied and returned only as SHA-256 digests; record the reference source and version yourself.
+
+### sequence.run_substitution_model
+
+**Use when**: The person installed a protein model on this computer and wants it run on the reference and substituted protein of one substitution.
+
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `model` (string).
+
+**Result semantics**: `model_run` holds the model's `method`, `model`, `answer` and `provenance`, and `network_isolation`. The answer is numbers, booleans and identifiers; a model that returns sentences is refused. `installed_models` lists the models offered through the `genomi.protein_substitution_models` entry point group; name one in `model` when there are several. A substitution that does not match the reference is refused with `substitution_not_verified`.
+
+### sequence.run_experiment_design_model
+
+**Use when**: The person installed an experiment design model on this computer and wants a design for testing one checked substitution.
+
+**Params**: `protein_sequence` (string, required); `substitution` (string, required); `objective` (string, required); `required_arm_classes` (array of string, required); `readouts` (array of string, required); `model` (string).
+
+**Result semantics**: `model_run.answer` holds the design as numbers, booleans and identifiers. `installed_models` lists the models offered through the `genomi.experiment_design_models` entry point group. The design is a proposal for a laboratory to review.
 

@@ -19,11 +19,13 @@ from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, s
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
 from ...runtime.context.agi_access import AgiApprovalRequired
+from ...runtime.context.session_calls import record_completed_call
 from ...runtime.research_parameters import InvalidResearchParameter, research_parameters
 from ...runtime.job_context import requires_single_snapshot
-from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS
+from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS, JOURNAL_LINKABLE_OPERATIONS
 from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
 from .coerce import _int, _list_str, _str, _with_defaults_applied
+from . import session_gates
 from .errors import JsonObject, OperationError
 from .model import Operation
 from .handlers_agi_lifecycle import (
@@ -157,6 +159,8 @@ from .handlers_sequence import (
     _sequence_match_reference_records,
     _sequence_restriction_sites,
     _sequence_translate,
+    _sequence_run_experiment_design_model,
+    _sequence_run_substitution_model,
     _sequence_verify_protein_substitution,
 )
 from .handlers_vcf_variant import (
@@ -271,6 +275,8 @@ OPERATIONS: list[Operation] = [
     Operation('sequence.classify_kozak', _sequence_kozak_context),
     Operation('sequence.check_primers', _sequence_check_primers),
     Operation('sequence.verify_protein_substitution', _sequence_verify_protein_substitution),
+    Operation('sequence.run_substitution_model', _sequence_run_substitution_model),
+    Operation('sequence.run_experiment_design_model', _sequence_run_experiment_design_model),
     Operation('research.inspect_publications', _inspect_publications),
     Operation('research.record', _evidence_record_research),
     Operation('research.query', _evidence_query_research),
@@ -385,6 +391,26 @@ def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: objec
     return result
 
 
+def _read_the_genome(operation: Operation, result: object) -> bool:
+    """Whether a completed call read the person's genome: what its envelope says, else what the operation declares."""
+    envelope = result.get("evidence_envelope") if isinstance(result, dict) else None
+    personal = envelope.get("personal_context") if isinstance(envelope, dict) else None
+    if isinstance(personal, dict) and "uses_personal_dna" in personal:
+        return bool(personal["uses_personal_dna"])
+    return any(access.startswith(("active_genome_index", "local_private")) for access in operation.data_access)
+
+
+def _approved_agi_id() -> str | None:
+    """The genome this chat may read, which a completed call is recorded against."""
+    from ...runtime.context.agi_access import active_accessible_agi_record
+
+    try:
+        approved = active_accessible_agi_record()
+    except Exception:  # noqa: BLE001 - the record of a call never changes its outcome
+        return None
+    return str(approved["agi_id"]) if approved and approved.get("agi_id") else None
+
+
 def call_operation(name: str, params: JsonObject | None = None) -> JsonObject:
     """Dispatch one operation."""
 
@@ -399,14 +425,23 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
     operation = get_operation(name)
     safe_params = params
     try:
-        if any(safe_params.get(key) for key in ("matches", "db", "shared_db")):
-            from .agi_access import require_artifact_access
+        session_gates.require_public_lookup_approval(operation, safe_params)
+        with research_parameters(operation.input_schema.get('properties', {}), safe_params) as overrides, \
+                session_gates.approved_reads(operation, safe_params) as withheld_for:
+            if any(safe_params.get(key) for key in ("matches", "db", "shared_db")):
+                from .agi_access import require_artifact_access
 
-            require_artifact_access(safe_params)
-        with research_parameters(operation.input_schema.get('properties', {}), safe_params) as overrides:
+                require_artifact_access(safe_params)
             result = operation.handler(safe_params)
             if overrides and isinstance(result, dict):
                 result = dict(result, research_parameters=overrides)
+            if withheld_for and isinstance(result, dict):
+                result = dict(result, genome_not_read={"reason": "outside_approved_read_targets", "read_targets": withheld_for})
+            if name in JOURNAL_LINKABLE_OPERATIONS:
+                record_completed_call(
+                    name, safe_params, result,
+                    agi_id=_approved_agi_id() if not withheld_for and _read_the_genome(operation, result) else None,
+                )
     except InvalidResearchParameter as exc:
         raise OperationError('invalid_params', str(exc)) from exc
     except OperationError:

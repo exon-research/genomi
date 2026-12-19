@@ -1,7 +1,4 @@
-"""Journal capability facade.
-
-This package exposes the current journal constants, helpers, and operations.
-"""
+"""The journal capability: its operations, its constants and where each journal lives."""
 
 from __future__ import annotations
 
@@ -12,72 +9,28 @@ from ._constants import (
     ENTRY_TYPES,
     JOURNAL_DB_NAME,
     JOURNALS_DIR_NAME,
+    NOTEBOOK_PRIVACY_SCOPES,
     PRIVATE_OPERATION_PREFIXES,
     PRIVATE_OPERATIONS,
     PRIVATE_PAYLOAD_KEYS,
     PRIVATE_SCOPE_MARKERS,
     JournalError,
     JsonObject,
-    NOTEBOOK_PRIVACY_SCOPES,
 )
-from ._helpers import (
-    _all_matching_entries,
-    _assert_links_allowed,
-    _compact_entry,
-    _connect,
-    _contains_private_marker,
-    _digest,
-    _drop_none,
-    _ensure_notebook,
-    _entry_matches,
-    _hydrate_entry,
-    _include_private_evidence,
-    _init_schema,
-    _insert_link,
-    _is_private_evidence_link,
-    _journal_retrieval_document,
-    _json_dumps,
-    _json_loads,
-    _link_response,
-    _locate_entry,
-    _memory_type,
-    _most_used_evidence_sources,
-    _new_id,
-    _normalize_decision_status,
-    _normalize_link,
-    _normalize_tags,
-    _normalize_target,
-    _notebook_for_entry,
-    _now,
-    _optional_text,
-    _public_notebook,
-    _required_text,
-    _row_dict,
-    _scope_id,
-    _selected_scopes,
-    _target_matches,
-    _tokens,
-    _validate_amendment_type,
-    _validate_entry_type,
-    _validate_scope,
-    _workspace_scope_id,
-    journal_db_path,
-    scope_label,
-)
-from ._transfer import (
-    carry_replaced_genome_records,
-    keep_entries_current_after_migration,
-    read_genome_records,
-    write_genome_records,
-)
-from ._operations import (
-    _append_to_existing_entry,
-    _semantic_journal_entries,
-    append_entry,
+from ._reading import (
     export_memory_artifact,
     journal_inventory,
     search_entries,
     summarize_notebook,
+)
+from ._store import journal_db_path, scope_label
+from ._writing import append_entry
+from ._transfer import (
+    carry_replaced_genome_records,
+    genome_journal_entry_count,
+    keep_entries_current_after_migration,
+    read_genome_records,
+    write_genome_records,
 )
 
 __all__ = [
@@ -99,6 +52,7 @@ __all__ = [
     "NOTEBOOK_PRIVACY_SCOPES",
     "journal_inventory",
     "carry_replaced_genome_records",
+    "genome_journal_entry_count",
     "keep_entries_current_after_migration",
     "read_genome_records",
     "scope_label",

@@ -2,7 +2,7 @@
   "capabilities": {
     "sequence": {
       "title": "Sequence Utilities",
-      "start_when": "The task needs deterministic ORFs, translation, restriction sites, Kozak context, primer checks, or a protein substitution checked against a reference sequence.",
+      "start_when": "The task needs deterministic ORFs, translation, restriction sites, Kozak context, primer checks, a protein substitution checked against a reference sequence, or a protein model installed on this machine run on a checked substitution.",
       "skill_documents": [
         "skills/sequence/SKILL.md"
       ],
@@ -13,9 +13,11 @@
         "sequence.analyze",
         "sequence.check_primers",
         "sequence.classify_kozak",
+        "sequence.run_substitution_model",
         "sequence.find_orfs",
         "sequence.find_restriction_sites",
         "sequence.match_reference",
+        "sequence.run_experiment_design_model",
         "sequence.translate",
         "sequence.verify_protein_substitution"
       ]
@@ -425,6 +427,116 @@
       "operation_scope": "read",
       "mutating": false,
       "external_io": [],
+      "data_access": [
+        "operation_parameters"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "sequence.run_substitution_model": {
+      "capability": "sequence",
+      "namespace": "sequence",
+      "description": "Run a protein model installed on this machine, in a process without network access, on the reference and substituted protein of one checked substitution.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "protein_sequence": {
+            "type": "string"
+          },
+          "substitution": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "protein_sequence",
+          "substitution"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/sequence/SKILL.md",
+      "area": "sequence",
+      "requires": [
+        "protein_sequence_string"
+      ],
+      "produces": [
+        "nonclinical_model_output",
+        "substitution_verification",
+        "sequence_digests"
+      ],
+      "context_optional": [],
+      "privacy_scope": "operation_parameters",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [
+        "local_installed_model_process"
+      ],
+      "data_access": [
+        "operation_parameters"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "sequence.run_experiment_design_model": {
+      "capability": "sequence",
+      "namespace": "sequence",
+      "description": "Run an experiment design model installed on this machine, in a process without network access, on one checked protein substitution.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "protein_sequence": {
+            "type": "string"
+          },
+          "substitution": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          },
+          "required_arm_classes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12
+          },
+          "readouts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "protein_sequence",
+          "substitution",
+          "objective",
+          "required_arm_classes",
+          "readouts"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/sequence/SKILL.md",
+      "area": "sequence",
+      "requires": [
+        "protein_sequence_string"
+      ],
+      "produces": [
+        "nonclinical_model_output",
+        "substitution_verification",
+        "sequence_digests"
+      ],
+      "context_optional": [],
+      "privacy_scope": "operation_parameters",
+      "operation_scope": "read",
+      "mutating": false,
+      "external_io": [
+        "local_installed_model_process"
+      ],
       "data_access": [
         "operation_parameters"
       ],

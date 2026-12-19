@@ -95,14 +95,10 @@ def _screen_answer_gene(params: JsonObject) -> JsonObject:
 
 
 def _journal_error(exc: journal.JournalError) -> OperationError:
-    return OperationError(exc.code, exc.message)
+    return OperationError(exc.code, exc.message, details=exc.details)
 
 
 def _journal_append_entry(params: JsonObject) -> JsonObject:
-    links = _list_dict(params, "evidence_links") or _list_dict(params, "links")
-    single_link = params.get("link")
-    if not links and isinstance(single_link, dict):
-        links = [dict(single_link)]
     try:
         return journal.append_entry(
             scope=params.get("scope"),
@@ -112,7 +108,7 @@ def _journal_append_entry(params: JsonObject) -> JsonObject:
             title=params.get("title"),
             tags=params.get("tags"),
             target=params.get("target"),
-            evidence_links=links,
+            evidence_links=_list_dict(params, "evidence_links"),
             decision_status=params.get("decision_status"),
             created_by=params.get("created_by"),
             amendment_type=params.get("amendment_type"),
@@ -129,9 +125,8 @@ def _journal_search_entries(params: JsonObject) -> JsonObject:
     try:
         return journal.search_entries(
             scope=params.get("scope"),
-            text=params.get("text") or params.get("query"),
+            text=params.get("text"),
             target=params.get("target"),
-            tag=params.get("tag"),
             tags=params.get("tags"),
             entry_type=params.get("entry_type"),
             created_by=params.get("created_by"),

@@ -128,11 +128,74 @@ def _parse_request(params: JsonObject) -> JsonObject:
         ) from None
 
 
+def _keep_journal_of_earlier_index(parsed: JsonObject, intake_path: Path, base: JsonObject | None) -> None:
+    """Bring the notes about this person's earlier index into the journal of the index just parsed.
+
+    The earlier index is the one this parse extended, or one the same source path
+    produced before the file changed. Its notes follow only when the same profile
+    owns both and this session approved the earlier index: a path alone does not
+    say whose genome a file holds. Each note keeps the snapshot it was written
+    against, so the journal lists it for review.
+    """
+    import sqlite3
+
+    from ...capabilities.journal import journal
+    from ...runtime.context.agi_inference import _resolved_intake_source_path
+
+    genome = runtime_context.active_accessible_agi_record()
+    if genome is None:
+        return
+    registry = runtime_context.load_registry()
+
+    def owners(agi_id: object) -> set[str]:
+        return {
+            str(user.get("user_id"))
+            for user in registry.get("users", {}).values()
+            if isinstance(user, dict) and agi_id in (user.get("agi_ids") or ())
+        }
+
+    same_source = _resolved_intake_source_path(intake_path)
+    kept = 0
+    for earlier in registry.get("agis", {}).values():
+        if (
+            not isinstance(earlier, dict)
+            or earlier.get("agi_id") == genome.get("agi_id")
+            or not earlier.get("project_dir")
+            or not owners(earlier.get("agi_id")) & owners(genome.get("agi_id"))
+        ):
+            continue
+        extended = base is not None and earlier.get("agi_id") == base.get("agi_id")
+        same_path = bool(earlier.get("agi_intake_source_path")) and (
+            _resolved_intake_source_path(earlier["agi_intake_source_path"]) == same_source
+        )
+        if not extended and not same_path:
+            continue
+        if not runtime_context.agi_access_approved(earlier):
+            if journal.genome_journal_entry_count(Path(earlier["project_dir"]), str(earlier["agi_id"])):
+                parsed.setdefault("warnings", []).append({
+                    "code": "earlier_index_journal_not_kept:ask_user_to_approve_earlier_index_then_parse_again",
+                    "earlier_agi_id": earlier["agi_id"],
+                })
+            continue
+        try:
+            carried = journal.carry_replaced_genome_records(Path(earlier["project_dir"]), str(earlier["agi_id"]))
+        except (journal.JournalError, sqlite3.Error, OSError):
+            parsed.setdefault("warnings", []).append({
+                "code": "earlier_index_journal_not_kept:read_it_by_selecting_the_earlier_index",
+                "earlier_agi_id": earlier["agi_id"],
+            })
+            continue
+        kept += carried["journal_entries_kept_from_replaced_index"]
+    if kept:
+        parsed["journal_entries_kept_from_earlier_index"] = kept
+
+
 def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObject:
     from ...runtime.context.agi_preservation import prepare_retention, preservation_receipt
     set_default_user = _bool(params, "set_default_user")
     nickname = params.get("user_nickname")
     with ExitStack() as publication_scope:
+        base = None
         if isinstance(source, dict) and "base_agi_snapshot_id" in source:
             from ...active_genome_index.source_intake.extension import authorize_base
             base = authorize_base(source["base_agi_snapshot_id"], nickname=nickname)
@@ -176,6 +239,7 @@ def _parse_and_publish(params: JsonObject, source: Path | JsonObject) -> JsonObj
         if peak is not None and "storage" in parsed:
             parsed["storage"]["workspace_peak_bytes"] = peak
         parsed["preservation"] = preservation_receipt(parsed.get("active_genome_index") or {}, seal)
+        _keep_journal_of_earlier_index(parsed, intake_path, base)
     build_status = ""
     steps = result.get("steps")
     if isinstance(steps, list) and steps and isinstance(steps[0], dict):

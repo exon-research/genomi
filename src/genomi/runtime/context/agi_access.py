@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +23,32 @@ if TYPE_CHECKING:
 
 class AgiApprovalRequired(PermissionError):
     pass
+
+
+# Set while an operation runs that the session's approval does not cover.
+SESSION_LIMITS_KEY = "session_limits"
+MAX_HELD_PUBLIC_LOOKUPS = 20
+_genome_withheld: ContextVar[bool] = ContextVar("agi_genome_withheld", default=False)
+
+
+@contextmanager
+def genome_withheld():
+    """Run a call as if no genome were approved. Every approval check goes through ``agi_access_status``."""
+    token = _genome_withheld.set(True)
+    try:
+        yield
+    finally:
+        _genome_withheld.reset(token)
+
+
+@contextmanager
+def genome_available():
+    """Run a nested call that the session's approval covers."""
+    token = _genome_withheld.set(False)
+    try:
+        yield
+    finally:
+        _genome_withheld.reset(token)
 
 
 def open_approved_agi_revision(
@@ -53,6 +81,8 @@ def approve_agi_access(
     user_id: str | None = None,
     nickname: str | None = None,
     reason: str | None = None,
+    read_targets: JsonObject | None = None,
+    confirm_public_lookups: bool = False,
     root: str | Path | None = None,
 ) -> JsonObject:
     with context_authority_lock(root):
@@ -68,16 +98,43 @@ def approve_agi_access(
             root=root,
         )
         if not isinstance(run, dict):
-            raise KeyError(str(agi_id or source or user_id or nickname or context.get("active_agi_id") or "active_agi_id"))
+            named = agi_id or source or user_id or nickname
+            if named or read_targets or not confirm_public_lookups:
+                raise KeyError(str(named or context.get("active_agi_id") or "active_agi_id"))
+            # A chat with no genome can still hold each public lookup for the person.
+            # It approves no genome read, so a limit on genome reads stays as the person set it.
+            earlier = _limits(context)
+            context[SESSION_LIMITS_KEY] = {
+                **earlier, "public_lookups": earlier.get("public_lookups") or {"pending": {}, "approved": []},
+            }
+            save_context(context, root)
+            return {
+                "status": "completed",
+                "active_agi_id": None,
+                "active_genome_index_access": agi_access_status(None, context=context, root=root),
+            }
         target_agi_id = str(run.get("agi_id") or "")
         context.setdefault("agis", {})[target_agi_id] = run
         context["active_agi_id"] = target_agi_id
-        _grant_agi_access(context, target_agi_id, reason=reason or "User approved Active Genome Index access for this session.")
+        _grant_agi_access(
+            context,
+            target_agi_id,
+            reason=reason or "User approved Active Genome Index access for this session.",
+        )
+        earlier = _limits(context)
+        limits: JsonObject = {}
+        if read_targets:
+            limits["read_targets"] = read_targets
+        if confirm_public_lookups:
+            limits["public_lookups"] = earlier.get("public_lookups") or {"pending": {}, "approved": []}
+        context[SESSION_LIMITS_KEY] = limits
+        removed = sorted(name for name in earlier if name not in limits)
         save_context(context, root)
         return {
             "status": "completed",
             "active_agi_id": target_agi_id,
             "active_genome_index_access": agi_access_status(target_agi_id, context=context, root=root),
+            **({"session_limits_removed": removed} if removed else {}),
         }
 
 
@@ -135,18 +192,86 @@ def agi_access_status(
     state = context if context is not None else load_context(root)
     target = str(agi_id or "")
     if not target:
-        return _empty_agi_access_status(None)
-    grants = state.get(AGI_ACCESS_KEY)
-    grant = grants.get(target) if isinstance(grants, dict) else None
-    if isinstance(grant, dict) and bool(grant.get("approved")):
+        return {**_empty_agi_access_status(None), **_limits_status(state)}
+    grant = _grant(state, target)
+    # An approval is for a registered index. Once that index is removed, nothing is approved.
+    if grant is not None and not _genome_withheld.get() and target in (load_registry(root).get("agis") or {}):
         return {
             "agi_id": target,
             "approved": True,
             "approved_at": grant.get("approved_at"),
             "scope": grant.get("scope") or "session",
             "reason": grant.get("reason"),
+            **_limits_status(state),
         }
-    return _empty_agi_access_status(target)
+    return {**_empty_agi_access_status(target), **_limits_status(state)}
+
+
+def _grant(context: JsonObject, agi_id: str) -> JsonObject | None:
+    grants = context.get(AGI_ACCESS_KEY)
+    grant = grants.get(agi_id) if isinstance(grants, dict) else None
+    return grant if isinstance(grant, dict) and bool(grant.get("approved")) else None
+
+
+def _limits(context: JsonObject) -> JsonObject:
+    limits = context.get(SESSION_LIMITS_KEY)
+    return limits if isinstance(limits, dict) else {}
+
+
+def _limits_status(context: JsonObject) -> JsonObject:
+    limits = _limits(context)
+    return {
+        **({"read_targets": limits["read_targets"]} if limits.get("read_targets") else {}),
+        **({"public_lookups": "confirm_each"} if isinstance(limits.get("public_lookups"), dict) else {}),
+    }
+
+
+def session_read_targets(root: str | Path | None = None) -> JsonObject | None:
+    """The genes and variants this session's genome reads are limited to, whichever genome a call names.
+
+    The limit stays until the person's next approval states the limits afresh: selecting,
+    parsing, restoring or revoking a genome does not lift it.
+    """
+    return _limits(load_context(root)).get("read_targets") or None
+
+
+def confirms_public_lookups(root: str | Path | None = None) -> bool:
+    return isinstance(_limits(load_context(root)).get("public_lookups"), dict)
+
+
+def take_public_lookup_approval(request_sha256: str, request: JsonObject, root: str | Path | None = None) -> bool:
+    """True when the person approved this exact request; the approval covers one run of it.
+
+    Otherwise the request is kept for their answer.
+    """
+    with context_authority_lock(root):
+        context = load_context(root)
+        lookups = _limits(context).get("public_lookups")
+        if not isinstance(lookups, dict):
+            return True
+        if request_sha256 in lookups["approved"]:
+            lookups["approved"].remove(request_sha256)
+            save_context(context, root)
+            return True
+        if request_sha256 not in lookups["pending"]:
+            lookups["pending"][request_sha256] = request
+            for stale in list(lookups["pending"])[:-MAX_HELD_PUBLIC_LOOKUPS]:
+                del lookups["pending"][stale]
+            save_context(context, root)
+        return False
+
+
+def approve_public_lookup(request_sha256: str, root: str | Path | None = None) -> JsonObject:
+    """Record the person's approval of one request Genomi held for them."""
+    with context_authority_lock(root):
+        context = load_context(root)
+        lookups = _limits(context).get("public_lookups")
+        if not isinstance(lookups, dict) or request_sha256 not in lookups["pending"]:
+            raise KeyError(request_sha256)
+        request = lookups["pending"].pop(request_sha256)
+        lookups["approved"].append(request_sha256)
+        save_context(context, root)
+        return {"status": "completed", "approved_public_lookup": {**request, "request_sha256": request_sha256}}
 
 
 def _resolve_access_target(

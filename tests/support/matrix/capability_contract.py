@@ -394,6 +394,20 @@ def _protein_substitution_params(_ctx: MatrixCaseContext) -> JsonObject:
     }
 
 
+def _substitution_effect_params(_ctx: MatrixCaseContext) -> JsonObject:
+    return {"protein_sequence": "MKRH", "substitution": "p.Arg3His"}
+
+
+def _substitution_experiment_params(_ctx: MatrixCaseContext) -> JsonObject:
+    return {
+        "protein_sequence": "MKRH",
+        "substitution": "p.Arg3His",
+        "objective": "Compare stability.",
+        "required_arm_classes": ["reference", "substituted"],
+        "readouts": ["melting temperature"],
+    }
+
+
 def _kozak_params(_ctx: MatrixCaseContext) -> JsonObject:
     return {"sequence": "CCACCATGG", "start_pos": 6}
 
@@ -544,6 +558,12 @@ def _assert_protein_substitution(result: JsonObject, _ctx: MatrixCaseContext) ->
     assert result["coding_check"]["alternate_codon"] == "CAT"
 
 
+def _assert_no_installed_model(result: JsonObject, _ctx: MatrixCaseContext) -> None:
+    assert result["status"] == "model_not_installed"
+    assert result["installed_models"] == []
+    assert result["verification"]["reference_residue_matches"] is True
+
+
 def _assert_kozak(result: JsonObject, _ctx: MatrixCaseContext) -> None:
     assert result["status"] == "completed"
     assert result["starts"][0]["strength"] == "strong"
@@ -598,6 +618,18 @@ PUBLIC_DETERMINISTIC_OPERATION_CASES = (
         "public_deterministic",
         _protein_substitution_params,
         _assert_protein_substitution,
+    ),
+    OperationCase(
+        "sequence.run_substitution_model",
+        "public_deterministic",
+        _substitution_effect_params,
+        _assert_no_installed_model,
+    ),
+    OperationCase(
+        "sequence.run_experiment_design_model",
+        "public_deterministic",
+        _substitution_experiment_params,
+        _assert_no_installed_model,
     ),
 )
 PUBLIC_DETERMINISTIC_OPERATIONS = frozenset(case.operation for case in PUBLIC_DETERMINISTIC_OPERATION_CASES)

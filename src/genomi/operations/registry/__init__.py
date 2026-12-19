@@ -238,6 +238,8 @@ from .handlers_sequence import (
     _sequence_match_reference_records,
     _sequence_restriction_sites,
     _sequence_translate,
+    _sequence_run_experiment_design_model,
+    _sequence_run_substitution_model,
     _sequence_verify_protein_substitution,
 )
 from .handlers_pgx import (

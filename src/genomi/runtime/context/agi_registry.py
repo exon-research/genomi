@@ -228,11 +228,19 @@ def _reconcile_current_agi_registry_locked(
     registry = load_registry(root)
     context = load_context(root)
     agis = registry.setdefault("agis", {})
-    groups: dict[str, list[JsonObject]] = {}
+    # A source path does not say whose genome a file holds: only one profile's indexes are duplicates of each other.
+    owners: dict[str, set[str]] = {}
+    for user_id, user in registry.get("users", {}).items():
+        for agi_id in (user.get("agi_ids") or ()) if isinstance(user, dict) else ():
+            owners.setdefault(str(agi_id), set()).add(str(user_id))
+    groups: dict[tuple[str, frozenset[str]], list[JsonObject]] = {}
     for run in agis.values():
         if not isinstance(run, dict) or not run.get("agi_intake_source_path"):
             continue
-        groups.setdefault(_resolved_intake_source_path(run["agi_intake_source_path"]), []).append(run)
+        owned_by = frozenset(owners.get(str(run.get("agi_id")), ()))
+        if owned_by:
+            # An index that belongs to no profile is nobody's duplicate.
+            groups.setdefault((_resolved_intake_source_path(run["agi_intake_source_path"]), owned_by), []).append(run)
 
     replacements: dict[str, str] = {}
     removed: list[JsonObject] = []
@@ -271,12 +279,11 @@ def _reconcile_current_agi_registry_locked(
         active_id = str(context.get("active_agi_id") or "")
         if active_id in replacements:
             context["active_agi_id"] = replacements[active_id]
+        # An approval is for the index the person approved. It does not pass to the index kept in its place.
         grants = context.get(AGI_ACCESS_KEY)
         if isinstance(grants, dict):
-            for old_id, new_id in replacements.items():
-                grant = grants.pop(old_id, None)
-                if isinstance(grant, dict) and new_id not in grants:
-                    grants[new_id] = grant
+            for old_id in replacements:
+                grants.pop(old_id, None)
         new_active_id = str(context.get("active_agi_id") or "")
         if new_active_id in agis:
             context.setdefault("agis", {})[new_active_id] = agis[new_active_id]

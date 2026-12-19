@@ -85,9 +85,13 @@ Consult relevant complementary evidence before concluding a question is unresolv
 
 **Use when**: The user has approved, in this chat, reading a previously parsed genome. A source path supplied in this chat is already approved by `genomi.parse_source`.
 
-**Params**: `approved_by_user` (boolean, required); `agi_id` (string, session); `source` (path, session); `user_id` (string, session); `nickname` (string, session); `reason` (string).
+**Params**: `approved_by_user` (boolean, required); `agi_id` (string, session); `source` (path, session); `user_id` (string, session); `nickname` (string, session); `reason` (string); `read_targets` (object); `confirm_public_lookups` (boolean); `public_lookup_request_sha256` (string).
 
-**Result semantics**: Approval lasts for this session and covers the one resolved Active Genome Index.
+**Result semantics**: Approval lasts for this session and covers the one resolved Active Genome Index. Each approval states the session's limits afresh. When it drops a limit an earlier approval set, the result lists it in `session_limits_removed`.
+
+When the person approves reading only for named genes or variants, pass `read_targets` with up to 10 `genes`, 100 `rsids` and 100 exact `alleles` (`chrom`, `pos`, `ref`, `alt`). `variant.resolve` with one of those `rsid` values or alleles, and `variant.find_gene_variants` with only those `genes`, read the genome. Any other operation that needs the genome returns `outside_approved_read_targets`, and one that can answer from public sources does so and reports `genome_not_read`. The limit covers every genome read in this session, whichever genome a call names, and stays through selecting, parsing, restoring or revoking a genome until the person's next approval. The genome's journal stays open and leaves earlier genome evidence links out of what it returns.
+
+When the person wants to approve each lookup that leaves this computer, pass `confirm_public_lookups`. An operation that contacts a network source is then refused with `public_lookup_approval_required` and the exact `public_lookup` it would send: the operation, its parameters and its sources. Show that to the person. After they approve it, call this tool with `public_lookup_request_sha256` and repeat the same call. One approval sends that request once. Lookups stay held until the person's next approval says otherwise. In a chat with no genome, pass `confirm_public_lookups` alone. A read limit already set in the chat stays.
 
 ### active_genome_index.revoke_access
 

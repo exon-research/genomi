@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from collections.abc import Callable
 
 from ...capabilities.ancestry import pca as ancestry_pca
@@ -233,6 +234,14 @@ def _pgx_pharmcat_preflight(params: JsonObject) -> JsonObject:
 
 
 def _pgx_pharmcat_import(params: JsonObject) -> JsonObject:
+    from ...runtime.paths import genomi_data_root
+    from .agi_access import require_session_access
+
+    # PharmCAT results kept with a registered genome are that genome's data.
+    stored = genomi_data_root().resolve(strict=False)
+    for name in ("output_dir", "report_json", "calls_only_tsv", "match_json", "phenotype_json", "missing_pgx_positions_vcf"):
+        if params.get(name) and Path(str(params[name])).expanduser().resolve(strict=False).is_relative_to(stored):
+            require_session_access("reading PharmCAT results kept with the registered genome")
     return pharmcat.import_pharmcat_artifacts(
         output_dir=params.get("output_dir"),
         base_filename=params.get("base_filename"),

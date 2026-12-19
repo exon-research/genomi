@@ -27,6 +27,18 @@ def _genomi_approve_agi_access(params: JsonObject) -> JsonObject:
             "approval_required",
             "Set approved_by_user=true only after the user explicitly approves Active Genome Index access for this chat.",
         )
+    from ...runtime.context import agi_access
+    from .session_gates import normalize_read_targets
+
+    held_lookup = params.get("public_lookup_request_sha256")
+    if held_lookup not in (None, ""):
+        try:
+            return agi_access.approve_public_lookup(str(held_lookup))
+        except KeyError as exc:
+            raise OperationError(
+                "public_lookup_request_not_found",
+                "No public lookup with this request_sha256 is waiting for approval in this session.",
+            ) from exc
     try:
         return runtime_context.approve_agi_access(
             agi_id=params.get("agi_id"),
@@ -34,6 +46,8 @@ def _genomi_approve_agi_access(params: JsonObject) -> JsonObject:
             user_id=params.get("user_id"),
             nickname=params.get("nickname"),
             reason=params.get("reason"),
+            read_targets=normalize_read_targets(params.get("read_targets")),
+            confirm_public_lookups=_bool(params, "confirm_public_lookups"),
         )
     except KeyError as exc:
         raise OperationError("missing_context", f"Known genomi agi not found for access target: {exc}") from exc

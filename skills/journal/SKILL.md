@@ -45,7 +45,8 @@ reviewed source records passed only when a tool explicitly accepts them.
 ## Scopes
 
 - `session`: current chat/session notebook. It may link private/sample evidence
-  only after scoped Active Genome Index access is approved for this session.
+  only after scoped Active Genome Index access is approved for this session,
+  and returns that evidence only while the same genome is the approved one.
 - `project`: current workspace notebook. It is public/target-scoped and
   rejects private/sample evidence links and patient reports.
 - `genome`: the notebook that belongs to the approved, selected genome. It
@@ -67,6 +68,7 @@ its `version` and `changes_from_superseded`. `journal.summarize` shows
 current versions; earlier versions stay readable through
 `journal.search_entries`.
 
+One write holds at most 100,000 characters of text.
 Recorded entries, evidence links and amendments are never edited or removed.
 An amendment adds a correction, clarification or note to an entry. Any other
 change, including a new `decision_status`, is a new entry that supersedes it.
@@ -82,15 +84,49 @@ written against an earlier genome snapshot. `journal.summarize` lists those
 entries under `entries_to_review` and counts them in
 `entries_to_review_count`.
 
-`cited_evidence_operations` lists the Genomi operations behind everything
-an entry rests on, and each cited entry lists its own as
-`evidence_operations`. A link that names anything else, such as a model the
-host ran itself, is returned with `host_supplied` and listed apart as
-`host_supplied_operations`. Record such work with its method, model,
-version and digests in the link. A claim with no Genomi evidence link, no
-cited entry and no `decision_status` is recorded as `unresolved`.
-`journal.search_entries` with `evidence_operation` lists the entries linked
-to one operation.
+## Evidence links
+
+Link a Genomi result by naming the call that produced it: the `operation`
+and the `params` it was called with in this chat.
+
+```json
+{"operation": "variant.resolve", "params": {"rsid": "rs429358"}}
+```
+
+Genomi matches the link to a call of an evidence-producing operation that
+returned evidence in this chat, for the genome this chat may read or for no
+genome, and writes the link's `input_digest` and `output_digest` itself. A
+link whose `params` match no such call is refused with
+`evidence_link_call_not_completed_in_this_session`. Call the operation, then
+link it. A call that was blocked, or whose `finding_state` is `not_assessed`,
+returned no evidence to link.
+
+A matched call that read the genome is private to that genome's journal. A
+matched call that read no genome is returned with `genome_not_read`. Genomi
+checks that the call was made, not that it bears on the claim: that judgment
+is the host's.
+
+A link holds `operation`, `params`, `evidence_id`, `finding_id`,
+`coverage_state`, `source_url` and `linked_payload`. Any other field is
+refused with `invalid_params`.
+
+A link that names anything else is kept as a pointer and returned with
+`host_supplied`: a web source, a model the host ran itself, one of the
+`sequence` installed-model operations, `genomi.invoke`. Record such work
+with its method, model, version and digests in `linked_payload`.
+
+`cited_evidence_operations` lists the operations Genomi completed behind
+everything an entry rests on, and each cited entry lists its own as
+`evidence_operations`. Everything else is listed apart as
+`host_supplied_operations`. `journal.search_entries` with
+`evidence_operation` lists the entries linked to one operation.
+
+An `observation`, `hypothesis`, `decision`, `contradiction` or `summary` is
+recorded as `supported` only when it links a call Genomi completed, or cites
+such entries that do and are not marked `unsupported`. Without that it is
+recorded as `unresolved`, and one sent as `supported` is refused with
+`supported_claim_without_genomi_evidence_or_citation`. No other entry type is
+recorded as `supported`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
@@ -99,7 +135,65 @@ A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
 and `active_genome_index.restore_transfer` adds its entries on arrival.
 When the restore replaces an index, the entries written in the replaced
-index's journal are kept in the incoming one.
+index's journal are kept in the incoming one. When two computers revised the
+same entry, one revision stands and both are listed for review with
+`revised_in_parallel`. Carried entries meet the same wording rules as new
+ones. A journal with an entry that does not is refused with
+`transfer_journal_entry_refused`, which names the entry. Calls completed on
+the other computer are kept as pointers, returned with `host_supplied` and
+`recorded_on_another_computer` in `linked_payload`. A carried `supported`
+entry is listed for review with
+`supported_on_evidence_not_recorded_on_this_computer` until a call completed
+on this computer is linked to it.
+
+When the person's own source file changes and is parsed again, or an index is
+extended with more of their files, `genomi.parse_source` reports
+`journal_entries_kept_from_earlier_index`. Those entries were written against
+the earlier data, so they are listed for review. Notes follow only between
+indexes of the same profile, and only from an earlier index this chat has
+approved. Otherwise the result carries the warning
+`earlier_index_journal_not_kept:ask_user_to_approve_earlier_index_then_parse_again`.
+
+## Research notes, not diagnoses
+
+A genome's journal refuses an entry or amendment that, in the writer's own
+voice, states the person's diagnosis, directs their care, states a dose,
+claims what care suits them, or says a result needs no confirmation, with
+`diagnosis_or_treatment_directive`. The refusal names the `statement_kind`
+and the `clause` it read. Every text field is read: content, title, tags,
+target keys and values, `created_by`, `deduplication_key`, `rationale` and
+each link's identifiers and `linked_payload`.
+
+A sentence is refused when it has that form and names a condition, a
+medicine, a procedure or a dose. These are recorded:
+
+- what a source says, with the source named ("CPIC recommends …", "The
+  laboratory report states …", "ClinVar classifies …");
+- what the person said ("The person reports taking …", "self-reported");
+- what is open, hedged or denied ("may be …", "it is not known whether …",
+  "this is not a diagnosis");
+- instructions about the analysis ("Stop the scan if the library is
+  missing").
+
+A statement of what a variant is or causes ("This variant is pathogenic.")
+is refused with `variant_verdict_without_source` unless the sentence names
+its source or the entry links a call Genomi completed.
+
+The check reads plain wording. It does not settle what a note may be relied
+on for: that comes from the evidence the note links.
+
+A `patient_report` keeps what the person says of themselves: first-person
+sentences ("I was told to stop …", "I have …"), what the note attributes to
+them, and a bare condition or medicine with its dose ("Levothyroxine 50 mcg
+daily."). A statement about the person in another voice ("The person has
+…") or an instruction with no speaker is refused there too.
+
+Record what the person should take to their clinician as a
+`clinician_question`: one open question of 20 to 2,000 characters about
+evidence or mechanism, with `cited_entry_ids`. It names a `target` value or
+tag of an entry it cites, and no other gene, variant or transcript
+identifier. It does not ask whether to start, stop or change care.
+`journal.summarize` lists these under `clinician_questions`.
 
 ## Work shared between subagents
 
@@ -125,7 +219,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: Record an observation, hypothesis, decision, contradiction, plan, summary, unresolved question, or patient report, or append evidence/amendment to an existing entry.
 
-**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `supersedes_entry_id` (string); `deduplication_key` (string); `decision_status` (string, one of supported | unresolved | unsupported); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | note); `rationale` (string).
+**Params**: `scope` (string, one of session | project | genome); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report | clinician_question); `content` (string); `title` (string); `tags` (array of string); `target` (object); `evidence_links` (array of object); `cited_entry_ids` (array of string); `supersedes_entry_id` (string); `deduplication_key` (string); `decision_status` (string, one of supported | unresolved | unsupported); `created_by` (string); `entry_id` (string); `amendment_type` (string, one of correction | clarification | note); `rationale` (string).
 
 **Not for**: Not source evidence and not a candidate-ranking input by itself.
 
@@ -145,7 +239,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The host agent needs to recover recorded investigation state before continuing a multi-tool Genomi analysis.
 
-**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `query` (string); `semantic_context` (object); `target` (object); `tag` (string); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report); `created_by` (string); `evidence_operation` (string); `limit` (integer, default 25).
+**Params**: `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `scope` (string, one of session | project | genome); `text` (string); `semantic_context` (object); `target` (object); `tags` (array of string); `entry_type` (string, one of observation | hypothesis | decision | contradiction | unresolved_question | protocol_note | plan | summary | patient_report | clinician_question); `created_by` (string); `evidence_operation` (string); `limit` (integer, default 25).
 
 **Result semantics**: Returns agent-authored notes and traceability links; journal entries are not source evidence.
 

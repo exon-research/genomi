@@ -7,10 +7,13 @@ from pathlib import Path
 
 import pyrage
 
-from genomi.operations import call_operation
+import pytest
+
+from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
 from tests.test_agi_transfer import device as device, _export, _invoke, _parse, _restore
 from tests.test_multi_intake import vcf
+from tests.support.journal_links import ran
 
 
 def _write(entry_type, content, **fields):
@@ -24,10 +27,46 @@ def _investigation():
         "observation",
         "Heterozygous at rs42.",
         created_by="iron_reviewer",
-        evidence_links=[{"operation": "active_genome_index.classify_genotype_support", "evidence_id": "support-rs42"}],
+        evidence_links=[ran("active_genome_index.classify_genotype_support", "support-rs42")],
     )
     brief = _write("summary", "One supported genotype.", cited_entry_ids=[finding["entry_id"]])
     return report, finding, brief
+
+
+def test_what_another_computer_recorded_is_kept_as_its_pointer(device):
+    original = _parse()
+    device("muse")
+    muse = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    call = ran("active_genome_index.classify_genotype_support", rsid="rs42")
+    finding = _write("observation", "Heterozygous at rs42.", evidence_links=[call])
+    decision = _write("decision", "rs42 is the lead.", decision_status="supported", cited_entry_ids=[finding["entry_id"]])
+    recorded, = finding["evidence_links"]
+    assert "host_supplied" not in recorded and "review_reasons" not in decision
+    sent = _export(original, muse, Path("outbound.agi.age"))
+
+    device("muse", "receive")
+    _restore_with_journal(Path("outbound.agi.age"), sent, "Muse owner")
+    carried = {entry["entry_id"]: entry for entry in _genome_entries()}
+    link, = carried[finding["entry_id"]]["evidence_links"]
+    # This computer completed none of the calls, so the link is a pointer and lends no support here.
+    assert link["host_supplied"] is True and "output_digest" not in link
+    assert link["linked_payload"]["recorded_on_another_computer"] == {
+        "input_digest": recorded["input_digest"], "output_digest": recorded["output_digest"],
+    }
+    assert carried[decision["entry_id"]]["decision_status"] == "supported"
+    assert carried[decision["entry_id"]]["review_reasons"] == ["supported_on_evidence_not_recorded_on_this_computer"]
+    claim = {"scope": "genome", "entry_type": "decision", "content": "rs42 stays the lead.", "decision_status": "supported",
+             "cited_entry_ids": [finding["entry_id"]]}
+    with pytest.raises(OperationError) as refused:
+        call_operation("journal.append_entry", claim)
+    assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"
+
+    # Once the call is completed here and linked to the carried finding, it supports what rests on it.
+    again = ran("active_genome_index.classify_genotype_support", rsid="rs42")
+    call_operation("journal.append_entry", {"entry_id": finding["entry_id"], "evidence_links": [again]})
+    assert "review_reasons" not in {entry["entry_id"]: entry for entry in _genome_entries()}[decision["entry_id"]]
+    assert call_operation("journal.append_entry", claim)["entry"]["decision_status"] == "supported"
 
 
 def _restore_with_journal(package, sent, nickname, **overrides):
@@ -117,11 +156,12 @@ def test_journal_follows_the_genome_to_the_receiver_and_back(device):
 
 def test_notes_written_on_the_receiver_stay_when_a_newer_copy_replaces_its_index(device):
     original = _parse()
+    desktop = _invoke("prepare_transfer")["recipient"]
     device("muse")
     muse = _invoke("prepare_transfer")["recipient"]
 
     device("desktop")
-    brief = _write("summary", "First brief.", decision_status="supported")
+    brief = _write("summary", "First brief.", decision_status="supported", evidence_links=[ran("variant.resolve", "resolved-variant")])
     first = _export(original, muse, Path("one.agi.age"))
     device("muse", "receive")
     _restore_with_journal(Path("one.agi.age"), first, "Muse owner")
@@ -153,6 +193,25 @@ def test_notes_written_on_the_receiver_stay_when_a_newer_copy_replaces_its_index
     assert entries[brief["entry_id"]]["superseded_by"] == desktop_brief["entry_id"]
     current = call_operation("journal.summarize", {"scope": "genome"})["summary"]["summaries"]
     assert {entry["entry_id"] for entry in current} == {desktop_brief["entry_id"], muse_brief["entry_id"]}
+    # Both revisions are listed for review as made in parallel. Neither gains a citation it never had.
+    lost = entries[muse_brief["entry_id"]]
+    assert "cited_entries" not in lost
+    assert lost["review_reasons"] == ["revised_in_parallel"]
+    assert entries[desktop_brief["entry_id"]]["review_reasons"] == ["revised_in_parallel"]
+    to_review = call_operation("journal.summarize", {"scope": "genome"})["summary"]["entries_to_review"]
+    assert {entry["entry_id"] for entry in to_review} == {muse_brief["entry_id"], desktop_brief["entry_id"]}
+    # A later revision of the one that lost is still a parallel revision, here and on the device it returns to.
+    later = _write("summary", "Brief revised again on Muse.", supersedes_entry_id=muse_brief["entry_id"])
+    assert later["review_reasons"] == ["revised_in_parallel"]
+    back = Path("three.agi.age")
+    returned = _export(context.active_accessible_agi_record(), desktop, back)
+    device("desktop", "receive")
+    _restore_with_journal(back, returned, "Desktop owner")
+    home = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert home[brief["entry_id"]]["superseded_by"] == desktop_brief["entry_id"]
+    for revision in (desktop_brief, later):
+        assert home[revision["entry_id"]]["review_reasons"] == ["revised_in_parallel"]
+    assert "cited_entries" not in home[later["entry_id"]]
 
 
 def test_a_journal_that_cannot_be_written_leaves_the_restored_index_and_says_so(device, monkeypatch):
@@ -166,7 +225,7 @@ def test_a_journal_that_cannot_be_written_leaves_the_restored_index_and_says_so(
     device("muse", "receive")
     from genomi.capabilities.journal.journal import _transfer
 
-    def storage_full(records):
+    def storage_full(records, **_):
         raise sqlite3.OperationalError("database or disk is full")
 
     with monkeypatch.context() as patched:
@@ -237,7 +296,7 @@ def test_restore_keeps_nothing_when_the_journal_is_not_the_one_sealed_with_the_i
         "storage_mode": "compact",
     })
     assert other["status"] == "completed"
-    _write("observation", "A different genome.", decision_status="supported")
+    _write("observation", "A different genome.", decision_status="supported", evidence_links=[ran("variant.resolve", "resolved-variant")])
     other_sent = _export(context.active_accessible_agi_record(), public, Path("second.agi.age"))
 
     malformed = pyrage.encrypt(json.dumps({"entries": "not records"}).encode(), [pyrage.x25519.Recipient.from_str(public)])

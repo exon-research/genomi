@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
@@ -37,7 +38,11 @@ def _agi_build_reference_pass(params: JsonObject) -> JsonObject:
             "invalid_params",
             "active_genome_index.build_reference_pass requires agi_path",
         )
-    result, snapshot = finish_reference_pass(agi_path, _optional_int(params, "parallel_workers"))
+    _require_own_index(agi_path)
+    try:
+        result, snapshot = finish_reference_pass(agi_path, _optional_int(params, "parallel_workers"))
+    except sqlite3.DatabaseError as exc:
+        raise OperationError("invalid_params", "agi_path is not an Active Genome Index.") from exc
     if snapshot:
         from ...runtime.context.agi_originals import placement_action
         from ...runtime.context.agi_preservation import preservation_receipt
@@ -53,6 +58,31 @@ def _agi_build_reference_pass(params: JsonObject) -> JsonObject:
             if action := placement_action(snapshot):
                 result = with_next_action(result, action)
     return result
+
+
+def _require_own_index(agi_path: Path) -> None:
+    """The reference pass finishes an index this chat parsed or approved, and no other file."""
+    from ...runtime.paths import enclosing_project_dir
+    from .agi_access import _approval_error
+
+    path = agi_path.expanduser().resolve(strict=False)
+    if not path.is_file():
+        raise OperationError("needs_file", "agi_path names no Active Genome Index file.")
+    registered = [
+        run
+        for records in (runtime_context.load_context(), runtime_context.load_registry())
+        for run in (records.get("agis") or {}).values()
+        if isinstance(run, dict) and any(
+            run.get(field) and Path(str(run[field])).expanduser().resolve(strict=False) == path
+            for field in ("agi_path", "agi_build_path")
+        )
+    ]
+    if registered:
+        if not any(runtime_context.agi_access_approved(run) for run in registered):
+            raise _approval_error("finishing that genome index")
+    elif enclosing_project_dir(path) is None:
+        # A parse still in flight has not registered its index yet. It writes only inside Genomi's own projects.
+        raise OperationError("invalid_params", "agi_path is not an Active Genome Index of this installation.")
 
 
 def _agi_summary(params: JsonObject) -> JsonObject:

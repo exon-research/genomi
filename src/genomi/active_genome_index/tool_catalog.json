@@ -305,7 +305,7 @@
     "active_genome_index.approve_access": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Record explicit user approval to read one resolved Active Genome Index for this session.",
+      "description": "Record explicit user approval for this session: to read one resolved Active Genome Index, optionally only for named genes, rsIDs and exact alleles, and to send one held public lookup.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -325,6 +325,60 @@
             "type": "string"
           },
           "reason": {
+            "type": "string"
+          },
+          "read_targets": {
+            "type": "object",
+            "properties": {
+              "genes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10
+              },
+              "rsids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100
+              },
+              "alleles": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chrom": {
+                      "type": "string"
+                    },
+                    "pos": {
+                      "type": "integer"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "alt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chrom",
+                    "pos",
+                    "ref",
+                    "alt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "confirm_public_lookups": {
+            "type": "boolean"
+          },
+          "public_lookup_request_sha256": {
             "type": "string"
           }
         },

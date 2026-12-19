@@ -118,7 +118,8 @@ the investigation with the genome, and your agent does the rest.
   reference sequence, scored with public effect predictors, and compared with
   disease, phenotype, drug-target and trial sources before it is used.
 - **A record that stays honest.** Journal entries are never edited or removed.
-  A summary names the entries it rests on, and Genomi flags it when one of
+  A note counts as backed by Genomi only when it links a call Genomi completed
+  in that chat. A summary names the entries it rests on, and Genomi flags it when one of
   them is later corrected or replaced, or when the genome index has been
   rebuilt since. A new version of a hypothesis or summary reports what
   changed from the one before.
@@ -127,8 +128,12 @@ the investigation with the genome, and your agent does the rest.
   on the computer that holds them.
 
 Approval is per chat. A new chat sees nothing from a genome's journal until
-you approve that genome again. Findings are research support, not a diagnosis
-or treatment plan, and need clinical confirmation before clinical decisions.
+you approve that genome again. You can approve reading for named genes or
+variants only, and you can ask to approve each public lookup before it is
+sent. Findings are research support, not a diagnosis or treatment plan, and
+need clinical confirmation before clinical decisions: a genome's journal
+refuses an entry that states a diagnosis or directs care, and keeps what to
+ask your clinician as its own kind of entry.
 
 ## Works With Every Agent
 

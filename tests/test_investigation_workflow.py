@@ -75,30 +75,37 @@ def test_an_investigation_is_planned_split_recorded_resumed_and_revised(chat):
         "The genome carries one copy of the rs42 alternate allele with passing depth and quality.",
         created_by="genotype_reviewer",
         deduplication_key="round-1/genotype_reviewer",
-        evidence_links=[{"operation": "variant.resolve", "evidence_id": "rs42", "privacy_scope": "personal"}],
+        evidence_links=[{"operation": "variant.resolve", "params": {"rsid": "rs42"}, "privacy_scope": "personal"}],
     )["entry"]
     retried = write(
         "observation",
         "The genome carries one copy of the rs42 alternate allele with passing depth and quality.",
         created_by="genotype_reviewer",
         deduplication_key="round-1/genotype_reviewer",
-        evidence_links=[{"operation": "variant.resolve", "evidence_id": "rs42", "privacy_scope": "personal"}],
+        evidence_links=[{"operation": "variant.resolve", "params": {"rsid": "rs42"}, "privacy_scope": "personal"}],
     )
     assert retried["already_recorded"] is True and retried["entry"]["entry_id"] == genotype["entry_id"]
 
-    checked = invoke("sequence.verify_protein_substitution", protein_sequence="MKRHLLW", substitution="p.Arg3His",
-                     coding_sequence="ATGAAACGTCATCTGCTGTGGTAA", coding_change="c.8G>A")
+    change = {"protein_sequence": "MKRHLLW", "substitution": "p.Arg3His",
+              "coding_sequence": "ATGAAACGTCATCTGCTGTGGTAA", "coding_change": "c.8G>A"}
+    checked = invoke("sequence.verify_protein_substitution", **change)
     assert checked["verified"] is True
     protein = write(
         "observation",
         "p.Arg3His matches the reference residue and the coding change encodes it.",
         created_by="protein_reviewer",
         deduplication_key="round-1/protein_reviewer",
-        evidence_links=[{
-            "operation": "sequence.verify_protein_substitution",
-            "input_digest": checked["verification"]["reference_sequence_sha256"],
-        }],
+        evidence_links=[{"operation": "sequence.verify_protein_substitution", "params": change}],
     )["entry"]
+    # Genomi matched each link to the call it completed in this chat and wrote the call's digests itself.
+    for entry in (genotype, protein):
+        link, = entry["evidence_links"]
+        assert "host_supplied" not in link and len(link["input_digest"]) == len(link["output_digest"]) == 64
+    # A call Genomi did not complete in this chat cannot be linked as one it did.
+    assert write("observation", "rs7 was looked up.", rejected=True,
+                 evidence_links=[{"operation": "variant.resolve", "params": {"rsid": "rs7"}}])["error"] == (
+        "evidence_link_call_not_completed_in_this_session"
+    )
 
     sources = call("research.list_sources", target_type="condition")
     assert {"clinicaltrials_gov", "uniprot"} & {source["source_id"] for source in sources["sources"]}
