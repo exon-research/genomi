@@ -72,6 +72,8 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             actual_variant,
             {
                 "variant.find_gene_variants",
+                "variant.match_effect_predictions",
+                "variant.query_effect_predictions",
                 "clinvar.match_variants",
                 "clinvar.scan_candidates",
                 "rare_variants.triage_candidates",

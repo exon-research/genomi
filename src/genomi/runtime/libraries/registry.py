@@ -20,8 +20,8 @@ USER_AGENT = "Genomi installer/0.1 (+https://www.genomiagent.com/)"
 CELLMARKER_HUMAN_HOME = "https://bio-bigdata.hrbmu.edu.cn/CellMarker2.0/"
 
 # Pinned binary/panel releases. Bump version+sha256 here to ship a newer build.
-_MINIMAP2_VERSION = "2.28"
-_BWA_MEM2_VERSION = "2.2.1"
+_MINIMAP2_VERSION = "2.31"
+_BWA_MEM2_VERSION = "2.3"
 _ANCESTRY_PANEL_VERSION = "1.0.0"
 _IGSR_30X_PHASED_BASE = (
     "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/"
@@ -266,7 +266,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         purposes=("wgs-alignment",),
         source=Source(
             urls=(f"https://github.com/lh3/minimap2/releases/download/v{_MINIMAP2_VERSION}/minimap2-{_MINIMAP2_VERSION}_x64-linux.tar.bz2",),
-            sha256="51f2cf0e486d0f9f88ace1aa58fdc56571382a676ea0889ae607301c60693377",
+            sha256="300bc287f05eb890c6211fa7db043ce98320a401621fadd1cfdbeabd1a6e4ab5",
             version=_MINIMAP2_VERSION,
         ),
         freshness=Freshness.PINNED_SHA,
@@ -284,7 +284,7 @@ _SPECS: tuple[LibrarySpec, ...] = (
         purposes=("wgs-alignment",),
         source=Source(
             urls=(f"https://github.com/bwa-mem2/bwa-mem2/releases/download/v{_BWA_MEM2_VERSION}/bwa-mem2-{_BWA_MEM2_VERSION}_x64-linux.tar.bz2",),
-            sha256="b4cfdbce8cc07cdf3f6a920facabc29c976cf77dd53573369508111d6d1c555b",
+            sha256="112f3a3ebf3f8c2377f52d61446ead392c4a98ecf89e7629617d3ed16f4e73cb",
             version=_BWA_MEM2_VERSION,
         ),
         freshness=Freshness.PINNED_SHA,

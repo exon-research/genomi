@@ -13,29 +13,29 @@ authors = [
   { name = "Exon Research" }
 ]
 dependencies = [
-  "biopython>=1.87",
+  "biopython>=1.89",
   # A journal is sealed on disk with AES-256-GCM, and its key is kept in the
   # operating system's keyring when the machine has one.
-  "cryptography>=42",
-  "keyring>=24",
-  "google-genai>=2.0.1",
-  "jsonschema>=4.23",
-  "numpy>=1.26",
+  "cryptography>=51.0.1",
+  "keyring>=25.7.0",
+  "google-genai>=3.12.0",
+  "jsonschema>=4.26.0",
+  "numpy>=2.4.6",
   "openpyxl>=3.1.5",
   # htslib bindings: parse_source writes a bgzip-compressed canonical VCF
   # per Active Genome Index and downstream capabilities read it via
   # BGZFile virtual-offset random access. Never reopen the user's intake.
-  "pyrage>=1.3.0",
-  "pysam>=0.22",
+  "pyrage>=1.4.0",
+  "pysam>=0.24.1",
   # GRCh37 <-> GRCh38 coordinate liftover via UCSC chain files. Pure-Python,
   # consumed by genomi.runtime.liftover and any capability that has to align
   # personal-genome and public-resource coordinates across builds.
-  "pyliftover>=0.4",
+  "pyliftover>=0.4.1",
   # Intel ISA-L gzip acceleration — 3-5x faster decompression for ClinVar/
   # population VCF imports vs stdlib gzip. Falls back to subprocess gzip or
   # stdlib gzip when unavailable.
-  "isal>=1.1",
-  "duckdb>=1.0",
+  "isal>=1.9.1",
+  "duckdb>=2.0.1",
 ]
 
 [project.urls]
@@ -101,7 +101,7 @@ where = ["src"]
 "share/genomi/skills/variant-evidence" = ["skills/variant-evidence/SKILL.md"]
 
 [tool.ruff]
-required-version = "==0.16.2"
+required-version = "==0.17.8"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

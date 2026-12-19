@@ -232,7 +232,7 @@ Obtain permission for a home-wide inventory. Start with the default preview. Onl
 
 Export an approved AGI and its retained originals, when archived, to a new private local backup.
 
-**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required).
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `include_personal_evidence` (boolean, default false).
 
 Confirm a new local path ending in .agi. A backup contains sensitive personal data without encryption. Keep the returned SHA-256 separately. Allow temporary disk space for the snapshot.
 
@@ -248,7 +248,7 @@ Supply the saved SHA-256 to check the intended backup. Computing a fresh digest 
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `evidence_bundle` (path); `evidence_bundle_sha256` (string).
 
 Supply the expected digest, the confirmed profile nickname and a backup explicitly selected for this session. Restoration selects a new local snapshot and grants access in this session only.
 
@@ -262,7 +262,7 @@ On the receiving computer, return the public age recipient for this Genomi home.
 
 On the sending computer, confirm the selected snapshot, local .agi.age path and exact public recipient from the receiver. Use a new file by default. Set `overwrite_file_confirmed_by_user` only after separate confirmation to replace the existing file at that path permanently. A copy contains sensitive indexed observations, including retained read evidence, without archived originals.
 
-**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false).
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false); `include_personal_evidence` (boolean, default false).
 
 When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
 
@@ -272,7 +272,7 @@ Give the user each ciphertext SHA-256 separately. Only transfer the encrypted fi
 
 Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string); `evidence` (path); `evidence_sha256` (string).
 
 To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
 

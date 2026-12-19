@@ -78,7 +78,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: Before the user refreshes ClinVar or updates and re-materializes AlphaGenome AVI predictions, or after reporting a comparison, so the next update has a baseline to compare against.
 
-**Params**: `agi_path` (path, session); `source` (string, `clinvar` or `alphagenome_avi`, default `clinvar`).
+**Params**: `agi_path` (path, session); `source` (string, default clinvar).
 
 **Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`) or querying personal predictions (`variant.query_effect_predictions`).
 
@@ -90,7 +90,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: The user asks what changed for them since last time, whether a ClinVar update reclassified any variant they carry, or what changed after refreshing and re-materializing AlphaGenome AVI predictions.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, `clinvar` or `alphagenome_avi`, default `clinvar`); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
 **Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`, `variant.query_effect_predictions`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 

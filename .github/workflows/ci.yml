@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
@@ -34,7 +34,7 @@ jobs:
           python -m pip install uv
           uv lock --locked
           python -m pip install -e .
-          python -m pip install pytest ruff==0.16.2
+          python -m pip install pytest ruff==0.17.8
 
       - name: Run lint
         run: ruff check src tests

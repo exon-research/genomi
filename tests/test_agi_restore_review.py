@@ -60,7 +60,10 @@ def _export(path):
             "sha256": result["sha256"],
         },
     )
-    assert verified == result
+    assert result["defaults_applied"] == [
+        {"parameter": "include_personal_evidence", "value": False}
+    ]
+    assert verified == {k: v for k, v in result.items() if k != "defaults_applied"}
     return {"backup": str(path), "sha256": result["sha256"]}
 
 

@@ -1035,13 +1035,24 @@ compares the snapshot and calls Genomi's summary operation. Report
 `verified` only after the restore acknowledgement. Keep each digest in
 the report for comparison.
 
-The transfer retries dropped connections from the last acknowledged
-block while both commands are alive. Retries stop after about ten minutes
-of lost connectivity. Sessions expire after six hours. A process restart
-requires a fresh transfer. Temporary files live in the private Genomi
-home and are cleaned on normal exit. An interrupted machine can leave
-files behind. The next run removes abandoned transfer folders older
-than 24 hours. The Tailscale app and its policy remain unchanged.
+Network retries continue from confirmed blocks for up to ten minutes
+of lost connectivity. Each desktop listener has a six-hour lifetime.
+Muse automatically sets up recovery during the transfer confirmation.
+The installed skill registers a single native Muse cron task, checks its
+ID and starts the worker immediately. Every ten minutes this task can
+resume the same transfer after a VM replacement. Scheduled wake-ups may
+count toward Muse usage. The desktop listener must remain running and a
+fresh Tailscale prompt still needs approval. Muse removes the scheduled
+task when the transfer ends.
+
+Muse saves the approved options and partial ciphertext in the private
+Genomi home. It checks the recipient, receipt and downloaded prefix
+before continuing. When sending, it can reuse a finished encrypted export.
+An interrupted export needs new confirmation. A restart does not extend
+the six-hour window. A verified transfer removes the working directory.
+An expired job is cleaned on its next resume attempt. Abandoned folders
+older than 24 hours are removed at the next transfer. Tailscale stays
+connected and its access policy stays unchanged.
 
 ## Copy an existing Active Genome Index manually
 
@@ -2525,7 +2536,7 @@ Obtain permission for a home-wide inventory. Start with the default preview. Onl
 
 Export an approved AGI and its retained originals, when archived, to a new private local backup.
 
-**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required).
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `include_personal_evidence` (boolean, default false).
 
 Confirm a new local path ending in .agi. A backup contains sensitive personal data without encryption. Keep the returned SHA-256 separately. Allow temporary disk space for the snapshot.
 
@@ -2541,7 +2552,7 @@ Supply the saved SHA-256 to check the intended backup. Computing a fresh digest 
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `evidence_bundle` (path); `evidence_bundle_sha256` (string).
 
 Supply the expected digest, the confirmed profile nickname and a backup explicitly selected for this session. Restoration selects a new local snapshot and grants access in this session only.
 
@@ -2555,7 +2566,7 @@ On the receiving computer, return the public age recipient for this Genomi home.
 
 On the sending computer, confirm the selected snapshot, local .agi.age path and exact public recipient from the receiver. Use a new file by default. Set `overwrite_file_confirmed_by_user` only after separate confirmation to replace the existing file at that path permanently. A copy contains sensitive indexed observations, including retained read evidence, without archived originals.
 
-**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false).
+**Params**: `agi_snapshot_id` (string, required); `destination` (path, required); `confirmed_by_user` (boolean, required); `recipient` (string, required); `overwrite_file_confirmed_by_user` (boolean, default false); `include_personal_evidence` (boolean, default false).
 
 When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
 
@@ -2565,7 +2576,7 @@ Give the user each ciphertext SHA-256 separately. Only transfer the encrypted fi
 
 Confirm the encrypted file, the sender's SHA-256 obtained independently of the file and the destination profile. Use the same profile on return. Restoration selects the copy for this session. Verify it with `active_genome_index.summarize`. To copy back, reverse the roles and prepare the receiving computer's own recipient.
 
-**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
+**Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string); `evidence` (path); `evidence_sha256` (string).
 
 To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
 
@@ -2796,6 +2807,8 @@ tools:
   - variant.find_gene_variants
   - variant.fetch_rsid_coordinates
   - variant.fetch_effect_predictions
+  - variant.match_effect_predictions
+  - variant.query_effect_predictions
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - variant.gather_allele_context
@@ -2923,7 +2936,27 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 `gene_constraint` describes how tolerant the gene is of loss-of-function variation (gnomAD LOEUF and pLI), not what this variant does; it is reported only beside a variant that a model covers. `transcript_basis` says which transcript the consequence was computed on.
 
-`reason: reference_allele_mismatch` means `ref` is not the base the stated genome build has at that position (`reference_allele` is); confirm the build and alleles before retrying. `reason: variant_not_annotated_by_source` means Ensembl does not hold the rsID. `status: source_unavailable` means Ensembl could not be reached and nothing was learned. A `gene_constraint` with `coverage_state: source_unavailable` means only the gnomAD lookup failed.
+`reason: reference_allele_mismatch` means `ref` is not the base the stated genome build has at that position (`reference_allele` is); confirm the build and alleles before retrying. `reason: variant_not_annotated_by_source` means Ensembl does not hold the rsID. `status: source_unavailable` means Ensembl could not be reached and nothing was learned. A `gene_constraint` with `coverage_state: source_unavailable` means only the gnomAD lookup failed. When the optional `alphagenome-avi-grch38` library is installed locally on GRCh38, local AlphaGenome AVI scores are also attached for nuclear SNVs; note that AVI is a composite model incorporating AlphaMissense and trained with gnomAD v4.1 frequency labels, so do not double-count those as independent signals.
+
+### variant.match_effect_predictions
+
+**Use when**: The user wants to match their approved GRCh38 Active Genome Index locally against an installed genome-wide prediction library (starting with `alphagenome-avi-grch38`) without sending personal variants to an external service.
+
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `model` (string, one of alphagenome_avi, default alphagenome_avi); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `chromosomes` (array of string); `parallel_workers` (integer [1, 16]); `force` (boolean, default false).
+
+**Not for**: clinical classification or diagnosis; scoring indels, structural variants, or mitochondrial variants (explicitly counted as out-of-scope in `coverage_audit`); or GRCh37 genomes without a matching build library.
+
+**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. Once materialized, personal predictions remain queryable offline even if the large public library file is later removed. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
+
+### variant.query_effect_predictions
+
+**Use when**: Personal effect predictions have been matched and the user wants to explore high-impact personal SNVs offline under composable score, sequencing quality, region, candidate-gene, gene-constraint, regulatory-element, local ClinVar, and local population-frequency filters.
+
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `model` (string, one of alphagenome_avi, default alphagenome_avi); `min_phred` (number [0.0, 100.0] = 20.0); `min_raw_score` (number [-10.0, 20.0]); `pass_only` (boolean, default true); `include_unreported_quality` (boolean, default false); `chrom` (string); `region` (string); `genes` (array of string); `gene_flank_bp` (integer [0, 100000] = 0); `max_gene_loeuf` (number [0.0, 2.0]); `regulatory_only` (boolean, default false); `clinvar_filter` (string, one of any | unclassified_only | vus_or_conflicting | matched_only, default any); `max_population_frequency` (number, at most 1.0); `include_local_context` (boolean, default true); `sort_by` (string, one of phred | raw_score | position, default phred); `limit` (integer [1, 200] = 50); `cursor` (string).
+
+**Not for**: concluding that a high PHRED score implies disease probability, treating a nearby gene (`gene_flank_bp`) as a proven regulatory target, or treating an unreported local allele frequency as proven rarity.
+
+**Result semantics**: Completely offline; changing thresholds does not re-scan the public prediction file. Each row separates `observation` (genotype, filter, depth, genotype quality), `prediction` (model, raw score, PHRED genome-wide rank), optional local `clinvar`, `overlapping_genes` (`coding_exon` / `utr` / `non_coding_exon` / `intronic_or_gene_body` or `genomic_location_class: intergenic`), `regulatory_elements` (ENCODE cCRE classes), `gene_constraint` (gnomAD v4.1 LOEUF/pLI), `population_frequency`, and `gene_associations` (stating exact interval overlap vs. flanking window with `regulatory_target_established: false`). Inspect `local_context_sources` to see which local libraries were consulted. AVI is a composite model incorporating AlphaMissense and gnomAD v4.1 frequency labels; do not treat those sources as independent confirmations.
 
 ### variant.resolve
 
@@ -4807,10 +4840,11 @@ Use the supplied installation question only within the user's allowed scope.
 ---
 name: evidence-updates
 description: |
-  Record what a personal genome's ClinVar classifications read today and report
-  what changed after the ClinVar library is refreshed: reclassified variants,
-  newly matched variants, and variants no longer matched. Use for "what changed
-  for me since last time?" and "did the ClinVar update affect my results?".
+  Record what a personal genome's ClinVar classifications or materialized
+  AlphaGenome AVI predictions read today and report what changed after a
+  library refresh: reclassified variants, newly matched or newly high-scoring
+  variants, score shifts, and variants no longer matched or covered. Use for
+  "what changed for me since last time?" and "did the update affect my results?".
 tools:
   - genomi.check_libraries
   - genomi.install
@@ -4821,10 +4855,12 @@ mutating: true
 
 # Evidence Updates
 
-Compare ClinVar variation-level records carried by one approved genome
-across two dated releases. A record aggregates assertions about a variant.
-Its condition list does not establish a separate classification for each
-condition.
+Compare ClinVar variation-level records (`source="clinvar"`) or materialized
+AlphaGenome AVI personal predictions (`source="alphagenome_avi"`) carried by
+one approved genome across two releases. A ClinVar record aggregates assertions
+about a variant; its condition list does not establish a separate classification
+for each condition. An AlphaGenome AVI prediction is a computational genome-wide
+rank score, not a clinical classification or disease probability.
 
 > **Convention:** See `skills/conventions/context-routing.md`.
 > **Convention:** See `skills/conventions/evidence-quality.md`.
@@ -4879,27 +4915,27 @@ A changed sample revision can also affect matches.
 
 ### evidence_updates.record_finding_snapshot
 
-**Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
+**Use when**: Before the user refreshes ClinVar or updates and re-materializes AlphaGenome AVI predictions, or after reporting a comparison, so the next update has a baseline to compare against.
 
 **Params**: `agi_path` (path, session); `source` (string, default clinvar).
 
-**Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`).
+**Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`) or querying personal predictions (`variant.query_effect_predictions`).
 
-**Example prompts**: Remember my ClinVar results so you can tell me what changes later. Save a baseline before updating ClinVar.
+**Example prompts**: Remember my ClinVar results so you can tell me what changes later. Save an AlphaGenome AVI prediction baseline before updating to a new release.
 
-**Result semantics**: `snapshot_state` is `snapshot_recorded`, or `snapshot_already_recorded` when the latest snapshot was read from the same library version and Active Genome Index revision. `finding_snapshot` names the library, its version, and how many carried ClinVar records were stored.
+**Result semantics**: `snapshot_state` is `snapshot_recorded`, or `snapshot_already_recorded` when the latest snapshot was read from the same library version and Active Genome Index revision. `finding_snapshot` names the library, its version, and how many carried records were stored.
 
 ### evidence_updates.compare_finding_snapshot
 
-**Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
+**Use when**: The user asks what changed for them since last time, whether a ClinVar update reclassified any variant they carry, or what changed after refreshing and re-materializing AlphaGenome AVI predictions.
 
 **Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
-**Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
+**Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`, `variant.query_effect_predictions`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 
-**Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Is anything I carry newly pathogenic?
+**Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Revisit my genome with the latest AlphaGenome AVI predictions — what is newly high-impact or shifted?
 
-**Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet.
+**Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet. For `alphagenome_avi`, inspect `calibration_summary.global_distribution_shifted` alongside per-allele `newly_above_threshold`, `score_changed`, `dropped_below_threshold`, and `no_longer_covered` lists, and keep `support_status` separate from score shifts.
 
 ---
 
@@ -4977,8 +5013,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     `two_copies_homozygous` is two copies of the same variant.
   - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
     for the row's gene.
-  - `predicted_effect`: a computational prediction when a predictor is
-    connected; `coverage.predicted_effect` says whether one is.
+  - `predicted_effect`: a computational prediction when a local predictor is
+    installed (such as `alphagenome-avi-grch38` on GRCh38);
+    `coverage.predicted_effect` says whether one was consulted. Note that
+    AlphaGenome AVI is a composite model incorporating AlphaMissense and
+    gnomAD v4.1 allele-frequency labels, so do not double-count those as
+    independent confirmations.
 - `review_tier` groups rows by the kind of evidence they have, strongest
   first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
   is a reading order, not a probability.
