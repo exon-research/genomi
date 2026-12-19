@@ -23,16 +23,13 @@
 
 # Genomi
 
-**You sequenced your DNA. Now what?**
-
-Every time AI gets smarter, you should be able to ask your DNA a harder question. Every time science publishes a new model or clinical update, you should be able to see what changed for the genome you actually carry.
+**The next breakthrough in biology could change what we know about your DNA. The next breakthrough in AI could change what you're able to discover about it. Genomi gives you a way to benefit from both.**
 
 **Genomi** is an open-source **agent harness for personal genomics**. It gives your AI agent—Codex, Claude Code, Gemini CLI, OpenCode, OpenClaw, Hermes, or any MCP host—a searchable local index of your DNA, offline scientific evidence, versioned model predictions, and a research memory that grows with you.
 
 Ask a question today. Revisit it when a new study or model comes out. Bring your investigation to a better model next year.
 
-**Your DNA stays the same. What you can discover keeps growing.**
-*As science advances, so can you.*
+*Your DNA stays the same. What you can discover keeps growing. As science advances, so can you.*
 
 [Watch the demo](#demo) · [Get started](#get-started) · [AlphaGenome predictions](#which-discoveries-matter-to-you) · [Try a public genome](#no-dna-file-yet-try-a-public-one)
 
@@ -65,7 +62,7 @@ Frontier and persistent-reasoning agents excel at synthesis, hypothesis testing,
 | **Longitudinal continuity** | Versioned personal predictions, release-over-release diffs (`evidence_updates`), append-only Journal, and encrypted `.agi.age` transfers across devices and future models. |
 
 > **Local-first. Agent-native. Evidence-grounded.**
-> The next breakthrough in biology could change what we know about your DNA. The next breakthrough in AI could change what you're able to discover about it. Genomi gives you a way to benefit from both.
+> You sequenced your DNA once. Every better model and every new study should keep making it more useful.
 
 ---
 
@@ -114,14 +111,13 @@ Supports GRCh38 nuclear SNVs from precomputed AlphaGenome AVI scores, keeping co
 
 ## What Is the Active Genome Index?
 
-> Five DNA files. **51.20 GB.**
-> One searchable genome. **8.32 GB.**
+The **Active Genome Index (AGI)** turns one or more DNA files for a person into a single compact, searchable local database—so your agent queries exact genotypes, coverage, and retained reads without reopening massive raw files. *(In one five-file WGS example, **51.20 GB** indexed down to **8.32 GB**.)*
 
 ```text
 Small variants (VCF/gVCF) ─┐
 Copy number changes (CNV) ─┤
 Structural variants (SV)  ─┼──▶ Active Genome Index (AGI)
-FASTQ · Read 1            ─┤            8.32 GB
+FASTQ · Read 1            ─┤            compact local DB
 FASTQ · Read 2            ─┘               │
                                            ├── Ask site, gene & callability questions
                                            ├── Match ClinVar & AlphaGenome AVI offline
@@ -172,20 +168,35 @@ In July, you investigate a family trait or a set of unexplained variants. Six mo
 
 ## What Can You Ask?
 
-Use `/genomi` in Claude Code or `$genomi` in Codex:
+Use `/genomi` in Claude Code or `$genomi` in Codex. Start simple:
 
-**Everyday questions**
-> `/genomi` What does my DNA say about Alzheimer's risk, early heart disease, or caffeine and alcohol metabolism?
+> `/genomi` What does my DNA say about Alzheimer's risk?
+>
+> `/genomi` Am I a fast or slow metabolizer?
+>
+> `/genomi` Am I lactose intolerant? Is alcohol bad for me specifically?
 
-**Clinical, medication & rare-disease workups**
-> `/genomi` Review every medication I take against PharmCAT, CPIC, and FDA labels—separate guideline-backed dosing adjustments from preliminary signals.
+Hand it something bigger:
+
+> `/genomi` I'm about to start an SSRI. Walk me through my CYP2D6 and CYP2C19 status, what the major guideline sources say about dosing, and what's preliminary vs actionable.
+>
+> `/genomi` Run a pharmacogenomic review across every medication I take. Lead with guideline-backed dose adjustments, flag lower-evidence signals second, and say what's outside scope.
 >
 > `/genomi` Build a rare-disease workup for my HPO terms. Keep ClinVar assertions, gene constraint, local AVI predictions, and missing coverage separate.
 
-**Open-ended & longitudinal discovery**
+Go open-ended, or come back months later:
+
 > `/genomi` Find my highest-impact unclassified SNVs (`AVI PHRED >= 20`) overlapping ENCODE regulatory elements near loss-of-function-intolerant genes (`LOEUF <= 0.35`), inspect PubMed and functional screens, and log open questions to my Journal.
 >
-> `/genomi` Revisit my genome after refreshing ClinVar and AlphaGenome AVI—what changed since my last baseline?
+> `/genomi` Pick up my cataract investigation where we left off—and check what changed in ClinVar and AlphaGenome AVI since our last baseline.
+
+---
+
+## Why We Built This
+
+A single human genome is overwhelming: ~3 billion base pairs, 20,000+ genes, millions of variants per person. Labs spend careers on one gene. Static PDF reports flatten thousands of variants into a single line. No clinician holds all of it in their head.
+
+We built Genomi for our own health and our families' health—a private workspace where an AI agent shows its work, keeps observations separate from predictions and clinical assertions, and builds a record that stays useful as both AI and biology move forward.
 
 ---
 
