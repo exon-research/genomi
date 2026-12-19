@@ -141,6 +141,8 @@ def _install_command_for_spec(spec: LibrarySpec) -> str:
     if spec.id == "msigdb-hallmark":
         # A placeholder for the user's own download, written so no part of it reads as a host path.
         return f"{command} --msigdb-gmt <h.all.symbols.gmt>"
+    if spec.id == "alphagenome-avi-grch38":
+        return f"{command} --alphagenome-avi <avi_scores.tsv.gz>"
     return command
 
 
@@ -925,9 +927,11 @@ def _refresh_derived(spec: LibrarySpec, *, force: bool, root: str | Path | None)
 def _refresh_manual(
     spec: LibrarySpec, *, force: bool, root: str | Path | None, **overrides: Any
 ) -> dict[str, Any]:
-    """User-supplied source (MSigDB) — copy/download from an override or env, else
-    report that a manual source is required (never errors in-process)."""
+    """User-supplied source (MSigDB, AlphaGenome AVI) — link/copy/download from an
+    override or env, else report that a manual source is required (never errors in-process)."""
     output = _resolve(spec.targets[0], root)
+    if spec.id == "alphagenome-avi-grch38":
+        return _refresh_manual_alphagenome_avi(spec, output=output, force=force, **overrides)
     if output.is_file() and not force:
         return {"status": "cached", "library": spec.id, "output": str(output)}
     source_path = overrides.get("msigdb_gmt") or os.environ.get("GENOMI_MSIGDB_HALLMARK_GMT")
@@ -941,8 +945,6 @@ def _refresh_manual(
         source = Path(source_path).expanduser()
         if not source.is_file():
             return {"status": "manual_source_required", "library": spec.id, "reason": f"source does not exist: {source}"}
-        import shutil
-
         shutil.copyfile(source, output)
         _write_manual_manifest(spec, output, str(source), "Copied from user-supplied MSigDB Hallmark GMT export.")
         return {"status": "completed", "library": spec.id, "output": str(output)}
@@ -954,14 +956,141 @@ def _refresh_manual(
     }
 
 
-def _write_manual_manifest(spec: LibrarySpec, output: Path, source: str, transform: str) -> None:
-    write_manifest(
-        _manifest_path(output),
-        {
-            "library": spec.id,
-            "source_url": source,
-            "output": str(output),
-            "transform": transform,
-            "downloaded_at_utc": utc_now(),
-        },
+def _refresh_manual_alphagenome_avi(
+    spec: LibrarySpec, *, output: Path, force: bool, **overrides: Any
+) -> dict[str, Any]:
+    """Install user-supplied AlphaGenome AVI TSV/BGZF without duplicating ~88.5 GB on disk."""
+    if output.is_file() and not force:
+        return {"status": "cached", "library": spec.id, "output": str(output)}
+    source_path = overrides.get("alphagenome_avi") or os.environ.get("GENOMI_ALPHAGENOME_AVI_PATH")
+    source_url = overrides.get("alphagenome_avi_url") or os.environ.get("GENOMI_ALPHAGENOME_AVI_URL")
+    version_override = overrides.get("alphagenome_avi_version") or os.environ.get("GENOMI_ALPHAGENOME_AVI_VERSION")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if source_url:
+        _unlink_if_exists(output)
+        source_fetch.download(source_url, output, user_agent=_user_agent(spec))
+        _validate_avi_file(output)
+        meta = _avi_manifest_fields(output, version_override=version_override)
+        _write_manual_manifest(
+            spec,
+            output,
+            source_url,
+            "Downloaded from user-supplied AlphaGenome AVI URL.",
+            extra=meta,
+        )
+        return {"status": "completed", "library": spec.id, "output": str(output), **meta}
+    if source_path:
+        source = Path(source_path).expanduser().resolve(strict=False)
+        if not source.is_file():
+            return {"status": "manual_source_required", "library": spec.id, "reason": f"source does not exist: {source}"}
+        _validate_avi_file(source)
+        _link_or_copy_large_file(source, output)
+        tabix_indexed = False
+        for suffix in (".tbi", ".csi"):
+            sidecar = source.with_name(source.name + suffix)
+            target_sidecar = output.with_name(output.name + suffix)
+            _unlink_if_exists(target_sidecar)
+            if sidecar.is_file():
+                _link_or_copy_large_file(sidecar, target_sidecar)
+                tabix_indexed = True
+        meta = _avi_manifest_fields(output, version_override=version_override, tabix_indexed=tabix_indexed)
+        _write_manual_manifest(
+            spec,
+            output,
+            str(source),
+            "Linked user-supplied AlphaGenome AVI scores file.",
+            extra=meta,
+        )
+        return {"status": "completed", "library": spec.id, "output": str(output), **meta}
+    return {
+        "status": "manual_source_required",
+        "library": spec.id,
+        "reason": (
+            "alphagenome-avi-grch38 requires --alphagenome-avi / --alphagenome-avi-url "
+            "or GENOMI_ALPHAGENOME_AVI_PATH[_URL]."
+        ),
+        "install_command": _install_command_for_spec(spec),
+    }
+
+
+def _unlink_if_exists(path: Path) -> None:
+    if path.is_symlink() or path.exists():
+        path.unlink()
+
+
+def _link_or_copy_large_file(source: Path, target: Path) -> None:
+    if target.resolve(strict=False) == source:
+        return
+    _unlink_if_exists(target)
+    try:
+        os.symlink(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+
+
+def _validate_avi_file(path: Path) -> None:
+    """Inspect leading lines to verify a 6-column AVI TSV (plain or gzip/BGZF)."""
+    import gzip
+
+    with path.open("rb") as raw:
+        magic = raw.read(2)
+    opener = gzip.open if magic == b"\x1f\x8b" else open
+    try:
+        with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
+            checked = 0
+            for raw_line in handle:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 6:
+                    raise ValueError(
+                        f"AlphaGenome AVI file must have at least 6 tab-separated columns (chr, pos, ref, alt, raw, phred): {path}"
+                    )
+                if checked == 0 and parts[1].lower() in {"pos", "position", "start"}:
+                    checked += 1
+                    continue
+                int(parts[1])
+                float(parts[4])
+                float(parts[5])
+                return
+            raise ValueError(f"AlphaGenome AVI file contains no data records: {path}")
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, ValueError) and "AlphaGenome AVI" in str(exc):
+            raise
+        raise ValueError(f"Invalid AlphaGenome AVI file {path}: {exc}") from exc
+
+
+def _avi_manifest_fields(
+    output: Path, *, version_override: str | None = None, tabix_indexed: bool | None = None
+) -> dict[str, Any]:
+    resolved = output.resolve(strict=False)
+    stat_info = resolved.stat()
+    has_index = (
+        tabix_indexed
+        if tabix_indexed is not None
+        else any(output.with_name(output.name + suffix).is_file() for suffix in (".tbi", ".csi"))
     )
+    version = str(version_override).strip() if version_override else f"local-{stat_info.st_size}-{stat_info.st_mtime_ns}"
+    return {
+        "version": version,
+        "source_size_bytes": stat_info.st_size,
+        "source_mtime_ns": stat_info.st_mtime_ns,
+        "tabix_indexed": has_index,
+        "format_validated": True,
+    }
+
+
+def _write_manual_manifest(
+    spec: LibrarySpec, output: Path, source: str, transform: str, *, extra: dict[str, Any] | None = None
+) -> None:
+    payload: dict[str, Any] = {
+        "library": spec.id,
+        "source_url": source,
+        "output": str(output),
+        "transform": transform,
+        "downloaded_at_utc": utc_now(),
+    }
+    if extra:
+        payload.update(extra)
+    write_manifest(_manifest_path(output), payload)

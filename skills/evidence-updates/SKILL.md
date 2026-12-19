@@ -1,10 +1,11 @@
 ---
 name: evidence-updates
 description: |
-  Record what a personal genome's ClinVar classifications read today and report
-  what changed after the ClinVar library is refreshed: reclassified variants,
-  newly matched variants, and variants no longer matched. Use for "what changed
-  for me since last time?" and "did the ClinVar update affect my results?".
+  Record what a personal genome's ClinVar classifications or materialized
+  AlphaGenome AVI predictions read today and report what changed after a
+  library refresh: reclassified variants, newly matched or newly high-scoring
+  variants, score shifts, and variants no longer matched or covered. Use for
+  "what changed for me since last time?" and "did the update affect my results?".
 tools:
   - genomi.check_libraries
   - genomi.install
@@ -15,10 +16,12 @@ mutating: true
 
 # Evidence Updates
 
-Compare ClinVar variation-level records carried by one approved genome
-across two dated releases. A record aggregates assertions about a variant.
-Its condition list does not establish a separate classification for each
-condition.
+Compare ClinVar variation-level records (`source="clinvar"`) or materialized
+AlphaGenome AVI personal predictions (`source="alphagenome_avi"`) carried by
+one approved genome across two releases. A ClinVar record aggregates assertions
+about a variant; its condition list does not establish a separate classification
+for each condition. An AlphaGenome AVI prediction is a computational genome-wide
+rank score, not a clinical classification or disease probability.
 
 > **Convention:** See `skills/conventions/context-routing.md`.
 > **Convention:** See `skills/conventions/evidence-quality.md`.
@@ -73,25 +76,25 @@ A changed sample revision can also affect matches.
 
 ### evidence_updates.record_finding_snapshot
 
-**Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
+**Use when**: Before the user refreshes ClinVar or updates and re-materializes AlphaGenome AVI predictions, or after reporting a comparison, so the next update has a baseline to compare against.
 
-**Params**: `agi_path` (path, session); `source` (string, default clinvar).
+**Params**: `agi_path` (path, session); `source` (string, `clinvar` or `alphagenome_avi`, default `clinvar`).
 
-**Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`).
+**Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`) or querying personal predictions (`variant.query_effect_predictions`).
 
-**Example prompts**: Remember my ClinVar results so you can tell me what changes later. Save a baseline before updating ClinVar.
+**Example prompts**: Remember my ClinVar results so you can tell me what changes later. Save an AlphaGenome AVI prediction baseline before updating to a new release.
 
-**Result semantics**: `snapshot_state` is `snapshot_recorded`, or `snapshot_already_recorded` when the latest snapshot was read from the same library version and Active Genome Index revision. `finding_snapshot` names the library, its version, and how many carried ClinVar records were stored.
+**Result semantics**: `snapshot_state` is `snapshot_recorded`, or `snapshot_already_recorded` when the latest snapshot was read from the same library version and Active Genome Index revision. `finding_snapshot` names the library, its version, and how many carried records were stored.
 
 ### evidence_updates.compare_finding_snapshot
 
-**Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
+**Use when**: The user asks what changed for them since last time, whether a ClinVar update reclassified any variant they carry, or what changed after refreshing and re-materializing AlphaGenome AVI predictions.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, `clinvar` or `alphagenome_avi`, default `clinvar`); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
-**Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
+**Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`, `variant.query_effect_predictions`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 
-**Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Is anything I carry newly pathogenic?
+**Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Revisit my genome with the latest AlphaGenome AVI predictions — what is newly high-impact or shifted?
 
-**Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet.
+**Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet. For `alphagenome_avi`, inspect `calibration_summary.global_distribution_shifted` alongside per-allele `newly_above_threshold`, `score_changed`, `dropped_below_threshold`, and `no_longer_covered` lists, and keep `support_status` separate from score shifts.
 

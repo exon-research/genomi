@@ -147,6 +147,8 @@ SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES = {
     "rare_variants.list_secondary_findings_genes": "public secondary-findings gene list metadata",
     "variant.gather_allele_context": "source-format evidence packet over ClinVar matches",
     "variant.gather_gene_context": "source-format evidence packet over ClinVar matches",
+    "variant.match_effect_predictions": "offline personal SNV matching against installed genome-wide prediction libraries",
+    "variant.query_effect_predictions": "offline tunable query over materialized personal variant effect predictions",
 }
 SOURCE_FORMAT_SUPPORT_OPERATIONS = frozenset(SOURCE_FORMAT_SUPPORT_OPERATION_RATIONALES)
 

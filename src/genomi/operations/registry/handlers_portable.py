@@ -49,7 +49,12 @@ def _perform(operation, *args, **kwargs) -> JsonObject:
 
 def _agi_export_backup(params: JsonObject) -> JsonObject:
     snapshot, destination = _requested(params, "agi_snapshot_id", "destination")
-    return _perform(agi_portable.export_backup, snapshot, destination)
+    return _perform(
+        agi_portable.export_backup,
+        snapshot,
+        destination,
+        include_personal_evidence=params.get("include_personal_evidence") is True,
+    )
 
 
 def _agi_verify_backup(params: JsonObject) -> JsonObject:
@@ -61,7 +66,16 @@ def _agi_verify_backup(params: JsonObject) -> JsonObject:
 
 def _agi_restore_backup(params: JsonObject) -> JsonObject:
     path, expected, nickname = _requested(params, "backup", "sha256", "user_nickname")
-    return _perform(agi_portable.restore_backup, path, expected, nickname.strip())
+    evidence = None
+    if "evidence_bundle" in params or "evidence_bundle_sha256" in params:
+        evidence = tuple(_requested(params, "evidence_bundle", "evidence_bundle_sha256"))
+    return _perform(
+        agi_portable.restore_backup,
+        path,
+        expected,
+        nickname.strip(),
+        evidence_bundle_spec=evidence,
+    )
 
 
 def _agi_prepare_transfer(params: JsonObject) -> JsonObject:
@@ -79,7 +93,8 @@ def _agi_export_transfer(params: JsonObject) -> JsonObject:
 
     result = _perform(agi_portable.export_transfer, snapshot, destination, recipient,
                       overwrite=params.get("overwrite_file_confirmed_by_user") is True,
-                      companion=(write_journal, JOURNAL_TRANSFER_SUFFIX))
+                      companion=(write_journal, JOURNAL_TRANSFER_SUFFIX),
+                      include_personal_evidence=params.get("include_personal_evidence") is True)
     for key in ("file_name", "sha256", "size_bytes"):
         if f"companion_{key}" in result:
             result[f"journal_{key}"] = result.pop(f"companion_{key}")
@@ -125,5 +140,9 @@ def _agi_restore_transfer(params: JsonObject) -> JsonObject:
     carried = None
     if "journal" in params or "journal_sha256" in params:
         carried = tuple(_requested(params, "journal", "journal_sha256"))
+    carried_evidence = None
+    if "evidence" in params or "evidence_sha256" in params:
+        carried_evidence = tuple(_requested(params, "evidence", "evidence_sha256"))
     return _perform(agi_portable.restore_transfer, path, expected, nickname.strip(), replace_agi_snapshot_id=target,
-                    companion=carried, read_companion=_read_transfer_journal, keep_replaced=_keep_replaced_journal)
+                    companion=carried, read_companion=_read_transfer_journal, keep_replaced=_keep_replaced_journal,
+                    evidence=carried_evidence)

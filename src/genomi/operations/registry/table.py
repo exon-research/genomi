@@ -176,6 +176,10 @@ from .handlers_vcf_variant import (
     _variant_lookup,
 )
 from .handlers_variant_gene import _variant_find_gene_variants
+from .handlers_variant_predictions import (
+    _variant_materialize_effect_predictions,
+    _variant_query_effect_predictions,
+)
 
 
 _AGI_REFERENCE = "reference"
@@ -225,6 +229,8 @@ OPERATIONS: list[Operation] = [
     Operation('variant.resolve', _variant_lookup),
     Operation('variant.fetch_rsid_coordinates', _variant_fetch_rsid_coordinates),
     Operation('variant.fetch_effect_predictions', _variant_fetch_effect_predictions),
+    Operation('variant.match_effect_predictions', _variant_materialize_effect_predictions, agi_need=_AGI_VARIANT),
+    Operation('variant.query_effect_predictions', _variant_query_effect_predictions, agi_need=_AGI_VARIANT),
     Operation('variant.find_gene_variants', _variant_find_gene_variants, agi_need=_AGI_VARIANT),
     Operation('clinvar.match_variants', _clinvar_match, agi_need=_AGI_VARIANT),
     Operation('clinvar.scan_candidates', _clinvar_scan, agi_need=_AGI_VARIANT),

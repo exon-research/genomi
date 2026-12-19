@@ -125,6 +125,15 @@ def build_parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--force", action="store_true", help="Refresh selected libraries even when cached.")
     install_parser.add_argument("--msigdb-gmt", help="Path to an official MSigDB Hallmark GMT export.")
     install_parser.add_argument("--msigdb-gmt-url", help="Download URL for an official MSigDB Hallmark GMT export.")
+    install_parser.add_argument(
+        "--alphagenome-avi", help="Path to an official GRCh38 AlphaGenome Variant Impact (AVI) scores TSV/BGZF file."
+    )
+    install_parser.add_argument(
+        "--alphagenome-avi-url", help="Download URL for an official GRCh38 AlphaGenome AVI scores file."
+    )
+    install_parser.add_argument(
+        "--alphagenome-avi-version", help="Optional release label recorded for the AlphaGenome AVI file."
+    )
     install_parser.add_argument("--pharmcat-version", help="Pin a PharmCAT release tag.")
     install_parser.add_argument("--ancestry-panel-url", help="Override the ancestry panel tarball URL.")
     install_parser.add_argument("--ancestry-panel-dir", help="Copy a prebuilt compact ancestry panel directory.")
@@ -180,6 +189,9 @@ def _cmd_install(args: argparse.Namespace) -> dict[str, Any]:
         "response_profile",
         "msigdb_gmt",
         "msigdb_gmt_url",
+        "alphagenome_avi",
+        "alphagenome_avi_url",
+        "alphagenome_avi_version",
         "pharmcat_version",
         "ancestry_panel_url",
         "ancestry_panel_dir",

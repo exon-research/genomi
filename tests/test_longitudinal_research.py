@@ -164,7 +164,7 @@ class LongitudinalResearchTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.tool("active_genome_index.revoke_access")
         result = self.tool(fx.COMPARE, source="health_markers")
         self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
-        self.assertEqual(result["tracked_sources"], ["clinvar"])
+        self.assertEqual(result["tracked_sources"], ["clinvar", "alphagenome_avi"])
 
     def test_bound_continuation(self):
         self.tool(fx.RECORD)

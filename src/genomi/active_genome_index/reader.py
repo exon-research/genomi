@@ -565,6 +565,30 @@ class ActiveGenomeIndexReader:
         with self.connect() as connection:
             return _callset_scope(connection)
 
+    def agi_origin_snapshot_id(self) -> str | None:
+        """Return ``agi_origin_snapshot_id`` if this index was restored from a portable backup/transfer."""
+        from .snv_observations import read_agi_origin_snapshot_id
+
+        with self.connect() as connection:
+            return read_agi_origin_snapshot_id(connection)
+
+    def iter_observed_snv_alleles_by_chrom(
+        self,
+        *,
+        chromosomes: set[str] | None = None,
+        audit: Any = None,
+    ) -> Iterator[tuple[str, dict[tuple[int, str, str], Any]]]:
+        """Stream carried SNV alleles by canonical nuclear chromosome for one uncapped genome."""
+        from .snv_observations import iter_observed_snv_alleles_by_chrom
+
+        self.for_personal_evidence()
+        with self.connect() as connection:
+            yield from iter_observed_snv_alleles_by_chrom(
+                connection,
+                chromosomes=chromosomes,
+                audit=audit,
+            )
+
     @contextlib.contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         """A read-only connection for bespoke SQL (PRS dosage, ancestry overlap,

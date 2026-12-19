@@ -145,7 +145,24 @@ def lookup_variant(
             variant_env.setdefault("next_actions", []).append(
                 {"action": "refresh_genome_matches", "operation": "clinvar.match_variants"}
             )
-    return {
+    personal_predictions = _personal_prediction_context(
+        all_targets=all_targets,
+        sample_context=sample_context,
+        runs=runs,
+        opened_agi_readers=opened_agi_readers,
+    )
+    if personal_predictions:
+        consulted = variant_env.setdefault("coverage", {}).setdefault("consulted_sources", [])
+        if "alphagenome_avi" not in consulted:
+            consulted.append("alphagenome_avi")
+        guidance = variant_env.setdefault("guidance", [])
+        for code in (
+            "computational_prediction:do_not_report_as_clinical_classification",
+            "composite_prediction_model:do_not_double_count_dependent_sources",
+        ):
+            if code not in guidance:
+                guidance.append(code)
+    result: JsonObject = {
         "query": query_scope,
         "resolved_targets": all_targets,
         "sample_context": sample_context,
@@ -156,3 +173,47 @@ def lookup_variant(
         "warnings": warnings,
         "evidence_envelope": variant_env,
     }
+    if personal_predictions:
+        result["personal_effect_predictions"] = personal_predictions
+    return result
+
+
+def _personal_prediction_context(
+    *,
+    all_targets: list[JsonObject],
+    sample_context: JsonObject,
+    runs: list[tuple[JsonObject, str]],
+    opened_agi_readers: dict[str, Any],
+) -> list[JsonObject]:
+    """Attach sub-millisecond personal AVI predictions for approved runs when already materialized."""
+    if not runs:
+        return []
+    from ..effect_prediction import personal_store
+
+    positions: list[tuple[str, int]] = []
+    for target in all_targets:
+        if target.get("chrom") and target.get("pos"):
+            positions.append((str(target["chrom"]), int(target["pos"])))
+    for record in sample_context.get("matches") or []:
+        if isinstance(record, dict) and record.get("chrom") and record.get("pos"):
+            positions.append((str(record["chrom"]), int(record["pos"])))
+    if not positions:
+        return []
+
+    found: list[JsonObject] = []
+    for run, _selection in runs:
+        work_dir = run.get("work_dir")
+        if not work_dir:
+            continue
+        agi_id = str(run.get("agi_id") or "")
+        reader = opened_agi_readers.get(agi_id)
+        origin_id = reader.agi_origin_snapshot_id() if reader is not None else run.get("agi_origin_snapshot_id")
+        hit = personal_store.lookup_position_predictions(
+            work_dir,
+            positions,
+            agi_snapshot_id=run.get("agi_snapshot_id"),
+            agi_origin_snapshot_id=origin_id,
+        )
+        if hit is not None:
+            found.append({"agi_id": agi_id, **hit})
+    return found

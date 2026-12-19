@@ -70,8 +70,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     `two_copies_homozygous` is two copies of the same variant.
   - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
     for the row's gene.
-  - `predicted_effect`: a computational prediction when a predictor is
-    connected; `coverage.predicted_effect` says whether one is.
+  - `predicted_effect`: a computational prediction when a local predictor is
+    installed (such as `alphagenome-avi-grch38` on GRCh38);
+    `coverage.predicted_effect` says whether one was consulted. Note that
+    AlphaGenome AVI is a composite model incorporating AlphaMissense and
+    gnomAD v4.1 allele-frequency labels, so do not double-count those as
+    independent confirmations.
 - `review_tier` groups rows by the kind of evidence they have, strongest
   first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
   is a reading order, not a probability.

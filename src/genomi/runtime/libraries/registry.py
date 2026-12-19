@@ -334,6 +334,17 @@ _SPECS: tuple[LibrarySpec, ...] = (
         required_paths=(_p("reference", "msigdb", "hallmark.symbols.gmt"),),
         manual_source_required=True,
     ),
+    LibrarySpec(
+        id="alphagenome-avi-grch38",
+        title="AlphaGenome Variant Impact (AVI) genome-wide scores for GRCh38",
+        helps="enables local, offline matching of personal GRCh38 single-nucleotide variants against Google DeepMind's precomputed AlphaGenome Variant Impact (AVI) scores",
+        kind=Kind.MANUAL,
+        size_class="~88.5 GB",
+        freshness=Freshness.MANUAL,
+        targets=(_p("resources", "alphagenome", "GRCh38", "avi_scores.tsv.gz"),),
+        required_paths=(_p("resources", "alphagenome", "GRCh38", "avi_scores.tsv.gz"),),
+        manual_source_required=True,
+    ),
     # ---- ONLINE: live public APIs (never cached offline) ----
     LibrarySpec(
         id="gnomad",

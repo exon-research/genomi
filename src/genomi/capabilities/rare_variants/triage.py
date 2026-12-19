@@ -284,6 +284,8 @@ def triage_candidates(
             )
         if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed):
             guidance.append("unconfirmed_genotype:recommend_clinical_test_before_acting")
+        if any((row.get("predicted_effect") or {}).get("composite_model") for row in listed):
+            guidance.append("composite_prediction_model:do_not_double_count_dependent_sources")
         if len(candidates) > len(listed):
             next_actions.append(
                 {"action": "list_remaining_candidates", "operation": TRIAGE_OPERATION, "params": {"limit": len(candidates)}}
@@ -306,6 +308,11 @@ def triage_candidates(
         else:
             envelope["coverage"]["libraries"].append({"library": library, "state": "installed"})
             envelope["coverage"]["consulted_sources"].append(source)
+    if effects is not None and any(
+        (effect or {}).get("predictor") == "alphagenome_avi" for effect in effects.values()
+    ):
+        envelope["coverage"]["libraries"].append({"library": "alphagenome-avi-grch38", "state": "installed"})
+        envelope["coverage"]["consulted_sources"].append("alphagenome_avi")
     result["evidence_envelope"] = envelope
     return result
 

@@ -16,8 +16,19 @@ _MAX_RECORDS = 50
 def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str, Any]) -> None:
     # No current match for a lost record. Never attach today's metrics to a historical call.
     rows = [row for kind in CHANGE_KINDS if kind != NO_LONGER_MATCHED for row in comparison[kind]]
+    comparison["current_call_thresholds"] = attach_current_support_for_rows(reader, rows)
+
+
+def attach_current_support_for_rows(
+    reader: ActiveGenomeIndexReader, rows: list[dict[str, Any]]
+) -> dict[str, int]:
+    """Attach live call support to displayed change rows and return the active thresholds."""
+    thresholds = {
+        "min_depth": DEPTH.value(),
+        "min_genotype_quality": GQ.value(),
+    }
     if not rows:
-        return
+        return thresholds
     anchors = [(row["chrom"], row["pos"]) for row in rows]
     groups = reader.query_anchors(anchors, limit=_MAX_RECORDS + 1)
     masks = reader.event_masks_for_intervals([
@@ -29,7 +40,8 @@ def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str
             continue
         support = resolve_locus_genotype_from_records(
             records, row["chrom"], row["pos"], row["ref"], row["alt"],
-            min_depth=DEPTH.value(), min_genotype_quality=GQ.value(), event_mask=mask,
+            min_depth=thresholds["min_depth"], min_genotype_quality=thresholds["min_genotype_quality"],
+            event_mask=mask,
         )
         row["support_status"] = support["support_status"]
         observation = support["sample_observation"]
@@ -40,7 +52,4 @@ def attach_current_support(reader: ActiveGenomeIndexReader, comparison: dict[str
             depths := allele_depth_evidence(records, ref=row["ref"], alt=row["alt"])
         ):
             row["allele_depths"] = depths
-    comparison["current_call_thresholds"] = {
-        "min_depth": DEPTH.value(),
-        "min_genotype_quality": GQ.value(),
-    }
+    return thresholds

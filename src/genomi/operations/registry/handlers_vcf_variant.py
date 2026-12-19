@@ -103,6 +103,16 @@ def _agi_summary(params: JsonObject) -> JsonObject:
         run = resolve_agi_record(params, require_approved=True)
         if run and run.get("agi_snapshot_id") == reader.verified_snapshot_id:
             result["preservation"] = summary_receipt(run, reader, result.get("combined_evidence", {}))
+            if run.get("work_dir"):
+                from ...capabilities.variant.effect_prediction import personal_store
+
+                preds = personal_store.inventory_for_work_dir(
+                    run["work_dir"],
+                    agi_snapshot_id=reader.verified_snapshot_id,
+                    agi_origin_snapshot_id=reader.agi_origin_snapshot_id(),
+                )
+                if preds:
+                    result["personal_predictions"] = preds
     return result
 
 

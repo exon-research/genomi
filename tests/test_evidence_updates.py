@@ -240,7 +240,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
             first["finding_counts_by_evidence_group"],
             {"clinvar_p_lp": 1, "clinvar_conflicting": 1, "clinvar_vus": 1, "clinvar_drug_response": 1, "clinvar_benign": 2},
         )
-        self.assertEqual(first["tracked_sources"], ["clinvar"])
+        self.assertEqual(first["tracked_sources"], ["clinvar", "alphagenome_avi"])
         self.assertEqual(
             [entry["source"] for entry in first["untracked_sources"]], ["pharmacogenomic_guidelines", "health_markers"]
         )
@@ -326,7 +326,7 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
 
                 self.assertEqual(result["status"], "out_of_scope_for_input")
                 self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
-                self.assertEqual(result["tracked_sources"], ["clinvar"])
+                self.assertEqual(result["tracked_sources"], ["clinvar", "alphagenome_avi"])
                 self.assertIn(
                     {"source": "pharmacogenomic_guidelines", "reason": "source_read_live_without_a_pinned_release"},
                     result["untracked_sources"],

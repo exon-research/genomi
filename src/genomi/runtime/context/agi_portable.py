@@ -47,10 +47,11 @@ def prepare_transfer() -> dict:
 
 
 def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrite: bool = False,
-                    companion: tuple[Callable[[Path], dict], str] | None = None) -> dict:
+                    companion: tuple[Callable[[Path], dict], str] | None = None,
+                    include_personal_evidence: bool = False) -> dict:
     """Seal the approved index. ``companion`` writes one file of the caller's own for this genome,
     sealed beside the index under the given suffix when the caller wrote anything."""
-    from ...active_genome_index.portable import transfer
+    from ...active_genome_index.portable import evidence_bundle, transfer
 
     run = _approved_revision(snapshot)
 
@@ -62,13 +63,40 @@ def export_transfer(snapshot: str, destination: str, recipient: str, *, overwrit
             require(current["agi_artifact_sha256"] == run["agi_artifact_sha256"], "backup_input_changed")
             yield
 
+    dest_path = paths.expand_user_path(destination)
     with tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
         plain = Path(staging) / "companion"
         carried = companion[0](plain) if companion else {}
-        sealed = transfer.seal(run, paths.expand_user_path(destination), recipient, Path(staging),
+        sealed = transfer.seal(run, dest_path, recipient, Path(staging),
                                publication=publication(), overwrite=overwrite,
                                companion=(plain, companion[1]) if os.path.lexists(plain) else None)
-        return {**sealed, **carried}
+        evidence_info: dict = {}
+        if include_personal_evidence and run.get("work_dir"):
+            ev_plain = Path(staging) / "evidence.bundle"
+            ev_meta = evidence_bundle.write_personal_evidence_bundle(
+                run["work_dir"],
+                ev_plain,
+                agi_snapshot_id=snapshot,
+                agi_origin_snapshot_id=run.get("agi_origin_snapshot_id"),
+            )
+            if ev_plain.is_file():
+                ev_dest = dest_path.with_name(
+                    dest_path.name.removesuffix(".agi.age") + evidence_bundle.EVIDENCE_TRANSFER_SUFFIX
+                )
+                ev_sha, ev_size = transfer.seal_extra_file(ev_plain, ev_dest, recipient, overwrite=overwrite)
+                evidence_info = {
+                    "evidence_file_name": ev_dest.name,
+                    "evidence_sha256": ev_sha,
+                    "evidence_size_bytes": ev_size,
+                    "carried_prediction_models": ev_meta["carried_prediction_models"],
+                    "carried_finding_snapshots": ev_meta["carried_finding_snapshots"],
+                }
+            else:
+                evidence_info = {
+                    "carried_prediction_models": [],
+                    "carried_finding_snapshots": False,
+                }
+        return {**sealed, **carried, **evidence_info}
 
 
 @dataclass(frozen=True)
@@ -95,12 +123,13 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
 def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
                      companion: tuple[str, str] | None = None,
                      read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None,
-                     keep_replaced: Callable[[Path, str], dict] | None = None) -> dict:
+                     keep_replaced: Callable[[Path, str], dict] | None = None,
+                     evidence: tuple[str, str] | None = None) -> dict:
     """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
     the snapshot the index was copied from and returns what to run once the index is selected and approved,
     so a companion that is malformed or belongs to another index stops the restore before anything is kept.
     ``keep_replaced`` receives the project folder and ID of a replaced index once the incoming one is selected."""
-    from ...active_genome_index.portable import transfer
+    from ...active_genome_index.portable import evidence_bundle, transfer
 
     target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
     home = ensure_private_directory(paths.genomi_data_root())
@@ -110,9 +139,22 @@ def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_sna
         if companion:
             plain = Path(staging) / "companion"
             transfer.unseal_companion(paths.expand_user_path(companion[0]), companion[1], home, plain)
+        verified_evidence = None
+        if evidence:
+            ev_plain = Path(staging) / "evidence.bundle"
+            transfer.unseal_companion(paths.expand_user_path(evidence[0]), evidence[1], home, ev_plain)
+            verified_evidence = evidence_bundle.read_and_verify_evidence_bundle(
+                ev_plain,
+                None,
+                expected_origin_snapshot_id=verified.metadata["agi_origin_snapshot_id"],
+                staging=Path(staging),
+            )
         keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"]) if read_companion else None
         replaced_project_dir = _project_dir(target.agi_id) if target else None
         restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
+        if verified_evidence is not None:
+            work_dir = _work_dir(restored["agi_id"])
+            restored.update(evidence_bundle.restore_verified_evidence_bundle(verified_evidence, work_dir))
         kept = keep_companion() if keep_companion else {}
         if target and keep_replaced:
             replaced = keep_replaced(replaced_project_dir, target.agi_id)
@@ -125,14 +167,46 @@ def _project_dir(agi_id: str) -> Path:
         return Path(load_registry()["agis"][agi_id]["project_dir"])
 
 
-def export_backup(snapshot: str, destination: str) -> dict:
+def _work_dir(agi_id: str) -> Path:
+    with context_authority_lock():
+        return Path(load_registry()["agis"][agi_id]["work_dir"])
+
+
+def export_backup(snapshot: str, destination: str, *, include_personal_evidence: bool = False) -> dict:
+    from ...active_genome_index.portable import evidence_bundle
+
     target = paths.expand_user_path(destination)
     require(target.suffix == ".agi", "agi_file_required")
     require(not os.path.lexists(target), "destination_exists")
     run = _approved_revision(snapshot)
     lease = archive.ensure_lease() if run.get("agi_archive_sha256") else nullcontext()
     with lease, tempfile.TemporaryDirectory(dir=paths.genomi_data_root()) as staging:
-        return portable.export(run, target, Path(staging))
+        exported = portable.export(run, target, Path(staging))
+        if include_personal_evidence and run.get("work_dir"):
+            ev_dest = target.with_name(
+                target.name.removesuffix(".agi") + evidence_bundle.EVIDENCE_BACKUP_SUFFIX
+            )
+            require(not os.path.lexists(ev_dest), "destination_exists")
+            ev_meta = evidence_bundle.write_personal_evidence_bundle(
+                run["work_dir"],
+                ev_dest,
+                agi_snapshot_id=snapshot,
+                agi_origin_snapshot_id=run.get("agi_origin_snapshot_id"),
+            )
+            if ev_dest.is_file():
+                exported.update(
+                    evidence_bundle_file_name=ev_dest.name,
+                    evidence_bundle_sha256=ev_meta["sha256"],
+                    evidence_bundle_size_bytes=ev_meta["size_bytes"],
+                    carried_prediction_models=ev_meta["carried_prediction_models"],
+                    carried_finding_snapshots=ev_meta["carried_finding_snapshots"],
+                )
+            else:
+                exported.update(
+                    carried_prediction_models=[],
+                    carried_finding_snapshots=False,
+                )
+        return exported
 
 
 def verify_backup(backup: str, sha256: str | None) -> dict:
@@ -157,14 +231,38 @@ def _owner(registry: dict, verified: portable.Backup, nickname: str) -> dict:
     return user
 
 
-def restore_backup(backup: str, sha256: str, nickname: str) -> dict:
+def restore_backup(
+    backup: str,
+    sha256: str,
+    nickname: str,
+    *,
+    evidence_bundle_spec: tuple[str, str] | None = None,
+) -> dict:
+    from ...active_genome_index.portable import evidence_bundle
+
     digest(sha256)
     home = ensure_private_directory(paths.genomi_data_root())
     with tempfile.TemporaryDirectory(dir=home) as staging:
         verified = portable.verify(paths.expand_user_path(backup), sha256, Path(staging))
+        verified_evidence = None
+        if evidence_bundle_spec:
+            verified_evidence = evidence_bundle.read_and_verify_evidence_bundle(
+                paths.expand_user_path(evidence_bundle_spec[0]),
+                evidence_bundle_spec[1],
+                expected_origin_snapshot_id=verified.metadata["agi_origin_snapshot_id"],
+                staging=Path(staging),
+            )
         lease = archive.ensure_lease() if verified.metadata.get("agi_archive_sha256") else nullcontext()
         with lease:
-            return _publish(verified, nickname, home)
+            restored = _publish(verified, nickname, home)
+        if verified_evidence is not None:
+            restored.update(
+                evidence_bundle.restore_verified_evidence_bundle(
+                    verified_evidence,
+                    _work_dir(restored["agi_id"]),
+                )
+            )
+        return restored
 
 
 def _publish(verified: portable.Backup, nickname: str, home: Path, target: _Replacement | None = None) -> dict:

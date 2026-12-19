@@ -9,17 +9,23 @@ a low score.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
+from ....active_genome_index.snv_observations import canonical_nuclear_chrom
 from ....evidence import envelope as _env
+from ....runtime.libraries import manager as library_manager
 from ...gnomad import gene_constraint
-from . import ensembl_vep
+from . import avi_source, ensembl_vep
 from .models import (
+    ALPHAGENOME_AVI,
+    ALPHAGENOME_AVI_LIBRARY,
     ALPHAMISSENSE,
     ALPHAMISSENSE_CLASS_NAMES,
     LOFTEE,
     LOFTEE_CLASS_NAMES,
     VARIANT_MODEL_SCOPES,
+    avi_model_declaration,
     model_declarations,
     model_in_scope,
 )
@@ -111,6 +117,12 @@ def fetch_effect_predictions(variants: object, *, genome_build: str, timeout: in
     elif any("gene_constraint" in record for record in records):
         unavailable.append(gene_constraint.LIBRARY)
 
+    models = model_declarations(genome_build=genome_build, vep_library=vep_library)
+    avi_version = _attach_local_avi(records, genome_build=genome_build)
+    if avi_version is not None:
+        consulted.append(ALPHAGENOME_AVI_LIBRARY)
+        models.append(avi_model_declaration(version=avi_version))
+
     states = [record["coverage_state"] for record in records]
     coverage_state = next(state for state in (DATA_RETURNED, IN_SCOPE_EMPTY, OUT_OF_SCOPE) if state in states)
     result: JsonObject = {
@@ -118,7 +130,7 @@ def fetch_effect_predictions(variants: object, *, genome_build: str, timeout: in
         "coverage_state": coverage_state,
         "evidence_kind": "computational_prediction",
         "genome_build": genome_build,
-        "models": model_declarations(genome_build=genome_build, vep_library=vep_library),
+        "models": models,
         "variant_predictions": records,
     }
     release = ensembl_vep.fetch_release(genome_build) if vep_library in consulted else None
@@ -328,6 +340,63 @@ def _attach_gene_constraint(records: list[JsonObject], *, genome_build: str, tim
     return True
 
 
+def _attach_local_avi(records: list[JsonObject], *, genome_build: str) -> str | None:
+    """Attach locally installed GRCh38 AlphaGenome AVI scores when available; returns release version or None."""
+    if genome_build != "GRCh38":
+        return None
+    status = library_manager.status(ALPHAGENOME_AVI_LIBRARY)
+    if not status.get("installed"):
+        return None
+    avi_path = Path(str(status["required_paths"][0]))
+    if not avi_path.is_file():
+        return None
+
+    candidate_alleles: list[tuple[str, int, str, str]] = []
+    for record in records:
+        if "predictions" not in record:
+            continue
+        chrom = canonical_nuclear_chrom(str(record.get("chrom") or ""))
+        ref = str(record.get("ref") or "").upper()
+        alt = str(record.get("alt") or "").upper()
+        pos = record.get("pos")
+        if chrom and isinstance(pos, int) and len(ref) == 1 and len(alt) == 1 and ref != alt:
+            candidate_alleles.append((chrom, pos, ref, alt))
+
+    source_meta = avi_source.avi_source_identity(avi_path)
+    scores = avi_source.lookup_avi_alleles(avi_path, candidate_alleles) if candidate_alleles else {}
+
+    for record in records:
+        preds = record.get("predictions")
+        if not isinstance(preds, dict):
+            continue
+        chrom = canonical_nuclear_chrom(str(record.get("chrom") or ""))
+        ref = str(record.get("ref") or "").upper()
+        alt = str(record.get("alt") or "").upper()
+        pos = record.get("pos")
+        if chrom and isinstance(pos, int) and len(ref) == 1 and len(alt) == 1 and ref != alt:
+            hit = scores.get((chrom, pos, ref, alt))
+            if hit is not None:
+                preds[ALPHAGENOME_AVI] = {
+                    "coverage_state": DATA_RETURNED,
+                    "raw_score": round(hit.raw_score, 6),
+                    "phred": round(hit.phred, 4),
+                }
+            else:
+                preds[ALPHAGENOME_AVI] = {"coverage_state": IN_SCOPE_EMPTY}
+        else:
+            preds[ALPHAGENOME_AVI] = {"coverage_state": OUT_OF_SCOPE}
+
+        states = {prediction["coverage_state"] for prediction in preds.values()}
+        if DATA_RETURNED in states:
+            record["coverage_state"] = DATA_RETURNED
+            record.pop("reason", None)
+        elif IN_SCOPE_EMPTY in states and record.get("coverage_state") == OUT_OF_SCOPE:
+            record["coverage_state"] = IN_SCOPE_EMPTY
+            record["reason"] = "prediction_missing_from_source"
+
+    return str(source_meta["version"])
+
+
 def _envelope(
     records: list[JsonObject],
     *,
@@ -348,6 +417,12 @@ def _envelope(
         OUT_OF_SCOPE: OUTSIDE_MODEL_SCOPE_GUIDANCE,
     }
     guidance = [code for state, code in guidance_by_state.items() if state in states]
+    if any(
+        isinstance(record.get("predictions"), dict)
+        and (record["predictions"].get(ALPHAGENOME_AVI) or {}).get("coverage_state") == DATA_RETURNED
+        for record in records
+    ):
+        guidance.append("composite_prediction_model:do_not_double_count_dependent_sources")
     next_actions: list[JsonObject] = []
     mismatched = [record["input"] for record in records if record.get("reason") == "reference_allele_mismatch"]
     if mismatched:

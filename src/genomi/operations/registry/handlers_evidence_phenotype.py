@@ -61,7 +61,33 @@ def _evidence_gather_allele(params: JsonObject) -> JsonObject:
         population_source=resolved.get("population_source"),
         population=resolved.get("population"),
     )
-    return clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
+    result = clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
+    if personal_pred := _personal_allele_prediction(
+        _str(resolved, "chrom"),
+        _int(resolved, "pos"),
+        _str(resolved, "ref"),
+        _str(resolved, "alt"),
+    ):
+        result["personal_effect_prediction"] = personal_pred
+    return result
+
+
+def _personal_allele_prediction(chrom: str, pos: int, ref: str, alt: str) -> JsonObject | None:
+    """Attach exact materialized personal AVI prediction when an approved active AGI has one."""
+    from ...capabilities.variant.effect_prediction import personal_store
+
+    run = runtime_context.active_accessible_agi_record()
+    if not run or not run.get("work_dir"):
+        return None
+    return personal_store.lookup_allele_prediction(
+        run["work_dir"],
+        chrom,
+        pos,
+        ref,
+        alt,
+        agi_snapshot_id=run.get("agi_snapshot_id"),
+        agi_origin_snapshot_id=run.get("agi_origin_snapshot_id"),
+    )
 
 
 def _evidence_gather_gene(params: JsonObject) -> JsonObject:

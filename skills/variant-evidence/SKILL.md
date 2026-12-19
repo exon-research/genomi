@@ -9,6 +9,8 @@ tools:
   - variant.find_gene_variants
   - variant.fetch_rsid_coordinates
   - variant.fetch_effect_predictions
+  - variant.match_effect_predictions
+  - variant.query_effect_predictions
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - variant.gather_allele_context
@@ -136,7 +138,27 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 `gene_constraint` describes how tolerant the gene is of loss-of-function variation (gnomAD LOEUF and pLI), not what this variant does; it is reported only beside a variant that a model covers. `transcript_basis` says which transcript the consequence was computed on.
 
-`reason: reference_allele_mismatch` means `ref` is not the base the stated genome build has at that position (`reference_allele` is); confirm the build and alleles before retrying. `reason: variant_not_annotated_by_source` means Ensembl does not hold the rsID. `status: source_unavailable` means Ensembl could not be reached and nothing was learned. A `gene_constraint` with `coverage_state: source_unavailable` means only the gnomAD lookup failed.
+`reason: reference_allele_mismatch` means `ref` is not the base the stated genome build has at that position (`reference_allele` is); confirm the build and alleles before retrying. `reason: variant_not_annotated_by_source` means Ensembl does not hold the rsID. `status: source_unavailable` means Ensembl could not be reached and nothing was learned. A `gene_constraint` with `coverage_state: source_unavailable` means only the gnomAD lookup failed. When the optional `alphagenome-avi-grch38` library is installed locally on GRCh38, local AlphaGenome AVI scores are also attached for nuclear SNVs; note that AVI is a composite model incorporating AlphaMissense and trained with gnomAD v4.1 frequency labels, so do not double-count those as independent signals.
+
+### variant.match_effect_predictions
+
+**Use when**: The user wants to match their approved GRCh38 Active Genome Index locally against an installed genome-wide prediction library (starting with `alphagenome-avi-grch38`) without sending personal variants to an external service.
+
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `model` (string, default `alphagenome_avi`); `genome_build` (string, GRCh37 | GRCh38, default GRCh38, session); `chromosomes` (array of string, optional subset of nuclear contigs); `parallel_workers` (integer [1, 16], optional parallel chromosome workers for Tabix-indexed libraries); `force` (boolean, default false).
+
+**Not for**: clinical classification or diagnosis; scoring indels, structural variants, or mitochondrial variants (explicitly counted as out-of-scope in `coverage_audit`); or GRCh37 genomes without a matching build library.
+
+**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. Once materialized, personal predictions remain queryable offline even if the large public library file is later removed. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
+
+### variant.query_effect_predictions
+
+**Use when**: Personal effect predictions have been matched and the user wants to explore high-impact personal SNVs offline under composable score, sequencing quality, region, candidate-gene, gene-constraint, regulatory-element, local ClinVar, and local population-frequency filters.
+
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `model` (string, default `alphagenome_avi`); `min_phred` (number [0, 100] = 20.0); `min_raw_score` (number); `pass_only` (boolean, default true); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `include_unreported_quality` (boolean, default false); `chrom` (string); `region` (string, e.g. `chr17:43044295-43170245`); `genes` (array of 1–20 symbols); `gene_flank_bp` (integer [0, 100000] = 0); `max_gene_loeuf` (number [0, 2], restricts to constrained GENCODE genes using `gnomad-gene-constraint`); `regulatory_only` (boolean, default false, restricts to variants overlapping ENCODE cCRE elements); `clinvar_filter` (`any` | `unclassified_only` | `vus_or_conflicting` | `matched_only`, default `any`); `max_population_frequency` (number (0, 1], excludes alleles with locally stored or ClinVar-reported AF at or above threshold while preserving unreported alleles explicitly); `include_local_context` (boolean, default true, enriches returned rows with installed local GENCODE, ENCODE cCRE, gnomAD gene constraint, and local stored population frequencies); `sort_by` (`phred` | `raw_score` | `position`, default `phred`); `limit` (integer [1, 200] = 50); `cursor` (string).
+
+**Not for**: concluding that a high PHRED score implies disease probability, treating a nearby gene (`gene_flank_bp`) as a proven regulatory target, or treating an unreported local allele frequency as proven rarity.
+
+**Result semantics**: Completely offline; changing thresholds does not re-scan the public prediction file. Each row separates `observation` (genotype, filter, depth, genotype quality), `prediction` (model, raw score, PHRED genome-wide rank), optional local `clinvar`, `overlapping_genes` (`coding_exon` / `utr` / `non_coding_exon` / `intronic_or_gene_body` or `genomic_location_class: intergenic`), `regulatory_elements` (ENCODE cCRE classes), `gene_constraint` (gnomAD v4.1 LOEUF/pLI), `population_frequency`, and `gene_associations` (stating exact interval overlap vs. flanking window with `regulatory_target_established: false`). Inspect `local_context_sources` to see which local libraries were consulted. AVI is a composite model incorporating AlphaMissense and gnomAD v4.1 frequency labels; do not treat those sources as independent confirmations.
 
 ### variant.resolve
 

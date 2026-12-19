@@ -9,7 +9,8 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...runtime.libraries import manager as library_manager
 from ..clinvar.carried_classifications import read_carried_classifications, release_date
-from . import clinvar_changes, snapshot_store
+from ..variant.effect_prediction.models import ALPHAGENOME_AVI
+from . import clinvar_changes, prediction_updates, snapshot_store
 from .comparison_scope import comparison_gap, page_position
 from .sample_support import attach_current_support
 
@@ -20,7 +21,8 @@ RECORD_OPERATION = "evidence_updates.record_finding_snapshot"
 COMPARE_OPERATION = "evidence_updates.compare_finding_snapshot"
 
 CLINVAR_SOURCE = "clinvar"
-TRACKED_SOURCES = (CLINVAR_SOURCE,)
+ALPHAGENOME_AVI_SOURCE = ALPHAGENOME_AVI
+TRACKED_SOURCES = (CLINVAR_SOURCE, ALPHAGENOME_AVI_SOURCE)
 # Finding families whose source states no release a later reading could be compared against.
 UNTRACKED_SOURCES = (
     {"source": "pharmacogenomic_guidelines", "reason": "source_read_live_without_a_pinned_release"},
@@ -54,6 +56,7 @@ def record_finding_snapshot(
     evidence_db: Path,
     matches: Path,
     genome_build: str,
+    agi_work_dir: Path | None = None,
 ) -> JsonObject:
     """Store today's reading of ``source`` for this genome as the baseline for later comparison.
 
@@ -62,6 +65,15 @@ def record_finding_snapshot(
     """
 
     context = _CallContext(RECORD_OPERATION, source)
+    if source == ALPHAGENOME_AVI_SOURCE:
+        return prediction_updates.record_prediction_snapshot(
+            reader,
+            context=context,
+            store=store,
+            agi_work_dir=agi_work_dir or store.parent,
+            agi_snapshot_id=agi_snapshot_id,
+            genome_build=genome_build,
+        )
     reading = _current_reading(
         reader, context, evidence_db=evidence_db, matches=matches, genome_build=genome_build
     )
@@ -125,6 +137,7 @@ def compare_finding_snapshot(
     finding_snapshot_id: str | None = None,
     limit: int = DEFAULT_CHANGE_LIMIT,
     cursor: str | None = None,
+    agi_work_dir: Path | None = None,
 ) -> JsonObject:
     """Report what differs between today's reading of ``source`` and a recorded snapshot.
 
@@ -132,6 +145,18 @@ def compare_finding_snapshot(
     """
 
     context = _CallContext(COMPARE_OPERATION, source, finding_snapshot_id=finding_snapshot_id)
+    if source == ALPHAGENOME_AVI_SOURCE:
+        return prediction_updates.compare_prediction_snapshot(
+            reader,
+            context=context,
+            store=store,
+            agi_work_dir=agi_work_dir or store.parent,
+            agi_snapshot_id=agi_snapshot_id,
+            genome_build=genome_build,
+            finding_snapshot_id=finding_snapshot_id,
+            limit=limit,
+            cursor=cursor,
+        )
     snapshots = snapshot_store.list_snapshots(store, source)
     earlier = _select_snapshot(snapshots, finding_snapshot_id)
     reading = _current_reading(

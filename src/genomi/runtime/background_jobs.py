@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -9,6 +11,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -231,6 +234,42 @@ def read_job(*, job_id: str | None = None, job_path: str | Path | None = None) -
     return job
 
 
+_job_write_lock = threading.Lock()
+_active_job_path: contextvars.ContextVar[Path | None] = contextvars.ContextVar("genomi_active_job_path", default=None)
+
+
+@contextlib.contextmanager
+def bind_active_job(job_path: str | Path) -> Iterator[None]:
+    """Bind the running worker's job file so long operations can report structured progress."""
+    token = _active_job_path.set(Path(job_path))
+    try:
+        yield
+    finally:
+        _active_job_path.reset(token)
+
+
+def report_job_progress(progress: JsonObject) -> None:
+    """Attach structured progress to the active background job file. Best-effort: never raises."""
+    job_path = _active_job_path.get()
+    if job_path is None:
+        return
+    with _job_write_lock:
+        try:
+            job = _read_job_file(job_path)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return
+        if job.get("status") not in ACTIVE_STATUSES:
+            return
+        now = utc_now()
+        job["progress"] = dict(progress)
+        job["heartbeat_at"] = now
+        job["updated_at"] = now
+        try:
+            write_job(job_path, job)
+        except OSError:
+            pass
+
+
 def record_heartbeat(job_path: str | Path) -> None:
     """Bump a running job's heartbeat. Best-effort: never raises.
 
@@ -238,19 +277,20 @@ def record_heartbeat(job_path: str | Path) -> None:
     a stalled/dead worker can be told apart from a slow-but-progressing one.
     No-op once the job has reached a terminal status.
     """
-    try:
-        job = _read_job_file(job_path)
-    except (OSError, ValueError, json.JSONDecodeError):
-        return
-    if job.get("status") not in ACTIVE_STATUSES:
-        return
-    now = utc_now()
-    job["heartbeat_at"] = now
-    job["updated_at"] = now
-    try:
-        write_job(job_path, job)
-    except OSError:
-        pass
+    with _job_write_lock:
+        try:
+            job = _read_job_file(job_path)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return
+        if job.get("status") not in ACTIVE_STATUSES:
+            return
+        now = utc_now()
+        job["heartbeat_at"] = now
+        job["updated_at"] = now
+        try:
+            write_job(job_path, job)
+        except OSError:
+            pass
 
 
 def _dead_worker_reason(job: JsonObject) -> JsonObject | None:
@@ -330,6 +370,8 @@ def public_job_status(job: JsonObject, *, timeout_seconds: float | None = None) 
         age = _seconds_since(job.get("heartbeat_at"))
         if age is not None:
             payload["seconds_since_heartbeat"] = round(age, 1)
+        if isinstance(job.get("progress"), dict) and job["progress"]:
+            payload["progress"] = job["progress"]
     payload = _drop_none(payload)
     if payload.get("status") in {"in_progress", "failed"}:
         payload["evidence_envelope"] = _env.derive_default_envelope(operation or "background_job", payload)

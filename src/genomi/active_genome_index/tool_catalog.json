@@ -1175,6 +1175,9 @@
           "destination": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
+          "include_personal_evidence": {
+            "$ref": "#/schema_fragments/properties/boolean_default_false"
+          },
           "confirmed_by_user": {
             "type": "boolean",
             "const": true
@@ -1253,6 +1256,13 @@
             "$ref": "#/schema_fragments/properties/local_path"
           },
           "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "evidence_bundle": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "evidence_bundle_sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
           },
@@ -1440,6 +1450,9 @@
             "type": "boolean",
             "default": false
           },
+          "include_personal_evidence": {
+            "$ref": "#/schema_fragments/properties/boolean_default_false"
+          },
           "recipient": {
             "type": "string",
             "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
@@ -1498,6 +1511,13 @@
             "$ref": "#/schema_fragments/properties/local_path"
           },
           "journal_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "evidence": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "evidence_sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
           },

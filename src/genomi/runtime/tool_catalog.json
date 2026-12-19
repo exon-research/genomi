@@ -106,6 +106,15 @@
           "msigdb_gmt_url": {
             "type": "string"
           },
+          "alphagenome_avi": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "alphagenome_avi_url": {
+            "type": "string"
+          },
+          "alphagenome_avi_version": {
+            "type": "string"
+          },
           "pharmcat_version": {
             "type": "string"
           },

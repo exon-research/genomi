@@ -17,10 +17,18 @@ JsonObject = dict[str, Any]
 ALPHAMISSENSE = "alphamissense"
 LOFTEE = "loftee"
 GENE_CONSTRAINT = "gnomad_gene_constraint"
+ALPHAGENOME_AVI = "alphagenome_avi"
+ALPHAGENOME_AVI_LIBRARY = "alphagenome-avi-grch38"
 
 _ALPHAMISSENSE_SCOPE = {"consequence_terms": ["missense_variant"], "variant_classes": ["SNV"]}
 _LOFTEE_SCOPE = {
     "consequence_terms": ["stop_gained", "frameshift_variant", "splice_donor_variant", "splice_acceptor_variant"]
+}
+_ALPHAGENOME_AVI_SCOPE = {
+    "variant_classes": ["SNV"],
+    "genome_build": "GRCh38",
+    "chromosomes": [*(f"chr{n}" for n in range(1, 23)), "chrX", "chrY"],
+    "excludes": ["indels", "structural_variants", "mitochondrial_variants"],
 }
 VARIANT_MODEL_SCOPES: dict[str, JsonObject] = {ALPHAMISSENSE: _ALPHAMISSENSE_SCOPE, LOFTEE: _LOFTEE_SCOPE}
 
@@ -95,3 +103,47 @@ def model_declarations(*, genome_build: str, vep_library: str) -> list[JsonObjec
             ],
         },
     ]
+
+
+def avi_model_declaration(
+    *,
+    version: str | None = None,
+    source: str = ALPHAGENOME_AVI_LIBRARY,
+) -> JsonObject:
+    """Typed provenance, scope, calibration, and dependency metadata for AlphaGenome AVI."""
+    return {
+        "model": ALPHAGENOME_AVI,
+        "predicts": "genome_wide_snv_deleteriousness_and_regulatory_impact",
+        "version": version or "local_installed_release",
+        "licence": "Google DeepMind AlphaGenome AVI static download terms (commercial and non-commercial use)",
+        "source": source,
+        "covers_only": dict(_ALPHAGENOME_AVI_SCOPE),
+        "scores": {
+            "raw_score": {
+                "approximate_range": [-1.3, 4.0],
+                "higher_means": "greater_predicted_deleterious_impact",
+            },
+            "phred": {
+                "approximate_range": [0.0, 80.0],
+                "scale": "phred_scaled_genome_wide_quantile",
+                "reference_points": [
+                    {"phred": 10.0, "genome_wide_top_fraction": 0.1},
+                    {"phred": 20.0, "genome_wide_top_fraction": 0.01},
+                    {"phred": 30.0, "genome_wide_top_fraction": 0.001},
+                ],
+                "not_a_disease_probability": True,
+            },
+        },
+        "evidence_dependencies": {
+            "composite_model": True,
+            "incorporates_inputs": [
+                "alphagenome_molecular_tracks",
+                "alphamissense",
+                "evolutionary_conservation",
+                "protein_coding_features",
+            ],
+            "training_label_sources": ["gnomad_v4.1_allele_frequency"],
+            "independence_constraint": "not_independent_of_alphamissense_or_gnomad_v4.1_allele_frequency",
+        },
+        "clinical_use": "not_validated_by_model_authors",
+    }

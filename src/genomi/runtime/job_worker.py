@@ -13,6 +13,7 @@ from ..operations import OperationError, call_operation
 from . import file_digests
 from .background_jobs import (
     HEARTBEAT_INTERVAL_SECONDS,
+    bind_active_job,
     read_job,
     record_heartbeat,
     require_job_context,
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         heartbeat.start()
 
         try:
-            with file_digests.use_descriptor(args.digest_cache_fd), bound_job_revisions(state):
+            with file_digests.use_descriptor(args.digest_cache_fd), bound_job_revisions(state), bind_active_job(job_path):
                 result = call_operation(operation, params)
             if state is not None:
                 require_job_context(job)

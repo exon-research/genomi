@@ -143,6 +143,28 @@ def _encrypt(package: Path, pending: Path, public: x25519.Recipient) -> tuple[st
         return checksum.hexdigest(), size
 
 
+def seal_extra_file(
+    plain: Path,
+    destination: Path,
+    recipient: str,
+    *,
+    overwrite: bool = False,
+) -> tuple[str, int]:
+    """Encrypt one extra companion file to the same recipient and publish it atomically."""
+    target = _overwrite_target(destination) if overwrite and os.path.lexists(destination) else None
+    require(target is not None or not os.path.lexists(destination), "destination_exists")
+    try:
+        public = x25519.Recipient.from_str(recipient)
+    except RecipientError as exc:
+        raise BackupError("invalid_transfer_recipient") from exc
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        pending = Path(directory) / "extra"
+        checksum, size = _encrypt(plain, pending, public)
+        _publish(pending, destination, target)
+        _fsync_directory(destination.parent)
+    return checksum, size
+
+
 def unseal(path: Path, expected: str, home: Path, staging: Path) -> tuple[Backup, int]:
     digest(expected)
     require(path.name.endswith(".agi.age"), "encrypted_transfer_file_required")

@@ -148,7 +148,16 @@ def _install_libraries_step(selected: list[str], params: JsonObject) -> JsonObje
     """
     force = _bool(params, "force")
     overrides: dict[str, str] = {}
-    for param_name in ("msigdb_gmt", "msigdb_gmt_url", "pharmcat_version", "ancestry_panel_url", "ancestry_panel_dir"):
+    for param_name in (
+        "msigdb_gmt",
+        "msigdb_gmt_url",
+        "alphagenome_avi",
+        "alphagenome_avi_url",
+        "alphagenome_avi_version",
+        "pharmcat_version",
+        "ancestry_panel_url",
+        "ancestry_panel_dir",
+    ):
         value = _optional_str(params, param_name)
         if value:
             overrides[param_name] = value

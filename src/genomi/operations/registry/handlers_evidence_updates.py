@@ -73,6 +73,7 @@ def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple
     )
     return reader, {
         "store": snapshot_store.store_path(agi_work_dir),
+        "agi_work_dir": Path(str(agi_work_dir)),
         "agi_snapshot_id": reader.verified_snapshot_id or agi_record.get("agi_snapshot_id"),
         "evidence_db": _path(resolved, "db"),
         "matches": Path(str(resolved.get("matches") or Path(str(agi_work_dir)) / CLINVAR_MATCHES_NAME)),
