@@ -31,6 +31,11 @@ from .private_storage import (
     refuse_symlink,
 )
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
 JsonObject = dict[str, Any]
 JOBS_DIR_NAME = "jobs"
 DEFAULT_BACKGROUND_TIMEOUT_SECONDS = 30.0
@@ -38,13 +43,8 @@ POLL_INTERVAL_SECONDS = 0.25
 ACTIVE_STATUSES = {"queued", "running"}
 TERMINAL_STATUSES = {"completed", "failed"}
 
-# A running worker bumps `heartbeat_at` this often on a side thread, even while
-# the operation itself makes no externally visible progress. An observer can
-# watch the heartbeat advance to confirm the job is alive (vs. stuck), and a
-# running job whose heartbeat has not advanced in HEARTBEAT_STALE_AFTER_SECONDS
-# is treated as dead. The staleness check catches the two cases a pid probe
-# cannot: a SIGKILLed worker that left no status, and a zombie/defunct worker
-# that still answers `os.kill(pid, 0)`.
+# A stale heartbeat can mean a native operation or disk wait blocked the
+# interpreter. Check the worker's inherited log descriptor before failing it.
 HEARTBEAT_INTERVAL_SECONDS = 5.0
 HEARTBEAT_STALE_AFTER_SECONDS = 60.0
 
@@ -115,6 +115,10 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     with file_digests.host_scope() as cache_fd, open_private_binary_append(log_path, private_root=private_root) as log_handle:
         if cache_fd is not None:
             command.extend(["--digest-cache-fd", str(cache_fd)])
+        # The child inherits the locked open file description as stdout/stderr.
+        # Kernel cleanup releases it even on SIGKILL, before zombie reaping.
+        if fcntl is not None:
+            fcntl.flock(log_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             process = subprocess.Popen(
                 command,
@@ -226,8 +230,12 @@ def _file_identity(path: Path | os.DirEntry[str]) -> tuple[int, ...]:
 def read_job(*, job_id: str | None = None, job_path: str | Path | None = None) -> JsonObject:
     path = resolve_job_path(job_id=job_id, job_path=job_path)
     job = _read_job_file(path)
-    reason = _dead_worker_reason(job)
+    reason = _dead_worker_reason(job, path)
     if reason is not None:
+        # Completion may have been published between the read and the probe.
+        latest = _read_job_file(path)
+        if latest != job:
+            return latest
         now = utc_now()
         job.update({"status": "failed", "finished_at": now, "updated_at": now, "error": reason})
         write_job(path, job)
@@ -293,7 +301,23 @@ def record_heartbeat(job_path: str | Path) -> None:
             pass
 
 
-def _dead_worker_reason(job: JsonObject) -> JsonObject | None:
+def _worker_holds_log(path: Path) -> bool:
+    if fcntl is None:
+        return False
+    try:
+        fd = os.open(path.with_suffix(".log"), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def _dead_worker_reason(job: JsonObject, path: Path) -> JsonObject | None:
     """Why a job that still claims to be active should be considered dead.
 
     Returns the error payload to record, or None if the worker still looks
@@ -306,11 +330,9 @@ def _dead_worker_reason(job: JsonObject) -> JsonObject | None:
             "code": "background_job_stopped",
             "message": "The background worker stopped before writing a completed result.",
         }
-    # `os.kill(pid, 0)` succeeds for a zombie/defunct worker, so fall back to
-    # the heartbeat: if the worker has not bumped it (or, before its first
-    # heartbeat, since it started) within the stale window, treat it as dead.
+    # A defunct worker can still pass the PID probe but has lost its descriptor.
     age = _seconds_since(job.get("heartbeat_at") or job.get("started_at"))
-    if age is not None and age > HEARTBEAT_STALE_AFTER_SECONDS:
+    if age is not None and age > HEARTBEAT_STALE_AFTER_SECONDS and not _worker_holds_log(path):
         return {
             "code": "background_job_stalled",
             "message": (

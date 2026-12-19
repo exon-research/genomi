@@ -46,11 +46,11 @@ class Endpoint:
         report(status="exported", recipient=recipient, receipt=receipt)
         return receipt
 
-    def restore(self):
-        return self.bundle.restore(self.client, self.profile)
+    def restore(self, *, recovering=False, verify_only=False):
+        return self.bundle.restore(self.client, self.profile, recovering=recovering, verify_only=verify_only)
 
 
-def resumable(home, command, job, cron_id):
+def resumable(home, command, job, cron_id, *, verify_only=False):
     with workspace(home) as root:
         checkpoint = Checkpoint(root, job)
         status = checkpoint.load()
@@ -64,12 +64,15 @@ def resumable(home, command, job, cron_id):
         options = checkpoint.state["options"]
         host = address(options["desktop"])
         restarting = checkpoint.state.get("started", False)
+        if verify_only:
+            require(restarting and options["endpoint"]["profile"] and "receipt" in checkpoint.state
+                    and "journal" not in checkpoint.state["receipt"], "Expected a pending index-only receipt")
         with session(command) as client:
             ep = Endpoint(client, checkpoint.directory, **options["endpoint"])
             if not restarting:
                 checkpoint.update(started=True)
             report(status="resuming" if restarting else "starting", job=job, cron_id=schedule)
-            Muse(host, options["port"]).run(ep, checkpoint, restarting=restarting)
+            Muse(host, options["port"]).run(ep, checkpoint, restarting=restarting, verify_only=verify_only)
         checkpoint.clear()
         report(status="verified", job=job, receipt=ep.bundle.receipt, delete_cron=schedule)
 
@@ -83,9 +86,11 @@ def main():
         parser = argparse.ArgumentParser(description="Continue only the specified pending Muse transfer.")
         parser.add_argument("job")
         parser.add_argument("--cron-id", help="ID returned by Muse after registering the recovery task")
+        parser.add_argument("--verify-only", action="store_true",
+                            help="Verify an already registered index-only restore without downloading or restoring")
         args = parser.parse_args(sys.argv[2:])
         try:
-            resumable(home, command.resolve(strict=True), args.job, args.cron_id)
+            resumable(home, command.resolve(strict=True), args.job, args.cron_id, verify_only=args.verify_only)
         except BlockingIOError:
             report(status="busy")
         return
@@ -131,7 +136,13 @@ if __name__ == "__main__":
         main()
     except BlockingIOError:
         sys.exit("Another transfer is active for this Genomi home.")
-    except RuntimeError:
-        sys.exit("Genomi did not verify the migration. Check the selected snapshot, recipient and profile.")
+    except RuntimeError as exc:
+        detail = exc.args[0] if exc.args and isinstance(exc.args[0], dict) else {}
+        error = detail.get("error", {})
+        code = error.get("code") if isinstance(error, dict) else error
+        if not isinstance(code, str) or not code.isidentifier() or len(code) > 96:
+            code = "genomi_operation_failed"
+        report(status="unverified", error=code)
+        sys.exit(1)
     except (ValueError, OSError) as exc:
         sys.exit(str(exc))

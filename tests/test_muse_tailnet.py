@@ -298,7 +298,7 @@ def test_scheduled_resume_runs_only_once_for_approved_job(tmp_path, monkeypatch,
     def client(_command):
         yield object()
 
-    def once(self, ep, checkpoint, *, restarting):
+    def once(self, ep, checkpoint, *, restarting, verify_only):
         calls.append((checkpoint.job, ep.snapshot, self.desktop, restarting))
         if not restarting:
             raise SystemExit("VM stopped")
@@ -344,3 +344,55 @@ def test_scheduled_resume_runs_only_once_for_approved_job(tmp_path, monkeypatch,
     transfer.main()
     assert json.loads(capsys.readouterr().out)["status"] == "inactive"
     assert calls == [(job, "approved", "100.64.1.1", restart) for restart in (False, True)]
+
+
+def test_verify_registered_transfer_after_polling_interruption(tmp_path, monkeypatch):
+    import os
+    import shlex
+    import sys
+    from pathlib import Path
+
+    from integrations.muse.muse_session import session
+    from integrations.tailscale.transfer import Endpoint, staging
+    from tests.test_multi_intake import vcf
+
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(str(Path(p).resolve()) for p in sys.path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
+    monkeypatch.chdir(tmp_path)
+
+    def client(name):
+        entry = tmp_path / name / "bin/genomi"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -m genomi "$@"\n')
+        entry.chmod(0o700)
+        return session(entry)
+
+    sample = vcf("mini.vcf", "1 23 rs42 A G . PASS . GT:DP:GQ 0/1:30:60")
+    with staging(tmp_path / "transfer") as directory:
+        with client("mac") as mac, client("muse") as muse:
+            mac.call("genomi.parse_source", source=sample["path"], user_nickname="Synthetic")
+            origin = mac.call("genomi.describe_context")["active_agi_snapshot_id"]
+            sender = Endpoint(mac, directory, snapshot=origin, journal=True)
+            target = Endpoint(muse, directory, profile="Synthetic", journal=True)
+            receipt = sender.export(target.recipient)
+            target.bundle.receipt = receipt
+            with pytest.raises(ValueError, match="no verified"):
+                target.restore(recovering=True, verify_only=True)
+            assert target.restore() == receipt["snapshot"]
+        with client("muse") as fresh:
+            target = Endpoint(fresh, directory, profile="Synthetic", journal=True)
+            call = fresh.call
+
+            def verify_calls(name, **params):
+                if name == "genomi.invoke":
+                    assert params["tool"] in {"active_genome_index.list", "active_genome_index.approve_access",
+                                              "active_genome_index.summarize"}
+                return call(name, **params)
+
+            fresh.call = verify_calls
+            target.bundle.receipt = receipt
+            assert target.restore(recovering=True, verify_only=True) == receipt["snapshot"]
+            target.profile = "Unrelated"
+            with pytest.raises(ValueError, match="profile mismatch"):
+                target.restore(recovering=True, verify_only=True)

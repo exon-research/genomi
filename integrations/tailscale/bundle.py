@@ -95,7 +95,7 @@ class Bundle:
         with self.paths[name].open("ab") as f:
             f.write(data)
 
-    def restore(self, client, profile: str):
+    def verify_files(self):
         for name in NAMES:
             if name in self.receipt:
                 entry = self.receipt[name]
@@ -103,6 +103,29 @@ class Bundle:
                     require(self.offset(name) == entry["size"]
                             and hashlib.file_digest(f, "sha256").hexdigest() == entry["sha256"],
                             "Ciphertext incomplete or changed")
+
+    def registered(self, client, profile):
+        """Confirm a completed detached restore after the polling session was lost."""
+        inventory = invoke(client, "list")
+        matches = [row for row in inventory["active_genome_indexes"]
+                   if row["agi_snapshot_id"] == self.receipt["snapshot"]]
+        if not matches:
+            return False
+        require(len(matches) == 1 and matches[0]["status"] == "parsed"
+                and any(user["active"] and user["nickname"].casefold() == profile.casefold()
+                        for user in matches[0]["users"]), "Restored snapshot or profile mismatch")
+        invoke(client, "approve_access", approved_by_user=True, agi_id=matches[0]["agi_id"],
+               reason="Verify the exact snapshot the user approved for this transfer.")
+        context = client.call("genomi.describe_context")
+        require(context["active_agi_snapshot_id"] == self.receipt["snapshot"], "Restored snapshot changed")
+        invoke(client, "summarize")
+        return True
+
+    def restore(self, client, profile: str, *, recovering=False, verify_only=False):
+        self.verify_files()
+        if recovering and "journal" not in self.receipt and self.registered(client, profile):
+            return self.receipt["snapshot"]
+        require(not verify_only, "The transfer has no verified index-only restore yet")
         extra = {}
         if "journal" in self.receipt:
             extra = dict(journal=str(self.paths["journal"]), journal_sha256=self.receipt["journal"]["sha256"])

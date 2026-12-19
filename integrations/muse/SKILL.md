@@ -111,6 +111,13 @@ The user only needs to approve the migration and any connector prompts.
    for each ciphertext. Remove the temporary log after recording the receipt.
    The desktop listener must stay running until verification.
 
+If the download completed and the restore stopped reporting progress,
+check the original worker first. Wait while it runs. If it finished and
+the exact index-only snapshot is already registered on the approved
+profile, run `python3 muse_transfer.py resume "$JOB" --verify-only`
+before expiry. This checks the existing ciphertext, profile and Genomi
+summary and returns the acknowledgement without another import.
+
 ## Manual file transfer in either direction
 
 Explain that Muse stores the restored index on its cloud computer. Confirm

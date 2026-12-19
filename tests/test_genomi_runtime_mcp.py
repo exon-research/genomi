@@ -406,6 +406,32 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertEqual(status["status"], "in_progress")
         self.assertIn("seconds_since_heartbeat", status)
 
+    def test_live_worker_survives_stale_heartbeat_until_descriptor_closes(self) -> None:
+        import subprocess
+        import sys
+
+        if background_jobs.fcntl is None:
+            self.skipTest("POSIX file locks required")
+        popen = subprocess.Popen
+
+        def spawn(_cmd, **kwargs):
+            # Stand in for a worker that cannot run its heartbeat thread.
+            kwargs["stdin"] = subprocess.PIPE
+            child = popen([sys.executable, "-c", "import sys; sys.stdin.read()"], **kwargs)
+            self.addCleanup(child.wait, timeout=10)
+            self.addCleanup(child.stdin.close)
+            return child
+
+        with mock.patch.object(subprocess, "Popen", side_effect=spawn):
+            job = background_jobs.start_operation_job("genomi.list_resources", {})
+        job_path = Path(job["job_path"])
+        job["heartbeat_at"] = "2000-01-01T00:00:00+00:00"
+        background_jobs.write_job(job_path, job)
+        self.assertEqual(background_jobs.read_job(job_path=job_path)["status"], "running")
+        reused = background_jobs.start_operation_job("genomi.list_resources", {})
+        self.assertEqual(reused["job_id"], job["job_id"])
+        self.assertTrue(reused["reused_existing"])
+
     def test_running_job_with_stale_heartbeat_is_marked_failed(self) -> None:
         # A zombie/defunct worker still answers os.kill(pid, 0); the stale
         # heartbeat is what flips it to failed instead of "running" forever.

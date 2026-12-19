@@ -104,7 +104,7 @@ class Muse:
             bundle.append(name, start, data, hashlib.sha256(data).hexdigest())
             progress(name, stop, size)
 
-    def run(self, ep, checkpoint=None, *, restarting=False):
+    def run(self, ep, checkpoint=None, *, restarting=False, verify_only=False):
         state = checkpoint.state if checkpoint else {}
         if checkpoint:
             self.deadline = time.monotonic() + state["expires"] - time.time()
@@ -135,14 +135,19 @@ class Muse:
         else:
             receipt = self.request("GET", "/receipt")
             require(state.get("receipt", receipt) == receipt, "Transfer receipt changed")
-            if not state.get("restored"):
+            if verify_only:
+                ep.bundle.validate(receipt)
+                ep.bundle.receipt = receipt
+                ep.restore(recovering=True, verify_only=True)
+                checkpoint.update(restored=True)
+            elif not state.get("restored"):
                 ep.bundle.accept(receipt, recovering=bool(checkpoint))
                 if checkpoint:
                     checkpoint.update(receipt=receipt)
                 for name in NAMES:
                     if name in receipt:
                         self._download(ep.bundle, name, receipt[name]["size"], checkpoint)
-                ep.restore()
+                ep.restore(recovering=restarting)
                 if checkpoint:
                     checkpoint.update(restored=True)
             else:
