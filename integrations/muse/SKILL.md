@@ -67,8 +67,8 @@ files. For a replacement use the separate manual confirmations below.
 The desktop agent starts the listener described in `docs/muse.md`.
 Use the connector's approved device list to resolve the chosen desktop's
 Tailscale IPv4. If unavailable, use the address from that listener. Use
-the native connector's loopback HTTP proxy port. Respect its authorization
-prompt. Do not edit network policies or expose a public port.
+the native connector's Tailscale HTTP proxy port. Genomi detects
+the VM's proxy host from its environment. Respect the authorization prompt. Do not edit network policies or expose a public port.
 
 From this installed skill directory run the appropriate command with
 Python 3.11+. For a synthetic check alone, coordinate the desktop check

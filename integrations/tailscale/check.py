@@ -15,6 +15,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from integrations.tailscale.connector import connector_address  # noqa: E402
 from integrations.tailscale.devices import PORT, address, discover  # noqa: E402
 
 SIZE = 16 * 1024 * 1024
@@ -102,9 +103,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def probe(host, port=PORT, proxy_port=None):
+    target = connector_address(proxy_port) if proxy_port else (host, port)
+
     def request(method, path, code=200, data=None, **headers):
         url = f"http://{host}:{port}{path}" if proxy_port else path
-        connection = HTTPConnection("127.0.0.1" if proxy_port else host, proxy_port or port, timeout=90)
+        connection = HTTPConnection(*target, timeout=90)
         try:
             connection.request(method, url, body=data, headers=headers)
             response = connection.getresponse()
@@ -152,7 +155,7 @@ def main():
             print(json.dumps(dict(verified=True, sha256=server.digest)))
     else:
         if not 1 <= args.proxy_port <= 65535:
-            parser.error("Use the loopback HTTP proxy port reported by the Tailscale connector.")
+            parser.error("Use the HTTP proxy port reported by the Tailscale connector.")
         print(json.dumps(probe(args.desktop, proxy_port=args.proxy_port)))
 
 

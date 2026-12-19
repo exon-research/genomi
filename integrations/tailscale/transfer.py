@@ -75,7 +75,7 @@ def main():
     parser.add_argument("role", choices=["desktop", "muse"])
     parser.add_argument("--desktop", type=address, help="The chosen desktop's Tailscale IPv4 on Muse")
     parser.add_argument("--peer", help="Muse's exact Tailscale name or IPv4 on the desktop")
-    parser.add_argument("--proxy-port", type=int, help="Loopback HTTP proxy of the Muse Tailscale connector")
+    parser.add_argument("--proxy-port", type=int, help="HTTP proxy port of the native Muse Tailscale connector")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--send-snapshot", help="Exact approved, currently selected snapshot")
     action.add_argument("--receive-profile", help="Confirmed receiving nickname")

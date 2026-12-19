@@ -46,7 +46,7 @@ def test_synthetic_duplex_check():
         assert result["verified"] and result["sha256"] == server.digest
 
 
-def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch):
+def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch, capsys):
     import os
     import shlex
     import sys
@@ -57,6 +57,19 @@ def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch):
     from integrations.tailscale.transfer import Endpoint, staging
 
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(str(Path(p).resolve()) for p in sys.path))
+    import socket
+
+    resolve = socket.getaddrinfo
+    hosts = []
+
+    def resolve_connector(host, *args, **kwargs):
+        if host == "hatch-egress-proxy":
+            hosts.append(host)
+            host = "127.0.0.1"
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_connector)
+    monkeypatch.setenv("HTTPS_PROXY", "http://hatch-egress-proxy:3128")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
     monkeypatch.chdir(tmp_path)
@@ -116,6 +129,11 @@ def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch):
                 assert any(entry["content"] == "Synthetic note" for entry in entries)
                 assert sender.call("genomi.describe_context")["active_agi_snapshot_id"] == original
             assert not left.exists() and not right.exists()
+    assert hosts
+    import json
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    assert any(event.get("status") == "retrying" and event.get("proxy_host") == "hatch-egress-proxy"
+               for event in events)
 
 
 def test_receipt_and_ciphertext_boundaries(tmp_path):
@@ -173,3 +191,18 @@ def test_reject_wrong_peer_and_wrong_session():
         with closing(HTTPConnection(host, port, timeout=2)) as client:
             client.request("GET", "/receipt")
             assert client.getresponse().status == 409
+
+
+def test_native_connector_host_and_explicit_tailscale_port(monkeypatch):
+    from integrations.tailscale.connector import connector_address
+
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    assert connector_address(3130) == ("hatch-egress-proxy", 3130)
+    monkeypatch.setenv("http_proxy", "localhost:3128")
+    assert connector_address(3130) == ("localhost", 3130)
+    monkeypatch.setenv("HTTPS_PROXY", "http://hatch-egress-proxy:3128/")
+    assert connector_address(3130) == ("hatch-egress-proxy", 3130)
+    monkeypatch.setenv("HTTPS_PROXY", "http://unrelated.example:3128")
+    with pytest.raises(ValueError, match="Unrecognized Muse proxy"):
+        connector_address(3130)

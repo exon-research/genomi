@@ -6,9 +6,11 @@ import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
 import secrets
+import sys
 import time
 
 from .bundle import CHUNK, NAMES, require
+from .connector import connector_address
 from .devices import PORT
 
 
@@ -16,19 +18,15 @@ class Muse:
     def __init__(self, desktop, proxy_port, port=PORT, *, retry_window=600):
         self.desktop = desktop
         self.port = port
-        self.proxy_port = proxy_port
+        self.proxy = connector_address(proxy_port)
         self.headers = {}
         self.retry_window = retry_window
         self.deadline = time.monotonic() + 6 * 3600
 
     def _request(self, method, path, payload, headers):
         body = payload if isinstance(payload, bytes) or payload is None else json.dumps(payload).encode()
-        if self.proxy_port:
-            url = f"http://{self.desktop}:{self.port}{path}"
-            target = ("127.0.0.1", self.proxy_port)
-        else:
-            url, target = path, (self.desktop, self.port)
-        with closing(HTTPConnection(*target, timeout=90)) as con:
+        url = f"http://{self.desktop}:{self.port}{path}"
+        with closing(HTTPConnection(*self.proxy, timeout=90)) as con:
             con.request(method, url, body=body, headers={**self.headers, **headers})
             response = con.getresponse()
             if response.status in (502, 503, 504):
@@ -53,9 +51,12 @@ class Muse:
         while time.monotonic() < self.deadline:
             try:
                 value = self._request(method, path, payload, headers)
-            except (OSError, HTTPException):
+            except (OSError, HTTPException) as exc:
                 if time.monotonic() - started > self.retry_window:
                     raise
+                print(json.dumps({"status": "retrying", "proxy_host": self.proxy[0], "proxy_port": self.proxy[1],
+                                  "request": method + " " + path, "error": type(exc).__name__,
+                                  "retry_seconds": delay}), file=sys.stderr, flush=True)
                 time.sleep(delay)
                 delay = min(15, delay * 2)
                 if isinstance(payload, bytes):
@@ -91,6 +92,8 @@ class Muse:
             bundle.append(name, start, data, hashlib.sha256(data).hexdigest())
 
     def run(self, ep):
+        print(json.dumps({"status": "connecting", "proxy_host": self.proxy[0], "proxy_port": self.proxy[1]}),
+              file=sys.stderr, flush=True)
         pair = self.request("POST", "/pair", {"sending": ep.sending, "recipient": ep.recipient,
                                                "journal": ep.bundle.journal, "nonce": secrets.token_hex(16)})
         self.headers = {"X-Genomi-Session": pair["session"]}
