@@ -1,11 +1,13 @@
 <p align="center">
   <img src="assets/genomi-logo.png" alt="Genomi logo" width="160">
   <br>
-  <strong>Your genome. Decoded.</strong>
+  <strong>Your DNA, your discovery.</strong>
   <br>
   <a href="https://www.genomiagent.com/">Website</a>
   ·
-  <a href="https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md">Install guide</a>
+  <a href="INSTALL_FOR_AGENTS.md">Install guide</a>
+  ·
+  <a href="docs/sources-and-libraries.md">Sources &amp; manual setup</a>
   ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
@@ -15,37 +17,28 @@
   <a href="https://github.com/exon-research/genomi/releases/tag/v0.1.0"><img alt="Version" src="https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square&labelColor=111827"></a>
   <a href="https://modelcontextprotocol.io/"><img alt="MCP" src="https://img.shields.io/badge/MCP-agent--native-7C3AED?style=flat-square&labelColor=111827"></a>
   <a href="SKILL.md"><img alt="Skill" src="https://img.shields.io/badge/skill-agent--ready-0E7490?style=flat-square&labelColor=111827"></a>
-  <a href="#privacy"><img alt="Local-first" src="https://img.shields.io/badge/privacy-local--first-15803D?style=flat-square&labelColor=111827"></a>
+  <a href="#privacy-and-evidence"><img alt="Local-first" src="https://img.shields.io/badge/privacy-local--first-15803D?style=flat-square&labelColor=111827"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-64748B?style=flat-square&labelColor=111827"></a>
 </p>
 
 # Genomi
 
-> Am I going bald? What does my DNA say about Alzheimer's risk? Why does
-> ibuprofen do nothing for me?
+**You sequenced your DNA. Now what?**
 
-DNA is the layer underneath all of that. It shapes the proteins, enzymes,
-receptors, and pathways behind nutrition, medication response, sleep,
-exercise, inherited traits, and risk for some conditions. Not destiny. But
-the most personal data you carry.
+Every time AI gets smarter, you should be able to ask your DNA a harder question. Every time science publishes a new model or clinical update, you should be able to see what changed for the genome you actually carry.
 
-And it is overwhelming. ~3 billion base pairs, 20,000+ genes, millions of
-observed variants per person. No clinician, no lab, no individual holds that
-in their head. It is too much.
+**Genomi** is an open-source **agent harness for personal genomics**. It gives your AI agent—Codex, Claude Code, Gemini CLI, OpenCode, OpenClaw, Hermes, or any MCP host—a searchable local index of your DNA, offline scientific evidence, versioned model predictions, and a research memory that grows with you.
 
-We live in an era where AI can take on tasks that were not possible before,
-at scales never seen before. Your genome is exactly that kind of task. And
-for the first time, we have the tools to actually read it at the scale it
-lives at.
+Ask a question today. Revisit it when a new study or model comes out. Bring your investigation to a better model next year.
 
-Genomi is an open-source AI agent runtime that turns your AI agent into a personal DNA expert.
-Works with Claude Code, Codex, OpenClaw, Hermes, and any MCP-capable host. It gives the agent a private
-workspace: your variants in a local [Active Genome Index (AGI)](#what-is-agi),
-public genetics evidence ready to query, memory of what you explored, and
-report tools that turn DNA questions into evidence-backed answers. Your
-index lives on the computer running Genomi. For Muse, that’s your cloud VM.
+**Your DNA stays the same. What you can discover keeps growing.**
+*As science advances, so can you.*
 
-## Launch video
+[Watch the demo](#demo) · [Get started](#get-started) · [AlphaGenome predictions](#which-discoveries-matter-to-you) · [Try a public genome](#no-dna-file-yet-try-a-public-one)
+
+---
+
+## Demo
 
 <p align="center">
   <a href="https://youtu.be/8CkoDNlyvZ0">
@@ -53,599 +46,218 @@ index lives on the computer running Genomi. For Muse, that’s your cloud VM.
   </a>
 </p>
 
-## See it in action
+- [Parse your raw DNA file into a local searchable index](https://youtu.be/mJUw6Lf8zEk)
+- [Keep your raw DNA file on your own host](https://youtu.be/Paj2ixdeZGk)
+- [Know when to say "No" and "I don't know"](https://youtu.be/-yXZhFDiYP0)
+- [Re-evaluate as new research arrives](https://youtu.be/ih_7elp2H2w)
 
-- [Genomi parses your raw DNA file into a local database your agent can query](https://youtu.be/mJUw6Lf8zEk)
-- [Genomi keeps your raw DNA file on your machine](https://youtu.be/Paj2ixdeZGk)
-- [Genomi knows when to say "No" and "I don't know"](https://youtu.be/-yXZhFDiYP0)
-- [Genomi evolves — your agent self-updates to sync with the latest research](https://youtu.be/ih_7elp2H2w)
+---
 
-## TL;DR
+## Why an Agent Harness?
 
-Even TL;DR is too long, just paste this to your agent:
+Frontier and persistent-reasoning agents excel at synthesis, hypothesis testing, and multi-hour research. Genomi supplies the deterministic foundation underneath them:
 
-```text
-Hey please read this and tell me why Genomi is different from other AI
-agent harnesses. Why is this actually useful for understanding my DNA privately?
-https://raw.githubusercontent.com/exon-research/genomi/master/llms-full.txt
-```
+| Capability | What Genomi handles in code |
+| --- | --- |
+| **Hard privacy & integrity boundary** | Immutable SHA-256-verified snapshots, per-session approval gates, and strictly offline whole-genome matching. |
+| **Deterministic personal genome kernel (AGI)** | Exact callability, reference blocks, multiallelic splitting, `FILTER` + `FORMAT/FT`, and retained read evidence on every query. |
+| **Structured scientific evidence** | Observations, computational predictions, clinical assertions, and agent memory stay cleanly separated with explicit model dependencies. |
+| **Longitudinal continuity** | Versioned personal predictions, release-over-release diffs (`evidence_updates`), append-only Journal, and encrypted `.agi.age` transfers across devices and future models. |
 
-## Just Install It
+> **Local-first. Agent-native. Evidence-grounded.**
+> The next breakthrough in biology could change what we know about your DNA. The next breakthrough in AI could change what you're able to discover about it. Genomi gives you a way to benefit from both.
 
-Install it through your agent. Paste one instruction, answer a few questions,
-and let your agent wire up the runtime:
+---
+
+## Get Started
+
+| On your computer | On your Muse |
+| --- | --- |
+| Works with Claude Code, Codex, OpenCode, Gemini CLI, Cursor, and MCP hosts | Chat with Meta's personal AI agent directly from your phone |
+| Builds the Active Genome Index locally on your machine | Runs on your private Muse cloud VM |
+| Best for large WGS/FASTQ imports and bulk offline matching | Continue existing investigations anywhere |
+| Paste one install instruction to your agent | Ask Muse to install from `poppy.json` |
+
+**On your computer** — paste this to your agent:
 
 ```text
 Install and configure Genomi by following the instructions here:
 https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md
 ```
 
-The install guide covers dependency checks, library selection, MCP
-registration, optional genome-source import, and verification. If Genomi is
-already packaged or otherwise present, the canonical install/update path is
-`genomi install` or the MCP operation `genomi.install`; the source bootstrap is
-only for hosts that do not have Genomi yet.
+**On Muse** — ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json` ([Muse setup](INSTALL_FOR_AGENTS.md#muse-setup) · [Tailscale migration](docs/muse.md#automatic-migration-over-tailscale)).
 
-A stdio `genomi serve` process exits after one hour without requests. The
-timer starts after the response or the last local worker finishes. If the
-host does not reconnect automatically, start a new session. HTTP servers run
-independently of this timeout.
+> **Start on your computer. Continue on your phone.**
+> Transfer your genome index (`.agi.age`), research journal (`.journal.age`), and personal predictions & finding snapshots (`.evidence.age`) between devices with end-to-end `age` encryption.
 
-### Install on Muse
+Need manual setup, CLI flags, or MCP JSON snippets? See [Sources & manual setup](docs/sources-and-libraries.md#manual-installation--mcp-configuration). For URL-based ingestion, see [`llms.txt`](llms.txt) and [`llms-full.txt`](llms-full.txt).
 
-Ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json`.
-The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
-installer and a private stdio client on your Muse cloud computer.
-Say “Update Genomi” to check for a new version and confirm the update.
-Muse keeps your settings and offers a reminder during use at most once a day.
-With Tailscale connected, ask both agents to [transfer your index automatically](docs/muse.md#automatic-migration-over-tailscale).
-You can also [copy a selected index in either direction](docs/muse.md) using
-an encrypted `.agi.age` file. Archived originals stay on the sender.
+---
 
-## Investigations That Continue
+## Which Discoveries Matter to You?
 
-A hard question about your own genome rarely fits in one chat. Genomi keeps
-the investigation with the genome, and your agent does the rest.
+**AlphaGenome Atlas** predicts the molecular impact of ~9 billion possible single-letter DNA changes across the human genome. Genomi matches those predictions locally against the DNA *you* actually carry.
 
-- **A journal per genome.** The agent records what you tell it about yourself,
-  its plans, observations, hypotheses, contradictions, open questions and
-  summaries, each linked to the evidence behind it. The journal is stored
-  beside the genome's own files and is deleted with it.
-- **Pick up where you left off.** In a new chat, approve access to your genome
-  and ask the agent to continue. It reads the journal for that condition,
-  gene or medication and carries on from the last summary.
-- **Your agent runs the work.** Planning, subagents, follow-up questions and
-  the written answer belong to Claude Code, Codex or whichever host you use.
-  Genomi supplies the evidence tools and the record.
-- **Checks before claims.** A protein change can be verified against its
-  reference sequence, scored with public effect predictors, and compared with
-  disease, phenotype, drug-target and trial sources before it is used.
-- **A record that stays honest.** Journal entries are never edited or removed.
-  A note counts as backed by Genomi only when it links a call Genomi completed
-  in that chat. A summary names the entries it rests on, and Genomi flags it when one of
-  them is later corrected or replaced, or when the genome index has been
-  rebuilt since. A new version of a hypothesis or summary reports what
-  changed from the one before.
-- **Genomi does not upload your genome.** Public sources are asked only about the
-  gene, variant, drug or condition your agent names. Your genotypes are read
-  on the computer that holds them.
+1. **Install the opt-in GRCh38 AlphaGenome AVI library** (`alphagenome-avi-grch38`, ~88.5 GB, kept separate from routine `genomi install --libraries everything` updates).
+2. **Match your genome offline** (`variant.match_effect_predictions`) with multi-core 50 Mb Tabix sharding and per-chromosome resume checkpoints.
+3. **Store only your compact personal predictions** beside your AGI—queryable offline even after deleting the 88.5 GB source file.
+4. **Slice across orthogonal local evidence** in sub-second queries (`variant.query_effect_predictions`): combine AVI PHRED/raw scores with sequencing quality, GENCODE coding/UTR/intronic overlap, ENCODE cCRE regulatory elements, gnomAD v4.1 gene constraint (LOEUF/pLI), local ClinVar matches, and local population frequencies.
+5. **Connected everywhere**: matched predictions surface directly in `variant.resolve`, `variant.gather_allele_context`, `active_genome_index.summarize`, `rare_variants.triage_candidates`, and `evidence_updates`.
 
-Approval is per chat. A new chat sees nothing from a genome's journal until
-you approve that genome again. You can approve reading for named genes or
-variants only, and you can ask to approve each public lookup before it is
-sent. Findings are research support, not a diagnosis or treatment plan, and
-need clinical confirmation before clinical decisions: a genome's journal
-refuses an entry that states a diagnosis or directs care, and keeps what to
-ask your clinician as its own kind of entry.
+> Ask your agent:
+> - *Which of my confidently called variants have the strongest predicted regulatory impact (`AVI PHRED >= 20`) inside constrained genes or ENCODE enhancers, and no ClinVar record yet?*
+> - *What changed in my high-impact predictions after updating to the latest AlphaGenome AVI release?*
 
-## Works With Every Agent
+Supports GRCh38 nuclear SNVs from precomputed AlphaGenome AVI scores, keeping composite-model dependencies (AlphaMissense and gnomAD v4.1 frequency labels) explicit alongside every prediction.
 
-Genomi is not tied to one chat app. Any agent host that can use MCP tools,
-local commands, or installed skills can talk to the same local Genomi runtime.
+---
 
-| Host family | How Genomi connects |
-| --- | --- |
-| Claude Code | MCP server plus Genomi skills |
-| Codex CLI | MCP server plus Genomi skill |
-| OpenCode, OpenClaw, Hermes | MCP server plus host skill where supported |
-| Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server |
-| Any other MCP-capable host | `genomi serve` over stdio |
+## What Is the Active Genome Index?
 
-One local Genomi home can hold the public libraries, Active Genome Index
-records, score caches, and journals. Session access still follows Genomi's
-approval rules, but the underlying evidence workspace is reusable across host
-agents.
+> Five DNA files. **51.20 GB.**
+> One searchable genome. **8.32 GB.**
 
-## Or If You Prefer The Old-School Way
+```text
+Small variants (VCF/gVCF) ─┐
+Copy number changes (CNV) ─┤
+Structural variants (SV)  ─┼──▶ Active Genome Index (AGI)
+FASTQ · Read 1            ─┤            8.32 GB
+FASTQ · Read 2            ─┘               │
+                                           ├── Ask site, gene & callability questions
+                                           ├── Match ClinVar & AlphaGenome AVI offline
+                                           ├── Track release changes over time
+                                           └── Migrate encrypted across devices
+```
 
-Clone, install, point your MCP-capable agent at it. Same flow the installer
-script runs, just done by hand. The
-[install guide for agents](INSTALL_FOR_AGENTS.md) is the canonical reference —
-if anything below drifts from it, that doc wins.
-
-1. **Get the source.**
-
-   ```bash
-   git clone git@github.com:exon-research/genomi.git ~/.genomi/genomi
-   cd ~/.genomi/genomi
-   ```
-
-2. **Install the package + public libraries.** The recommended install grabs
-   every default reference library so Genomi can answer real questions without
-   stopping later to fetch missing data. Use a smaller purpose from the catalog
-   only when disk, bandwidth, or time is constrained (`common-questions`,
-   `medication-response`, `ancestry-context`, `sequence-and-regions`,
-   `cell-and-tissue`, `everything`, or `setup-only`):
-
-   ```bash
-   export GENOMI_HOME=~/.genomi
-   python3 scripts/install_for_agents.py --libraries everything
-   ```
-
-   The installer creates a stable command at `$GENOMI_HOME/bin/genomi`.
-   Add it to PATH if you want `genomi` available from any shell:
-
-   ```bash
-   export PATH="$GENOMI_HOME/bin:$PATH"
-   ```
-
-   Once the `genomi` command exists, use it for install/update:
-
-   ```bash
-   genomi install --libraries everything
-   ```
-
-3. **Register the MCP server with your host agent.**
-
-   ```json
-   {
-     "mcpServers": {
-       "genomi": {
-         "command": "/absolute/path/to/GENOMI_HOME/bin/genomi",
-         "args": ["serve"]
-       }
-     }
-   }
-   ```
-
-   For a source checkout where the stable shim is unavailable:
-
-   ```json
-   {
-     "mcpServers": {
-       "genomi": {
-         "command": "bash",
-         "args": ["-lc", "cd /path/to/genomi && PYTHONPATH=src python3 -m genomi serve"]
-       }
-     }
-   }
-   ```
-
-   Reload your host's MCP servers. For URL-based ingestion, `llms.txt` is the
-   compact public map and `llms-full.txt` is one inlined reference file.
-
-## Ask It Things Like
-
-Once Genomi is wired up, you talk to the agent like this. In Codex, use
-`$genomi` instead of `/genomi`. The quick stuff first:
-
-> `/genomi` What does my DNA say about Alzheimer's risk?
->
-> `/genomi` Am I at risk for early heart disease?
->
-> `/genomi` Am I going bald?
->
-> `/genomi` Am I a fast or slow metabolizer?
->
-> `/genomi` Should I worry about diabetes?
->
-> `/genomi` Am I lactose intolerant?
->
-> `/genomi` Is alcohol bad for me specifically?
-
-Then hand it something bigger:
-
-> `/genomi` I'm about to start an SSRI. Walk me through my CYP2D6 and
-> CYP2C19 status, what the major guideline sources say about dosing, and
-> what's preliminary vs actually actionable.
-
-> `/genomi` Run a pharmacogenomic review across every medication I take.
-> Lead with guideline-backed dose adjustments. Flag lower-evidence signals
-> second. Tell me what's outside scope.
-
-> `/genomi` Build me a one-page rare-disease workup for my HPO terms.
-> Rank candidate genes by source-backed evidence, cite each call, and
-> show me what's missing before this is worth taking to a clinician.
-
-Or come back a week later:
-
-> `/genomi` Pick up my cataract investigation where we left off.
-
-The agent reads the journal kept with your genome, shows what was found and
-what is still open, and continues from there.
-
-Behind those, Genomi gives the agent grounded tools across 20,000+ human
-genes, millions of genotype observations from your file, and the public
-evidence sources that keep the answer honest.
-
-## What Genomi Provides
-
-| Layer | What you get |
-| --- | --- |
-| Active Genome Index (AGI) | A local database of genotypes, read depth, quality scores, and filters you can query by site or region. |
-| Evidence Library | Focused tools for variants, ClinVar, GWAS, HPO, pharmacogenomics, ancestry context, PRS, and sequence utilities. |
-| Journal | A running log of what you explored, what mattered, and which evidence supported it. |
-| Skills | Agent instructions for routing questions, asking for approval, preserving source priors, and answering clearly. |
-
-### What is AGI?
-
-The **Active Genome Index (AGI)** is a local database Genomi builds from
-your DNA files. It lets your agent query genotypes, coverage, and quality
-at a specific site without reopening those files.
-
-**“My VCF doesn’t list this variant. Did the test get a clear result at that site?”**
-A high-quality reference block in a gVCF can show
-that the site matched the reference sequence. A missing entry in a
-variant-only VCF leaves that question open.
-
-- **`compact` (default)** keeps the extracted evidence without
-  storing a second copy of the raw reads. With the originals offline, you
-  can still review calls against updated ClinVar records, add files, and
-  export a backup.
-- **`complete`** also archives the original files for byte-exact
-  recovery or reanalysis from the supplied reads. Allow extra disk space
-  and keep [archives and backups](docs/agi-storage.md) on protected storage.
-  Both are unencrypted.
-
-To check how sensitive a result is to a cutoff, rerun the same query with
-one [research parameter](docs/research-parameters.md) changed. For example,
-`min_read_depth` adjusts the depth required for retained reads. The next
-call uses the default again, and the AGI stays unchanged.
-
-### Bringing your own genome
-
-Point Genomi at a local VCF or gVCF, or [combine files for one sample](docs/multi-file-agi.md).
-For example, start with small-variant, CNV, and SV files, then add paired
-FASTQs or a BAM/CRAM alignment later. Genomi checks for sample mismatches
-and keeps the previous snapshot available for comparison. Originals stay
-in place unless you approve a move on the same filesystem.
-
-Importing paired FASTQs with an established small-variant callset saves
-[targeted read evidence](docs/targeted-read-review.md) in the AGI. You can
-review CFTR TG/poly-T lengths, matching pairs for secondary findings from
-the installed ClinVar panel, and selected reads with their quality scores
-even after the FASTQs go offline. Check the import receipt for gaps. Future
-whole-genome realignment still requires the original reads.
-
-For new regions beyond the panel, Genomi also stores [genome-wide base
-counts](docs/agi-storage.md#genome-wide-observations) when alignment evidence
-is available. The [retention receipt](docs/agi-retention.md) lists what can
-be queried offline for each input, including any missing tracks.
-
-Direct-to-consumer providers are supported natively too. Hand Genomi the
-deliverable straight from your account export and it figures out the rest:
-
-- **23andMe**, **AncestryDNA**, **MyHeritage**, **FamilyTreeDNA** (Family
-  Finder), and **Living DNA** — raw genotype text/CSV as exported by the
-  provider, including gzip/bzip2/xz-compressed files and zip/tar archives.
-- **genome.computer** — `.genome/1.0` bundles with `manifest.json`,
-  `schema.json`, and partitioned `variants.parquet` records.
-- **Nebula Genomics**, **Dante Labs**, and **Sequencing.com** — their VCF
-  deliverables are recognized and tagged with the originating provider.
-- **Nebula / Dante / Sequencing.com FASTQ** — standalone paired-end raw reads are
-  aligned locally from sibling R1/R2 files or a zip/tar archive containing
-  the pair. Large pairs use compressed CRAM sorting runs. For short reads
-  Genomi usually uses bwa-mem2. When its reference index is missing, large
-  pairs can use minimap2 to avoid building that index. Long reads use
-  minimap2. The `wgs-alignment` install purpose provides both aligners.
-  See [import space and recovery](docs/agi-storage.md#disk-space).
+- **Import once.** Combine VCF, gVCF, CNV, SV, BAM/CRAM, or paired FASTQ files for one individual with automatic sample-consistency checks.
+- **Unplug the drive.** Default `compact` mode retains genotypes, reference blocks, [targeted read evidence](docs/targeted-read-review.md) (such as CFTR TG/poly-T and secondary-finding reads), and [genome-wide base counts](docs/agi-storage.md#genome-wide-observations) at a fraction of the raw footprint. Choose `complete` mode to archive byte-exact originals as well.
+- **Know reference from unmeasured.** High-quality gVCF reference blocks support reference calls; absent sites in variant-only VCFs stay explicitly unresolved.
+- **Native format support:** 23andMe, AncestryDNA, MyHeritage, FamilyTreeDNA, Living DNA, `genome.computer` (`.genome/1.0`), Nebula Genomics, Dante Labs, and Sequencing.com.
 
 ### No DNA file yet? Try a public one
 
-If you don't have your own genome yet but want to see what Genomi actually
-does, the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data)
-publishes real consumer-DNA deliverables from real participants. Their
-catalog includes public examples for the common consumer-array, VCF, gVCF,
-BAM, and paired FASTQ shapes above; the checked public inventory did not
-include a Living DNA example, even though Genomi supports that export shape.
-Pick a matching participant export, point Genomi at it, and ask questions.
-It is the cleanest way to kick the tires without sequencing yourself.
+Grab a real public deliverable (consumer array, VCF, gVCF, BAM, or paired FASTQ) from the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data) and point Genomi at it. Public-only genetics questions work without a genome file.
 
-Genome data is optional for public-only genetics questions.
+---
 
-## Why We Built This
+## Same DNA. One Year Later.
 
-I built Genomi because I want AI to take on the things it never could before,
-at the scale it never could before — and DNA is exactly that.
+Science advances while your DNA stays constant. Comparing ClinVar `2025-12-08` against `2026-12-08` across four public NIST Genome in a Bottle GRCh38 callsets in the [public VCF benchmark](evals/public_vcf/README.md#measured-results):
 
-A single human genome is overwhelming. Labs spend careers on one gene. Reports
-flatten thousands of variants into a single line. Even the best clinician
-cannot hold 20,000+ genes and millions of genotype observations in their head.
-That is not a limitation of effort. It is a limitation of scale. And it is
-the kind of limitation AI is finally good enough to push against.
+| Public genome | Reclassified interpretations |
+| --- | ---: |
+| HG001 (GRCh38) | 8 |
+| HG002 (GRCh38) | 11 |
+| HG003 (GRCh38) | 9 |
+| HG004 (GRCh38) | 7 |
+| **Total** | **35** *(+ 2 newly matched, 5 no longer matched)* |
 
-I want this for my own health. I want it for my family's health. And I want
-it to be honest — grounded in real evidence, local by default, with the agent
-showing its work instead of guessing from memory.
+> **35 interpretations changed. The DNA didn't.**
 
-Raw genome files stay on the host running Genomi. Genomi is a workspace, not a static
-PDF report. Answers trace back to a source record or they don't get to call
-themselves answers. And the whole thing is built for agents over MCP from
-the start, not bolted on after.
+With `evidence_updates.record_finding_snapshot` and `evidence_updates.compare_finding_snapshot`, you can track release-over-release updates across **both ClinVar and AlphaGenome AVI**—separating classification or score shifts, newly covered variants, calibration drift, and live sequencing call support.
 
-Generic AI can explain genetics. It should not guess when the question
-depends on an exact variant, your genome file, a guideline source, or a
-coverage limitation. Genomi gives the agent the tools for the parts that
-need evidence, and stays out of the way for the rest.
+---
 
-## What Genomi Can Help Explore
+## Your Next AI Can Pick Up Where You Left Off
 
-For a broad first review, your agent can call `health_markers.review_genome`
-on one approved genome. It returns curated markers and a separate table of
-ClinVar matches, with counts for each evidence group and gaps in coverage.
-If the matching ClinVar library is missing, you still get the marker review.
-To track changes over time, record a finding snapshot before refreshing
-ClinVar. Compare it after the refresh to see which carried variants changed
-classification, review status or context. Both release dates stay visible.
+In July, you investigate a family trait or a set of unexplained variants. Six months later, there are new papers, updated ClinVar and AlphaGenome releases, and a stronger AI model. Open a new chat and ask:
 
-See the [personal research evaluations](evals/personal_research.md),
-[release comparison evaluations](evals/longitudinal_research.md) and
-[tooling evaluations](evals/tooling.md) for synthetic examples, evidence
-checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
-compares Genomi with independent readings of five public callsets on two assemblies.
-The [score audit](evals/score_sensitivity.md) checks term-level evidence,
-absolute weight coverage and bounds for unresolved contributions.
+> **“What's changed since we last checked?”**
 
-- Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
-  sleep, exercise, and similar personal questions.
-- Medication response: genes and variants that may affect how your body handles
-  specific drugs.
-- Carrier and inherited-risk context: exact variant checks, ClinVar assertions,
-  and gene-disease evidence.
-- Common-trait research: GWAS and published score context for complex traits,
-  with clear limits.
-- Rare-disease and phenotype review: HPO terms, gene-disease validity, and
-  source-backed candidate comparisons.
-- Ancestry reference-panel context: qualitative reference-panel similarity and
-  overlap checks, not race or ethnicity prediction.
-- Reports and memory: cited Markdown reports and a journal of what you explored,
-  what mattered, and what still needs follow-up.
+- **An append-only Journal per genome.** Stored beside the genome and deleted with it. Every Genomi-backed claim links directly to the completed tool call behind it, and summaries flag when underlying evidence or genome snapshots update.
+- **Built for long-running research.** Heavy matching reports live per-chromosome progress via `genomi.check_background_job`, and [research parameters](docs/research-parameters.md) tune thresholds per call without touching the AGI.
+- **Portable across devices and models.** Export encrypted `.agi.age` + `.journal.age` + `.evidence.age` bundles and pick up immediately on another computer or Muse.
 
-## How Genomi Keeps Answers Honest
+---
 
-DNA questions can be personal, messy, and easy to overstate. Genomi keeps the
-pieces separated so an agent can show its work.
+## What Can You Ask?
 
-- Your genome evidence: genotype, zygosity, depth, quality, filters, exact
-  allele observation, and callability.
-- Public evidence: ClinVar assertions, population frequencies, GWAS records,
-  gene-disease validity, phenotype annotations, and source versions.
-- Reviewed findings: narrow source-backed notes recorded for a specific target
-  or question.
-- Agent memory: observations, decisions, unresolved questions, and links back to
-  evidence.
-- Personal context: optional phenotype, medications, family history, or other
-  details you choose to provide.
+Use `/genomi` in Claude Code or `$genomi` in Codex:
 
-Different evidence families can point in different directions. Genomi helps the
-agent compare them without pretending that one database is the whole truth.
+**Everyday questions**
+> `/genomi` What does my DNA say about Alzheimer's risk, early heart disease, or caffeine and alcohol metabolism?
 
-## Privacy
+**Clinical, medication & rare-disease workups**
+> `/genomi` Review every medication I take against PharmCAT, CPIC, and FDA labels—separate guideline-backed dosing adjustments from preliminary signals.
+>
+> `/genomi` Build a rare-disease workup for my HPO terms. Keep ClinVar assertions, gene constraint, local AVI predictions, and missing coverage separate.
 
-Genomi keeps the most sensitive data close to you.
+**Open-ended & longitudinal discovery**
+> `/genomi` Find my highest-impact unclassified SNVs (`AVI PHRED >= 20`) overlapping ENCODE regulatory elements near loss-of-function-intolerant genes (`LOEUF <= 0.35`), inspect PubMed and functional screens, and log open questions to my Journal.
+>
+> `/genomi` Revisit my genome after refreshing ClinVar and AlphaGenome AVI—what changed since my last baseline?
 
-- Raw genome sources stay on the chosen host, including the cloud VM for Muse.
-- Genomi creates Active Genome Index records for personal genome files locally so agents query only the
-  variants needed for the current question.
-- Genomi asks for current-session approval before read operations use any
-  existing Active Genome Index artifact. A configured default user is
-  auto-selected as metadata, but that selection does not approve a private
-  read.
-- Public lookups use selected targets such as rsIDs, genes, drugs, conditions,
-  or guideline questions.
-- Journal entries are agent-authored memory, not evidence.
-- Project journals reject private/sample evidence links.
-- Memory exports omit private evidence links unless explicitly requested and
-  approved.
+---
 
-### Local ClinVar storage
+## Performance
 
-When matching against an installed ClinVar library, Genomi builds one read-only
-index per reference build and source file digest. Samples keep separate matches,
-quality checks and private notes. Older indexes stay available to runs that still
-use those releases.
+**3.67× faster imports · 16.45× faster regional queries · 24.17× faster repeated gene lookups**
 
-To check an existing import, pass the exact path of each evidence database.
+<details>
+<summary>Full timing comparison</summary>
 
-```sh
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite --apply
-```
+| Operation | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| Index construction | 295.64 s | 80.65 s | **3.67×** |
+| Single-variant lookup | 3.834 s | 0.876 s | **4.38×** |
+| Index summary | 5.892 s | 1.274 s | **4.62×** |
+| ClinVar candidate generation | 176.94 s | 19.96 s | **8.87×** |
+| First gene lookup | 29.30 s | 3.242 s | **9.04×** |
+| Eight queries | 127.84 s | 9.952 s | **12.85×** |
+| 100 regional queries | 2.844 s | 0.173 s | **16.45×** |
+| Repeated gene lookup | 22.93 s | 0.949 s | **24.17×** |
 
-The first command previews the selection. If it reports `requires_index`,
-`--apply` builds the index from the installed public VCF. Genomi verifies the
-complete import, including every INFO field and gene and rsID link, before
-reclaiming duplicate rows. It skips custom or partial imports. If an active
-reader delays space reclamation, close that reader and repeat the command.
-Restart any Genomi servers still running earlier code before migrating.
+</details>
 
-## Sources, Libraries, And Attribution
+See also the reproducible benchmarks in [public VCF evaluations](evals/public_vcf/README.md) and [architecture measurements](docs/architecture-audit/measurements.md).
 
-Genomi talks to trusted, verified databases and specialist genomics tools so
-your agent can ground answers in real evidence instead of vibes. Install-time
-downloads write source manifests where possible. Live adapters return source
-URLs and access context in their result envelopes. Reviewed source families are
-not treated as background knowledge; agents cite or journal the specific source
-records they used.
+---
 
-Installed Genomi libraries:
+## Privacy and Evidence
 
-- [ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/docs/downloads/) —
-  `clinvar-grch38` and `clinvar-grch37` VCF caches for exact variant
-  interpretation lookup.
-- [Human Phenotype Ontology](https://obophenotype.github.io/human-phenotype-ontology/annotations/) —
-  `hpo` phenotype-to-gene and disease annotation files.
-- [GenCC](https://search.thegencc.org/download) — `gencc` gene-disease
-  validity submissions.
-- [gnomAD constraint](https://gnomad.broadinstitute.org/downloads#v4-constraint) —
-  `gnomad-gene-constraint` per-gene pLI, LOEUF, and missense Z metrics shown
-  beside rare-variant candidates.
-- [UCSC Genome Browser downloads](https://hgdownload.soe.ucsc.edu/downloads.html) —
-  `reference-grch38` and `reference-grch37` hg38/hg19 FASTA files for
-  sequence, normalization, and callability workflows.
-- [UCSC liftOver chain files](https://hgdownload.soe.ucsc.edu/downloads.html#liftover) —
-  `liftover-chains` for GRCh37/GRCh38 coordinate translation.
-- [GENCODE](https://www.gencodegenes.org/human/) — `gencode-grch38` and
-  `gencode-grch37` transcript annotation GTFs.
-- [ENCODE SCREEN](https://www.encodeproject.org/software/screen/) —
-  `encode-ccre-grch38` candidate cis-regulatory element annotations.
-- [PanglaoDB](https://panglaodb.se/markers.html?cell_type=%27all_cells%27)
-  and [CellMarker 2.0](http://bio-bigdata.hrbmu.edu.cn/CellMarker/) —
-  `panglaodb-markers` and `cellmarker-human` marker tables.
-- [MSigDB Hallmark](https://www.gsea-msigdb.org/gsea/msigdb/human/collections.jsp#H) —
-  `msigdb-hallmark`, installed only from a user-supplied official GMT export
-  or URL.
-- [PharmCAT](https://pharmcat.org/) and
-  [PharmGKB](https://www.pharmgkb.org/) — `pharmcat` all-in-one JAR for
-  pharmacogene diplotypes, phenotypes, and recommendation artifacts.
-- [1000 Genomes 30x GRCh38](https://www.internationalgenome.org/data-portal/data-collections/30x-grch38.html) —
-  `ancestry-1000g-30x-grch38` compact ancestry PCA panel, distributed from
-  the [genomi-ancestry-panel](https://github.com/exon-research/genomi-ancestry-panel)
-  build project. `ancestry-1000g-30x-grch37` is derived locally from that
-  panel with UCSC liftOver chains.
-- [minimap2](https://github.com/lh3/minimap2) and
-  [bwa-mem2](https://github.com/bwa-mem2/bwa-mem2) —
-  `minimap2-binary` and `bwa-mem2-binary` for optional FASTQ alignment.
-  BAM/FASTQ workflows also use [samtools and bcftools](https://www.htslib.org/)
-  when those tools are needed on the host.
+Genomi separates four layers so every answer shows its work:
 
-Live public adapters and configured public data:
+1. **Personal observations** — genotypes, zygosity, depth, GQ, site `FILTER` & sample `FORMAT/FT`, read panels, and callability.
+2. **Computational predictions** — AlphaGenome AVI, AlphaMissense, LOFTEE, and gnomAD gene constraint, with explicit scope and dependency metadata.
+3. **Public & clinical evidence** — ClinVar assertions, population frequencies, GWAS, HPO, GenCC, PGx guidelines, pathways, ENCODE cCREs, and PubMed/ClinicalTrials/openFDA records.
+4. **Agent memory** — append-only Journal entries, hypotheses, and open questions.
 
-- [gnomAD](https://gnomad.broadinstitute.org/) population frequency lookups.
-- [GWAS Catalog](https://www.ebi.ac.uk/gwas/) association-record retrieval.
-- [PGS Catalog](https://www.pgscatalog.org/) score metadata and scoring files.
-- [ClinPGx](https://www.clinpgx.org/), [PharmGKB](https://www.pharmgkb.org/),
-  [PGxDB](https://pgx-db.org/), [CPIC](https://cpicpgx.org/guidelines/),
-  and FDA [pharmacogenomic biomarker](https://www.fda.gov/drugs/science-and-research-drugs/table-pharmacogenomic-biomarkers-drug-labeling/)
-  and [pharmacogenetic association](https://www.fda.gov/medical-devices/precision-medicine/table-pharmacogenetic-associations)
-  tables for pharmacogenomic guideline, label, and association context.
-- [KEGG](https://www.kegg.jp/kegg/pathway.html),
-  [Reactome](https://reactome.org/),
-  [QuickGO](https://www.ebi.ac.uk/QuickGO/),
-  [Human Protein Atlas](https://www.proteinatlas.org/), and
-  [ChEMBL](https://www.ebi.ac.uk/chembl/) for pathway, ontology,
-  tissue/cell-type, compound, and drug-target relationships.
-- [Open Targets Platform](https://platform.opentargets.org/) for disease and
-  clinical drug-target context.
-- [BioGRID ORCS](https://orcs.thebiogrid.org/),
-  [DepMap](https://depmap.org/portal/download/), and
-  [NCBI GEO](https://www.ncbi.nlm.nih.gov/geo/) for configured or discovered
-  functional-genomics perturbation evidence.
+**Privacy by construction:**
+- Raw genome files stay on the host running Genomi (your machine, or your private Muse cloud VM).
+- Reading an existing AGI or its journal requires explicit approval per chat.
+- Whole-genome matching (`clinvar.match_variants`, `variant.match_effect_predictions`, `variant.query_effect_predictions`) runs 100% offline.
+- Live public adapters query explicit public targets (rsIDs, genes, drugs, or conditions).
 
-Reviewed source families:
+---
 
-- [ClinGen Gene-Disease Validity](https://search.clinicalgenome.org/kb/gene-validity),
-  [GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/),
-  [MONDO](https://mondo.monarchinitiative.org/),
-  [Orphanet](https://www.orpha.net/), [OMIM](https://www.omim.org/),
-  [GeneCards](https://www.genecards.org/), [MalaCards](https://www.malacards.org/),
-  [NCI cancer genetics resources](https://www.cancer.gov/about-cancer/causes-prevention/genetics),
-  and the [COSMIC Cancer Gene Census](https://www.cosmickb.org/knowledgebase/cosmic-modules/)
-  are source families agents may review, cite, and journal for disease,
-  cancer-risk, and gene-context investigations.
-- [DrugBank](https://go.drugbank.com/),
-  [PharmaProjects](https://pharmaintelligence.informa.com/products-and-services/data-and-analysis/pharmaprojects),
-  and [PubMed](https://pubmed.ncbi.nlm.nih.gov/) support reviewed
-  drug-target, mechanism, and primary-literature context when the agent records
-  specific source-backed findings.
+## Compatible Hosts & Build With Genomi
 
-## How It Works
+| Host family | Connection |
+| --- | --- |
+| Claude Code | MCP server + Genomi skills |
+| Codex CLI | MCP server + Genomi skill |
+| OpenCode, OpenClaw, Hermes | MCP server + host skill where supported |
+| Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server (`genomi serve` over stdio) |
 
-Genomi exposes a small base MCP surface plus a dispatcher for specialized
-genomics tools. The host agent does the conversation; Genomi does the grounded
-lookup, Active Genome Index creation, evidence retrieval, and report assembly.
+- **Library catalog, AlphaGenome AVI setup, manual MCP config & ClinVar compaction:** [`docs/sources-and-libraries.md`](docs/sources-and-libraries.md)
+- **Local Python composition (`genomi.analysis.analyze`) & architecture audit:** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
+- **Evaluations:** [personal research](evals/personal_research.md) · [release comparisons](evals/longitudinal_research.md) · [public VCF benchmark](evals/public_vcf/README.md) · [score audit](evals/score_sensitivity.md) · [tooling](evals/tooling.md)
 
-1. Connect an agent over MCP — see [the install steps](#or-if-you-prefer-the-old-school-way)
-   above for the config snippet.
-
-2. Give the agent a genome file when you want personal context.
-
-Genomi parses the file into an Active Genome Index: a local query substrate for
-variants, zygosity, quality, depth, filters, and callability context. Public-only
-questions do not require a genome file.
-
-```json
-{
-  "tool": "genomi.parse_source",
-  "params": {
-    "source": "<genome-file>"
-  }
-}
-```
-
-3. Ask questions. The agent calls the smallest useful Genomi operation.
-
-Base operations such as `genomi.parse_source`, `genomi.describe_context`, and
-`journal.append_entry` are direct MCP tools. Capability operations go through
-`genomi.invoke` after the agent reads the matching `skills/<capability>/SKILL.md`.
-
-```json
-{
-  "tool": "genomi.invoke",
-  "params": {
-    "tool": "variant.resolve",
-    "params": {
-      "rsid": "rs429358"
-    }
-  }
-}
-```
-
-4. Inspect evidence, defaults, and limitations.
-
-Genomi results include structured evidence, source coverage, and
-`defaults_applied` where assumptions matter. Missing libraries, unavailable
-external sources, and background jobs return explicit statuses instead of being
-treated as negative evidence.
-
-5. Remember.
-
-The Journal records observations, decisions, unresolved questions, and evidence
-links.
-
-## Build With Genomi
-
-Genomi is open source and built for people who want AI agents to work with
-genomics responsibly: local-first, evidence-grounded, and honest about
-limitations. Use it to explore, explain, remember, and report on DNA questions
-without uploading the raw genome file.
-
-For trusted local Python sessions, [compose evidence calls](docs/architecture-audit/README.md#how-to-use-the-local-boundary)
-with `genomi.analysis.analyze`. Each operation retains its own access and I/O
-requirements. See the [architecture audit](docs/architecture-audit/README.md)
-for public-data comparisons, limitations and index migration requirements.
+---
 
 ## Status
 
 > [!WARNING]
 > **Experimental. Research and informational use only.**
-> Genomi is not a diagnostic device. It does not replace qualified clinical
-> review for diagnosis or treatment. Raw genome data stays on the selected host
-> by design — but you are still responsible for how you share what comes out
-> of it.
-
-The schema, tool surface, and capability layout are still moving — pin a
-commit if you need stability across upgrades.
+> Genomi is not a diagnostic device and does not replace qualified clinical review for diagnosis or treatment.
 
 ## License
 
-Genomi is released under the [Apache License 2.0](LICENSE).
+Released under the [Apache License 2.0](LICENSE).
 
 ## Citation
 
-If you use Genomi in research, publications, reports, benchmarks, demos, or
-derived tools, please cite the project using [CITATION.cff](CITATION.cff) and
-acknowledge Genomi where appropriate.
+If you use Genomi in research, publications, reports, benchmarks, demos, or derived tools, please cite [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @software{genomi2026,
@@ -657,30 +269,8 @@ acknowledge Genomi where appropriate.
 }
 ```
 
-## Contributing
+## Contributing & Acknowledgements
 
-Issues and pull requests welcome. If you are reporting a bug, include the
-genome source format (VCF / gVCF / 23andMe / AncestryDNA / etc.), the
-operation you ran, and the structured error envelope the agent received —
-that is usually enough to reproduce.
+Issues and pull requests are welcome—include the genome source format, operation name, and structured error envelope when reporting bugs.
 
-## Acknowledgements
-
-Genomi owes a direct implementation debt to the
-[Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data)
-public genetic data catalog.
-
-That same PGP-HMS public dataset also did the unglamorous work of letting
-Genomi support these provider shapes natively. Detectors, column quirks,
-header banners, archive wrappers, and provider-tagged VCF paths are
-sanity-checked against real PGP participant exports when the public catalog
-contains that format. Native 23andMe, AncestryDNA, MyHeritage,
-FamilyTreeDNA, Nebula, Dante, Sequencing.com, VCF, gVCF, BAM, and FASTQ
-coverage benefits directly from those examples; Living DNA and `.genome`
-remain supported formats, but the checked PGP-HMS public inventory did not
-include examples for those shapes.
-
-Thanks also to [GBrain](https://github.com/garrytan/gbrain), Garry Tan's
-OpenClaw/Hermes agent-brain project, for inspiration around making agent
-systems source-grounded, memory-aware, and useful from a single fetched
-documentation entry point.
+Genomi builds on the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data) public genetic data catalog for validating native multi-provider support, and thanks [GBrain](https://github.com/garrytan/gbrain) for inspiration around source-grounded, memory-aware agent systems.

@@ -48,7 +48,7 @@ cd "$GENOMI_HOME/genomi"
 python3 scripts/install_for_agents.py --libraries everything
 ```
 
-Python 3.10+ required. Runs on macOS, Linux, and Windows (via WSL2). One
+Python 3.11+ required. Runs on macOS, Linux, and Windows (via WSL2). One
 caveat: raw paired-end FASTQ alignment (`wgs-alignment` purpose, or
 `minimap2-binary`/`bwa-mem2-binary` libraries) ships Linux x86_64 binaries;
 on macOS or ARM those binaries are skipped at install time and you can
@@ -102,8 +102,8 @@ export GENOMI_HOME
 test -f "$GENOMI_HOME/genomi/pyproject.toml" && echo installed || echo not-installed
 ```
 
-- **Installed** → this is an **update**: run `genomi install` (alias
-  `genomi update`), or `"$GENOMI_HOME/bin/genomi" install` if
+- **Installed** → this is an **update**: run `genomi install`, or
+  `"$GENOMI_HOME/bin/genomi" install` if
   `genomi` isn't on PATH. It git-pulls the runtime, reinstalls, fills missing
   libraries, refreshes any whose upstream source changed, re-links any
   host-agent skill symlinks that went stale or dangling, and removes obsolete
@@ -303,7 +303,7 @@ clone/bootstrap in Step 5.
 
 ```bash
 test -f "$GENOMI_HOME/genomi/pyproject.toml" && echo installed || echo not-installed
-python3 --version    # need 3.10+
+python3 --version    # need 3.11+
 python3 -m pip --version || uv --version
 git --version
 ```
