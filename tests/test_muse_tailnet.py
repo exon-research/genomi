@@ -46,7 +46,8 @@ def test_synthetic_duplex_check():
         assert result["verified"] and result["sha256"] == server.digest
 
 
-def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("restart", [False, True])
+def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch, capsys, restart):
     import os
     import shlex
     import sys
@@ -55,6 +56,7 @@ def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch, capsys):
     from integrations.muse.muse_session import session
     from integrations.tailscale import desktop, muse
     from integrations.tailscale.transfer import Endpoint, staging
+    from integrations.tailscale.checkpoint import Checkpoint, workspace
 
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(str(Path(p).resolve()) for p in sys.path))
     import socket
@@ -120,7 +122,45 @@ def test_bidirectional_encrypted_transfer(tmp_path, monkeypatch, capsys):
                             raise ConnectionError("deliberately lose the acknowledgement")
                         return value
                     client._request = drop_one_response
-                    client.run(target if forward else source)
+                    endpoint = target if forward else source
+                    if restart:
+                        with workspace(tmp_path / "persistent") as root:
+                            checkpoint = Checkpoint.begin(root, {})
+                            endpoint.bundle = muse_bundle = type(endpoint.bundle)(checkpoint.directory, True)
+                            original_progress = muse.progress
+
+                            def interrupt(name, offset, size):
+                                if name == "index" and offset == 8192:
+                                    raise SystemExit("VM replaced")
+
+                            monkeypatch.setattr(muse, "progress", interrupt)
+                            with pytest.raises(SystemExit, match="VM replaced"):
+                                client.run(endpoint, checkpoint)
+                            monkeypatch.setattr(muse, "progress", original_progress)
+                            assert muse_bundle.receipt == checkpoint.state["receipt"]
+                            job = checkpoint.job
+                        with workspace(tmp_path / "persistent") as root:
+                            saved = Checkpoint(root, job)
+                            assert saved.load() == "pending"
+                            endpoint = Endpoint(b, saved.directory, snapshot=endpoint.snapshot,
+                                                profile=endpoint.profile, journal=True, pin=endpoint.pin)
+                            resumed = muse.Muse(addr, port, port, retry_window=3)
+                            request = resumed._request
+                            offsets = []
+
+                            def record(method, path, body, headers):
+                                if path == "/index" and ("Range" in headers or "Upload-Offset" in headers):
+                                    offsets.append(headers.get("Range") or headers["Upload-Offset"])
+                                return request(method, path, body, headers)
+
+                            resumed._request = record
+                            resumed.run(endpoint, saved, restarting=True)
+                            assert offsets[0] == ("bytes=8192-16383" if forward else "8192")
+                            assert endpoint.bundle.receipt == muse_bundle.receipt
+                            saved.clear()
+                            assert saved.load() == "inactive"
+                    else:
+                        client.run(endpoint)
                     assert dropped == ["GET" if forward else "PUT"]
                 receipt = source.bundle.receipt
                 assert receipt["journal"]["size"] > 0
@@ -206,3 +246,80 @@ def test_native_connector_host_and_explicit_tailscale_port(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://unrelated.example:3128")
     with pytest.raises(ValueError, match="Unrecognized Muse proxy"):
         connector_address(3130)
+
+
+def test_resume_matches_actual_prefix_and_expires(tmp_path, monkeypatch):
+    import hashlib
+    from integrations.tailscale.bundle import Bundle
+    from integrations.tailscale.checkpoint import Checkpoint, workspace
+
+    with workspace(tmp_path) as root:
+        original = b"encrypted-fixture" * 2048
+        source = Bundle(root, False)
+        source.paths["index"].write_bytes(original)
+        source.receipt = {"snapshot": "agi-snapshot-sha256-" + "b" * 64,
+                          "index": {"size": len(original), "sha256": hashlib.sha256(original).hexdigest()}}
+        old = root / "job-interrupted"
+        old.mkdir(mode=0o700)
+        path = old / "copy.agi.age"
+        path.touch(mode=0o600)
+        path.write_bytes(original[:4567])
+        checkpoint = Checkpoint.begin(root, {})
+        with pytest.raises(ValueError, match="pending"):
+            Checkpoint.begin(root, {})
+        target = Bundle(checkpoint.directory, False)
+        target.accept(source.receipt, recovering=True)
+
+        def match():
+            return checkpoint.adopt(target, "index", lambda count: source.prefix_digest("index", count))
+
+        assert match() == 4567
+        assert target.paths["index"].read_bytes() == original[:4567]
+        target.paths["index"].write_bytes(b"mismatched")
+        assert match() == target.offset("index") == 0
+        monkeypatch.setattr("time.time", lambda: checkpoint.state["expires"] + 1)
+        assert checkpoint.load() == "expired"
+        assert checkpoint.load() == "inactive"
+
+
+def test_scheduled_resume_runs_only_once_for_approved_job(tmp_path, monkeypatch, capsys):
+    import json
+    from integrations.tailscale import transfer
+    from integrations.tailscale.checkpoint import workspace
+
+    command = tmp_path / "bin/genomi"
+    command.parent.mkdir()
+    command.touch()
+    monkeypatch.setattr(transfer, "ROOT", tmp_path / "genomi")
+    calls = []
+
+    @contextmanager
+    def client(_command):
+        yield object()
+
+    def once(self, ep, checkpoint, *, restarting):
+        calls.append((checkpoint.job, ep.snapshot, self.desktop, restarting))
+        if not restarting:
+            raise SystemExit("VM stopped")
+        ep.bundle.receipt = {"snapshot": "confirmed"}
+
+    monkeypatch.setattr(transfer, "session", client)
+    monkeypatch.setattr(transfer.Muse, "run", once)
+    monkeypatch.setenv("HTTPS_PROXY", "http://hatch-egress-proxy:3128")
+    monkeypatch.setattr(transfer.os, "umask", lambda _: None)
+    monkeypatch.setattr(transfer.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(transfer.sys, "argv", ["transfer.py", "muse", "--desktop", "100.64.1.1",
+                                              "--proxy-port", "3130", "--auto-resume",
+                                              "--confirmed-by-user", "--send-snapshot", "approved"])
+    with pytest.raises(SystemExit):
+        transfer.main()
+    job = json.loads(capsys.readouterr().out)["job"]
+    monkeypatch.setattr(transfer.sys, "argv", ["transfer.py", "resume", job])
+    with workspace(tmp_path):
+        transfer.main()
+        assert json.loads(capsys.readouterr().out)["status"] == "busy"
+    transfer.main()
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["status"] == "verified"
+    transfer.main()
+    assert json.loads(capsys.readouterr().out)["status"] == "inactive"
+    assert calls == [(job, "approved", "100.64.1.1", restart) for restart in (False, True)]

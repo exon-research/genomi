@@ -86,6 +86,25 @@ process alive during retries. Report success only on `verified`, including
 the snapshot and separate SHA-256 for each ciphertext. If interrupted by
 a process exit, check the receiver's state before starting a new copy.
 
+### Automatic recovery after a Muse restart
+
+When the user requests auto-resume, use an updated desktop listener and add
+`--auto-resume` on Muse. Run in the background and keep the private output
+log under the persistent home. On `resume_ready`, use Muse's native cron
+tool to check this single job every ten minutes until its printed expiry
+or the desktop deadline, whichever comes first. Scheduled agent runs may
+consume Muse usage. Keep this task scoped to the approved transfer.
+
+At each wake check the log first. If interrupted, run
+`python3 muse_transfer.py resume "$JOB"` in the background with the exact
+printed job ID, appending to the same log. A busy result means a transfer
+already holds the lock. Leave it running. Never schedule the original
+send or receive command. Stop the schedule on verified, inactive, expiry,
+or cancellation. Report success only with the verified receipt. If the
+connector asks for approval, pause and alert the user. If the receipt,
+identity, export or restore cannot be verified, stop and report the
+problem. The desktop listener must remain running.
+
 ## Manual file transfer in either direction
 
 Explain that Muse stores the restored index on its cloud computer. Confirm

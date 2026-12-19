@@ -114,12 +114,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply({"accepted": True})
         name = self.path.removeprefix("/")
         require(name in NAMES and bundle.receipt and name in bundle.receipt, "Unrecognized file")
+        if method == "GET" and "X-Prefix-Length" in self.headers:
+            require(ep.sending, "Expected a sender")
+            length = int(self.headers["X-Prefix-Length"])
+            return self._reply({"sha256": bundle.prefix_digest(name, length)})
         if not ep.sending:
             require(method in ("GET", "PUT"), "Invalid method")
             if method == "PUT":
                 bundle.append(name, int(self.headers["Upload-Offset"]), self._body(CHUNK),
                               self.headers["X-Block-SHA256"])
-            return self._reply({"offset": bundle.offset(name)})
+            offset = bundle.offset(name)
+            if method == "GET" and offset and "X-Verify-Offset" in self.headers:
+                return self._reply({"offset": offset, "sha256": bundle.prefix_digest(name, offset)})
+            return self._reply({"offset": offset})
         match = re.fullmatch(r"bytes=(\d{1,18})-(\d{1,18})", self.headers.get("Range", ""))
         require(method == "GET" and match, "Range required")
         data = bundle.read(name, int(match[1]), int(match[2]) + 1)

@@ -86,13 +86,22 @@ compares the snapshot and calls Genomi's summary operation. Report
 `verified` only after the restore acknowledgement. Keep each digest in
 the report for comparison.
 
-The transfer retries dropped connections from the last acknowledged
-block while both commands are alive. Retries stop after about ten minutes
-of lost connectivity. Sessions expire after six hours. A process restart
-requires a fresh transfer. Temporary files live in the private Genomi
-home and are cleaned on normal exit. An interrupted machine can leave
-files behind. The next run removes abandoned transfer folders older
-than 24 hours. The Tailscale app and its policy remain unchanged.
+Network retries continue from confirmed blocks for up to ten minutes
+of lost connectivity. Each desktop listener has a six-hour lifetime.
+For VM replacements, request automatic resumption on Muse while keeping
+the desktop listener running. Muse adds `--auto-resume` to its command
+and uses its scheduler to run `python3 muse_transfer.py resume "$JOB"`
+for the specific `resume_ready` job when interrupted. The scheduled checks
+may count toward Muse usage. A fresh Tailscale prompt still needs approval.
+
+Muse saves the approved options and partial ciphertext in the private
+Genomi home. It checks the recipient, receipt and downloaded prefix
+before continuing. When sending, it can reuse a finished encrypted export.
+An interrupted export needs new confirmation. A restart does not extend
+the six-hour window. A verified transfer removes the working directory.
+An expired job is cleaned on its next resume attempt. Abandoned folders
+older than 24 hours are removed at the next transfer. Tailscale stays
+connected and its access policy stays unchanged.
 
 ## Copy an existing Active Genome Index manually
 

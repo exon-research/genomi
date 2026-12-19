@@ -36,7 +36,7 @@ class Bundle:
             self.receipt["journal"] = {"size": result["journal_size_bytes"], "sha256": result["journal_sha256"]}
         return self.receipt
 
-    def accept(self, receipt: dict):
+    def validate(self, receipt: dict):
         require(isinstance(receipt, dict) and set(receipt) in (
             {"snapshot", "index"}, {"snapshot", "index", "journal"},
         ), "Unexpected receipt")
@@ -52,18 +52,33 @@ class Bundle:
                         and isinstance(entry["sha256"], str)
                         and re.fullmatch("[0-9a-f]{64}", entry["sha256"]), "Bad file metadata")
                 total += entry["size"]
+        return total
+
+    def accept(self, receipt: dict, *, recovering=False):
+        total = self.validate(receipt)
         if self.receipt is not None:
             require(self.receipt == receipt, "Receipt changed during transfer")
             return
-        require(shutil.disk_usage(self.paths["index"].parent).free > total * 2,
+        require(shutil.disk_usage(self.paths["index"].parent).free > total * 3,
                 "Insufficient free space for receiving and restoring the package")
         for name in NAMES:
-            if name in receipt:
+            if name in receipt and not recovering:
                 self.paths[name].touch(mode=0o600, exist_ok=False)
         self.receipt = receipt
 
     def offset(self, name):
         return self.paths[name].stat().st_size
+
+    def prefix_digest(self, name, size):
+        require(type(size) is int and 0 < size <= self.receipt[name]["size"], "Invalid prefix")
+        digest = hashlib.sha256()
+        with self.paths[name].open("rb") as f:
+            while size:
+                block = f.read(min(size, CHUNK))
+                require(block, "Incomplete prefix")
+                digest.update(block)
+                size -= len(block)
+        return digest.hexdigest()
 
     def read(self, name, start, end):
         require(0 <= start < end <= self.receipt[name]["size"] and end - start <= CHUNK, "Invalid range")

@@ -2,16 +2,11 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import sys
-import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
@@ -19,25 +14,10 @@ if not __package__:
 
 from integrations.muse.muse_session import session  # noqa: E402
 from integrations.tailscale.bundle import Bundle, invoke, require  # noqa: E402
+from integrations.tailscale.checkpoint import Checkpoint, staging, workspace  # noqa: E402
 from integrations.tailscale.desktop import Desktop  # noqa: E402
 from integrations.tailscale.devices import PORT, address, discover  # noqa: E402
 from integrations.tailscale.muse import Muse  # noqa: E402
-
-
-@contextmanager
-def staging(home):
-    """The private home has space for large files even on hosts with a small /tmp."""
-    root = home / "transfer" / "tailnet"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    require(not root.is_symlink() and not root.stat().st_mode & 0o077, "Expected a private staging directory")
-    with (root / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        # Reap workspaces left by a power loss, only under our exclusive lock.
-        for old in root.glob("job-*"):
-            if old.is_dir() and not old.is_symlink() and time.time() - old.stat().st_mtime > 86400:
-                shutil.rmtree(old)
-        with tempfile.TemporaryDirectory(prefix="job-", dir=root) as directory:
-            yield Path(directory)
 
 
 def report(**values):
@@ -70,12 +50,47 @@ class Endpoint:
         return self.bundle.restore(self.client, self.profile)
 
 
+def resumable(home, command, *, job=None, options=None):
+    with workspace(home) as root:
+        if job:
+            checkpoint = Checkpoint(root, job)
+            status = checkpoint.load()
+            if status != "pending":
+                report(status=status)
+                return
+            options = checkpoint.state["options"]
+        else:
+            checkpoint = Checkpoint.begin(root, options)
+        report(status="resume_ready", job=checkpoint.job, expires=checkpoint.state["expires"])
+        host = address(options["desktop"])
+        with session(command) as client:
+            ep = Endpoint(client, checkpoint.directory, **options["endpoint"])
+            Muse(host, options["port"]).run(ep, checkpoint, restarting=bool(job))
+        checkpoint.clear()
+        report(status="verified", job=checkpoint.job, receipt=ep.bundle.receipt)
+
+
 def main():
+    command = ROOT.parent / "bin/genomi"
+    home = command.parent.parent
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if sys.argv[1:2] == ["resume"]:
+        parser = argparse.ArgumentParser(description="Continue only the specified pending Muse transfer.")
+        parser.add_argument("job")
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            resumable(home, command.resolve(strict=True), job=args.job)
+        except BlockingIOError:
+            report(status="busy")
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=["desktop", "muse"])
     parser.add_argument("--desktop", type=address, help="The chosen desktop's Tailscale IPv4 on Muse")
     parser.add_argument("--peer", help="Muse's exact Tailscale name or IPv4 on the desktop")
     parser.add_argument("--proxy-port", type=int, help="HTTP proxy port of the native Muse Tailscale connector")
+    parser.add_argument("--auto-resume", action="store_true",
+                        help="Keep a private, six-hour Muse checkpoint for the native scheduler")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--send-snapshot", help="Exact approved, currently selected snapshot")
     action.add_argument("--receive-profile", help="Confirmed receiving nickname")
@@ -86,19 +101,19 @@ def main():
     if args.role == "muse":
         if not args.desktop or not 1 <= (args.proxy_port or 0) <= 65535 or args.peer:
             parser.error("Muse needs --desktop and the native connector's --proxy-port")
-    elif args.desktop or args.proxy_port is not None:
-        parser.error("The desktop discovers its address from Tailscale")
+    elif args.desktop or args.proxy_port is not None or args.auto_resume:
+        parser.error("The desktop accepts no Muse connector or scheduling options")
     if args.recipient and not args.send_snapshot:
         parser.error("--recipient pins the receiver when sending")
     if args.role == "desktop":
         local, peer = discover(args.peer or "muse")
-    command = (ROOT.parent / "bin/genomi").resolve(strict=True)
-    home = command.parent.parent
-    os.umask(0o077)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    command = command.resolve(strict=True)
+    options = dict(snapshot=args.send_snapshot, profile=args.receive_profile,
+                   journal=args.with_journal, pin=args.recipient)
+    if args.auto_resume:
+        return resumable(home, command, options=dict(desktop=args.desktop, port=args.proxy_port, endpoint=options))
     with staging(home) as directory, session(command) as client:
-        ep = Endpoint(client, directory, snapshot=args.send_snapshot, profile=args.receive_profile,
-                      journal=args.with_journal, pin=args.recipient)
+        ep = Endpoint(client, directory, **options)
         if args.role == "desktop":
             with Desktop(local, peer, ep) as server:
                 report(status="listening", desktop=local, peer=peer, port=PORT, recipient=ep.recipient)
