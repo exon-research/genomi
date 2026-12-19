@@ -265,8 +265,9 @@ def test_resume_matches_actual_prefix_and_expires(tmp_path, monkeypatch):
         path.touch(mode=0o600)
         path.write_bytes(original[:4567])
         checkpoint = Checkpoint.begin(root, {})
-        with pytest.raises(ValueError, match="pending"):
-            Checkpoint.begin(root, {})
+        assert Checkpoint.begin(root, {}).job == checkpoint.job
+        with pytest.raises(ValueError, match="different transfer"):
+            Checkpoint.begin(root, {"desktop": "100.64.0.2"})
         target = Bundle(checkpoint.directory, False)
         target.accept(source.receipt, recovering=True)
 
@@ -309,17 +310,37 @@ def test_scheduled_resume_runs_only_once_for_approved_job(tmp_path, monkeypatch,
     monkeypatch.setattr(transfer.os, "umask", lambda _: None)
     monkeypatch.setattr(transfer.signal, "signal", lambda *_: None)
     monkeypatch.setattr(transfer.sys, "argv", ["transfer.py", "muse", "--desktop", "100.64.1.1",
-                                              "--proxy-port", "3130", "--auto-resume",
+                                              "--proxy-port", "3130",
                                               "--confirmed-by-user", "--send-snapshot", "approved"])
+    transfer.main()
+    plan = json.loads(capsys.readouterr().out)
+    job = plan["job"]
+    assert plan["status"] == "schedule_required"
+    assert plan["cron"]["interval_minutes"] == 10
+    assert plan["cron"]["name"] == "genomi-transfer-" + job
+    assert plan["cron"]["command"] == ["python3", "muse_transfer.py", "resume", job]
+    transfer.main()
+    assert json.loads(capsys.readouterr().out) == plan
+    resume = plan["cron"]["command"][1:]
+    monkeypatch.setattr(transfer.sys, "argv", resume)
+    transfer.main()
+    assert json.loads(capsys.readouterr().out) == plan
+    assert calls == []
+    monkeypatch.setattr(transfer.sys, "argv", resume + ["--cron-id", "muse-task-1"])
     with pytest.raises(SystemExit):
         transfer.main()
-    job = json.loads(capsys.readouterr().out)["job"]
-    monkeypatch.setattr(transfer.sys, "argv", ["transfer.py", "resume", job])
+    assert json.loads(capsys.readouterr().out)["status"] == "starting"
+    monkeypatch.setattr(transfer.sys, "argv", resume + ["--cron-id", "other-task"])
+    with pytest.raises(ValueError, match="Different schedule"):
+        transfer.main()
+    monkeypatch.setattr(transfer.sys, "argv", resume)
     with workspace(tmp_path):
         transfer.main()
         assert json.loads(capsys.readouterr().out)["status"] == "busy"
     transfer.main()
-    assert json.loads(capsys.readouterr().out.splitlines()[-1])["status"] == "verified"
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result["status"] == "verified"
+    assert result["delete_cron"] == "muse-task-1"
     transfer.main()
     assert json.loads(capsys.readouterr().out)["status"] == "inactive"
     assert calls == [(job, "approved", "100.64.1.1", restart) for restart in (False, True)]

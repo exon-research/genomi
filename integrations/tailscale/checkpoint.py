@@ -70,12 +70,39 @@ class Checkpoint:
             if private_dir(path.parent) and regular(path):
                 prior = json.loads(path.read_text())
                 if prior["expires"] > time.time():
-                    raise ValueError("Resume the pending transfer " + path.parent.name[4:])
+                    require(prior["options"] == options, "A different transfer is pending")
+                    current = cls(root, path.parent.name[4:])
+                    current.state = prior
+                    return current
                 shutil.rmtree(path.parent)
         current = cls(root, secrets.token_hex(16))
         current.directory.mkdir(mode=0o700)
         current.update(options=options, nonce=secrets.token_hex(16), expires=int(time.time()) + LIFETIME)
         return current
+
+    def schedule(self):
+        """The Muse agent owns the native cron tool. Give it one idempotent task."""
+        return {
+            "status": "scheduled" if self.state.get("cron_id") else "schedule_required",
+            "job": self.job,
+            "cron": {
+                "name": "genomi-transfer-" + self.job,
+                "interval_minutes": 10,
+                "expires": self.state["expires"],
+                "command": ["python3", "muse_transfer.py", "resume", self.job],
+                **({"id": self.state["cron_id"]} if self.state.get("cron_id") else {}),
+            },
+        }
+
+    def bind(self, cron_id):
+        current = self.state.get("cron_id")
+        if cron_id is not None:
+            require(cron_id.strip() == cron_id and 0 < len(cron_id) <= 256 and cron_id.isprintable(),
+                    "Invalid cron ID")
+            require(not current or current == cron_id, "Different schedule already registered")
+            if not current:
+                self.update(cron_id=cron_id)
+        return self.state.get("cron_id")
 
     def update(self, **fields):
         self.state.update(fields)

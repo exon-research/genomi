@@ -88,11 +88,13 @@ the report for comparison.
 
 Network retries continue from confirmed blocks for up to ten minutes
 of lost connectivity. Each desktop listener has a six-hour lifetime.
-For VM replacements, request automatic resumption on Muse while keeping
-the desktop listener running. Muse adds `--auto-resume` to its command
-and uses its scheduler to run `python3 muse_transfer.py resume "$JOB"`
-for the specific `resume_ready` job when interrupted. The scheduled checks
-may count toward Muse usage. A fresh Tailscale prompt still needs approval.
+Muse automatically sets up recovery during the transfer confirmation.
+The installed skill registers a single native Muse cron task, checks its
+ID and starts the worker immediately. Every ten minutes this task can
+resume the same transfer after a VM replacement. Scheduled wake-ups may
+count toward Muse usage. The desktop listener must remain running and a
+fresh Tailscale prompt still needs approval. Muse removes the scheduled
+task when the transfer ends.
 
 Muse saves the approved options and partial ciphertext in the private
 Genomi home. It checks the recipient, receipt and downloaded prefix

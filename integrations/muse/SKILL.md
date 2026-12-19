@@ -73,7 +73,10 @@ the VM's proxy host from its environment. Respect the authorization prompt. Do n
 From this installed skill directory run the appropriate command with
 Python 3.11+. For a synthetic check alone, coordinate the desktop check
 and run `python3 muse_check.py muse "$DESKTOP" --proxy-port "$PORT"`.
-To migrate after confirmation, start only one of these commands.
+For each migration include automatic restart recovery in the same transfer
+confirmation. Mention that scheduled agent checks may consume Muse usage.
+Reuse confirmed choices. Resolve the address and connector port yourself.
+After confirmation, prepare one transfer with the matching command.
 
 ```bash
 python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --receive-profile "$PROFILE" --confirmed-by-user
@@ -81,29 +84,32 @@ python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --send-s
 ```
 
 Use `--with-journal` on both computers only when approved. Pin a previously
-confirmed receiver with `--recipient "$RECIPIENT"` when sending. Keep the
-process alive during retries. Report success only on `verified`, including
-the snapshot and separate SHA-256 for each ciphertext. If interrupted by
-a process exit, check the receiver's state before starting a new copy.
+confirmed receiver with `--recipient "$RECIPIENT"` when sending.
 
-### Automatic recovery after a Muse restart
+### Register recovery and start immediately
 
-When the user requests auto-resume, use an updated desktop listener and add
-`--auto-resume` on Muse. Run in the background and keep the private output
-log under the persistent home. On `resume_ready`, use Muse's native cron
-tool to check this single job every ten minutes until its printed expiry
-or the desktop deadline, whichever comes first. Scheduled agent runs may
-consume Muse usage. Keep this task scoped to the approved transfer.
+Handle all scheduling with Muse's native cron tool in this same turn.
+The user only needs to approve the migration and any connector prompts.
 
-At each wake check the log first. If interrupted, run
-`python3 muse_transfer.py resume "$JOB"` in the background with the exact
-printed job ID, appending to the same log. A busy result means a transfer
-already holds the lock. Leave it running. Never schedule the original
-send or receive command. Stop the schedule on verified, inactive, expiry,
-or cancellation. Report success only with the verified receipt. If the
-connector asks for approval, pause and alert the user. If the receipt,
-identity, export or restore cannot be verified, stop and report the
-problem. The desktop listener must remain running.
+1. For `schedule_required`, find the task by the returned `cron.name` and
+   reuse it or create exactly one. For `scheduled`, verify the existing ID.
+   Use the supplied interval and expiry. The scheduled agent should follow
+   step 3 below in this skill directory for this job only. Give it the
+   returned resume command, expiry, and its unique task name. Keep personal
+   data, IPs, keys and the initial migration command out of cron.
+2. Verify the task exists and is enabled. Immediately run the returned
+   `cron.command` with `--cron-id` and the actual native task ID in the
+   background. Append output to a private log under persistent home named
+   for this job. If scheduling fails, report that and leave the job pending.
+3. On each wake, inspect this job's log. If the worker was interrupted,
+   run the same resume command in the background with the same cron ID.
+   A busy result needs no action. Never start another transfer. Pause and
+   notify the user if connector approval is needed. Stop on verification,
+   expiry, cancellation, inactive status or an identity or integrity error.
+4. Delete this exact cron task on termination and confirm removal. Report
+   success only on `verified`, including the restored snapshot and SHA-256
+   for each ciphertext. Remove the temporary log after recording the receipt.
+   The desktop listener must stay running until verification.
 
 ## Manual file transfer in either direction
 

@@ -50,24 +50,28 @@ class Endpoint:
         return self.bundle.restore(self.client, self.profile)
 
 
-def resumable(home, command, *, job=None, options=None):
+def resumable(home, command, job, cron_id):
     with workspace(home) as root:
-        if job:
-            checkpoint = Checkpoint(root, job)
-            status = checkpoint.load()
-            if status != "pending":
-                report(status=status)
-                return
-            options = checkpoint.state["options"]
-        else:
-            checkpoint = Checkpoint.begin(root, options)
-        report(status="resume_ready", job=checkpoint.job, expires=checkpoint.state["expires"])
+        checkpoint = Checkpoint(root, job)
+        status = checkpoint.load()
+        if status != "pending":
+            report(status=status, job=job)
+            return
+        schedule = checkpoint.bind(cron_id)
+        if not schedule:
+            report(**checkpoint.schedule())
+            return
+        options = checkpoint.state["options"]
         host = address(options["desktop"])
+        restarting = checkpoint.state.get("started", False)
         with session(command) as client:
             ep = Endpoint(client, checkpoint.directory, **options["endpoint"])
-            Muse(host, options["port"]).run(ep, checkpoint, restarting=bool(job))
+            if not restarting:
+                checkpoint.update(started=True)
+            report(status="resuming" if restarting else "starting", job=job, cron_id=schedule)
+            Muse(host, options["port"]).run(ep, checkpoint, restarting=restarting)
         checkpoint.clear()
-        report(status="verified", job=checkpoint.job, receipt=ep.bundle.receipt)
+        report(status="verified", job=job, receipt=ep.bundle.receipt, delete_cron=schedule)
 
 
 def main():
@@ -78,9 +82,10 @@ def main():
     if sys.argv[1:2] == ["resume"]:
         parser = argparse.ArgumentParser(description="Continue only the specified pending Muse transfer.")
         parser.add_argument("job")
+        parser.add_argument("--cron-id", help="ID returned by Muse after registering the recovery task")
         args = parser.parse_args(sys.argv[2:])
         try:
-            resumable(home, command.resolve(strict=True), job=args.job)
+            resumable(home, command.resolve(strict=True), args.job, args.cron_id)
         except BlockingIOError:
             report(status="busy")
         return
@@ -89,8 +94,6 @@ def main():
     parser.add_argument("--desktop", type=address, help="The chosen desktop's Tailscale IPv4 on Muse")
     parser.add_argument("--peer", help="Muse's exact Tailscale name or IPv4 on the desktop")
     parser.add_argument("--proxy-port", type=int, help="HTTP proxy port of the native Muse Tailscale connector")
-    parser.add_argument("--auto-resume", action="store_true",
-                        help="Keep a private, six-hour Muse checkpoint for the native scheduler")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--send-snapshot", help="Exact approved, currently selected snapshot")
     action.add_argument("--receive-profile", help="Confirmed receiving nickname")
@@ -101,25 +104,24 @@ def main():
     if args.role == "muse":
         if not args.desktop or not 1 <= (args.proxy_port or 0) <= 65535 or args.peer:
             parser.error("Muse needs --desktop and the native connector's --proxy-port")
-    elif args.desktop or args.proxy_port is not None or args.auto_resume:
+    elif args.desktop or args.proxy_port is not None:
         parser.error("The desktop accepts no Muse connector or scheduling options")
     if args.recipient and not args.send_snapshot:
         parser.error("--recipient pins the receiver when sending")
-    if args.role == "desktop":
-        local, peer = discover(args.peer or "muse")
     command = command.resolve(strict=True)
     options = dict(snapshot=args.send_snapshot, profile=args.receive_profile,
                    journal=args.with_journal, pin=args.recipient)
-    if args.auto_resume:
-        return resumable(home, command, options=dict(desktop=args.desktop, port=args.proxy_port, endpoint=options))
+    if args.role == "muse":
+        with workspace(home) as root:
+            request = dict(desktop=args.desktop, port=args.proxy_port, endpoint=options)
+            report(**Checkpoint.begin(root, request).schedule())
+        return
+    local, peer = discover(args.peer or "muse")
     with staging(home) as directory, session(command) as client:
         ep = Endpoint(client, directory, **options)
-        if args.role == "desktop":
-            with Desktop(local, peer, ep) as server:
-                report(status="listening", desktop=local, peer=peer, port=PORT, recipient=ep.recipient)
-                server.wait()
-        else:
-            Muse(args.desktop, args.proxy_port).run(ep)
+        with Desktop(local, peer, ep) as server:
+            report(status="listening", desktop=local, peer=peer, port=PORT, recipient=ep.recipient)
+            server.wait()
         receipt = ep.bundle.receipt
     report(status="verified", receipt=receipt)
 
