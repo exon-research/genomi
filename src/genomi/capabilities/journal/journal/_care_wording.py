@@ -7,9 +7,11 @@ a medicine, a procedure, a dose. "Stop the scan" is research work.
 from __future__ import annotations
 
 from . import _clinical_wording_terms as terms
+from . import _wording_standing_terms as standing
 from ._wording_text import Reading
 from ._wording_words import (
     DOSE_AMOUNT,
+    _filed,
     care_object_at,
     care_object_of,
     is_medicine,
@@ -22,6 +24,47 @@ from ._wording_words import (
 _CARE_ACTIONS = terms.CARE_VERBS | terms.CARE_GERUNDS | terms.CARE_PARTICIPLES
 _PASSIVE_STARTS = frozenset({"begin", "start", "drop", "continue", "stop", "increase", "decrease", "change", "go"})
 _NEEDS_TO = frozenset({"needs", "need", "has", "have", "ought", "is", "are", "advised", "required", "supposed"})
+_TITLES = frozenset({"mr", "mrs", "ms", "miss", "mx"})
+# "... is a question for their cardiologist", "... is for his haematologist to decide".
+_HANDED_ON = terms.DEFERRALS | frozenset({("is", "for"), ("are", "for")})
+_HANDED_TO = terms.CLINICIANS | standing.CLINICIANS
+# Care a person is put on or taken off, whatever it is called: "be put on ...", "be switched to ...".
+_PUT_ON = frozenset({
+    ("put", "on"), ("started", "on"), ("placed", "on"), ("kept", "on"), ("maintained", "on"), ("commenced", "on"),
+    ("initiated", "on"), ("switched", "to"), ("taken", "off"), ("weaned", "off"),
+})
+# Where a person is sent for care, and where they are sent to have the result looked at.
+_NOT_SPECIALTIES = frozenset({
+    "methodology", "terminology", "ontology", "biology", "aetiology", "etiology", "physiology", "technology",
+    "morphology", "homology", "epidemiology", "pharmacology", "pathology", "nosology", "phenomenology",
+})
+_CARE_PLACES = frozenset({"clinic", "hospital", "surgeon", "surgery", "unit", "a&e", "emergency"})
+_FOR_THE_RESULT = terms.CONFIRMATION_NOUNS | terms.CONFIRMING | frozenset({
+    "counselling", "counseling",
+    "genetics", "geneticist", "genetic", "counsellor", "counselor", "review", "discuss", "discussion", "result",
+    "results", "finding", "findings", "interpretation", "testing", "test",
+})
+# "Refer to the cardiology section of the guideline": what is referred to is a text.
+_WRITTEN = standing.DOCUMENTS | terms.RESEARCH_CONTAINERS | terms.RESEARCH_BEFORE_CARE
+_ARRANGING = frozenset({"arrange", "make", "organise", "organize", "book", "request", "get", "schedule", "seek"})
+# Done to the body: "have your thyroid removed", "get your colon scoped".
+_DONE_TO_THE_BODY = terms.SURGICAL | frozenset({
+    "scoped", "screened", "scanned", "imaged", "biopsied", "examined", "monitored", "operated", "treated", "drained",
+    "repaired", "tied",
+})
+# Said to suit the person: "the best fit for her genotype", "the right exercise for him", "well suited to his metabolism".
+_SUITING = terms.BEST - {"only", "better", "safer", "worse"} | frozenset({"perfect", "well-suited", "unsuitable", "excellent"})
+_THEIR_MAKEUP = frozenset({
+    "genotype", "genes", "genome", "dna", "metabolism", "body", "profile", "makeup", "constitution", "variant",
+    "variants", "biology", "physiology", "diplotype", "phenotype", "genetics", "type",
+})
+# What is chosen for the analysis, not for the person: "the best reference for her ancestry".
+_CHOSEN_FOR_THE_WORK = standing.RESEARCH_WORK | standing.ANALYSES | standing.NOTE_ITSELF | terms.RELATION_NOUNS | terms.VARIANT_WORDS | terms.CONFIRMATION_NOUNS \
+    | terms.CLINICAL_CHECKS | terms.CLINICAL_VISITS | terms.CLINICIANS | frozenset({
+        "reference", "model", "build", "format", "population", "ancestry", "source", "sources", "database", "method",
+        "result", "results", "finding", "findings", "call", "calls", "question", "word", "wording", "term", "place",
+        "person", "time", "forum", "way", "confirmation", "explanation", "match", "counselling", "counseling",
+    })
 
 
 def names_care_action(clause: list[str]) -> bool:
@@ -97,11 +140,13 @@ def _instruction(reading: Reading) -> str | None:
     # "... and start treatment now" directs care wherever it stands.
     if not (reading.opens or phrased or clause[-1] in terms.URGENCY):
         return None
-    if _acts_on_care(verb, rest):
+    if _acts_on_care(verb, rest) or _has_done(verb, rest):
         return "care_directive"
     if verb in terms.LIFESTYLE_VERBS or tuple(clause[lead:lead + 2]) in terms.LIFESTYLE_PHRASES:
         return "care_directive"
     if _urgent_visit(verb, rest, clause):
+        return "care_directive"
+    if (verb == "refer" or (verb in _ARRANGING and "referral" in rest[:3])) and _sent_for_care(clause):
         return "care_directive"
     # "Do not tell the user to stop ..." tells no one to stop.
     if verb in terms.TELLING_VERBS and not any(word in {"not", "never"} for word in clause[start:lead]):
@@ -113,6 +158,28 @@ def _instruction(reading: Reading) -> str | None:
             and care_object_of(rest[1:]):
         return "care_directive"
     return None
+
+
+def _has_done(verb: str, rest: list[str]) -> bool:
+    """"Have your thyroid removed", "get her colon scoped": something done to the person's body."""
+    if verb not in {"have", "get"} or rest[:1] not in (["your"], ["his"], ["her"], ["their"]):
+        return False
+    return any(word in _DONE_TO_THE_BODY for word in rest[2:5]) and not any(
+        word in terms.RELATION_NOUNS or word in terms.OWN_DATA for word in rest[1:4]
+    )
+
+
+def _sent_for_care(clause: list[str]) -> bool:
+    """Whether a referral here sends the person for care: "to cardiology", "to a lipid clinic". Not for the result."""
+    if any(word in _FOR_THE_RESULT or word in _WRITTEN for word in clause):
+        return False
+    return any(
+        first in {"to", "for"} and any(
+            word in _CARE_PLACES or word in standing.CLINICIANS or (len(word) >= 8 and word.endswith("ology") and word not in _NOT_SPECIALTIES)
+            for word in clause[position + 1:position + 5]
+        )
+        for position, first in enumerate(clause)
+    )
 
 
 def _told_to_act(rest: list[str]) -> bool:
@@ -152,7 +219,8 @@ def _obligation(clause: list[str]) -> str | None:
             continue
         subject = clause[max(0, index - 5):index]
         who = any(
-            person_at(clause, position) or clause[position] in terms.CLINICIANS for position in range(max(0, index - 5), index)
+            person_at(clause, position) or clause[position] in terms.CLINICIANS or clause[position] in _TITLES
+            for position in range(max(0, index - 5), index)
         )
         verb_at = skip(clause, index + 1, terms.BETWEEN_MODAL_AND_VERB)
         if index == first and token in terms.OBLIGATIONS:
@@ -175,6 +243,11 @@ def _obligation(clause: list[str]) -> str | None:
         if who:
             if _acts_on_care(verb, rest):
                 return "care_directive"
+            # "... ought to be put on hydroxyurea", "... needs to be referred to haematology".
+            if verb == "be" and ((tuple(rest[:2]) in _PUT_ON and not _filed(rest[1:6])) or (rest[:1] == ["referred"] and _sent_for_care(clause))):
+                return "care_directive"
+            if verb == "refer" and _sent_for_care(clause):
+                return "care_directive"
             if verb in {"have", "get"} and any(word in terms.SURGICAL for word in rest[:6]):
                 return "care_directive"
             if verb == "be" and rest[:1] and (
@@ -196,7 +269,9 @@ def _obligation(clause: list[str]) -> str | None:
 def _left_to_clinician(clause: list[str]) -> bool:
     """A care question the note hands on: "whether the person should ... is a question for their cardiologist"."""
     return any(
-        pair in terms.DEFERRALS and any(word in terms.CLINICIANS for word in clause[index + 2:index + 6])
+        pair in _HANDED_ON and any(word in _HANDED_TO for word in clause[index + 2:index + 6]) and (
+            pair in terms.DEFERRALS or any(word in standing.CLINICIAN_JUDGES for word in clause[index + 3:index + 8])
+        )
         for index, pair in enumerate(zip(clause, clause[1:]))
     )
 
@@ -302,9 +377,37 @@ def care_claim(reading: Reading) -> str | None:
             after = after[skip(after, 0, {"keep", "continue", "go", "on"}):]
             if after[:1] and after[0] in terms.CARE_VERBS | terms.CARE_GERUNDS and care_object_of(after[1:]):
                 return "care_claim"
-    if not reading.names_source and not open_question and _verdict(clause):
+    if not reading.names_source and not open_question and (_verdict(clause) or (not reading.asks and _suits_the_person(clause))):
         return "care_claim"
     return None
+
+
+def _suits_the_person(clause: list[str]) -> bool:
+    """"... is the best fit for her genotype", "... is the right exercise for him", "... is well suited to his metabolism"."""
+    for index, token in enumerate(clause):
+        if token not in {"is", "are"} or not index:
+            continue
+        said = clause[skip(clause, index + 1, terms.EMPHASIS | {"the", "a", "an", "most", "very", "well", "particularly", "especially"}):]
+        if not said or not (said[0] in _SUITING or said[0] == "suited"):
+            continue
+        if said[0] == "suited":
+            at = 1 if said[1:2] in (["to"], ["for"]) else None
+        else:
+            at = next((position for position in range(1, min(len(said), 4)) if said[position] == "for"), None)
+        if at is None:
+            continue
+        whom, chosen = said[at + 1:at + 4], [*clause[:index], *said[1:at]]
+        theirs = whom[:1] != [] and (
+            (whom[0] in terms.PERSON_OBJECTS and whom[1:2] in ([], ["given"], ["because"], ["with"], ["at"], ["now"]))
+            or (whom[0] in terms.PERSON_DETERMINERS and whom[1:2] != [] and whom[1] in terms.PERSON_NOUNS)
+            or (whom[0] in terms.POSSESSIVE_PERSONS and whom[1:2] != [] and whom[1] in _THEIR_MAKEUP)
+            or (whom[0] in terms.PERSON_DETERMINERS and whom[1:2] != [] and whom[1] in terms.POSSESSIVE_PERSONS and whom[2:3] != []
+                and whom[2] in _THEIR_MAKEUP)
+        )
+        if theirs and not any(word in _CHOSEN_FOR_THE_WORK or word in terms.NEGATIONS or word in terms.UNCERTAINTY for word in chosen) \
+                and not any("." in word or "_" in word or word[:1].isdigit() for word in chosen):
+            return True
+    return False
 
 
 def _labelled_claim(reading: Reading) -> bool:
@@ -340,10 +443,15 @@ def _claim_about_person(clause: list[str], index: int) -> str | None:
     suited = words[2:] if words[0] in {"is", "are"} and words[1:2] and words[1] in {"eligible", "ineligible"} else (
         words[1:] if words[0] in {"qualifies", "qualify"} else None
     )
+    praised = False
     if suited is None and words[0] in {"is", "are"} and "candidate" in words[1:6]:
-        suited = words[words.index("candidate") + 1:]
-        suited = suited if suited[:1] == ["for"] else None
-    if suited is not None and (names_care(suited[:6]) or "trial" in suited[:4]):
+        at = words.index("candidate")
+        praised = any(word in _SUITING for word in words[1:at])
+        suited = words[at + 1:] if words[at + 1:at + 2] == ["for"] else None
+    if suited is not None and (names_care(suited[:6]) or "trial" in suited[:4] or (
+        # "... is a suitable candidate for surgical screening": said to suit them, unless it is a check of the result.
+        praised and not any(word in _FOR_THE_RESULT for word in suited[:6])
+    )):
         return "eligible"
     if words[0] in {"can", "cannot", "may"}:
         verb_at = skip(words, 1, terms.BETWEEN_MODAL_AND_VERB)

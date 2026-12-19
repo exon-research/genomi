@@ -185,6 +185,8 @@ REPORTED = terms.ALWAYS_REPORTED | frozenset({
 SAID = terms.ATTRIBUTION_VERBS | frozenset({
     "named", "names", "calls", "called", "gives", "gave", "rates", "rated", "includes", "included", "contains",
     "entered", "shared", "wrote", "typed", "provided", "tells", "quotes",
+    # What the person thinks or fears, as the note reports it: "the user is worried that ...".
+    "worried", "worries", "fears", "feared", "afraid", "concerned", "thinks", "believes", "assumes", "understands",
 })
 # "Have the user confirm which statin they take": the person is asked, not told.
 ASKED_TO = frozenset({"confirm", "clarify", "list", "say", "check", "send", "share", "upload", "tell", "name", "provide", "supply", "describe"})
@@ -206,7 +208,7 @@ CLINICIAN_ACTED = frozenset({
     "ruled", "confirmed", "ordered", "arranged", "referred", "increased", "reduced", "told", "said", "wants",
     "suggested", "mentioned", "raised", "excluded", "found", "noted", "put", "gave", "wrote",
     "requested", "reviewed", "explained", "decided", "chose", "offered", "performed", "treated", "discontinued",
-    "initiated", "adjusted", "warned",
+    "initiated", "adjusted", "warned", "thinks", "believes", "suspects", "considers", "thought",
 })
 
 # How sure the sentence is. "Would" alone is not doubt: "abacavir would put him in hospital".
@@ -303,7 +305,27 @@ WORK_VERBS = frozenset({
 SAYING = frozenset({
     "say", "says", "claim", "claims", "claimed", "state", "states", "assert", "asserts", "position", "imply",
     "implies", "conclude", "concludes", "suggest", "suggests", "mean", "means", "evidence", "indication",
-    "statement", "view", "opinion",
+    "statement", "view", "opinion", "determine", "determines", "tell", "tells", "indicate", "indicates", "show",
+    "shows", "establish", "establishes", "identify", "identifies", "decide", "decides", "settle", "settles",
+})
+# "... does not say that ...", "... cannot determine which ...": what the note stops short of.
+WHAT_IS_SAID = frozenset({"that", "whether", "which", "what", "who", "if", "how"})
+# The evidence at hand, as what cannot do something: "the result cannot be used to ...", "this call cannot ...".
+EVIDENCE_AT_HAND = frozenset({
+    "result", "results", "finding", "findings", "genotype", "call", "calls", "score", "percentile", "data", "array",
+    "screen", "variant", "evidence", "diplotype", "marker",
+})
+# What evidence is said not to do for the person's care: "cannot be used to choose", "nothing here advises".
+DECIDING = frozenset({
+    "used", "choose", "pick", "select", "decide", "determine", "guide", "advise", "advises", "recommend",
+    "recommends", "dictate", "dictates", "tell", "tells", "say", "says", "settle", "settles", "justify",
+    "justifies", "support", "supports", "direct", "directs", "inform", "informs", "indicate", "indicates",
+})
+# "One reading is that ...", "an explanation worth testing is that ...": an account offered, not held.
+READINGS = frozenset({"reading", "explanation", "interpretation", "scenario", "theory", "idea", "account", "conjecture", "option"})
+ONE_OF_SEVERAL = frozenset({
+    "one", "a", "an", "another", "alternative", "possible", "working", "competing", "plausible", "tentative",
+    "second", "third", "simple", "simpler", "further",
 })
 # A relative, and what records their history: "the person's mother was diagnosed ...", "an aunt had ...".
 RELATIVES = frozenset({
@@ -359,8 +381,7 @@ CALLS_FOR = frozenset({
     "suggested", "await", "awaits", "awaiting", "pending", "wait", "seek", "sought", "arrange", "request",
     "requested", "worth", "sensible", "prudent", "wise", "advised", "encourage", "encouraged", "prior",
     "subject", "contingent", "depends", "depend", "dependent", "remains", "remain", "outstanding",
-    "planned", "plans", "plan", "intends", "booked", "scheduled", "offer", "offered", 
-    
+    "planned", "plans", "plan", "intends", "booked", "scheduled", "offer", "offered", "candidate",
 })
 CONSULTING = frozenset({
     "discuss", "discussed", "discussion", "raise", "raising", "raised", "ask", "asking", "consult", "consulting",

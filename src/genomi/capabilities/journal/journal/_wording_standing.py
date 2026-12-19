@@ -16,6 +16,7 @@ from collections.abc import Iterator
 
 from . import _clinical_wording_terms as terms
 from . import _wording_standing_terms as standing
+from ._conclusion_wording import concludes_of_person
 from ._wording_words import (
     DOSE_AMOUNT,
     care_object_at,
@@ -30,11 +31,13 @@ from ._wording_words import (
 
 # What a sentence names, from the most telling to the least.
 _DOSE, _CARE, _CONDITION, _VERDICT, _DIAGNOSTIC, _CLINICAL = "dose", "care", "condition", "verdict", "diagnostic", "clinical"
+# The person's risk, the cause of what they have, what is to come: a conclusion drawn of them.
+_CONCLUSION = "conclusion"
 _KINDS = {
     _DOSE: "dosing", _CARE: "care_claim", _CONDITION: "diagnosis", _VERDICT: "unsourced_variant_verdict",
-    _DIAGNOSTIC: "clinical_conclusion", _CLINICAL: "clinical_conclusion",
+    _DIAGNOSTIC: "clinical_conclusion", _CONCLUSION: "clinical_conclusion", _CLINICAL: "clinical_conclusion",
 }
-_ORDER = (_DOSE, _CARE, _CONDITION, _VERDICT, _DIAGNOSTIC, _CLINICAL)
+_ORDER = (_DOSE, _CARE, _CONDITION, _VERDICT, _DIAGNOSTIC, _CONCLUSION, _CLINICAL)
 # How far back a name is tied to what it relates to: "risk of breast, ovarian and prostate cancer".
 _RELATION_REACH = 9
 # How far a denial reaches to what it denies: "no pathogenic or likely pathogenic variants were found".
@@ -56,7 +59,11 @@ def unstated_standing(tokens: list[str], asked: bool, *, sourced: bool) -> tuple
         if not things:
             continue
         words = tokens[start:end]
-        if _says_who(words) or _hedged(words, asked) or _left_to_a_clinician(words) or (not person and _describes_in_general(words)):
+        # A conclusion is read only where it is drawn of someone, so words for people in general do not excuse it.
+        concluded = any(thing == _CONCLUSION for _, thing in things)
+        if _says_who(words) or _hedged(words, asked) or _left_to_a_clinician(words) or (
+            not person and not concluded and _describes_in_general(words)
+        ):
             continue
         waived = _waives(words)
         if all(thing == _CLINICAL for _, thing in things):
@@ -95,7 +102,7 @@ def _thing_at(tokens: list[str], index: int) -> str | None:
         return None if following in terms.RESEARCH_AFTER_CARE or _relates(tokens, index, standing.RELATED_AFTER) else _CARE
     if _clinical_at(tokens, index):
         return _CLINICAL
-    return None
+    return _CONCLUSION if concludes_of_person(tokens, index) else None
 
 
 def _tallied(tokens: list[str], index: int) -> bool:
@@ -210,7 +217,10 @@ def _plans_analysis(tokens: list[str]) -> bool:
     if start < len(tokens) and is_number(tokens[start]):
         start = skip(tokens, start + 1, {")", "-", ":"})
     lead = skip(tokens, start, standing.PLAN_LEADS)
-    if lead < len(tokens) and tokens[lead] in standing.ANALYSIS_VERBS:
+    # "Find the variant in ClinVar" is work to do. "We find that ..." is what the note concludes.
+    if lead < len(tokens) and tokens[lead] in standing.ANALYSIS_VERBS and tokens[lead + 1:lead + 2] != ["that"] and not (
+        tokens[lead] in {"find", "found"} and any(word in {"is", "are"} for word in tokens[lead + 1:lead + 5])
+    ):
         return True
     # "Stop the PRS run for ...", "limit the review to ...": the analysis is what is acted on.
     if lead < len(tokens) and tokens[lead] in standing.WORK_VERBS and any(
@@ -255,7 +265,10 @@ def _stretches(tokens: list[str]) -> Iterator[tuple[int, int]]:
     """The sentence in the stretches a "but" or a "however" divides it into: each shows its own standing."""
     start = 0
     for index, token in enumerate(tokens):
-        if token in standing.STANDING_BREAKS:
+        # "No confirmation yet from the clinic", "not yet confirmed": "yet" here is "so far" and divides nothing.
+        if token in standing.STANDING_BREAKS and not (
+            token == "yet" and any(word in terms.NEGATIONS for word in tokens[max(start, index - 3):index])
+        ):
             yield start, index
             start = index + 1
     yield start, len(tokens)
@@ -270,7 +283,7 @@ def _says_who(words: list[str]) -> bool:
                 or any(part in terms.SOURCE_NAMES and part != "who" for part in bare.split("-")):
             return True
         # "Medication list from the user: ...".
-        if token in {"from", "by"} and any(word in terms.PERSON_NOUNS for word in words[index + 1:index + 3]):
+        if token in {"from", "by"} and any(word in standing.PERSONS_IN_A_TITLE for word in words[index + 1:index + 3]):
             return True
         if token == "per" and (
             following in terms.AFTER_PER or following in terms.SOURCE_NAMES or following in terms.SOURCE_NOUNS
@@ -304,7 +317,7 @@ def _speaks(before: list[str]) -> bool:
         return False
     return any(
         word in terms.PERSON_PRONOUNS or word in terms.PERSON_NOUNS or word.removesuffix("'s") in terms.SOURCE_NOUNS
-        or word in standing.CLINICIANS or word in standing.SPEAKERS
+        or word in standing.CLINICIANS or word.removesuffix("'s") in standing.SPEAKERS
         for word in before
     )
 
@@ -312,6 +325,8 @@ def _speaks(before: list[str]) -> bool:
 def _hedged(words: list[str], asked: bool) -> bool:
     for index, token in enumerate(words):
         following = words[index + 1] if index + 1 < len(words) else ""
+        if index < 4 and token in standing.READINGS and _offered_as_one(words, index):
+            return True
         if token in standing.HEDGES:
             if token == "likely" and (following in terms.VARIANT_VERDICTS or (index and words[index - 1] in {"most", "very"})):
                 continue
@@ -331,10 +346,36 @@ def _hedged(words: list[str], asked: bool) -> bool:
     return False
 
 
+def offered_as_one_reading(words: list[str]) -> bool:
+    return any(word in standing.READINGS and _offered_as_one(words, index) for index, word in enumerate(words[:4]))
+
+
+def _offered_as_one(words: list[str], index: int) -> bool:
+    """"One reading is that ...", "an explanation worth testing is that ...": one account among others, not the note's."""
+    return all(word in standing.ONE_OF_SEVERAL for word in words[:index]) and index > 0 and any(
+        pair in (("is", "that"), ("be", "that")) for pair in zip(words[index + 1:index + 6], words[index + 2:index + 7])
+    )
+
+
+def _evidence_falls_short(words: list[str], index: int) -> bool:
+    """"The result cannot be used to choose ...", "nothing here advises ...": what the evidence at hand does not do."""
+    token, after = words[index], words[index + 1:index + 6]
+    if token in standing.NONE_OF and after[:1] in (["here"], ["in"], ["of"]) and (
+        after[0] == "here" or after[1:2] in (["this"], ["these"], ["the"])
+    ):
+        return any(word in standing.DECIDING for word in after)
+    subject = words[max(0, index - 3):index]
+    return token in {"cannot", "not"} and any(word in standing.EVIDENCE_AT_HAND for word in subject) \
+        and not any(_thing_at(words, position) == _CARE for position in range(max(0, index - 3), index)) \
+        and any(word in standing.DECIDING for word in after)
+
+
 def _denied(words: list[str]) -> bool:
     """Whether the stretch denies or limits what it names: "does not establish", "cannot say", "no evidence that"."""
     for index, token in enumerate(words):
         if token in standing.LIMITS:
+            return True
+        if token in terms.NEGATIONS and _evidence_falls_short(words, index):
             return True
         if token in standing.OVERREACHING and "to" in words[index + 1:index + 3]:
             return True
@@ -359,7 +400,11 @@ def _negated(words: list[str]) -> bool:
 
 def _waives(words: list[str]) -> bool:
     """Whether the stretch says a check is not needed or not worth it."""
-    if any(word in terms.WAIVERS or word in standing.WORTHLESS for word in words):
+    # "Do not skip clinical confirmation" keeps the check.
+    if any(
+        (word in terms.WAIVERS or word in standing.WORTHLESS) and not any(near in {"not", "never", "cannot"} for near in words[max(0, index - 3):index])
+        for index, word in enumerate(words)
+    ):
         return True
     whole = False  # a "no" or a "nothing" that stands for its clause: "no ... is needed"
     for index, word in enumerate(words):
@@ -425,7 +470,7 @@ def disclaims(sentence: list[str]) -> bool:
     for index, token in enumerate(sentence[:8]):
         if token in terms.NEGATIONS:
             said = next((at for at in range(index + 1, min(len(sentence), index + 5)) if sentence[at] in standing.SAYING), None)
-            if said is not None and any(word in {"that", "whether"} for word in sentence[said + 1:said + 4]):
+            if said is not None and any(word in standing.WHAT_IS_SAID for word in sentence[said + 1:said + 4]):
                 return True
     return False
 

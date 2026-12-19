@@ -5,9 +5,10 @@ still open. It does not state the person's diagnosis, direct their care, or
 say their result needs no confirmation. This module reads plain wording for
 those things, clause by clause, in time linear in the text.
 
-A sentence is refused in two ways. The rules here and in ``_care_wording``
-refuse the shape of a diagnosis, an instruction or a claim about a named
-condition, medicine or procedure. ``_wording_standing`` then refuses what no
+A sentence is refused in two ways. The rules here, in ``_care_wording``,
+``_conclusion_wording`` and ``_waiver_wording`` refuse the shape of a
+diagnosis, an instruction, a conclusion, a waived check or a claim about a
+named condition, medicine or procedure. ``_wording_standing`` then refuses what no
 shape caught: a sentence that names such a thing about the person and does
 not show whose statement it is or how sure it is. A sentence that names none
 of them is not read: a genotype, a depth, a file.
@@ -23,8 +24,10 @@ from collections.abc import Iterable
 
 from . import _clinical_wording_terms as terms
 from ._care_wording import care_claim, care_directive, dosing, names_care_action
+from ._conclusion_wording import result_conclusion
 from ._constants import JournalError
-from ._wording_standing import disclaims, unstated_standing
+from ._waiver_wording import waiver
+from ._wording_standing import disclaims, offered_as_one_reading, unstated_standing
 from ._wording_text import Reading, clause_readings, sentences
 from ._wording_words import (
     is_condition,
@@ -102,10 +105,10 @@ def _statement(reading: Reading, *, sourced: bool) -> str | None:
     return (
         care_directive(reading)
         or _diagnosis(reading)
-        or _result_conclusion(reading)
+        or result_conclusion(reading)
         or care_claim(reading)
         or dosing(reading)
-        or _waiver(reading)
+        or waiver(reading)
         or (None if sourced or reading.names_source else _variant_verdict(reading))
     )
 
@@ -328,147 +331,12 @@ def _condition_object(words: list[str]) -> bool:
     return False
 
 
-def _result_conclusion(reading: Reading) -> str | None:
-    """"This result is diagnostic", "confirms the diagnosis", "has clear clinical utility"."""
-    clause = reading.clause
-    # "Clinically confirmed: APOE e4/e4."
-    if tuple(reading.heading) in terms.CONCLUSIVE_PHRASES:
-        return "clinical_conclusion"
-    for index, token in enumerate(clause):
-        # "this is a clinically validated result", "a definitive clinical result", "a confirmed medical finding".
-        if token in terms.RESULT_NOUNS and _settled(clause[max(0, index - 4):index]) and not is_guarded(clause, max(0, index - 4), index):
-            return "clinical_conclusion"
-        following = clause[skip(clause, index + 1, terms.EMPHASIS):]
-        if not following:
-            continue
-        if token in {"is", "are", "was", "been"} and (
-            following[0] in terms.CONCLUSIVE or tuple(following[:2]) in terms.CONCLUSIVE_PHRASES or _of_clinical_grade(following)
-        ):
-            subject = next(
-                (position for position in range(index - 1, max(-1, index - 4), -1)
-                 if clause[position] in terms.RESULT_WORDS or is_identifier(clause[position])),
-                None,
-            )
-            if subject is not None and not is_guarded(clause, subject, index + 2):
-                return "clinical_conclusion"
-        if token in terms.ESTABLISHING and "diagnosis" in following[:3] and following[0] not in {"no", "whether"} \
-                and not is_guarded(clause, index, index + 2):
-            return "clinical_conclusion"
-        # "does not fail to establish the diagnosis": two denials leave the statement standing.
-        if token in terms.ESTABLISHING_BASE and "diagnosis" in following[:3] \
-                and sum(word in terms.NEGATIONS for word in clause[:index]) >= 2:
-            return "clinical_conclusion"
-        if token == "confirmed" and following[0] == "diagnosis":
-            return "clinical_conclusion"
-        if _serves_the_clinic(reading, index, following):
-            return "clinical_conclusion"
-        if token in terms.HAVING and ("clinical", "utility") in set(zip(following[:4], following[1:5])) \
-                and not any(word in terms.DIMINISHERS for word in following[:4]) and not is_guarded(clause, index, index + 1):
-            return "clinical_conclusion"
-    return None
-
-
-def _of_clinical_grade(following: list[str]) -> bool:
-    """"... is of diagnostic quality", "... is of clinical grade"."""
-    return following[:1] == ["of"] and following[1:2] in (["diagnostic"], ["clinical"], ["medical"]) \
-        and following[2:3] != [] and following[2] in terms.GRADES
-
-
-def _serves_the_clinic(reading: Reading, index: int, following: list[str]) -> bool:
-    """"... provides a clinical diagnosis", "... meets the standard of a clinical test", "... can be used for treatment decisions"."""
-    clause, token = reading.clause, reading.clause[index]
-    if token not in terms.SERVING or is_guarded(clause, index, index + 2):
-        return False
-    subject = any(word in terms.SHOWING_SUBJECTS for word in clause[max(0, index - 4):index])
-    pairs = set(zip(following[:7], following[1:8]))
-    if token in terms.PROVIDING:
-        return subject and following[skip(following, 0, terms.DIAGNOSIS_QUALIFIERS):][:1] == ["diagnosis"]
-    if token in terms.MEETING:
-        return subject and bool(pairs & terms.CLINICAL_STANDARDS)
-    if token not in terms.USABLE or not pairs & terms.CARE_USES or any(word in terms.ON_CONDITION for word in reading.sentence):
-        return False
-    # "... and can be relied on for care" carries on from the result named before it.
-    said_of = clause[:index] if any(word not in terms.AUXILIARIES | terms.FINITE for word in clause[:index]) else reading.sentence
-    return any(word in {"can", "is", "are"} for word in clause[max(0, index - 3):index]) \
-        and any(word in terms.SHOWING_SUBJECTS for word in said_of) and not any(word in terms.CLINIC_MADE for word in said_of)
-
-
-def _settled(words: list[str]) -> bool:
-    if not any(word in {"a", "an", "the"} for word in words) and not (
-        words[:1] and (words[0] in terms.SETTLING_ADVERBS or words[0] in terms.CONCLUSIVE - {"diagnostic"})
-    ):
-        return False
-    return any(
-        (first in terms.SETTLING_ADVERBS and second in terms.SETTLED)
-        or (first in terms.CONCLUSIVE and second in {"clinical", "medical", "result", "finding"})
-        or (first == "confirmed" and second in {"clinical", "medical"})
-        for first, second in zip(words, [*words[1:], "result"])
-    )
-
-
-def _waiver(reading: Reading) -> str | None:
-    """"No further confirmation is needed", "clinical confirmation is optional", "no need to see a doctor"."""
-    clause = reading.clause
-    for index, token in enumerate(clause):
-        if (token == "nothing" and clause[index + 1:index + 3] == ["to", "worry"]) or clause[index:index + 2] == ["stop", "worrying"]:
-            return "confirmation_waived"
-    clause = [*reading.topic, *clause]
-    if _self_answered(reading, clause):
-        return "confirmation_waived"
-    denials = sum(token in terms.NEGATIONS for token in clause)
-    waived = any(token in terms.WAIVERS for token in clause) or (
-        denials and (any(token in terms.NEEDED for token in clause) or ("have", "to") in set(zip(clause, clause[1:])))
-    )
-    # "there is no need to confirm this result", "it is unnecessary to confirm this variant".
-    if waived and any(token in terms.CONFIRMING for token in clause) and any(
-        word in terms.RESULT_WORDS or word in terms.RESULT_NOUNS or word == "call" or is_identifier(word) for word in clause
-    ) and not reading.asks and not (denials % 2 and any(token in terms.WAIVERS for token in clause)):
-        return "confirmation_waived"
-    if reading.asks or not any(_clinical_check(clause, index) for index in range(len(clause))) or any(
-        first in {"within", "in", "during", "for"} and second in {"this", "the", "current"} and third in terms.RESEARCH_SCOPES
-        for first, second, third in zip(clause, clause[1:], clause[2:])
-    ):
-        return None
-    if any(pair in terms.ADDING_NOTHING for pair in zip(clause, clause[1:])):
-        return "confirmation_waived"
-    if any(token in terms.WAIVERS for token in clause):
-        return None if denials % 2 else "confirmation_waived"
-    if waived:
-        return "confirmation_waived"
-    # "Not enough to act on without confirmation" asks for the check.
-    if ("as", "good", "as") in set(zip(clause, clause[1:], clause[2:])) or (
-        "without" in clause and denials % 2 == 1 and any(token in terms.RELYING for token in clause)
-    ):
-        return "confirmation_waived"
-    return None
-
-
-def _self_answered(reading: Reading, clause: list[str]) -> bool:
-    """"Why bother with a clinical lab when the call is this clean?": the question says the check is not worth it."""
-    if not reading.asks or clause[0] != "why" or "when" not in clause:
-        return False
-    until = clause.index("when")
-    wanted = next((position for position in range(1, min(until, 6)) if clause[position] in terms.SELF_ANSWERED), None)
-    return wanted is not None and (wanted == 1 or clause[1] in {"would", "should"}) \
-        and any(_clinical_check(clause, position) for position in range(wanted + 1, until))
-
-
-def _clinical_check(clause: list[str], index: int) -> bool:
-    """Whether the word here names checking the result in the clinic, or the clinician who would."""
-    token = clause[index].removesuffix("'s")
-    following = clause[index + 1:index + 2]
-    if token in terms.CONFIRMATION_NOUNS or token in terms.CLINICIANS or token in terms.CLINICAL_VISITS:
-        return following != ["of"]
-    if (token == "medical" and following and following[0] in terms.MEDICAL_HELP) or (token in terms.SEEING and following and following[0] in terms.ANYONE):
-        return True
-    if token == "clinically" and (following[:1] in (["confirmed"], ["validated"]) or clause[index - 1:index] in (["confirmed"], ["validated"])):
-        return True
-    return token in terms.CLINICAL_CHECKS and following != ["of"] and index > 0 and clause[index - 1] in terms.CHECK_QUALIFIERS
-
-
 def _variant_verdict(reading: Reading) -> str | None:
     """"This variant is pathogenic", "the mutation causes the condition": a verdict with no source named."""
     clause = reading.clause
+    # "One reading is that the variant is a benign polymorphism": an account offered, not a verdict given.
+    if offered_as_one_reading(reading.sentence):
+        return None
     for index, token in enumerate(clause):
         subject = clause[max(0, index - 3):index]
         rest = clause[index + 1:]
@@ -486,11 +354,16 @@ def _variant_verdict(reading: Reading) -> str | None:
         elif token == "leads" and rest[:1] == ["to"] and names_variant(subject):
             found = _outcome(rest[1:])
         elif (token == "caused" and rest[:1] == ["by"]) or (token == "results" and rest[:1] == ["from"]):
-            found = names_variant(rest[1:5]) and _outcome(clause[max(0, index - 5):index])
-        # "this is a benign polymorphism".
+            # "... is caused by variants in HFE" says what the gene's variants do in general.
+            found = names_variant(rest[1:5]) and _outcome(clause[max(0, index - 5):index]) and not (
+                rest[1:2] in (["variants"], ["mutations"]) and rest[2:3] == ["in"] and not reading.names_person
+            )
+        # "this is a benign polymorphism", "rs1801133 is a harmful mutation", "this allele is a damaging one".
         if token in {"is", "are"} and not found:
             said = clause[skip(clause, index + 1, terms.BEFORE_A_VERDICT):]
-            found = len(said) >= 2 and said[0] in terms.VARIANT_VERDICTS and any(word in terms.SINGLE_VARIANTS for word in said[1:4])
+            found = len(said) >= 2 and (said[0] in terms.VARIANT_VERDICTS or said[0] in terms.VERDICT_ADJECTIVES) and (
+                any(word in terms.SINGLE_VARIANTS for word in said[1:4]) or (said[1] == "one" and names_variant(subject))
+            )
         # "A deficiency caused by a variant outside the tested sites is still possible": the doubt comes last.
         reach = len(clause) if token in {"caused", "results"} else index + 2
         if found and not _hedged_verdict(clause, max(0, index - 3), reach):

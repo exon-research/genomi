@@ -395,6 +395,8 @@ VARIANT_VERDICTS = frozenset({
     "pathogenic", "causal", "causative", "etiologic", "aetiologic", "disease-causing", "deleterious", "harmless",
     "benign",
 })
+# A verdict given as a kind of variant: "a harmful mutation", "a damaging change".
+VERDICT_ADJECTIVES = frozenset({"harmful", "damaging", "faulty", "defective", "culprit", "disease-associated"})
 CAUSING = frozenset({"causes", "cause", "caused", "explains", "explained", "underlies", "drives"})
 # "The user carries a pathogenic variant", "a disease-causing mutation was found": what is there, with a verdict on it.
 PRESENCE = frozenset({
