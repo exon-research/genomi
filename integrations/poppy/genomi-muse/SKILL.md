@@ -1,6 +1,6 @@
 ---
 name: genomi-muse
-description: Install or update Genomi on Muse, check for new versions, and copy an encrypted Active Genome Index to Muse or back to another computer.
+description: Install or update Genomi on Muse, check for new versions, and transfer an encrypted Active Genome Index in either direction via Tailscale or a private file handoff.
 ---
 
 # Genomi on Muse
@@ -41,7 +41,17 @@ Check that Muse can load the installed `genomi` skill and its local stdio
 client. Report any missing runtime permissions or dependencies. Keep the
 server private. Offer a new import or an encrypted transfer, or stop here.
 
-## Transfer either way
+## Automatic transfer with Tailscale
+
+When the user chooses Tailscale, follow the installed Genomi skill's
+Tailscale section. Update first if `muse_transfer.py` is missing.
+Use the native Muse Tailscale connector. Confirm the direction, devices,
+snapshot, receiving profile and optional journal. The desktop listens
+in both directions. Keep the transfer off the public internet. Ask the
+user to sign in when necessary. Respect connector approval prompts.
+Keep network policy changes separate and explicitly authorized.
+
+## Manual file transfer either way
 
 Follow the installed Genomi skill and its Active Genome Index guidance.
 Update both installations first if the transfer operations are missing.

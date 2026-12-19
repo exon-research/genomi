@@ -54,7 +54,39 @@ jobs. For personal work call `g.call("genomi.describe_context")` and check
 current approval. After reconnecting, get explicit approval before reopening
 a stored index. Never store approval or personal observations in skill files.
 
-## Copy an index in either direction
+## Automatic transfer with Tailscale
+
+For a migration between Muse and a signed-in desktop, use the native
+Tailscale connector if the user chooses it. Explain that restoring on Muse
+puts the private index on its cloud computer. Read the focused Active
+Genome Index skill. Confirm the direction, two devices, sending snapshot,
+receiving profile and whether to include the journal. Get approval for
+the current sender's index in this chat. Keep both originals and existing
+files. For a replacement use the separate manual confirmations below.
+
+The desktop agent starts the listener described in `docs/muse.md`.
+Use the connector's approved device list to resolve the chosen desktop's
+Tailscale IPv4. If unavailable, use the address from that listener. Use
+the native connector's loopback HTTP proxy port. Respect its authorization
+prompt. Do not edit network policies or expose a public port.
+
+From this installed skill directory run the appropriate command with
+Python 3.11+. For a synthetic check alone, coordinate the desktop check
+and run `python3 muse_check.py muse "$DESKTOP" --proxy-port "$PORT"`.
+To migrate after confirmation, start only one of these commands.
+
+```bash
+python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --receive-profile "$PROFILE" --confirmed-by-user
+python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --send-snapshot "$SNAPSHOT" --confirmed-by-user
+```
+
+Use `--with-journal` on both computers only when approved. Pin a previously
+confirmed receiver with `--recipient "$RECIPIENT"` when sending. Keep the
+process alive during retries. Report success only on `verified`, including
+the snapshot and separate SHA-256 for each ciphertext. If interrupted by
+a process exit, check the receiver's state before starting a new copy.
+
+## Manual file transfer in either direction
 
 Explain that Muse stores the restored index on its cloud computer. Confirm
 the receiving computer and profile. On that computer call

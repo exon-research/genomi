@@ -49,6 +49,8 @@ def muse(tmp_path, monkeypatch):
         shutil.copyfile(path, upstream / "scripts" / path.name)
     shutil.copytree(ROOT / "integrations/muse", upstream / "integrations/muse",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "integrations/tailscale", upstream / "integrations/tailscale",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(ROOT / "SKILL.md", upstream / "SKILL.md")
     (upstream / ".gitignore").write_text("__pycache__/\n")
     publish(upstream, "initial")

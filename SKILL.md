@@ -75,7 +75,10 @@ Journal material findings or multi-tool investigations. Cite original records.
 
 For encrypted index transfers between hosts, including Muse, read
 `skills/active-genome-index/SKILL.md` and start on the receiving host
-with `active_genome_index.prepare_transfer`.
+with `active_genome_index.prepare_transfer`. For a signed-in Tailscale
+connection to Muse, follow the automated flow in `docs/muse.md` on a
+source installation. The two agents run the transfer and exchange the
+public recipient and checksums on the selected private connection.
 
 Parse completely. Verify assumed builds before coordinate claims.
 `variants_ready` permits variant queries. With `reference_pending`, follow

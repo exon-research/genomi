@@ -47,6 +47,8 @@ def install_muse(repo: Path, command: Path, *, parent: Path, profile: str | None
         "GUIDE.md": repo / "SKILL.md",
         "muse_session.py": source / "muse_session.py",
         "muse_update.py": source / "muse_update.py",
+        "muse_transfer.py": source.parent / "tailscale" / "transfer.py",
+        "muse_check.py": source.parent / "tailscale" / "check.py",
         "SKILL.md": source / "SKILL.md",
     }
     for name, target in links.items():

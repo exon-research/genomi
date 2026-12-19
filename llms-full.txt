@@ -421,7 +421,9 @@ with session() as g:
 
 Report a discovery or execution limitation if Muse cannot load the skill
 or run the client. Once verified, offer the [encrypted index transfer](https://github.com/exon-research/genomi/blob/master/docs/muse.md)
-in either direction. A new user can instead supply a genome file on
+in either direction. For connected Tailscale users, follow the automatic
+migration section there and the installed Muse skill. Keep the connector
+inside its approved scope. A new user can instead supply a genome file on
 the VM and follow Step 8. Skip genome access entirely for public questions.
 
 ### Existing Muse installations
@@ -975,7 +977,73 @@ For installations made before update reminders, tell Muse once to
 The [upgrade instructions](../INSTALL_FOR_AGENTS.md#existing-muse-installations)
 cover that first update.
 
-## Copy an existing Active Genome Index
+## Automatic migration over Tailscale
+
+Ask the desktop agent “Send my Genomi index to Muse over Tailscale” and
+tell Muse “Receive my Genomi index from this Mac.” To copy it back,
+reverse the requests. The Mac hosts the temporary connection in both
+directions. Both computers must stay online. No Genomi-hosted storage or
+phone download is required. Tailscale can route the encrypted traffic
+through a relay. A direct network path is not guaranteed.
+
+Sign in to the same private network on both devices, using the native
+Tailscale connector on Muse. Limit the connector's access to the selected
+desktop on TCP 48731. Each network has its own policy. Genomi never
+changes that policy, logs you in, or approves devices. Your network admin
+may need to grant access. Muse can ask you to approve the selected address.
+
+Once connected, the two agents handle the transfer. Confirm the direction,
+devices, exact sending snapshot, receiving nickname, and whether to include
+the genome's journal. Restore on Muse places the decrypted copy on your
+cloud VM. Original files, private keys and session approvals stay behind.
+The original index stays on the sender. Both sides keep existing indexes.
+
+### Desktop agent instructions
+
+Use a current source install with Python 3.11+. Read the Active Genome
+Index skill. Check `genomi.describe_context` on the sender and obtain
+current-chat access approval for that exact snapshot. On the receiving
+side confirm the profile and the sending computer. Use only the approved
+private connection. Set `repo` to the installed checkout under the user's
+Genomi home. Start the listener first, keep it alive, and let Muse run the
+opposite action from its installed skill.
+
+```bash
+# Send the approved desktop snapshot to Muse
+python3 "$repo/integrations/tailscale/transfer.py" desktop --send-snapshot "$SNAPSHOT" --confirmed-by-user
+
+# Or receive a copy from Muse into the confirmed desktop profile
+python3 "$repo/integrations/tailscale/transfer.py" desktop --receive-profile "$PROFILE" --confirmed-by-user
+```
+
+The desktop discovers its address and the registered `muse` device.
+For a different device name use `--peer` with the confirmed Tailscale
+IPv4 or exact short name. Check the reported pair. If the desktop cannot
+be identified in Muse's connector, supply its displayed private IPv4.
+For an optional preflight with random bytes only, run
+`python3 "$repo/integrations/tailscale/check.py" desktop` and have Muse
+run its matching check. Wait for it to close before migrating.
+
+The receiving agent prepares its public age recipient through Genomi.
+The authenticated peer exchanges that recipient and a separate transfer
+receipt before moving file blocks. Only use this automatic exchange
+when you trust the selected peer. Supply `--recipient` on the sender
+to pin an independently verified receiver. Use `--with-journal` on
+both sides for an approved journal. The sender's receipt reports a
+SHA-256 per encrypted file. The receiver checks each file, restores it,
+compares the snapshot and calls Genomi's summary operation. Report
+`verified` only after the restore acknowledgement. Keep each digest in
+the report for comparison.
+
+The transfer retries dropped connections from the last acknowledged
+block while both commands are alive. Retries stop after about ten minutes
+of lost connectivity. Sessions expire after six hours. A process restart
+requires a fresh transfer. Temporary files live in the private Genomi
+home and are cleaned on normal exit. An interrupted machine can leave
+files behind. The next run removes abandoned transfer folders older
+than 24 hours. The Tailscale app and its policy remain unchanged.
+
+## Copy an existing Active Genome Index manually
 
 A copy includes private observations and any retained read evidence. The
 source computer keeps its index, original files and archives. The copy
@@ -1166,7 +1234,10 @@ Journal material findings or multi-tool investigations. Cite original records.
 
 For encrypted index transfers between hosts, including Muse, read
 `skills/active-genome-index/SKILL.md` and start on the receiving host
-with `active_genome_index.prepare_transfer`.
+with `active_genome_index.prepare_transfer`. For a signed-in Tailscale
+connection to Muse, follow the automated flow in `docs/muse.md` on a
+source installation. The two agents run the transfer and exchange the
+public recipient and checksums on the selected private connection.
 
 Parse completely. Verify assumed builds before coordinate claims.
 `variants_ready` permits variant queries. With `reference_pending`, follow
@@ -1333,7 +1404,8 @@ The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
 installer and a private stdio client on your Muse cloud computer.
 Say “Update Genomi” to check for a new version and confirm the update.
 Muse keeps your settings and offers a reminder during use at most once a day.
-You can [copy a selected index in either direction](docs/muse.md) using
+With Tailscale connected, ask both agents to [transfer your index automatically](docs/muse.md#automatic-migration-over-tailscale).
+You can also [copy a selected index in either direction](docs/muse.md) using
 an encrypted `.agi.age` file. Archived originals stay on the sender.
 
 ## Investigations That Continue

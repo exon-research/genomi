@@ -98,7 +98,8 @@ The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
 installer and a private stdio client on your Muse cloud computer.
 Say “Update Genomi” to check for a new version and confirm the update.
 Muse keeps your settings and offers a reminder during use at most once a day.
-You can [copy a selected index in either direction](docs/muse.md) using
+With Tailscale connected, ask both agents to [transfer your index automatically](docs/muse.md#automatic-migration-over-tailscale).
+You can also [copy a selected index in either direction](docs/muse.md) using
 an encrypted `.agi.age` file. Archived originals stay on the sender.
 
 ## Investigations That Continue

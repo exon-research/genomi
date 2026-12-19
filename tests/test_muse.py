@@ -55,6 +55,8 @@ def test_muse_install_and_reconnect_with_private_stdio(tmp_path, monkeypatch):
     assert (skill / "SKILL.md").read_bytes() == (ROOT / "integrations/muse/SKILL.md").read_bytes()
     assert (skill / "GUIDE.md").resolve() == ROOT / "SKILL.md"
     assert (skill / "genomi").resolve() == home / "bin/genomi"
+    for entry in ("muse_transfer.py", "muse_check.py"):
+        subprocess.run([sys.executable, entry, "--help"], cwd=skill, env=env, check=True, timeout=10)
     sample = vcf("demo.vcf", "1 23 rs42 A G . PASS . GT:DP:GQ 0/1:30:60")
     # Import the module from the same directory that Muse uses. The installer
     # and two fresh stdio processes share settings, never an inherited grant.

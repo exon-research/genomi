@@ -369,7 +369,9 @@ with session() as g:
 
 Report a discovery or execution limitation if Muse cannot load the skill
 or run the client. Once verified, offer the [encrypted index transfer](https://github.com/exon-research/genomi/blob/master/docs/muse.md)
-in either direction. A new user can instead supply a genome file on
+in either direction. For connected Tailscale users, follow the automatic
+migration section there and the installed Muse skill. Keep the connector
+inside its approved scope. A new user can instead supply a genome file on
 the VM and follow Step 8. Skip genome access entirely for public questions.
 
 ### Existing Muse installations
