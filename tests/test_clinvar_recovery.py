@@ -19,7 +19,7 @@ from genomi.evidence import (
     query_research_findings,
     record_research_findings,
 )
-from genomi.evidence.store.clinvar_compaction import bind_installed_clinvar, compact_clinvar
+from genomi.evidence.store.clinvar_compaction import bind_installed_clinvar
 from genomi.evidence.store.clinvar_index import IncompleteClinVarRelease
 from genomi.evidence.store.clinvar_match import match_clinvar_variants
 from genomi.runtime.libraries import manager
@@ -37,7 +37,7 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
             "source": {"title": "Fixture", "url": "https://example.test/one"},
             "finding": {"text": "Private test note."},
         }]})
-        compact_clinvar(self.first, apply=True)
+        bind_installed_clinvar(self.first, "GRCh38")
         original = query_clinvar(self.first, "1", 100, "A", "T")
         index = self.attached(self.first)
         for damage in (
@@ -49,7 +49,6 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
                 with connect_sqlite(index) as db:
                     db.execute(damage)
                 self.assertIsNone(manager.current_clinvar_index("GRCh38"))
-                self.assertEqual(compact_clinvar(self.first)["status"], "requires_index")
                 self.assertEqual(query_genotype_support(self.first, "1", 100, "A", "G")["count"], 1)
                 self.assertEqual(query_research_findings(self.first, "gene", gene="ONE")["count"], 1)
                 with self.assertRaises(FileNotFoundError):
@@ -58,7 +57,7 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
                 self.assertEqual(query_clinvar(self.first, "1", 100, "A", "T"), original)
 
         index.unlink()
-        self.assertEqual(compact_clinvar(self.first, apply=True)["status"], "already_shared")
+        self.assertEqual(bind_installed_clinvar(self.first, "GRCh38")["status"], "completed")
         self.assertEqual(query_clinvar(self.first, "1", 100, "A", "T"), original)
 
     def test_invalid_public_inputs_do_not_replace_a_readable_release(self):
@@ -86,7 +85,7 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
             db.execute("insert into metadata values('source_evidence_db', ?)", (json.dumps(str(self.first)),))
         before = query_clinvar(self.second, "1", 100, "A", "G")
         self.assertEqual(before["count"], 1)
-        compact_clinvar(self.first, apply=True)
+        bind_installed_clinvar(self.first, "GRCh38")
         self.assertEqual(query_clinvar(self.second, "1", 100, "A", "G"), before)
         self.assertEqual(query_genotype_support(self.second, "1", 100, "A", "G")["count"], 0)
         self.assertEqual(self.attached(self.first), self.attached(self.second))
@@ -143,7 +142,7 @@ class ClinVarRecoveryTests(ClinVarStorageCase):
         with connect_sqlite(self.first) as db:
             db.execute("create table genotype_support(note text)")
             db.execute("insert into genotype_support values('keep this')")
-        _, gap = _resolve_clinvar_cache_build(self.first, "GRCh38", operation="clinvar.match_variants", intent="test")
+        _, gap, _ = _resolve_clinvar_cache_build(self.first, "GRCh38", operation="clinvar.match_variants", intent="test")
         self.assertEqual(gap["status"], "requires_library_install")
         self.install()
         with self.assertRaises(ValueError):

@@ -54,7 +54,8 @@
         "clinvar-grch38_or_clinvar-grch37"
       ],
       "produces": [
-        "clinvar_matches"
+        "clinvar_matches",
+        "clinvar_compaction"
       ],
       "context_optional": [
         "agi_path",
@@ -129,7 +130,8 @@
       "produces": [
         "summary",
         "candidate_review_groups",
-        "candidates_by_evidence_group"
+        "candidates_by_evidence_group",
+        "clinvar_compaction"
       ],
       "context_optional": [
         "agi_path",

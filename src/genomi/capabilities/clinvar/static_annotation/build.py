@@ -492,7 +492,7 @@ def match_static_clinvar_from_active_genome_index(
     db_path = Path(evidence_db)
     output_path = Path(output)
     effective_genome_build = resolve_genome_build(agi_path, genome_build)
-    cache_build, missing_library = _resolve_clinvar_cache_build(
+    cache_build, missing_library, compaction = _resolve_clinvar_cache_build(
         db_path,
         effective_genome_build,
         operation=operation,
@@ -500,7 +500,7 @@ def match_static_clinvar_from_active_genome_index(
     )
     if missing_library is not None:
         return missing_library
-    return attach_evidence_context(
+    result = attach_evidence_context(
         match_clinvar_variants_from_active_genome_index(
             reader,
             db_path,
@@ -512,6 +512,9 @@ def match_static_clinvar_from_active_genome_index(
         "static",
         reason="Provenance-marked ClinVar matches should be scanned into a deterministic candidate inventory.",
     )
+    if compaction:
+        result["clinvar_compaction"] = compaction
+    return result
 
 
 def scan_static_candidates(

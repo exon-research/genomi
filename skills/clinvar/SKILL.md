@@ -47,6 +47,9 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   group in more depth when `emitted` is below `selected`.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
+- When matching or scanning reclaims duplicate public records,
+  `clinvar_compaction.reclaimed_bytes` reports the space saved. A pending
+  cleanup retries on the next match or scan.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
   source evidence supports a stronger claim.
 - Drug-response rows use pharmacogenomic source context before actionability is

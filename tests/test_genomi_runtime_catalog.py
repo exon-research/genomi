@@ -170,7 +170,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
         self.assertEqual(by_name["pharmacogenomics.review_medication"]["annotations"]["discoveryRole"], "entry_tool")
         self.assertEqual(
             by_name["clinvar.scan_candidates"]["annotations"]["produces"],
-            ["summary", "candidate_review_groups", "candidates_by_evidence_group", "evidence_envelope"],
+            ["summary", "candidate_review_groups", "candidates_by_evidence_group", "clinvar_compaction", "evidence_envelope"],
         )
         for operation in (
             "pharmacogenomics.review_medication",

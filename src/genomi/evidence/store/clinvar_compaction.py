@@ -1,4 +1,4 @@
-"""Verify and reclaim one explicitly selected run's duplicate ClinVar import."""
+"""Bind the installed ClinVar release and reclaim verified duplicates during matching."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 
 from ...runtime.external import file_metadata
 from ...runtime.libraries import manager
-from ...runtime.sqlite_support import connect_readonly_sqlite, connect_sqlite
 from . import clinvar_binding
 from .clinvar_import import _clinvar_materialization_lock
 from .clinvar_index import index_metadata, install_index_views
@@ -116,43 +115,71 @@ def _verify_copy(db: sqlite3.Connection, metadata: dict[str, Any]) -> dict[str, 
     return binding
 
 
-def _reclaim(db: sqlite3.Connection) -> None:
-    # A committed switch is usable even when a reader delays the checkpoint.
-    # A second invocation can finish reclaiming the free pages safely.
-    if db.execute("pragma main.freelist_count").fetchone()[0]:
-        db.execute("vacuum main")
-    if db.execute("pragma main.wal_checkpoint(truncate)").fetchone()[0]:
-        raise RuntimeError("ClinVar linked. Close active readers and repeat compaction to reclaim space.")
+def _reclaim(db: sqlite3.Connection) -> bool:
+    """Don't stall matching behind an open reader. Retry on the next binding."""
+    timeout = db.execute("pragma busy_timeout").fetchone()[0]
+    try:
+        db.execute("pragma busy_timeout = 0")
+        if db.execute("pragma main.wal_checkpoint(truncate)").fetchone()[0]:
+            return False
+        if db.execute("pragma main.freelist_count").fetchone()[0]:
+            db.execute("vacuum main")
+            if db.execute("pragma main.wal_checkpoint(truncate)").fetchone()[0]:
+                return False
+    except sqlite3.OperationalError as exc:
+        if (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return False
+        raise
+    finally:
+        db.execute(f"pragma busy_timeout = {timeout}")
     if db.execute("pragma main.quick_check").fetchone()[0] != "ok":
         raise RuntimeError("Evidence database integrity check failed")
+    return True
 
 
-def _switch(db: sqlite3.Connection, metadata: dict[str, Any] | None, previous: dict[str, Any] | None) -> None:
+def _switch(
+    db: sqlite3.Connection, metadata: dict[str, Any], previous: dict[str, Any] | None, before_bytes: int,
+) -> dict[str, Any]:
     db.execute("begin immediate")
     if clinvar_binding.binding_for(db) != previous:
         raise RuntimeError("ClinVar binding changed before compaction")
     private = _private_digest(db)
-    if metadata is not None:
-        binding = _verify_copy(db, metadata)
-        if manager.current_clinvar_index(binding["build"]) != metadata:
-            raise RuntimeError("Installed ClinVar release changed during compaction")
-        # VACUUM replays index definitions. Their table names must refer to
-        # main, not the temporary projections used for the comparison.
-        _drop_linked_shared_views(db)
-        for table in _TABLES:
-            db.execute(f"delete from main.{table}")
-        db.executemany("delete from main.metadata where key = ?", ((key,) for key in _IMPORT_KEYS))
-        _upsert_metadata(db, clinvar_binding.BINDING_KEY, binding)
-    else:
-        if not previous or _local_import(db):
-            raise RuntimeError("ClinVar binding changed before compaction")
-        clinvar_binding.attach_index(db, previous)
+    binding = _verify_copy(db, metadata)
+    if manager.current_clinvar_index(binding["build"]) != metadata:
+        raise RuntimeError("Installed ClinVar release changed during compaction")
+    # VACUUM replays index definitions. Their table names must refer to
+    # main, not the temporary projections used for the comparison.
+    _drop_linked_shared_views(db)
+    for table in _TABLES:
+        db.execute(f"delete from main.{table}")
+    db.executemany("delete from main.metadata where key = ?", ((key,) for key in _IMPORT_KEYS))
+    # Commit the retry marker with the switch. A crash after this point
+    # leaves a usable binding and no need to repeat the row comparison.
+    binding["reclaim_from_bytes"] = before_bytes
+    _upsert_metadata(db, clinvar_binding.BINDING_KEY, binding)
     if _private_digest(db) != private:
         raise RuntimeError("Retained evidence differs. Rolling back compaction.")
     db.commit()
-    _reclaim(db)
+    return binding
+
+
+def _finish_reclaim(db: sqlite3.Connection, path: Path, binding: dict[str, Any]) -> dict[str, Any]:
+    version = db.execute("pragma main.data_version").fetchone()[0]
+    private = _private_digest(db)
+    if not _reclaim(db):
+        return {"status": "pending"}
+    db.execute("begin immediate")
+    # VACUUM runs outside a transaction. A concurrent private edit makes
+    # the two digests incomparable. Retry against a stable snapshot.
+    if db.execute("pragma main.data_version").fetchone()[0] != version:
+        return {"status": "pending"}
     if _private_digest(db) != private:
         raise RuntimeError("Retained evidence changed during compaction")
+    if clinvar_binding.binding_for(db) != binding:
+        raise RuntimeError("ClinVar binding changed during compaction")
+    before = binding.pop("reclaim_from_bytes")
+    _upsert_metadata(db, clinvar_binding.BINDING_KEY, binding)
+    return {"status": "completed", "reclaimed_bytes": max(0, before - path.stat().st_size)}
 
 
 def bind_installed_clinvar(path: Path, build: str) -> dict[str, Any]:
@@ -169,59 +196,16 @@ def bind_installed_clinvar(path: Path, build: str) -> dict[str, Any]:
             raise RuntimeError("Installed ClinVar release changed before binding")
         previous = clinvar_binding.binding_for(db)
         if previous and all(previous.get(k) == v for k, v in selected.items()):
-            return result
-        local = _local_import(db)
-        if local == {key: metadata[key] for key in _IMPORT_KEYS}:
-            _switch(db, metadata, previous)
+            binding = previous
+        elif _local_import(db) == {key: metadata[key] for key in _IMPORT_KEYS}:
+            binding = _switch(db, metadata, previous, path.stat().st_size)
         else:
             # Local custom, partial or historical imports are not reclaimable.
-            _upsert_metadata(db, clinvar_binding.BINDING_KEY, selected)
+            binding = selected
+            if previous and "reclaim_from_bytes" in previous:
+                binding["reclaim_from_bytes"] = previous["reclaim_from_bytes"]
+            _upsert_metadata(db, clinvar_binding.BINDING_KEY, binding)
+            db.commit()
+        if "reclaim_from_bytes" in binding:
+            result["clinvar_compaction"] = _finish_reclaim(db, path, binding)
     return result
-
-
-def compact_clinvar(evidence_db: str | Path, *, apply: bool = False) -> dict[str, Any]:
-    """Only an explicit apply may publish an index, update a binding or vacuum the database."""
-    path = Path(evidence_db).expanduser()
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("Select an existing evidence database file")
-    before = path.stat().st_size
-    report: dict[str, Any] = {"evidence_db": str(path), "before_bytes": before}
-    metadata = None
-    with connect_readonly_sqlite(path) as db:
-        local = _local_import(db)
-        bound = clinvar_binding.binding_for(db)
-        if bound:
-            if local:
-                return {**report, "status": "skipped", "reason": "separate_local_import"}
-            build = bound["build"]
-            ready = manager.verified_clinvar_index(build, bound["sha256"]) is not None
-            if not ready and manager.installed_clinvar_digest(build) != bound["sha256"]:
-                return {**report, "status": "skipped", "reason": "pinned_release_unavailable"}
-            if not apply:
-                return {**report, "status": "already_shared" if ready else "requires_index"}
-        else:
-            build = _installed_build(local)
-            if not build:
-                return {**report, "status": "skipped", "reason": "not_full_installed_clinvar_import"}
-            report.update(genome_build=build, source_version=local.get("clinvar_source_version"))
-            if not apply:
-                metadata = manager.current_clinvar_index(build)
-                if metadata is None:
-                    return {**report, "status": "requires_index"}
-                db.execute("begin")
-                _verify_copy(db, metadata)
-                return {**report, "status": "verified", "counts": metadata["clinvar_counts"]}
-
-    if bound:
-        if not ready:
-            manager.materialize_clinvar_index(build)
-    else:
-        metadata = manager.materialize_clinvar_index(build)["metadata"]
-        report["counts"] = metadata["clinvar_counts"]
-    with _clinvar_materialization_lock(path), connect_sqlite(path, uri=True) as db:
-        _switch(db, metadata, bound)
-    after = path.stat().st_size
-    return {
-        **report, "status": "compacted" if local else "already_shared", "after_bytes": after,
-        "reclaimed_bytes": before - after, "retained_data_verified": True,
-    }

@@ -1794,19 +1794,15 @@ index per reference build and source file digest. Samples keep separate matches,
 quality checks and private notes. Older indexes stay available to runs that still
 use those releases.
 
-To check an existing import, pass the exact path of each evidence database.
+During `clinvar.match_variants` or `clinvar.scan_candidates`, Genomi checks the
+selected genome's existing import against the installed release. It verifies
+every allele, INFO field, gene link and rsID link before reclaiming a duplicate.
+Custom, partial and historical imports remain intact.
 
-```sh
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite --apply
-```
-
-The first command previews the selection. If it reports `requires_index`,
-`--apply` builds the index from the installed public VCF. Genomi verifies the
-complete import, including every INFO field and gene and rsID link, before
-reclaiming duplicate rows. It skips custom or partial imports. If an active
-reader delays space reclamation, close that reader and repeat the command.
-Restart any Genomi servers still running earlier code before migrating.
+When storage changes, `clinvar_compaction` reports the bytes reclaimed from
+the selected evidence database. If another reader holds a snapshot, matching
+can continue with `status="pending"` in that field. The next match or candidate
+scan retries reclamation automatically.
 
 ## Sources, Libraries, And Attribution
 
@@ -3096,6 +3092,9 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   group in more depth when `emitted` is below `selected`.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
+- When matching or scanning reclaims duplicate public records,
+  `clinvar_compaction.reclaimed_bytes` reports the space saved. A pending
+  cleanup retries on the next match or scan.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
   source evidence supports a stronger claim.
 - Drug-response rows use pharmacogenomic source context before actionability is

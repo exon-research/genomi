@@ -225,13 +225,12 @@ When matching against an installed ClinVar library, Genomi shares one read-only
 index per reference build and source file digest across genomes while keeping
 each genome's matches, QC records, and notes separate.
 
-To inspect or compact older duplicate ClinVar imports:
+During `clinvar.match_variants` or `clinvar.scan_candidates`, Genomi checks the
+selected genome's existing import against the installed release. It verifies
+every allele, INFO field, gene link and rsID link before reclaiming a duplicate.
+Custom, partial and historical imports remain intact.
 
-```bash
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite
-genomi compact-clinvar /path/to/run/evidence/evidence.sqlite --apply
-```
-
-The first command runs a dry check. Passing `--apply` builds the shared index
-from the installed public VCF, verifies every INFO field, gene link, and rsID
-link, and only then reclaims duplicate rows.
+When storage changes, `clinvar_compaction` reports the bytes reclaimed from
+the selected evidence database. If another reader holds a snapshot, matching
+can continue with `status="pending"` in that field. The next match or candidate
+scan retries reclamation automatically.

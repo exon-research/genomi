@@ -332,6 +332,8 @@ def _present_clinvar_scan(result: JsonObject) -> JsonObject:
     if "candidates_by_evidence_group" not in result:
         return _present_generic("clinvar.scan_candidates", result)
     payload = _select(result, ("evidence_envelope", "defaults_applied", "selection", "rule_set_version", "next_actions"))
+    if "clinvar_compaction" in result:
+        payload["clinvar_compaction"] = result["clinvar_compaction"]
     payload.update(inventory_table(result, row_budget=CLINVAR_SCAN_TABLE_ROWS))
     # The groups have already been bounded, including single-group deep dives.
     groups = payload.pop("candidates_by_evidence_group")

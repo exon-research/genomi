@@ -38,7 +38,7 @@ def _resolve_clinvar_cache_build(
     *,
     operation: str,
     intent: str,
-) -> tuple[str, dict[str, Any] | None]:
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
     """Prefer same-build evidence and allow cross-build matching only with liftover."""
     other = "GRCh37" if sample_build == "GRCh38" else "GRCh38"
     for build in (sample_build, other):
@@ -47,15 +47,15 @@ def _resolve_clinvar_cache_build(
         library = library_name_for_clinvar(build)
         if library_manager.status(library)["installed"]:
             try:
-                bind_installed_clinvar(db_path, build)
+                prepared = bind_installed_clinvar(db_path, build)
             except IncompleteClinVarRelease:
                 return build, {
                     "status": "source_unavailable", "library": library,
                     "reason": "incomplete_clinvar_release", "operation": operation,
-                }
-            return build, None
+                }, None
+            return build, None, prepared.get("clinvar_compaction")
         if _has_clinvar_evidence(db_path, build):
-            return build, None
+            return build, None, None
 
     request = library_manager.missing_request(
         library_name_for_clinvar(sample_build), intent=intent, operation=operation, genome_build=sample_build,
@@ -64,7 +64,7 @@ def _resolve_clinvar_cache_build(
         request,
         "static",
         reason="ClinVar matching requires a compatible library and, for cross-build matching, liftover chains.",
-    )
+    ), None
 
 
 def _reusable_static_db_with_clinvar(
@@ -102,6 +102,7 @@ def prepare_static_clinvar(
             "import-clinvar",
             {
                 "status": prepared["status"],
+                **({"clinvar_compaction": prepared["clinvar_compaction"]} if "clinvar_compaction" in prepared else {}),
                 "source": str(vcf),
                 "source_version": prepared["metadata"]["clinvar_source_version"],
                 "genome_build": build,

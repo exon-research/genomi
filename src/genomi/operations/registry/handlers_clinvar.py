@@ -78,6 +78,8 @@ def scan_agi_candidates(agi_reader: ActiveGenomeIndexReader, params: JsonObject)
     )
     release = materialized.get("clinvar_evidence") or {}
     scan["clinvar_release"] = {k: release[k] for k in ("source_version", "genome_build") if release.get(k)}
+    if "clinvar_compaction" in materialized:
+        scan["clinvar_compaction"] = materialized["clinvar_compaction"]
     return scan
 
 
