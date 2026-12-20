@@ -373,11 +373,16 @@
     "variant.fetch_effect_predictions": {
       "capability": "variant-evidence",
       "namespace": "variant",
-      "description": "Fetch computational effect predictions for up to 50 variants: AlphaMissense missense pathogenicity, LOFTEE loss-of-function confidence, and gnomAD gene constraint.",
+      "description": "Fetch predictions for up to 50 public variants using VEP and gnomAD, local AVI alone, or the opt-in Atlas API.",
       "input_schema": {
         "type": "object",
         "description": "Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.",
         "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["standard", "local_avi", "public_atlas_api"],
+            "default": "standard"
+          },
           "variants": {
             "type": "array",
             "minItems": 1,
@@ -443,7 +448,8 @@
       "mutating": false,
       "external_io": [
         "ensembl_vep_api",
-        "gnomad_api"
+        "gnomad_api",
+        "alphagenome_atlas_api"
       ],
       "data_access": [
         "selected_public_variant_targets"

@@ -200,6 +200,17 @@ def query_effect_predictions(
         gene_intervals = _intervals_from_gene_resolution(gene_resolution, gene_flank_bp=gene_flank_bp)
         intervals = _intersect_intervals(intervals, gene_intervals) if intervals is not None else gene_intervals
 
+    if metadata.get("scope") == "partial_chromosomes":
+        covered = metadata["requested_chromosomes"]
+        query_scope["matched_chromosomes"] = covered
+        included = {personal_store.CHROM_TO_CODE[item] for item in covered}
+        if intervals and any(item[0] not in included for item in intervals):
+            return _out_of_scope(
+                reason="chromosome_not_materialized",
+                query_scope=query_scope,
+                observations={"matched_chromosomes": covered},
+            )
+
     # 2. Optional local gene-constraint filter (LOEUF <= max_gene_loeuf).
     constrained_matcher: Callable[[int, int], list[tuple[str, int, int]]] | None = None
     constrained_gene_count: int | None = None
@@ -376,6 +387,7 @@ def query_effect_predictions(
         "genome_build": genome_build,
         "library": metadata.get("library"),
         "library_version": metadata.get("library_version"),
+        "distribution": metadata.get("distribution"),
         "agi_snapshot_id": metadata.get("agi_snapshot_id"),
         "snapshot_binding": binding,
         "materialization_scope": metadata.get("scope"),

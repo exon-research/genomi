@@ -52,18 +52,34 @@ where possible.
 
 ### Opt-In Manual Libraries (Excluded From `everything`)
 
-- [AlphaGenome AVI](https://deepmind.google.com/science/alphagenome/downloads) —
-  `alphagenome-avi-grch38` (~88.5 GB BGZF/Tabix TSV of genome-wide GRCh38
-  nuclear SNV impact scores). Excluded from `genomi install --libraries everything`
-  so routine updates never trigger an unexpected ~88.5 GB download. Install
-  explicitly from your local download (Genomi validates the format and symlinks
-  the file and any `.tbi`/`.csi` index without duplicating the bytes):
+- [AlphaGenome AVI](https://deepmind.google.com/science/alphagenome/downloads)
+  (`alphagenome-avi-grch38`) covers nuclear GRCh38 SNVs. Choose **one** source.
+  Routine `everything` updates exclude AVI. The official ZIP and the
+  [third-party VCF](https://huggingface.co/datasets/luoyiming1991/alphagenome-avi-grch38)
+  are subject to [DeepMind's terms](https://deepmind.google.com/science/alphagenome/terms).
 
   ```bash
-  genomi install --libraries alphagenome-avi-grch38 \
-    --alphagenome-avi /path/to/avi_scores.tsv.gz \
-    --alphagenome-avi-version avi-2026.09
+  genomi install --alphagenome-avi-source official
+  genomi install --alphagenome-avi-source huggingface
+  genomi install --alphagenome-avi /path/to/avi_scores_snvs_tabix.zip
+  genomi install --alphagenome-avi /path/to/avi.grch38.vcf.gz
   ```
+
+  The official installer reads ZIP64 ranges and stores the BGZF TSV and
+  its index (~88.5 GB total). It checks each member's CRC. The mirror
+  downloads a pinned VCF and Tabix index (~75.8 GB) and checks both SHA-256
+  digests. Genomi reads the VCF's per-ALT `raw` and `phred` arrays in place.
+  No automatic source switching occurs. Repeat the same named install after
+  interruption to resume. Allow 4 GiB spare beyond the remaining files.
+  A forced replacement needs space alongside the working copy.
+
+  If the download requires sign-in, obtain the ZIP from the official page
+  and pass its path. A ZIP already on disk needs room for its extracted
+  files. For a local TSV or sites-only VCF, keep the file and its adjacent
+  `.tbi` or `.csi` available. Genomi links these files where supported.
+  Set `GENOMI_ALPHAGENOME_AVI_URL` for a private HTTPS download link and run
+  `genomi install --libraries alphagenome-avi-grch38` to avoid shell history.
+  Use `--alphagenome-avi-version` to identify a release.
 
 - [MSigDB Hallmark](https://www.gsea-msigdb.org/gsea/msigdb/human/collections.jsp#H) —
   `msigdb-hallmark`, installed only from a user-supplied official GMT export or URL:
@@ -77,6 +93,14 @@ where possible.
 Live adapters query public targets only (rsIDs, genes, drugs, conditions, or
 guidelines) and record source URLs and access context in the result envelope:
 
+- [AlphaGenome Atlas API](https://www.alphagenomedocs.com/api/atlas.html)
+  is optional for non-commercial research on selected public GRCh38 SNVs.
+  Install the official `alphagenome` SDK with Atlas support in the Genomi
+  runtime and set `ALPHAGENOME_API_KEY` in the server environment. Set
+  `source="public_atlas_api"` on `variant.fetch_effect_predictions` for up
+  to 50 public alleles. The SDK can send concurrent requests. Genomi uses
+  returned allele identities and converts the calibrated CDF to PHRED with
+  the official example's tail floor of 1e-7. Personal matching stays offline.
 - [Ensembl Variation & VEP](https://rest.ensembl.org/) — rsID coordinate lookup,
   AlphaMissense, and LOFTEE computational predictions (enriched with local
   AlphaGenome AVI on GRCh38 when installed).

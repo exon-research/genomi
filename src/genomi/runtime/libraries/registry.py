@@ -37,6 +37,19 @@ _ANCESTRY_PANEL_FILES = (
 )
 
 
+AVI_ID = "alphagenome-avi-grch38"
+ATLAS_API_ID = "alphagenome-atlas-api"
+_AVI_MIRROR = (
+    "https://huggingface.co/datasets/luoyiming1991/alphagenome-avi-grch38/resolve/"
+    "9181540cd4eaa5c37704aa619f6cd5f7f42903e2/avi.grch38.vcf.gz"
+)
+AVI_MIRROR_RELEASE = "atlas-2026-09-08-vcf-v1"
+AVI_MIRROR_FILES = (
+    ("", 75764802676, "a34a9b48b6dbb3c769d86014e7f28062ef65420c5add7e88f30dfa50d5756b75"),
+    (".tbi", 2798486, "26d20b2855a478ec5b44bba8969a893453292bd432e6f969b01dd7a82334bbae"),
+)
+
+
 def _p(*parts: str) -> Path:
     return Path(*parts)
 
@@ -335,15 +348,29 @@ _SPECS: tuple[LibrarySpec, ...] = (
         manual_source_required=True,
     ),
     LibrarySpec(
-        id="alphagenome-avi-grch38",
+        id=AVI_ID,
         title="AlphaGenome Variant Impact (AVI) genome-wide scores for GRCh38",
         helps="enables local, offline matching of personal GRCh38 single-nucleotide variants against Google DeepMind's precomputed AlphaGenome Variant Impact (AVI) scores",
         kind=Kind.MANUAL,
-        size_class="~88.5 GB",
+        size_class="88.5 GB official ZIP or 75.8 GB third-party VCF",
+        source=Source(urls=(
+            "https://deepmind.google.com/science/alphagenome/_/download/atlas/avi_scores_snvs_tabix.zip",
+            _AVI_MIRROR,
+            _AVI_MIRROR + ".tbi",
+        )),
         freshness=Freshness.MANUAL,
         targets=(_p("resources", "alphagenome", "GRCh38", "avi_scores.tsv.gz"),),
         required_paths=(_p("resources", "alphagenome", "GRCh38", "avi_scores.tsv.gz"),),
         manual_source_required=True,
+    ),
+    LibrarySpec(
+        id=ATLAS_API_ID,
+        title="AlphaGenome Atlas API",
+        helps="retrieves AVI scores for explicitly selected public GRCh38 SNVs through the non-commercial Atlas API",
+        kind=Kind.ONLINE,
+        size_class="online",
+        source=Source(api_base="https://gdmscience.googleapis.com", urls=("https://alphagenome.google/terms",)),
+        freshness=Freshness.LIVE,
     ),
     # ---- ONLINE: live public APIs (never cached offline) ----
     LibrarySpec(

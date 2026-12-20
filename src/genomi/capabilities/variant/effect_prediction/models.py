@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....runtime.libraries.registry import ATLAS_API_ID
 from ...gnomad.gene_constraint import CONSTRAINT_RELEASE_BY_GENOME_BUILD
 
 JsonObject = dict[str, Any]
@@ -115,16 +116,16 @@ def avi_model_declaration(
         "model": ALPHAGENOME_AVI,
         "predicts": "genome_wide_snv_deleteriousness_and_regulatory_impact",
         "version": version or "local_installed_release",
-        "licence": "Google DeepMind AlphaGenome AVI static download terms (commercial and non-commercial use)",
+        "licence": ("AlphaGenome Atlas API terms (non-commercial research only)" if source == ATLAS_API_ID
+                    else "Google DeepMind AlphaGenome AVI static download terms (commercial and non-commercial use)"),
         "source": source,
         "covers_only": dict(_ALPHAGENOME_AVI_SCOPE),
         "scores": {
             "raw_score": {
-                "approximate_range": [-1.3, 4.0],
                 "higher_means": "greater_predicted_deleterious_impact",
             },
             "phred": {
-                "approximate_range": [0.0, 80.0],
+                **({"cdf_tail_floor": 1e-7} if source == ATLAS_API_ID else {}),
                 "scale": "phred_scaled_genome_wide_quantile",
                 "reference_points": [
                     {"phred": 10.0, "genome_wide_top_fraction": 0.1},

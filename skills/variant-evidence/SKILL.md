@@ -124,17 +124,19 @@ genome result.
 
 ### variant.fetch_effect_predictions
 
+Choose `local_avi` for offline AVI lookup or `public_atlas_api` for an explicitly requested public Atlas lookup under non-commercial research terms. Both take GRCh38 nuclear SNV coordinates with REF and ALT. The API needs the optional AlphaGenome SDK and `ALPHAGENOME_API_KEY` on the server. Personal matching uses `variant.match_effect_predictions` locally.
+
+**Params**: `variants` (array of object, required); `source` (string, one of standard | local_avi | public_atlas_api, default standard); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
+
 **Use when**: A variant has no ClinVar record and no curated marker, and the question is what it might do. `variant.resolve` names this tool in `next_actions` for such a variant. One call scores a short list of variants.
 
-**Params**: `variants` (array of object, required); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session). Each variant is an object with rsid alone, or with chrom, pos, ref and alt together; at most 50 variants.
+**Not for**: clinical classification or diagnosis; concluding that a variant is harmless; reading the genome. The standard source sends each variant's rsID, or its chromosome, position, and alleles, to the Ensembl REST service, and the affected genes' Ensembl identifiers to the gnomAD API. No sample, genotype, or user detail is sent.
 
-**Not for**: clinical classification or diagnosis; concluding that a variant is harmless; reading the genome. It sends each variant's rsID, or its chromosome, position, and alleles, to the Ensembl REST service, and the affected genes' Ensembl identifiers to the gnomAD API. No sample, genotype, or user detail is sent.
-
-**Example prompts**: This BRCA2 missense variant isn't in ClinVar; what do prediction models say? Score these rare variants from my genome.
+**Example prompts**: This BRCA2 missense variant isn't in ClinVar; what do prediction models say? Look up the local AVI scores for these public SNVs.
 
 **Result semantics**: `evidence_kind` is `computational_prediction`. `models` states, for each model, its release, licence, published thresholds, and `covers_only`: the only variant types it scores. `variant_predictions` holds one record per alternate allele, in input order; an rsID with several alternate alleles returns one record for each, so use the record whose `alt` the genome carries. Records for an rsID spell alleles as Ensembl does (`-` for the empty side of an insertion or deletion); records for a `chrom`/`pos`/`ref`/`alt` input keep the input's spelling.
 
-Each model under `predictions` has its own `coverage_state`: `data_returned` with the score or class, `out_of_scope_for_input` when the model does not score that variant type, `in_scope_empty` when it does but the source holds no value. Neither of the last two is a benign result. AlphaMissense scores single-nucleotide missense variants only. LOFTEE rates stop-gained, frameshift, and essential splice-site variants only. No model here scores synonymous, in-frame, intronic, UTR, regulatory, or other splice-region variants; such a record is `out_of_scope_for_input` with `reason: variant_type_outside_every_model_scope`.
+Each model under `predictions` has its own `coverage_state`: `data_returned` with the score or class, `out_of_scope_for_input` when the model does not score that variant type, `in_scope_empty` when it does but the source holds no value. Neither of the last two is a benign result. AlphaMissense scores single-nucleotide missense variants only. LOFTEE rates stop-gained, frameshift, and essential splice-site variants only. AVI also covers noncoding GRCh38 nuclear SNVs.
 
 `gene_constraint` describes how tolerant the gene is of loss-of-function variation (gnomAD LOEUF and pLI), not what this variant does; it is reported only beside a variant that a model covers. `transcript_basis` says which transcript the consequence was computed on.
 

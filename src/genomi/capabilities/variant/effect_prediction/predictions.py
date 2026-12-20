@@ -16,7 +16,8 @@ from ....active_genome_index.snv_observations import canonical_nuclear_chrom
 from ....evidence import envelope as _env
 from ....runtime.libraries import manager as library_manager
 from ...gnomad import gene_constraint
-from . import avi_source, ensembl_vep
+from ....runtime.libraries.registry import ATLAS_API_ID
+from . import atlas_api, avi_source, ensembl_vep
 from .models import (
     ALPHAGENOME_AVI,
     ALPHAGENOME_AVI_LIBRARY,
@@ -60,7 +61,9 @@ class VariantInputError(ValueError):
         self.details = details
 
 
-def fetch_effect_predictions(variants: object, *, genome_build: str, timeout: int = 60) -> JsonObject:
+def fetch_effect_predictions(
+    variants: object, *, genome_build: str, timeout: int = 60, source: str = "standard"
+) -> JsonObject:
     """Predictions for up to ``MAX_VARIANTS_PER_CALL`` variants on one genome build.
 
     Each variant is ``{"rsid": ...}`` or ``{"chrom": ..., "pos": ..., "ref": ...,
@@ -77,6 +80,10 @@ def fetch_effect_predictions(variants: object, *, genome_build: str, timeout: in
     vep_library = ensembl_vep.LIBRARY_BY_GENOME_BUILD[genome_build]
     query_scope = {"variants": [item["given"] for item in inputs], "genome_build": genome_build}
 
+    if source in ("local_avi", "public_atlas_api"):
+        return _avi_only(inputs, {**query_scope, "source": source}, timeout)
+    if source != "standard":
+        raise VariantInputError("Unknown prediction source", details={"source": source})
     refused: dict[int, JsonObject] = {}
     readable: list[tuple[int, JsonObject]] = []
     for index, item in enumerate(inputs):
@@ -338,6 +345,69 @@ def _attach_gene_constraint(records: list[JsonObject], *, genome_build: str, tim
         if "gene_constraint" in record:
             record["gene_constraint"] = dict(constraint.get(record["gene_id"]) or {"coverage_state": IN_SCOPE_EMPTY})
     return True
+
+
+def _avi_only(inputs: list[JsonObject], scope: JsonObject, timeout: int) -> JsonObject:
+    online = scope["source"] == "public_atlas_api"
+    library = ATLAS_API_ID if online else ALPHAGENOME_AVI_LIBRARY
+    build = scope["genome_build"]
+    records, targets = [], {}
+    for item in inputs:
+        chrom = canonical_nuclear_chrom(item.get("chrom", ""))
+        if (build != "GRCh38" or not chrom or _unsupported_allele_reason(item)
+                or len(item["ref"]) != 1 or len(item["alt"]) != 1):
+            records.append(_refused_record(item, "requires_grch38_nuclear_snv_coordinates"))
+            continue
+        target = (chrom, item["pos"], item["ref"], item["alt"])
+        targets[len(records)] = target
+        records.append({"input": item["given"], **{key: item[key] for key in _ALLELE_KEYS}})
+
+    version = "live" if online else None
+    if targets:
+        if online:
+            try:
+                scores = atlas_api.fetch(list(targets.values()), timeout)
+            except atlas_api.AtlasUnavailable as exc:
+                return {
+                    "status": SOURCE_UNAVAILABLE, "reason": str(exc),
+                    "evidence_envelope": _env.not_assessed(
+                        operation=FETCH_EFFECT_PREDICTIONS_OPERATION, reason=str(exc), query_scope=scope,
+                        coverage={"unavailable_sources": [library]}, guidance=[SOURCE_UNAVAILABLE_GUIDANCE],
+                    ),
+                }
+        else:
+            status = library_manager.status(library)
+            if not status["installed"]:
+                missing = library_manager.missing_request(
+                    library, intent="looking up local AVI scores", operation=FETCH_EFFECT_PREDICTIONS_OPERATION
+                )
+                missing["evidence_envelope"] = _env.missing_library(
+                    operation=FETCH_EFFECT_PREDICTIONS_OPERATION, library=library,
+                    library_status_payload=missing["missing_library"], query_scope=scope,
+                    intent=missing["intent"], guidance=["blocked_missing_library:ask_user_to_install"],
+                )
+                return missing
+            path = Path(status["required_paths"][0])
+            version = avi_source.avi_source_identity(path)["version"]
+            scores = avi_source.lookup_avi_alleles(path, list(targets.values()))
+        for index, target in targets.items():
+            hit = scores.get(target)
+            state = DATA_RETURNED if hit else IN_SCOPE_EMPTY
+            records[index].update(coverage_state=state, predictions={ALPHAGENOME_AVI: {
+                "coverage_state": state, **({"raw_score": hit.raw_score, "phred": hit.phred} if hit else {}),
+            }})
+    states = {row["coverage_state"] for row in records}
+    state = next(value for value in (DATA_RETURNED, IN_SCOPE_EMPTY, OUT_OF_SCOPE) if value in states)
+    return {
+        "status": OUT_OF_SCOPE if state == OUT_OF_SCOPE else "completed",
+        "coverage_state": state, "evidence_kind": "computational_prediction", "genome_build": build,
+        "models": [avi_model_declaration(version=version, source=library)] if targets else [],
+        "variant_predictions": records,
+        "evidence_envelope": _envelope(
+            records, coverage_state=state, query_scope=scope, variant_count=len(inputs),
+            coverage={"consulted_sources": [library] if targets else [], "unavailable_sources": []},
+        ),
+    }
 
 
 def _attach_local_avi(records: list[JsonObject], *, genome_build: str) -> str | None:

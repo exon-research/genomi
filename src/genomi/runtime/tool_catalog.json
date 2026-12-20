@@ -109,6 +109,11 @@
           "alphagenome_avi": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
+          "alphagenome_avi_source": {
+            "type": "string",
+            "enum": ["official", "huggingface"],
+            "description": "Stream the official ZIP (88.5 GB) or pinned third-party VCF (75.8 GB). Selects AVI alone when libraries is omitted."
+          },
           "alphagenome_avi_url": {
             "type": "string"
           },

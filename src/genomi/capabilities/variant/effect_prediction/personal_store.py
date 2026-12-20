@@ -208,6 +208,7 @@ def write_metadata(connection: sqlite3.Connection, values: JsonObject) -> None:
 
 
 def reset_predictions(connection: sqlite3.Connection) -> None:
+    connection.execute("delete from metadata")
     connection.execute("delete from allele_predictions")
 
 

@@ -95,7 +95,7 @@ https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS
 
 **AlphaGenome Atlas** 为人类基因组约 90 亿种可能的单碱基变化预计算了分子影响评分。Genomi 在本地把这些预测直接匹配到*你*实际携带的 DNA 上。
 
-1. **按需配置本地 GRCh38 AlphaGenome AVI 库**（`alphagenome-avi-grch38`，约 88.5 GB，独立 opt-in，与常规 `genomi install --libraries everything` 更新解耦）。
+1. **选择 GRCh38 AVI 数据源**。运行 `genomi install --alphagenome-avi-source official` 分段读取官方 ZIP（约 88.5 GB），或用 `--alphagenome-avi-source huggingface` 安装[第三方 VCF 镜像](docs/sources-and-libraries.md)（约 75.8 GB）。常规更新不会自动下载 AVI。
 2. **全基因组本地离线匹配**（`variant.match_effect_predictions`）：支持多核 50 Mb Tabix 亚染色体分片并行与按染色体断点续传。
 3. **只保存与你相关的紧凑个人预测库**：生成后即使删除 88.5 GB 公共大文件，仍可随时离线查询。
 4. **多轴离线组合筛选**（`variant.query_effect_predictions`）：亚秒级组合 AVI 分值、测序质量、GENCODE 编码/UTR/内含子结构、ENCODE cCRE 调控元件、gnomAD v4.1 基因约束（LOEUF/pLI）、本地 ClinVar 匹配与本地人群频率。

@@ -64,6 +64,7 @@ class LibraryRegistryTests(unittest.TestCase):
             {s.id for s in online},
             {
                 "1000g-30x-phased-genotypes",
+                "alphagenome-atlas-api",
                 "biogrid-orcs",
                 "chembl",
                 "clinicaltrials-gov",

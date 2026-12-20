@@ -66,13 +66,18 @@ def _genomi_install(params: JsonObject) -> JsonObject:
     # "install this missing library" prompts surfaced across the capabilities.
     # It is not a skip lever: install always runs, reindex always follows, and
     # the runtime and migration checks are unconditional.
-    libraries = _str(params, "libraries", "everything").strip()
+    avi_inputs = [key for key in ("alphagenome_avi", "alphagenome_avi_url", "alphagenome_avi_source") if params.get(key)]
+    if len(avi_inputs) > 1 or params.get("alphagenome_avi_source") not in (None, "official", "huggingface"):
+        raise OperationError("invalid_params", "Choose one AVI path, URL or named source.")
+    libraries = _str(params, "libraries", library_registry.AVI_ID if avi_inputs else "everything").strip()
     if not libraries:
         raise OperationError("invalid_params", "libraries is required. Use everything (the default) or a specific library selection such as common-questions or clinvar-grch38.")
 
     # Resolve the entire selection before any update, profile write or link repair.
     try:
         selected = library_manager.resolve_selection(libraries)
+        if avi_inputs and library_registry.AVI_ID not in selected:
+            raise ValueError("Library selection must include alphagenome-avi-grch38 for the supplied AVI source.")
         if not selected:
             raise ValueError("Provide a library selection.")
     except ValueError as exc:
@@ -153,6 +158,7 @@ def _install_libraries_step(selected: list[str], params: JsonObject) -> JsonObje
         "msigdb_gmt_url",
         "alphagenome_avi",
         "alphagenome_avi_url",
+        "alphagenome_avi_source",
         "alphagenome_avi_version",
         "pharmcat_version",
         "ancestry_panel_url",

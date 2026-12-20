@@ -207,7 +207,9 @@ def _variant_fetch_rsid_coordinates(params: JsonObject) -> JsonObject:
 def _variant_fetch_effect_predictions(params: JsonObject) -> JsonObject:
     genome_build = _str(params, "genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
     try:
-        return effect_prediction.fetch_effect_predictions(params.get("variants"), genome_build=genome_build)
+        return effect_prediction.fetch_effect_predictions(
+            params.get("variants"), genome_build=genome_build, source=_str(params, "source", "standard")
+        )
     except effect_prediction.VariantInputError as exc:
         raise OperationError("invalid_params", str(exc), details=exc.details) from exc
 

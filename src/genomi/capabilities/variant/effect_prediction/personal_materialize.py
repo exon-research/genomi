@@ -11,6 +11,7 @@ per-chromosome resume after interruption.
 from __future__ import annotations
 
 import os
+from itertools import islice
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -103,19 +104,43 @@ def _shard_chromosome_alleles(
     return shards
 
 
-def _resolve_worker_count(
-    requested: int | None,
-    *,
-    task_count: int,
-    file_size_bytes: int,
-) -> int:
-    if task_count <= 1:
-        return 1
-    if requested is not None:
-        return max(1, min(int(requested), MAX_PARALLEL_WORKERS, task_count))
-    if file_size_bytes < _AUTO_PARALLEL_MIN_FILE_BYTES:
-        return 1
-    return max(1, min(8, os.cpu_count() or 1, task_count))
+def _parallel_matches(avi_path, observations, workers):
+    """Bound parent memory to four chromosomes and only publish complete chromosome counts."""
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        while batch := dict(islice(observations, 4)):
+            pending = {}
+            results = {}
+            futures = set()
+            for chrom, alleles in batch.items():
+                shards = _shard_chromosome_alleles(chrom, alleles, enable_sharding=True)
+                pending[chrom] = len(shards)
+                results[chrom] = avi_source.ChromosomeMatchResult(chrom, {})
+                for _, packed, lo, hi in shards:
+                    futures.add(pool.submit(_match_tabix_shard_worker, str(avi_path), chrom, packed, lo, hi))
+            for future in as_completed(futures):
+                futures.remove(future)
+                chrom, compact_scores, mismatches, unmatched = future.result()
+                result = results[chrom]
+                result.reference_mismatch_alleles += mismatches
+                result.unmatched_in_scope_alleles += unmatched
+                for pos, ref, alt, raw, phred in compact_scores:
+                    result.scores[pos, ref, alt] = avi_source.AviScore(chrom, pos, ref, alt, raw, phred)
+                pending[chrom] -= 1
+                if pending[chrom] == 0:
+                    yield batch.pop(chrom), results.pop(chrom)
+
+
+def _matches(avi_path, observations, *, indexed, workers):
+    if not indexed:
+        batch = dict(observations)
+        targets = {chrom: set(alleles) for chrom, alleles in batch.items()}
+        for result in avi_source.match_all_chromosomes_streaming(avi_path, targets):
+            yield batch.pop(result.chrom), result
+    elif workers == 1:
+        for chrom, alleles in observations:
+            yield alleles, avi_source.match_chromosome_tabix(avi_path, chrom, set(alleles))
+    else:
+        yield from _parallel_matches(avi_path, observations, workers)
 
 
 def materialize_effect_predictions(
@@ -136,7 +161,7 @@ def materialize_effect_predictions(
             observations={"supported_models": list(SUPPORTED_PERSONAL_MODELS)},
         )
 
-    effective_build = str(genome_build or reader.genome_build or "GRCh38").strip()
+    effective_build = reader.genome_build
     requested_chroms = _normalize_chromosomes(chromosomes)
     query_scope: JsonObject = {
         "model": model,
@@ -145,12 +170,13 @@ def materialize_effect_predictions(
         **({"chromosomes": requested_chroms} if requested_chroms is not None else {}),
     }
 
-    if effective_build != "GRCh38":
+    if effective_build != "GRCh38" or (genome_build and genome_build != effective_build):
         return _out_of_scope(
             reason="genome_build_outside_model_scope",
             query_scope=query_scope,
             observations={
-                "genome_build": effective_build,
+                "agi_genome_build": effective_build,
+                **({"requested_genome_build": genome_build} if genome_build else {}),
                 "supported_genome_builds": ["GRCh38"],
             },
         )
@@ -204,14 +230,29 @@ def materialize_effect_predictions(
             query_scope=query_scope,
         )
 
-    resuming = (
+    # A second chromosome request can extend the same snapshot and source.
+    # Replay the AGI stream for the combined audit, skipping completed matches.
+    extending = (
+        not force and existing_meta is not None
+        and existing_meta.get("materialization_status") == "completed"
+        and existing_meta.get("scope") == "partial_chromosomes"
+        and existing_meta.get("agi_snapshot_id") == agi_snapshot_id
+        and existing_meta.get("source_fingerprint") == source_meta["source_fingerprint"]
+    )
+    if extending and requested_chroms is not None:
+        requested_chroms = list(dict.fromkeys([*existing_meta["requested_chromosomes"], *requested_chroms]))
+    resuming = extending or (
         not force
         and existing_meta is not None
         and existing_meta.get("materialization_status") == "in_progress"
         and existing_meta.get("agi_snapshot_id") == agi_snapshot_id
         and existing_meta.get("source_fingerprint") == source_meta["source_fingerprint"]
-        and existing_meta.get("requested_chromosomes") == requested_chroms
+        and (existing_meta.get("requested_chromosomes") == requested_chroms
+             or (requested_chroms is not None and set(requested_chroms).issubset(
+                 existing_meta.get("requested_chromosomes") or [])))
     )
+    if resuming and not extending:
+        requested_chroms = existing_meta.get("requested_chromosomes")
     completed_chroms: list[str] = (
         list(existing_meta.get("completed_chromosomes") or []) if resuming and existing_meta else []
     )
@@ -229,6 +270,7 @@ def materialize_effect_predictions(
         "library_retrieved_at": source_meta.get("retrieved_at"),
         "source_fingerprint": source_meta["source_fingerprint"],
         "source_tabix_indexed": source_meta["tabix_indexed"],
+        "distribution": source_meta["distribution"],
         "genome_build": effective_build,
         "agi_snapshot_id": agi_snapshot_id,
         "agi_artifact_sha256": agi_artifact_sha256,
@@ -254,141 +296,38 @@ def materialize_effect_predictions(
         personal_store.write_metadata(connection, {**base_metadata, "completed_chromosomes": completed_chroms})
         connection.commit()
 
-        want_parallel = is_tabix and (
-            (parallel_workers is not None and parallel_workers > 1)
-            or (parallel_workers is None and int(source_meta.get("size_bytes") or 0) >= _AUTO_PARALLEL_MIN_FILE_BYTES)
+        workers = 1
+        if is_tabix:
+            if parallel_workers is not None:
+                workers = max(1, min(parallel_workers, MAX_PARALLEL_WORKERS))
+            elif source_meta["size_bytes"] >= _AUTO_PARALLEL_MIN_FILE_BYTES:
+                workers = min(8, os.cpu_count() or 1)
+        observations = (
+            (chrom, alleles)
+            for chrom, alleles in reader.iter_observed_snv_alleles_by_chrom(chromosomes=chrom_filter, audit=audit)
+            if chrom not in completed_set
         )
+        progress = {"phase": "matching_chromosomes", "model": model, "parallel_workers": workers}
+        report_job_progress({**progress, "completed_chromosomes": len(completed_chroms)})
+        for alleles, match in _matches(avi_path, observations, indexed=is_tabix, workers=workers):
+            _commit_chromosome(connection, match.chrom, alleles, match.scores)
+            ref_mismatches += match.reference_mismatch_alleles
+            unmatched_in_scope += match.unmatched_in_scope_alleles
+            completed_chroms.append(match.chrom)
+            personal_store.write_metadata(connection, {
+                "completed_chromosomes": completed_chroms,
+                "coverage_audit": _build_coverage_audit(
+                    audit, matched_count=None, ref_mismatches=ref_mismatches, unmatched_in_scope=unmatched_in_scope,
+                ),
+            })
+            connection.commit()
+            report_job_progress({**progress, "completed_chromosomes": len(completed_chroms),
+                                 "last_chromosome": match.chrom})
+        report_job_progress({**progress, "completed_chromosomes": len(completed_chroms),
+                             "total_chromosomes": len(completed_chroms), "percent_complete": 100.0})
 
-        if is_tabix and not want_parallel:
-            # Streaming single-chromosome memory footprint: match & commit as each chromosome streams from AGI.
-            for chrom, alleles in reader.iter_observed_snv_alleles_by_chrom(
-                chromosomes=chrom_filter,
-                audit=audit,
-            ):
-                if chrom in completed_set:
-                    continue
-                match_res = avi_source.match_chromosome_tabix(avi_path, chrom, set(alleles))
-                _commit_chromosome(connection, chrom, alleles, match_res.scores)
-                ref_mismatches += match_res.reference_mismatch_alleles
-                unmatched_in_scope += match_res.unmatched_in_scope_alleles
-                completed_chroms.append(chrom)
-                personal_store.write_metadata(
-                    connection,
-                    {
-                        "completed_chromosomes": completed_chroms,
-                        "coverage_audit": _build_coverage_audit(
-                            audit,
-                            matched_count=None,
-                            ref_mismatches=ref_mismatches,
-                            unmatched_in_scope=unmatched_in_scope,
-                        ),
-                    },
-                )
-                connection.commit()
-                report_job_progress(
-                    {
-                        "phase": "matching_chromosomes",
-                        "model": model,
-                        "completed_chromosomes": len(completed_chroms),
-                        "last_chromosome": chrom,
-                    }
-                )
-        else:
-            obs_by_chrom: dict[str, dict[tuple[int, str, str], ObservedSnvAllele]] = {}
-            for chrom, alleles in reader.iter_observed_snv_alleles_by_chrom(
-                chromosomes=chrom_filter,
-                audit=audit,
-            ):
-                if chrom not in completed_set:
-                    obs_by_chrom[chrom] = alleles
-
-            if is_tabix and obs_by_chrom:
-                shards: list[tuple[str, bytes, int | None, int | None]] = []
-                remaining_shards: dict[str, int] = {}
-                for chrom, alleles in obs_by_chrom.items():
-                    chrom_shards = _shard_chromosome_alleles(chrom, alleles, enable_sharding=True)
-                    shards.extend(chrom_shards)
-                    remaining_shards[chrom] = len(chrom_shards)
-
-                workers = _resolve_worker_count(
-                    parallel_workers,
-                    task_count=len(shards),
-                    file_size_bytes=int(source_meta.get("size_bytes") or 0),
-                )
-                accum_scores: dict[str, dict[tuple[int, str, str], avi_source.AviScore]] = {
-                    chrom: {} for chrom in obs_by_chrom
-                }
-                total_chroms = len(completed_chroms) + len(obs_by_chrom)
-                report_job_progress(
-                    {
-                        "phase": "matching_chromosomes",
-                        "model": model,
-                        "completed_chromosomes": len(completed_chroms),
-                        "total_chromosomes": total_chroms,
-                        "percent_complete": round(100.0 * len(completed_chroms) / max(1, total_chroms), 1),
-                        "parallel_workers": workers,
-                    }
-                )
-                with ProcessPoolExecutor(max_workers=workers) as pool:
-                    futures = [
-                        pool.submit(_match_tabix_shard_worker, str(avi_path), chrom, packed, lo, hi)
-                        for chrom, packed, lo, hi in shards
-                    ]
-                    for future in as_completed(futures):
-                        chrom, compact_scores, shard_ref_mm, shard_unmatched = future.result()
-                        ref_mismatches += shard_ref_mm
-                        unmatched_in_scope += shard_unmatched
-                        bucket = accum_scores[chrom]
-                        for pos, ref, alt, raw_score, phred in compact_scores:
-                            bucket[(pos, ref, alt)] = avi_source.AviScore(
-                                chrom=chrom,
-                                pos=pos,
-                                ref=ref,
-                                alt=alt,
-                                raw_score=raw_score,
-                                phred=phred,
-                            )
-                        remaining_shards[chrom] -= 1
-                        if remaining_shards[chrom] == 0:
-                            alleles_for_chrom = obs_by_chrom.pop(chrom)
-                            scores_for_chrom = accum_scores.pop(chrom)
-                            _commit_chromosome(connection, chrom, alleles_for_chrom, scores_for_chrom)
-                            completed_chroms.append(chrom)
-                            personal_store.write_metadata(
-                                connection,
-                                {
-                                    "completed_chromosomes": completed_chroms,
-                                    "coverage_audit": _build_coverage_audit(
-                                        audit,
-                                        matched_count=None,
-                                        ref_mismatches=ref_mismatches,
-                                        unmatched_in_scope=unmatched_in_scope,
-                                    ),
-                                },
-                            )
-                            connection.commit()
-                            report_job_progress(
-                                {
-                                    "phase": "matching_chromosomes",
-                                    "model": model,
-                                    "completed_chromosomes": len(completed_chroms),
-                                    "total_chromosomes": total_chroms,
-                                    "percent_complete": round(100.0 * len(completed_chroms) / max(1, total_chroms), 1),
-                                    "last_chromosome": chrom,
-                                    "parallel_workers": workers,
-                                }
-                            )
-            elif obs_by_chrom:
-                targets = {chrom: set(alleles) for chrom, alleles in obs_by_chrom.items()}
-                for match_res in avi_source.match_all_chromosomes_streaming(avi_path, targets):
-                    chrom = match_res.chrom
-                    alleles_for_chrom = obs_by_chrom.pop(chrom)
-                    _commit_chromosome(connection, chrom, alleles_for_chrom, match_res.scores)
-                    ref_mismatches += match_res.reference_mismatch_alleles
-                    unmatched_in_scope += match_res.unmatched_in_scope_alleles
-                    completed_chroms.append(chrom)
-                connection.commit()
-
+        if avi_source.avi_source_identity(avi_path)["source_fingerprint"] != source_meta["source_fingerprint"]:
+            raise ValueError("AVI source changed during matching. Rerun against the installed release.")
         # Build partial high-PHRED query index once after bulk inserts complete.
         personal_store.ensure_query_indexes(connection)
         score_summary = personal_store.compute_score_summary(connection)
@@ -544,8 +483,10 @@ def _completed_response(
         "genome_build": metadata.get("genome_build"),
         "library": metadata.get("library"),
         "library_version": metadata.get("library_version"),
+        "distribution": metadata.get("distribution"),
         "agi_snapshot_id": metadata.get("agi_snapshot_id"),
         "scope": metadata.get("scope"),
+        **({"matched_chromosomes": metadata["requested_chromosomes"]} if metadata.get("requested_chromosomes") else {}),
         "coverage_audit": coverage_audit,
         "score_summary": score_summary,
         "storage_bytes": storage_bytes,

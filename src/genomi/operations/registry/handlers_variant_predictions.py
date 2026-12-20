@@ -33,7 +33,7 @@ def _variant_materialize_effect_predictions(params: JsonObject) -> JsonObject:
         params,
         action="materializing personal variant effect predictions",
     )
-    genome_build = _optional_str(params, "genome_build") or reader.genome_build or "GRCh38"
+    genome_build = _optional_str(params, "genome_build")
     try:
         return effect_prediction.materialize_effect_predictions(
             reader,

@@ -91,6 +91,14 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
                 pass
         return active
 
+    environment = worker_environment()
+    if operation == "genomi.install" and safe_params.get("alphagenome_avi_url"):
+        # Keep signed query strings out of the persisted job and its replay.
+        if safe_params.get("alphagenome_avi") or safe_params.get("alphagenome_avi_source"):
+            raise ValueError("Choose one AVI path, URL or named source")
+        environment.pop("GENOMI_ALPHAGENOME_AVI_PATH", None)
+        environment["GENOMI_ALPHAGENOME_AVI_URL"] = safe_params.pop("alphagenome_avi_url")
+        safe_params.setdefault("libraries", "alphagenome-avi-grch38")
     job_id = _new_job_id(operation)
     job_path = job_root / f"{job_id}.json"
     log_path = job_root / f"{job_id}.log"
@@ -126,7 +134,7 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                env=worker_environment(),
+                env=environment,
                 pass_fds=(cache_fd,) if cache_fd is not None else (),
             )
         except Exception as exc:

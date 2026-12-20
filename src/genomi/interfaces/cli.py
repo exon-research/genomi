@@ -126,7 +126,11 @@ def build_parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--msigdb-gmt", help="Path to an official MSigDB Hallmark GMT export.")
     install_parser.add_argument("--msigdb-gmt-url", help="Download URL for an official MSigDB Hallmark GMT export.")
     install_parser.add_argument(
-        "--alphagenome-avi", help="Path to an official GRCh38 AlphaGenome Variant Impact (AVI) scores TSV/BGZF file."
+        "--alphagenome-avi-source", choices=("official", "huggingface"),
+        help="Stream the official AVI ZIP or pinned third-party indexed VCF. Defaults to selecting AVI only.",
+    )
+    install_parser.add_argument(
+        "--alphagenome-avi", help="Local GRCh38 AVI ZIP, TSV/BGZF or sites-only raw/phred VCF."
     )
     install_parser.add_argument(
         "--alphagenome-avi-url", help="Download URL for an official GRCh38 AlphaGenome AVI scores file."
@@ -191,6 +195,7 @@ def _cmd_install(args: argparse.Namespace) -> dict[str, Any]:
         "msigdb_gmt_url",
         "alphagenome_avi",
         "alphagenome_avi_url",
+        "alphagenome_avi_source",
         "alphagenome_avi_version",
         "pharmcat_version",
         "ancestry_panel_url",
@@ -199,6 +204,8 @@ def _cmd_install(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, attr, None)
         if value:
             params[attr] = value
+    if args.libraries == "everything" and (args.alphagenome_avi or args.alphagenome_avi_url or args.alphagenome_avi_source):
+        params["libraries"] = "alphagenome-avi-grch38"
     return call_operation("genomi.install", params)
 
 

@@ -1,4 +1,4 @@
-"""Local reader and fast matcher for AlphaGenome Variant Impact (AVI) TSV/BGZF files.
+"""Local reader for AlphaGenome AVI TSV and sites-only, Number=A VCF files.
 
 Supports the official Ensembl/DeepMind 6-column AVI format:
 ``chrom<TAB>pos<TAB>ref<TAB>alt<TAB>raw_score<TAB>phred``
@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - pysam is a core dependency
 
 from ....active_genome_index.snv_observations import NUCLEAR_CONTIG_SET, canonical_nuclear_chrom
 from ....runtime.external import read_manifest
+from ....runtime.libraries.avi_format import index_path, parse_scores
 from .models import ALPHAGENOME_AVI_LIBRARY
 
 JsonObject = dict[str, Any]
@@ -63,7 +64,7 @@ class ChromosomeMatchResult:
 
 
 def has_tabix_index(avi_path: Path) -> bool:
-    return any(avi_path.with_name(avi_path.name + suffix).is_file() for suffix in (".tbi", ".csi"))
+    return index_path(avi_path) is not None
 
 
 def avi_source_identity(avi_path: str | Path) -> JsonObject:
@@ -73,11 +74,16 @@ def avi_source_identity(avi_path: str | Path) -> JsonObject:
     stat_info = resolved.stat()
     manifest_path = path.with_name(path.name + ".genomi-manifest.json")
     manifest = read_manifest(manifest_path) or {}
-    fingerprint = _fast_file_fingerprint(resolved, stat_info.st_size, stat_info.st_mtime_ns)
+    if (manifest.get("sha256") and manifest.get("source_size_bytes") == stat_info.st_size
+            and manifest.get("source_mtime_ns") == stat_info.st_mtime_ns):
+        fingerprint = "sha256:" + manifest["sha256"]
+    else:
+        fingerprint = _fast_file_fingerprint(resolved, stat_info.st_size, stat_info.st_mtime_ns)
     version = str(manifest.get("version") or "").strip() or f"local-{fingerprint[:12]}"
     return {
         "library": ALPHAGENOME_AVI_LIBRARY,
         "version": version,
+        "distribution": manifest.get("distribution", "local"),
         "retrieved_at": manifest.get("downloaded_at_utc"),
         "source_fingerprint": fingerprint,
         "size_bytes": stat_info.st_size,
@@ -150,50 +156,18 @@ def _tabix_contig_map(tbx: Any) -> dict[str, str]:
     return mapping
 
 
-def _parse_avi_bytes_line(line: bytes, expected_chrom: str | None = None) -> tuple[str, int, str, str, float, float] | None:
-    stripped = line.strip()
-    if not stripped or stripped[0:1] == b"#":
-        return None
-    parts = stripped.split(b"\t")
-    if len(parts) < 6:
-        return None
-    if expected_chrom is None:
-        chrom = _CHROM_BYTES_TO_CANONICAL.get(parts[0])
-        if chrom is None:
-            return None
-    else:
-        chrom = expected_chrom
-    try:
-        pos = int(parts[1])
-        raw_score = float(parts[4])
-        phred = float(parts[5])
-    except ValueError:
-        return None
-    ref = parts[2].decode("ascii", errors="ignore").upper()
-    alt = parts[3].decode("ascii", errors="ignore").upper()
-    if len(ref) != 1 or len(alt) != 1:
-        return None
-    return (chrom, pos, ref, alt, raw_score, phred)
-
-
-def _parse_avi_text_line(line: str, canonical_chrom: str) -> tuple[int, str, str, float, float] | None:
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        return None
-    parts = stripped.split("\t")
-    if len(parts) < 6:
-        return None
-    try:
-        pos = int(parts[1])
-        raw_score = float(parts[4])
-        phred = float(parts[5])
-    except ValueError:
-        return None
-    ref = parts[2].upper()
-    alt = parts[3].upper()
-    if len(ref) != 1 or len(alt) != 1:
-        return None
-    return (pos, ref, alt, raw_score, phred)
+def _target_windows(positions: set[int], start: int, end: int) -> Iterator[tuple[int, int]]:
+    lo = hi = None
+    for pos in sorted(positions):
+        if not start <= pos <= end:
+            continue
+        if hi is None or pos - hi > 16384:
+            if lo is not None:
+                yield lo, hi
+            lo = pos
+        hi = pos
+    if lo is not None:
+        yield lo, hi
 
 
 def match_chromosome_tabix(
@@ -214,7 +188,7 @@ def match_chromosome_tabix(
     matched: dict[tuple[int, str, str], AviScore] = {}
     avi_ref_by_pos: dict[int, str] = {}
 
-    with pysam.TabixFile(str(avi_path)) as tbx:
+    with pysam.TabixFile(str(avi_path), index=str(index_path(avi_path))) as tbx:
         contig_map = _tabix_contig_map(tbx)
         contig = contig_map.get(chrom)
         if contig is None:
@@ -227,26 +201,17 @@ def match_chromosome_tabix(
         max_pos = min(max(positions), end_pos) if end_pos is not None else max(positions)
         if min_pos > max_pos:
             return ChromosomeMatchResult(chrom=chrom, scores={})
-        # For sparse small sets, targeted point queries beat scanning an entire chromosome.
-        if len(positions) <= 500:
-            for pos in sorted(positions):
-                if pos < min_pos or pos > max_pos:
+        position_keys = {str(pos) for pos in positions}
+        # Merge nearby targets, avoiding whole-contig scans for scattered sparse panels.
+        for lo, hi in _target_windows(positions, min_pos, max_pos):
+            for line in tbx.fetch(contig, lo - 1, hi):
+                if line.split("\t", 2)[1] not in position_keys:
                     continue
-                for raw_line in tbx.fetch(contig, pos - 1, pos):
-                    parsed = _parse_avi_text_line(raw_line, chrom)
-                    if parsed is None or parsed[0] != pos:
-                        continue
-                    _record_hit(chrom, parsed, target_alleles, matched, avi_ref_by_pos)
-        else:
-            pos_str_set = {str(pos) for pos in positions}
-            for raw_line in tbx.fetch(contig, min_pos - 1, max_pos):
-                parts = raw_line.split("\t", 2)
-                if len(parts) < 3 or parts[1] not in pos_str_set:
-                    continue
-                parsed = _parse_avi_text_line(raw_line, chrom)
-                if parsed is None:
-                    continue
-                _record_hit(chrom, parsed, target_alleles, matched, avi_ref_by_pos)
+                row_chrom, pos, ref, scores = parse_scores(line)
+                if row_chrom != chrom:
+                    raise ValueError("Inconsistent AVI index contig")
+                for alt, raw, phred in scores:
+                    _record_hit(chrom, (pos, ref, alt, raw, phred), target_alleles, matched, avi_ref_by_pos)
 
     return _finalize_chrom_result(chrom, target_alleles, matched, avi_ref_by_pos)
 
@@ -284,17 +249,12 @@ def match_all_chromosomes_streaming(
             pos_set = pos_bytes_by_chrom.get(chrom)
             if not pos_set or parts[1] not in pos_set:
                 continue
-            parsed = _parse_avi_bytes_line(line, expected_chrom=chrom)
-            if parsed is None:
-                continue
-            _chrom, pos, ref, alt, raw_score, phred = parsed
-            _record_hit(
-                chrom,
-                (pos, ref, alt, raw_score, phred),
-                targets_by_chrom[chrom],
-                matched_by_chrom[chrom],
-                avi_ref_by_chrom[chrom],
-            )
+            _, pos, ref, scores = parse_scores(line.decode("ascii"))
+            for alt, raw_score, phred in scores:
+                _record_hit(
+                    chrom, (pos, ref, alt, raw_score, phred), targets_by_chrom[chrom],
+                    matched_by_chrom[chrom], avi_ref_by_chrom[chrom],
+                )
 
     for chrom, alleles in targets_by_chrom.items():
         if not alleles:

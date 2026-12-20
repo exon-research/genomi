@@ -95,7 +95,7 @@ Need manual setup, CLI flags, or MCP JSON snippets? See [Sources & manual setup]
 
 **AlphaGenome Atlas** predicts the molecular impact of ~9 billion possible single-letter DNA changes across the human genome. Genomi matches those predictions locally against the DNA *you* actually carry.
 
-1. **Install the opt-in GRCh38 AlphaGenome AVI library** (`alphagenome-avi-grch38`, ~88.5 GB, kept separate from routine `genomi install --libraries everything` updates).
+1. **Install the optional GRCh38 AVI library** with `genomi install --alphagenome-avi-source official` (88.5 GB) or choose the [indexed third-party VCF](docs/sources-and-libraries.md) with `--alphagenome-avi-source huggingface` (75.8 GB). Routine updates exclude AVI.
 2. **Match your genome offline** (`variant.match_effect_predictions`) with multi-core 50 Mb Tabix sharding and per-chromosome resume checkpoints.
 3. **Store only your compact personal predictions** beside your AGI—queryable offline even after deleting the 88.5 GB source file.
 4. **Slice across orthogonal local evidence** in sub-second queries (`variant.query_effect_predictions`): combine AVI PHRED/raw scores with sequencing quality, GENCODE coding/UTR/intronic overlap, ENCODE cCRE regulatory elements, gnomAD v4.1 gene constraint (LOEUF/pLI), local ClinVar matches, and local population frequencies.
