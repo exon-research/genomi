@@ -30,80 +30,101 @@ cover that first update.
 
 ## Automatic migration over Tailscale
 
-Ask the desktop agent “Send my Genomi index to Muse over Tailscale” and
-tell Muse “Receive my Genomi index from this Mac.” To copy it back,
-reverse the requests. The Mac hosts the temporary connection in both
-directions. Both computers must stay online. No Genomi-hosted storage or
-phone download is required. Tailscale can route the encrypted traffic
-through a relay. A direct network path is not guaranteed.
+Tell your desktop agent “Move my Genomi index to Muse” and tell Muse
+“Receive my index.” Reverse the direction to copy it back. Your phone
+does not need to download the files.
 
-Sign in to the same private network on both devices, using the native
-Tailscale connector on Muse. Limit the connector's access to the selected
-desktop on TCP 48731. Each network has its own policy. Genomi never
-changes that policy, logs you in, or approves devices. Your network admin
-may need to grant access. Muse can ask you to approve the selected address.
+**Automatic migration requires Tailscale.** If it is missing, the desktop
+agent can download and install it with your permission. Muse uses its
+built-in connector. Sign in to the same private network and approve any
+system or device prompts. You can also use the manual handoff below.
 
-Once connected, the two agents handle the transfer. Confirm the direction,
-devices, exact sending snapshot, receiving nickname, and whether to include
-the genome's journal. Restore on Muse places the decrypted copy on your
-cloud VM. Original files, private keys and session approvals stay behind.
-The original index stays on the sender. Both sides keep existing indexes.
+Confirm which snapshot to copy, where to restore it and whether to include
+your personal investigation journal. The original stays on the sender.
+A copy restored to Muse lives on its cloud computer in decrypted form.
+The transfer excludes raw files, archives, private keys and session grants.
+Tailscale may relay the encrypted traffic. Keep the desktop awake and
+online until verification. Afterward you can keep Tailscale, remove
+migration access or uninstall the desktop app.
 
 ### Desktop agent instructions
 
-Use a current source install with Python 3.11+. Read the Active Genome
-Index skill. Check `genomi.describe_context` on the sender and obtain
-current-chat access approval for that exact snapshot. On the receiving
-side confirm the profile and the sending computer. Use only the approved
-private connection. Set `repo` to the installed checkout under the user's
-Genomi home. Start the listener first, keep it alive, and let Muse run the
-opposite action from its installed skill.
+Use the installed source checkout under the selected Genomi home as
+`repo` with Python 3.11+. Read the Active Genome Index skill. First
+run this check without accessing the genome.
 
 ```bash
-# Send the approved desktop snapshot to Muse
-python3 "$repo/integrations/tailscale/transfer.py" desktop --send-snapshot "$SNAPSHOT" --confirmed-by-user
+python3 "$repo/integrations/tailscale/transfer.py" setup
+```
 
-# Or receive a copy from Muse into the confirmed desktop profile
+Explain the Tailscale requirement up front. If setup is needed, offer to
+download, install, start and open sign-in as applicable. Combine this with
+the transfer choices where possible. With that permission rerun `setup`
+with `--confirmed-by-user`. It uses the [official Mac installer](https://tailscale.com/docs/install/mac)
+or [Linux installer](https://tailscale.com/docs/install/linux) and reuses an
+existing client. Let the user handle administrator, VPN extension and
+account prompts. Never request passwords or auth keys. Recheck setup
+after an approval. On WSL, check for a running Windows VPN before adding
+a second client. See [Tailscale's WSL guidance](https://tailscale.com/docs/install/windows/wsl2).
+
+Have Muse enable and join its native connector. For `waiting_for_muse`,
+check the [Machines page](https://login.tailscale.com/admin/machines) for
+both devices. A restrictive policy may hide the peer from the CLI.
+Resolve the intended device using its actual Tailscale IPv4. Supply
+`--peer` on setup and transfer for a nonstandard name or ambiguous match.
+A sleeping Muse can still be registered.
+
+**Network permissions.** Inspect the existing policy before enrollment
+when possible. A broad existing grant still applies if you add a narrower
+one. Flag that exposure before joining. Never silently replace shared
+rules. If access is missing, obtain approval for just Muse's address to the
+desktop's address on TCP 48731 and use the admin console to apply it.
+The `ready` result includes the exact grant to compare. If the peer is
+hidden, use the confirmed addresses from Machines. Recheck the pair before
+listening. Include `--temporary-grant` only when you created that dedicated
+rule. Network administration can require a tailnet admin.
+
+Check `genomi.describe_context` on the sender and get current-chat approval
+for the exact snapshot. Confirm the receiving profile and journal choice.
+Start the listener first. Use one command, adding `--with-journal` on both
+devices for an approved journal. Pin a previously verified public recipient
+with `--recipient` on the sender when available.
+
+```bash
+python3 "$repo/integrations/tailscale/transfer.py" desktop --send-snapshot "$SNAPSHOT" --confirmed-by-user
 python3 "$repo/integrations/tailscale/transfer.py" desktop --receive-profile "$PROFILE" --confirmed-by-user
 ```
 
-The desktop discovers its address and the registered `muse` device.
-For a different device name use `--peer` with the confirmed Tailscale
-IPv4 or exact short name. Check the reported pair. If the desktop cannot
-be identified in Muse's connector, supply its displayed private IPv4.
-For an optional preflight with random bytes only, run
-`python3 "$repo/integrations/tailscale/check.py" desktop` and have Muse
-run its matching check. Wait for it to close before migrating.
+The two agents exchange the public recipient and ciphertext digests over
+the approved connection. Muse initiates requests in both directions.
+It schedules recovery every ten minutes for this job. These checks may
+count toward Muse usage. The listener expires after six hours. Replacing
+the Muse VM can interrupt a transfer. Muse verifies the saved prefix and
+resumes on the same listener. A fresh connector prompt needs approval.
 
-The receiving agent prepares its public age recipient through Genomi.
-The authenticated peer exchanges that recipient and a separate transfer
-receipt before moving file blocks. Only use this automatic exchange
-when you trust the selected peer. Supply `--recipient` on the sender
-to pin an independently verified receiver. Use `--with-journal` on
-both sides for an approved journal. The sender's receipt reports a
-SHA-256 per encrypted file. The receiver checks each file, restores it,
-compares the snapshot and calls Genomi's summary operation. Report
-`verified` only after the restore acknowledgement. Keep each digest in
-the report for comparison.
+### After verification
 
-Network retries continue from confirmed blocks for up to ten minutes
-of lost connectivity. Each desktop listener has a six-hour lifetime.
-Muse automatically sets up recovery during the transfer confirmation.
-The installed skill registers a single native Muse cron task, checks its
-ID and starts the worker immediately. Every ten minutes this task can
-resume the same transfer after a VM replacement. Scheduled wake-ups may
-count toward Muse usage. The desktop listener must remain running and a
-fresh Tailscale prompt still needs approval. Muse removes the scheduled
-task when the transfer ends.
+Report success only after `verified`. Compare the restored snapshot with
+the **exported copy** ID. It has its own ID distinct from the original.
+Keep the SHA-256 for each encrypted file in the receipt. The listener
+closes and both workers remove staging files. Muse removes its cron task.
+An expired checkpoint is cleaned on its next resume. A new transfer reaps
+abandoned folders older than 24 hours.
 
-Muse saves the approved options and partial ciphertext in the private
-Genomi home. It checks the recipient, receipt and downloaded prefix
-before continuing. When sending, it can reuse a finished encrypted export.
-An interrupted export needs new confirmation. A restart does not extend
-the six-hour window. A verified transfer removes the working directory.
-An expired job is cleaned on its next resume attempt. Abandoned folders
-older than 24 hours are removed at the next transfer. Tailscale stays
-connected and its access policy stays unchanged.
+Ask once whether to keep Tailscale, remove migration access, or also
+uninstall the desktop client. Localize the question and reuse an explicit
+choice already made. No answer leaves access and software intact.
+
+- For approved access removal, confirm the exact grant and device against
+  the original pair. Have Muse disconnect its native connector. Remove
+  only the dedicated grant and the selected Muse enrollment, checking the
+  [Machines page](https://tailscale.com/docs/features/access-control/device-management/how-to/remove)
+  and policy afterward. If the identity changed, recheck before acting.
+  Keep the desktop enrollment unless its removal was requested.
+- For an approved uninstall, use the original platform's removal method.
+  Explain the impact on other VPN connections. Uninstalling the app and
+  removing a device from the tailnet are independent actions. Preserve
+  Genomi, restored indexes and keys.
 
 ## Copy an existing Active Genome Index manually
 

@@ -56,40 +56,39 @@ a stored index. Never store approval or personal observations in skill files.
 
 ## Automatic transfer with Tailscale
 
-For a migration between Muse and a signed-in desktop, use the native
-Tailscale connector if the user chooses it. Explain that restoring on Muse
-puts the private index on its cloud computer. Read the focused Active
-Genome Index skill. Confirm the direction, two devices, sending snapshot,
-receiving profile and whether to include the journal. Get approval for
-the current sender's index in this chat. Keep both originals and existing
-files. For a replacement use the separate manual confirmations below.
+Tell the user automatic transfer requires Tailscale. The desktop agent can
+install it with permission. Muse uses its native connector. Restoring on
+Muse puts a decrypted index on this cloud computer. Confirm the direction,
+devices, snapshot, receiving profile, optional genome journal and scheduled
+recovery together. Scheduled checks may consume Muse usage. Reuse decisions
+already given. Keep originals and existing indexes. Read the focused Active
+Genome Index skill and obtain scoped sender approval before export.
 
-The desktop agent starts the listener described in `docs/muse.md`.
-Use the connector's approved device list to resolve the chosen desktop's
-Tailscale IPv4. If unavailable, use the address from that listener. Use
-the native connector's Tailscale HTTP proxy port. Genomi detects
-the VM's proxy host from its environment. Respect the authorization prompt. Do not edit network policies or expose a public port.
-
-From this installed skill directory run the appropriate command with
-Python 3.11+. For a synthetic check alone, coordinate the desktop check
-and run `python3 muse_check.py muse "$DESKTOP" --proxy-port "$PORT"`.
-For each migration include automatic restart recovery in the same transfer
-confirmation. Mention that scheduled agent checks may consume Muse usage.
-Reuse confirmed choices. Resolve the address and connector port yourself.
-After confirmation, prepare one transfer with the matching command.
+1. Use the native Tailscale connector's status operation. If unavailable,
+   open Muse's connector setup and enable Tailscale with permission. If this
+   runtime cannot provide the connector, offer the manual transfer below.
+   A second VPN daemon inside the VM cannot supply Muse's connector.
+2. If disconnected, use the connector's join operation and show the user
+   the current approval link privately. Wait for the user to approve joining
+   the desktop's tailnet. Recheck status after approval. Renew expired links
+   and reconnect a previously removed device through the same native flow.
+   Reuse a working connection. Keep credentials and approval links out of logs.
+3. Resolve the chosen desktop's IPv4 and proxy port from the connector.
+   If the address is missing, use the one reported by the desktop listener.
+   Confirm a unique device and respect any address approval. The desktop
+   agent handles the access policy and starts the listener in either direction.
+4. From the installed skill directory run the matching command. Add
+   `--with-journal` on both sides only if approved. The client detects the
+   proxy host. Use `--recipient` to pin a previously confirmed public recipient.
 
 ```bash
 python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --receive-profile "$PROFILE" --confirmed-by-user
 python3 muse_transfer.py muse --desktop "$DESKTOP" --proxy-port "$PORT" --send-snapshot "$SNAPSHOT" --confirmed-by-user
 ```
 
-Use `--with-journal` on both computers only when approved. Pin a previously
-confirmed receiver with `--recipient "$RECIPIENT"` when sending.
-
 ### Register recovery and start immediately
 
 Handle all scheduling with Muse's native cron tool in this same turn.
-The user only needs to approve the migration and any connector prompts.
 
 1. For `schedule_required`, find the task by the returned `cron.name` and
    reuse it or create exactly one. For `scheduled`, verify the existing ID.
@@ -117,6 +116,16 @@ the exact index-only snapshot is already registered on the approved
 profile, run `python3 muse_transfer.py resume "$JOB" --verify-only`
 before expiry. This checks the existing ciphertext, profile and Genomi
 summary and returns the acknowledgement without another import.
+
+### After verification
+
+The desktop agent offers cleanup once. If Muse is the only conversation
+the user is watching, ask whether to keep Tailscale, disconnect Muse or
+also uninstall the desktop app. Apply a choice already made without asking
+again. For an approved disconnect, use the native connector and check its
+status. The desktop agent can remove the matching temporary grant and
+device in the admin console. Disconnecting clears the Muse identity and
+requires a new join next time. Preserve Genomi, its keys and all indexes.
 
 ## Manual file transfer in either direction
 

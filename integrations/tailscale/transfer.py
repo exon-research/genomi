@@ -16,7 +16,7 @@ from integrations.muse.muse_session import session  # noqa: E402
 from integrations.tailscale.bundle import Bundle, invoke, require  # noqa: E402
 from integrations.tailscale.checkpoint import Checkpoint, staging, workspace  # noqa: E402
 from integrations.tailscale.desktop import Desktop  # noqa: E402
-from integrations.tailscale.devices import PORT, address, discover  # noqa: E402
+from integrations.tailscale.devices import PORT, address, cleanup_prompt, setup  # noqa: E402
 from integrations.tailscale.muse import Muse  # noqa: E402
 
 
@@ -55,7 +55,8 @@ def resumable(home, command, job, cron_id, *, verify_only=False):
         checkpoint = Checkpoint(root, job)
         status = checkpoint.load()
         if status != "pending":
-            report(status=status, job=job)
+            task = checkpoint.state.get("cron_id")
+            report(status=status, job=job, **({"delete_cron": task} if task else {}))
             return
         schedule = checkpoint.bind(cron_id)
         if not schedule:
@@ -74,46 +75,64 @@ def resumable(home, command, job, cron_id, *, verify_only=False):
             report(status="resuming" if restarting else "starting", job=job, cron_id=schedule)
             Muse(host, options["port"]).run(ep, checkpoint, restarting=restarting, verify_only=verify_only)
         checkpoint.clear()
-        report(status="verified", job=job, receipt=ep.bundle.receipt, delete_cron=schedule)
+        report(status="verified", job=job, receipt=ep.bundle.receipt, delete_cron=schedule,
+               connector="offer_disconnect_after_verification")
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="role", required=True)
+    prepare = commands.add_parser("setup", help="Check Tailscale or start approved setup")
+    prepare.add_argument("--peer", default="muse")
+    prepare.add_argument("--confirmed-by-user", action="store_true",
+                         help="The user approved installation, startup and interactive login as needed")
+    resume = commands.add_parser("resume", help="Continue a pending Muse transfer")
+    resume.add_argument("job")
+    resume.add_argument("--cron-id", help="Native Muse recovery task ID")
+    resume.add_argument("--verify-only", action="store_true",
+                        help="Verify a registered index without downloading or restoring")
+    desktop = commands.add_parser("desktop", help="Start the desktop listener")
+    desktop.add_argument("--peer", default="muse", help="Exact Muse device name or Tailscale IPv4")
+    desktop.add_argument("--temporary-grant", action="store_true",
+                         help="The desktop agent created the exact single-port grant for this transfer")
+    muse = commands.add_parser("muse", help="Prepare a scheduled transfer over Muse's native connector")
+    muse.add_argument("--desktop", type=address, required=True)
+    muse.add_argument("--proxy-port", type=int, required=True)
+    for side in (desktop, muse):
+        action = side.add_mutually_exclusive_group(required=True)
+        action.add_argument("--send-snapshot", help="Exact approved, currently selected snapshot")
+        action.add_argument("--receive-profile", help="Confirmed receiving nickname")
+        side.add_argument("--recipient", help="Pin the receiver's public recipient when sending")
+        side.add_argument("--with-journal", action="store_true")
+        side.add_argument("--confirmed-by-user", action="store_true", required=True)
+    args = parser.parse_args()
+    if args.role == "muse" and not 1 <= args.proxy_port <= 65535:
+        parser.error("Use the native Muse connector's HTTP proxy port")
+    if args.role in {"desktop", "muse"} and args.recipient and not args.send_snapshot:
+        parser.error("--recipient pins the receiver when sending")
+    return args
 
 
 def main():
-    command = ROOT.parent / "bin/genomi"
-    home = command.parent.parent
+    args = arguments()
+    home = ROOT.parent
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    if sys.argv[1:2] == ["resume"]:
-        parser = argparse.ArgumentParser(description="Continue only the specified pending Muse transfer.")
-        parser.add_argument("job")
-        parser.add_argument("--cron-id", help="ID returned by Muse after registering the recovery task")
-        parser.add_argument("--verify-only", action="store_true",
-                            help="Verify an already registered index-only restore without downloading or restoring")
-        args = parser.parse_args(sys.argv[2:])
+    on_muse = (home / "muse-install.json").is_file() or Path(sys.argv[0]).name == "muse_transfer.py"
+    if on_muse and args.role in {"setup", "desktop"}:
+        report(status="check_native_connector", connector="tailscale",
+               disconnected="join", unavailable="enable_connector", connected="resolve_desktop")
+        return
+    if args.role == "setup":
+        report(**setup(args.peer, confirmed=args.confirmed_by_user, notify=report))
+        return
+    command = (home / "bin/genomi").resolve(strict=True)
+    if args.role == "resume":
         try:
-            resumable(home, command.resolve(strict=True), args.job, args.cron_id, verify_only=args.verify_only)
+            resumable(home, command, args.job, args.cron_id, verify_only=args.verify_only)
         except BlockingIOError:
             report(status="busy")
         return
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=["desktop", "muse"])
-    parser.add_argument("--desktop", type=address, help="The chosen desktop's Tailscale IPv4 on Muse")
-    parser.add_argument("--peer", help="Muse's exact Tailscale name or IPv4 on the desktop")
-    parser.add_argument("--proxy-port", type=int, help="HTTP proxy port of the native Muse Tailscale connector")
-    action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--send-snapshot", help="Exact approved, currently selected snapshot")
-    action.add_argument("--receive-profile", help="Confirmed receiving nickname")
-    parser.add_argument("--recipient", help="Pin a previously verified age recipient when sending")
-    parser.add_argument("--with-journal", action="store_true")
-    parser.add_argument("--confirmed-by-user", action="store_true", required=True)
-    args = parser.parse_args()
-    if args.role == "muse":
-        if not args.desktop or not 1 <= (args.proxy_port or 0) <= 65535 or args.peer:
-            parser.error("Muse needs --desktop and the native connector's --proxy-port")
-    elif args.desktop or args.proxy_port is not None:
-        parser.error("The desktop accepts no Muse connector or scheduling options")
-    if args.recipient and not args.send_snapshot:
-        parser.error("--recipient pins the receiver when sending")
-    command = command.resolve(strict=True)
     options = dict(snapshot=args.send_snapshot, profile=args.receive_profile,
                    journal=args.with_journal, pin=args.recipient)
     if args.role == "muse":
@@ -121,14 +140,19 @@ def main():
             request = dict(desktop=args.desktop, port=args.proxy_port, endpoint=options)
             report(**Checkpoint.begin(root, request).schedule())
         return
-    local, peer = discover(args.peer or "muse")
+    pair = setup(args.peer)
+    if pair["status"] != "ready":
+        report(**pair)
+        return
+    local, peer = pair["desktop"], pair["peer"]
     with staging(home) as directory, session(command) as client:
         ep = Endpoint(client, directory, **options)
         with Desktop(local, peer, ep) as server:
             report(status="listening", desktop=local, peer=peer, port=PORT, recipient=ep.recipient)
             server.wait()
         receipt = ep.bundle.receipt
-    report(status="verified", receipt=receipt)
+    report(status="verified", receipt=receipt,
+           ask_user=cleanup_prompt(pair, temporary_grant=args.temporary_grant))
 
 
 if __name__ == "__main__":

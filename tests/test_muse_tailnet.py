@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 import pytest
 
 from integrations.tailscale.check import Probe, probe
-from integrations.tailscale.devices import address, endpoints
+from integrations.tailscale.devices import address, inspect
 
 
 @contextmanager
@@ -26,12 +26,12 @@ def test_detect_desktop_and_idle_muse():
     status = {"BackendState": "Running", "Self": {"TailscaleIPs": ["100.64.1.1"]},
               "Peer": {"id": {"DNSName": "muse.example.ts.net.", "Online": False,
                               "TailscaleIPs": ["100.64.1.2"]}}}
-    assert endpoints(status) == ("100.64.1.1", "100.64.1.2")
-    with pytest.raises(ValueError):
-        endpoints(status, "unknown")
+    selected = inspect(status, "muse")
+    assert selected["status"] == "ready"
+    assert (selected["desktop"], selected["peer"]) == ("100.64.1.1", "100.64.1.2")
+    assert inspect(status, "unknown")["status"] == "waiting_for_muse"
     status["Peer"]["id"]["Expired"] = True
-    with pytest.raises(ValueError):
-        endpoints(status)
+    assert inspect(status, "muse")["status"] == "reauthorize_muse"
     with pytest.raises(ValueError):
         address("192.168.1.23")
 

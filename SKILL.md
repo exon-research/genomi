@@ -73,12 +73,12 @@ Journal material findings or multi-tool investigations. Cite original records.
 
 ## Genome intake and setup
 
-For encrypted index transfers between hosts, including Muse, read
-`skills/active-genome-index/SKILL.md` and start on the receiving host
-with `active_genome_index.prepare_transfer`. For a signed-in Tailscale
-connection to Muse, follow the automated flow in `docs/muse.md` on a
-source installation. The two agents run the transfer and exchange the
-public recipient and checksums on the selected private connection.
+For migration to or from Muse, read `docs/muse.md` and the Active Genome
+Index skill. Explain that automatic migration uses Tailscale. Check setup
+before transfer, offer to install missing software, and open sign-in with
+consent. After verification ask whether to keep or remove Tailscale.
+For a manual encrypted handoff, start with `active_genome_index.prepare_transfer`
+on the receiving computer.
 
 Parse completely. Verify assumed builds before coordinate claims.
 `variants_ready` permits variant queries. With `reference_pending`, follow

@@ -138,5 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             self._handle()
         except (ValueError, TypeError, KeyError):
             self.send_error(409, "Check pairing, journal consent and block offset")
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            # Muse retries the block or probes the last committed upload offset.
+            self.close_connection = True
 
     do_POST = do_PUT = do_GET

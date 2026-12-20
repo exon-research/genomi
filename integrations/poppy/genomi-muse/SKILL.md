@@ -43,13 +43,16 @@ server private. Offer a new import or an encrypted transfer, or stop here.
 
 ## Automatic transfer with Tailscale
 
-When the user chooses Tailscale, follow the installed Genomi skill's
-Tailscale section. Update first if `muse_transfer.py` is missing.
-Use the native Muse Tailscale connector. Confirm the direction, devices,
-snapshot, receiving profile and optional journal. The desktop listens
-in both directions. Keep the transfer off the public internet. Ask the
-user to sign in when necessary. Respect connector approval prompts.
-Keep network policy changes separate and explicitly authorized.
+For a request to migrate to or from Muse, explain that automatic transfer
+uses Tailscale. The desktop agent can download and install it with consent.
+On Muse, follow the installed Genomi skill to check and enable the native
+Tailscale connector, join the same network, and arrange recovery. Update
+first if the installed skill lacks these steps. Reuse prior choices and
+show the user only outstanding sign-in or approval steps. Confirm the
+direction, devices, snapshot, receiving profile and optional journal.
+The desktop listens in either direction. After verification offer to
+remove migration access or uninstall the desktop app. Act only on the
+selected scope. Keep existing access by default.
 
 ## Manual file transfer either way
 
