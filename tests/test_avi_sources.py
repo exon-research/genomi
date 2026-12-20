@@ -91,6 +91,26 @@ class AviDownloads(unittest.TestCase):
             self.assertEqual(get.call_args.args[0].get_header("Range"), "bytes=4-9")
         self.assertEqual(path.read_bytes(), data)
 
+    def test_ranges_resume_in_order_and_retry_transient_errors(self):
+        data = bytes(range(100))
+        dest = self.root / "prefix"
+        dest.write_bytes(data[:13])
+        with fake_remote(data) as get, patch.object(avi_transfer, "_RANGE", 10), patch("time.sleep") as sleep:
+            original = get.side_effect
+
+            def flaky(request, timeout):
+                if get.call_count <= 3:
+                    raise ConnectionResetError()
+                return original(request, timeout)
+
+            get.side_effect = flaky
+            with avi_transfer.RemoteFile("https://example.org/avi") as stream:
+                avi_transfer.transfer(stream, dest, len(data), checksum=hashlib.sha256(data).hexdigest(), resume=True)
+            self.assertEqual([item.args[0] for item in sleep.call_args_list], [1, 2, 4])
+            ranges = {call.args[0].get_header("Range") for call in get.call_args_list}
+            self.assertTrue({"bytes=13-22", "bytes=93-99"} <= ranges)
+        self.assertEqual(dest.read_bytes(), data)
+
     def test_mirror_checks_both_digests_and_reads_alt_order(self):
         data = tuple(file.read_bytes() for file in indexed(self.root, VCF, vcf=True))
         checks = tuple((suffix, len(b), hashlib.sha256(b).hexdigest()) for suffix, b in zip(("", ".tbi"), data))
