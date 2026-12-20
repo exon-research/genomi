@@ -167,6 +167,21 @@ def read_metadata(path: Path) -> JsonObject | None:
     return result
 
 
+def verified_whole_genome_match(path: Path, metadata: JsonObject, result: JsonObject) -> bool:
+    """Read back the committed private store before releasing the public source."""
+    if (metadata.get("materialization_status") != "completed" or metadata.get("scope") != "whole_genome"
+            or not result["score_summary"]["matched_count"]
+            or any(metadata.get(key) != result[key] for key in (
+                "agi_snapshot_id", "library_version", "materialized_at_utc", "score_summary", "coverage_audit",
+            ))):
+        return False
+    try:
+        with open_readonly(path) as connection:
+            return compute_score_summary(connection) == result["score_summary"]
+    except sqlite3.DatabaseError:
+        return False
+
+
 def inventory_for_work_dir(
     agi_work_dir: str | Path,
     *,

@@ -152,6 +152,7 @@ def materialize_effect_predictions(
     chromosomes: list[str] | None = None,
     parallel_workers: int | None = None,
     force: bool = False,
+    remove_shared_download: bool = False,
 ) -> JsonObject:
     """Match an approved AGI's observed SNVs against a local prediction library offline."""
     if model not in SUPPORTED_PERSONAL_MODELS:
@@ -163,6 +164,8 @@ def materialize_effect_predictions(
 
     effective_build = reader.genome_build
     requested_chroms = _normalize_chromosomes(chromosomes)
+    if remove_shared_download and requested_chroms:
+        raise ValueError("remove_shared_download requires a whole-genome match")
     query_scope: JsonObject = {
         "model": model,
         "genome_build": effective_build,
@@ -181,12 +184,26 @@ def materialize_effect_predictions(
             },
         )
 
+    store_file = personal_store.store_path(agi_work_dir, model)
     with library_manager.avi_match_source() as avi_path:
-        return _match_or_reuse(
-            reader, avi_path=avi_path, store_file=personal_store.store_path(agi_work_dir, model),
+        result = _match_or_reuse(
+            reader, avi_path=avi_path, store_file=store_file,
             query_scope=query_scope, requested_chroms=requested_chroms,
             parallel_workers=parallel_workers, force=force,
         )
+        if result["status"] != "completed":
+            return result
+        if avi_path is None:
+            result["shared_download"] = {"status": "unavailable"}
+        else:
+            metadata = personal_store.read_metadata(store_file) or {}
+            if remove_shared_download and not personal_store.verified_whole_genome_match(store_file, metadata, result):
+                result["shared_download"] = {"status": "retained", "reason": "whole_genome_match_unverified"}
+            else:
+                result["shared_download"] = library_manager.finish_avi_match(
+                    remove=remove_shared_download, fingerprint=metadata.get("source_fingerprint", ""),
+                )
+        return result
 
 
 def _match_or_reuse(

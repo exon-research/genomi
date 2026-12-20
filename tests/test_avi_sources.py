@@ -18,7 +18,7 @@ import pysam
 
 from genomi.capabilities.variant.effect_prediction import atlas_api, avi_source
 from genomi.interfaces.cli import build_parser
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 from genomi.runtime.libraries import avi_transfer, manager, registry
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -130,41 +130,6 @@ class AviDownloads(unittest.TestCase):
         scores = avi_source.lookup_avi_alleles(target, [("1", 10001, "T", "A"), ("1", 10001, "A", "C")])
         self.assertEqual({key: s.raw_score for key, s in scores.items()}, {("chr1", 10001, "T", "A"): -0.03868})
 
-    def test_cleanup_only_removes_named_download_and_its_index_and_manifest(self):
-        files = indexed(self.root, VCF, vcf=True)
-        data = [file.read_bytes() for file in files]
-        checks = tuple((suffix, len(b), hashlib.sha256(b).hexdigest()) for suffix, b in zip(("", ".tbi"), data))
-        with (
-            patch.object(registry, "AVI_MIRROR_FILES", checks),
-            patch.object(avi_transfer, "RemoteFile", side_effect=lambda url: _memory_file(data[int(url.endswith(".tbi"))])),
-            patch.dict(os.environ, GENOMI_HOME=str(self.root)),
-        ):
-            output = Path(self.install(alphagenome_avi_source="huggingface")["output"])
-            sibling = output.parent / "my-original.zip"
-            sibling.write_bytes(b"original")
-            size = sum(p.stat().st_size for p in output.parent.glob(output.name + "*"))
-            preview = build_parser().parse_args(["clean-avi"])
-            self.assertEqual(preview.func(preview)["bytes"], size)
-            self.assertTrue(manager.status(registry.AVI_ID)["installed"])
-            apply = build_parser().parse_args(["clean-avi", "--apply"])
-            self.assertEqual(apply.func(apply)["status"], "removed")
-            self.assertEqual(list(output.parent.iterdir()), [sibling])
-            self.assertEqual(sibling.read_bytes(), b"original")
-            self.assertFalse(manager.status(registry.AVI_ID)["installed"])
-            self.assertEqual(apply.func(apply)["status"], "absent")
-
-    def test_cleanup_preserves_user_source_and_unrecognized_files(self):
-        path, _ = indexed(self.root, TSV)
-        output = Path(self.install(alphagenome_avi=path)["output"])
-        with self.assertRaises(ValueError):
-            manager.clean_avi(root=self.root, apply=True)
-        self.assertEqual(output.read_bytes(), path.read_bytes())
-        output.unlink()
-        output.write_bytes(b"unmanaged")
-        with self.assertRaises(ValueError):
-            manager.clean_avi(root=self.root, apply=True)
-        self.assertEqual(output.read_bytes(), b"unmanaged")
-
     def test_failed_refresh_preserves_old_scores_and_index(self):
         path, _ = indexed(self.root, TSV)
         dest = Path(self.install(alphagenome_avi=path)["output"])
@@ -265,17 +230,73 @@ class PublicAviSources(GenomiRuntimeTestCase):
         self.assertEqual(job["params"], {"libraries": registry.AVI_ID})
         self.assertEqual(proc.call_args.kwargs["env"]["GENOMI_ALPHAGENOME_AVI_URL"], url)
 
-    def test_personal_mirror_match_uses_only_carried_alt(self):
-        from tests.test_personal_effect_predictions import _SAMPLE_VCF, MATCH_OP, QUERY_OP
+    def prepare_personal_vcf(self):
+        from tests.test_personal_effect_predictions import _SAMPLE_VCF
 
         sample = Path(self._home_tmp.name) / "sample.vcf"
         sample.write_text(_SAMPLE_VCF)
         call_operation("genomi.parse_source", {"source": str(sample)})
-        data = VCF[: VCF.index(b"1\t10001")] + b"1\t1500\t.\tC\tT,A,G\t.\t.\traw=4,-0.1,0;phred=40,22,0\n"
-        path, _ = indexed(self.genomi_home, data, vcf=True)
+        vcf = VCF[: VCF.index(b"1\t10001")] + b"1\t1500\t.\tC\tT,A,G\t.\t.\traw=4,-0.1,0;phred=40,22,0\n"
+        return indexed(self.genomi_home, vcf, vcf=True)
+
+    def install_personal_mirror(self):
+        data = [file.read_bytes() for file in self.prepare_personal_vcf()]
+        checks = tuple((suffix, len(b), hashlib.sha256(b).hexdigest()) for suffix, b in zip(("", ".tbi"), data))
+        with (
+            patch.object(registry, "AVI_MIRROR_FILES", checks),
+            patch.object(avi_transfer, "RemoteFile", side_effect=lambda url: _memory_file(data[int(url.endswith(".tbi"))])),
+        ):
+            install = manager.refresh(registry.AVI_ID, alphagenome_avi_source="huggingface")
+        return Path(install["output"])
+
+    def test_release_immediately_after_first_match(self):
+        from tests.test_personal_effect_predictions import MATCH_OP, QUERY_OP
+
+        self.install_personal_mirror()
+        result = call_operation(MATCH_OP, {"remove_shared_download": True})
+        self.assertEqual(result["materialization_state"], "completed")
+        self.assertEqual(result["shared_download"]["status"], "removed")
+        self.assertFalse(manager.status(registry.AVI_ID)["installed"])
+        self.assertEqual(call_operation(QUERY_OP, {"include_local_context": False})["total_matching_variants"], 1)
+
+    def test_shared_download_is_released_only_after_verified_whole_genome_match(self):
+        from tests.test_personal_effect_predictions import MATCH_OP, QUERY_OP
+
+        output = self.install_personal_mirror()
+        sibling = output.parent / "my-original.zip"
+        sibling.write_bytes(b"original")
+        size = sum(p.stat().st_size for p in output.parent.glob(output.name + "*"))
+        remove = {"remove_shared_download": True}
+        with self.assertRaises(OperationError):
+            call_operation(MATCH_OP, {**remove, "chromosomes": ["1"]})
+        self.assertTrue(manager.status(registry.AVI_ID)["installed"])
+        match = call_operation(MATCH_OP, {})
+        self.assertEqual(match["shared_download"], {"status": "retained", "bytes": size})
+        self.assertIn({"parameter": "remove_shared_download", "value": False}, match["defaults_applied"])
+        with patch("genomi.capabilities.variant.effect_prediction.personal_store.compute_score_summary", return_value={}):
+            guarded = call_operation(MATCH_OP, remove)
+            self.assertEqual(guarded["shared_download"]["status"], "retained")
+        self.assertTrue(manager.status(registry.AVI_ID)["installed"])
+        with patch("urllib.request.urlopen", side_effect=AssertionError):
+            released = call_operation(MATCH_OP, remove)
+            self.assertEqual(released["shared_download"], {"status": "removed", "bytes": size})
+            self.assertEqual(list(output.parent.iterdir()), [sibling])
+            self.assertEqual(sibling.read_bytes(), b"original")
+            self.assertFalse(manager.status(registry.AVI_ID)["installed"])
+            self.assertEqual(call_operation(MATCH_OP, {})["materialization_state"], "reused_personal_store")
+            queried = call_operation(QUERY_OP, {"include_local_context": False})
+            self.assertEqual(queried["total_matching_variants"], 1)
+
+    def test_personal_mirror_match_uses_only_carried_alt(self):
+        from tests.test_personal_effect_predictions import MATCH_OP, QUERY_OP
+
+        path, _ = self.prepare_personal_vcf()
         manager.refresh(registry.AVI_ID, alphagenome_avi=path)
         with patch.object(atlas_api, "fetch", side_effect=AssertionError):
-            match = call_operation(MATCH_OP, {})
+            match = call_operation(MATCH_OP, {"remove_shared_download": True})
+            self.assertEqual(match["shared_download"]["status"], "unmanaged")
+            self.assertTrue(path.is_file())
+            self.assertTrue(manager.status(registry.AVI_ID)["installed"])
             self.assertEqual(match["coverage_audit"]["matched_snv_alleles"], 1)
             result = call_operation(QUERY_OP, {"include_local_context": False})
         self.assertEqual([(v["alt"], v["prediction"]["phred"]) for v in result["variants"]], [("A", 22.0)])

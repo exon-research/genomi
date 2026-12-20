@@ -43,6 +43,7 @@ def _variant_materialize_effect_predictions(params: JsonObject) -> JsonObject:
             chromosomes=chromosomes,
             parallel_workers=parallel_workers,
             force=force,
+            remove_shared_download=_bool(params, "remove_shared_download"),
         )
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc

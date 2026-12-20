@@ -146,11 +146,11 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 **Use when**: The user wants to match their approved GRCh38 Active Genome Index locally against an installed genome-wide prediction library (starting with `alphagenome-avi-grch38`) without sending personal variants to an external service.
 
-**Params**: `agi_id` (string, session); `agi_path` (path, session); `model` (string, one of alphagenome_avi, default alphagenome_avi); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `chromosomes` (array of string); `parallel_workers` (integer [1, 16]); `force` (boolean, default false).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `model` (string, one of alphagenome_avi, default alphagenome_avi); `genome_build` (string, one of GRCh37 | GRCh38, default GRCh38, session); `chromosomes` (array of string); `parallel_workers` (integer [1, 16]); `remove_shared_download` (boolean, default false); `force` (boolean, default false).
 
 **Not for**: clinical classification or diagnosis; scoring indels, structural variants, or mitochondrial variants (explicitly counted as out-of-scope in `coverage_audit`); or GRCh37 genomes without a matching build library.
 
-**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. After public library cleanup, a covered request can reuse completed personal scores for the approved snapshot. `reused_personal_store` reports the saved release. A forced rebuild or expanded scope requires the public library. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
+**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. By default the shared download remains available for other genomes. Only when the user asks to release it, set `remove_shared_download=true` on a whole-genome match and check `shared_download.status`. After public library cleanup, a covered request can reuse completed personal scores for the approved snapshot. `reused_personal_store` reports the saved release. A forced rebuild or expanded scope requires the public library. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
 
 ### variant.query_effect_predictions
 

@@ -81,14 +81,16 @@ where possible.
   `genomi install --libraries alphagenome-avi-grch38` to avoid shell history.
   Use `--alphagenome-avi-version` to identify a release.
 
-  **To save disk space**, match all intended genomes first and confirm
-  `variant.query_effect_predictions` works on each approved snapshot.
-  Preview the shared download with `genomi clean-avi`. Run
-  `genomi clean-avi --apply` to remove the named official or Hugging Face
-  download, its index and manifest. This preserves personal scores, original
-  local files, unrelated libraries and unfinished downloads. Fresh matches,
-  additional chromosomes and forced rebuilds need the public source again.
-  Routine updates leave it uninstalled.
+  **To save disk space**, ask Genomi to release the shared download after
+  matching the last intended genome. `variant.match_effect_predictions`
+  keeps it by default and reports its size in `shared_download.bytes`.
+  With explicit user approval, set `remove_shared_download` to `true` on a
+  whole-genome match. Genomi can reuse an existing match for the same
+  snapshot and release. It reopens the personal store and checks the saved
+  scores before removing a managed official or Hugging Face download, its
+  index and manifest. Local originals and custom downloads stay in place.
+  Check `shared_download.status` for the outcome. Personal scores remain
+  queryable offline. New matches and forced rebuilds need a public source.
 
   For a small internal disk, keep the indexed BGZF and its index on an
   external drive and install by local path on systems supporting symlinks.

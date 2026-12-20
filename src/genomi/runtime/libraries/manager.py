@@ -55,15 +55,6 @@ def _required_paths(spec: LibrarySpec, root: str | Path | None) -> list[Path]:
     return [_resolve(rel, root) for rel in spec.required_paths]
 
 
-def clean_avi(*, apply: bool = False, root: str | Path | None = None) -> dict[str, Any]:
-    from .avi_install import clean_download
-
-    output = _required_paths(registry.get(registry.AVI_ID), root)[0]
-    if not output.resolve().is_relative_to(genomi_data_root(root).resolve()):
-        raise ValueError("AVI source is outside Genomi storage. Leaving it in place.")
-    return clean_download(output, apply=apply)
-
-
 @contextlib.contextmanager
 def avi_match_source():
     """Keep download replacement and cleanup out of an active match."""
@@ -73,6 +64,19 @@ def avi_match_source():
         return
     with transforms.file_lock(output.parent / ".avi.lock", timeout_seconds=2):
         yield output if status(registry.AVI_ID)["installed"] else None
+
+
+def finish_avi_match(*, remove: bool, fingerprint: str) -> dict[str, Any]:
+    """Inspect or release the matched download while avi_match_source holds its lock."""
+    from .avi_install import finish_download
+
+    output = _required_paths(registry.get(registry.AVI_ID), None)[0]
+    try:
+        if not output.resolve().is_relative_to(genomi_data_root().resolve()):
+            return {"status": "unmanaged"}
+        return finish_download(output, remove=remove, fingerprint=fingerprint)
+    except OSError:
+        return {"status": "cleanup_failed" if remove else "unavailable"}
 
 
 def clinvar_index_path(genome_build: str, digest: str) -> Path:

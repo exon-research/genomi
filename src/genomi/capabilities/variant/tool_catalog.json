@@ -504,6 +504,11 @@
             "minimum": 1,
             "maximum": 16
           },
+          "remove_shared_download": {
+            "type": "boolean",
+            "default": false,
+            "description": "Only on explicit user request, remove the managed public download shared by all genomes after a verified whole-genome match."
+          },
           "force": {
             "$ref": "#/schema_fragments/properties/boolean_default_false"
           }
@@ -518,6 +523,7 @@
       ],
       "produces": [
         "model",
+        "shared_download",
         "materialization_state",
         "coverage_audit",
         "score_summary",
