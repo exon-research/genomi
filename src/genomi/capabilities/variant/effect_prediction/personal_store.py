@@ -12,6 +12,7 @@ from __future__ import annotations
 from array import array
 import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any, Iterable
@@ -19,6 +20,7 @@ from typing import Any, Iterable
 from ....active_genome_index.snv_observations import canonical_nuclear_chrom
 from ....runtime.private_storage import PRIVATE_FILE_MODE
 from ....runtime.sqlite_support import connect_readonly_sqlite, connect_sqlite
+from . import prediction_storage
 from .models import ALPHAGENOME_AVI, avi_model_declaration
 
 JsonObject = dict[str, Any]
@@ -93,32 +95,19 @@ def open_writable(path: Path, *, bulk_mode: bool = False) -> sqlite3.Connection:
         connection.execute("pragma synchronous = normal")
         connection.execute("pragma cache_size = -65536")
         connection.execute("pragma temp_store = memory")
-    connection.executescript(
-        """
-        create table if not exists metadata (
-            key text primary key,
-            value text not null
-        );
-
-        create table if not exists allele_predictions (
-            chrom_code integer not null,
-            pos integer not null,
-            allele_code integer not null,
-            raw_score real not null,
-            phred real not null,
-            flags integer not null,
-            depth integer,
-            genotype_quality integer,
-            genotype text,
-            filter text,
-            observation_count integer not null default 1,
-            primary key (chrom_code, pos, allele_code)
-        ) without rowid;
-        """
-    )
-    if not bulk_mode:
-        ensure_query_indexes(connection)
-    os.chmod(path, PRIVATE_FILE_MODE)
+    try:
+        os.chmod(path, PRIVATE_FILE_MODE)
+        connection.execute("begin immediate")
+        connection.execute("create table if not exists metadata (key text primary key, value text not null)")
+        repacked = prediction_storage.ensure_table(connection)
+        if repacked or not bulk_mode:
+            ensure_query_indexes(connection)
+        connection.commit()
+        if repacked:
+            connection.execute("vacuum")
+    except BaseException:
+        connection.close()  # roll back the entire unverified rewrite
+        raise
     return connection
 
 
@@ -140,6 +129,21 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     connection = connect_readonly_sqlite(path)
     connection.execute("pragma cache_size = -32768")
     return connection
+
+
+def compact_if_needed(path: Path, *, expected_count: int) -> None:
+    """A repeated match can repack a complete store without downloading the source."""
+    with open_readonly(path) as connection:
+        columns = {row[1] for row in connection.execute("pragma table_info(allele_predictions)")}
+        if not columns or connection.execute("select count(*) from allele_predictions").fetchone()[0] != expected_count:
+            raise ValueError("Incomplete personal prediction store. Rebuild with the public library and force=true.")
+        if "raw_value" in columns:
+            return
+    # Leave room for the transactional rewrite, WAL and VACUUM. Queries
+    # remain available in place on a nearly full volume.
+    if shutil.disk_usage(path.parent).free > 4 * path.stat().st_size + 64 * 1024**2:
+        with open_writable(path):
+            pass
 
 
 def read_metadata(path: Path) -> JsonObject | None:
@@ -221,15 +225,7 @@ def replace_chromosome_predictions(
     connection.execute("delete from allele_predictions where chrom_code = ?", (chrom_code,))
     batch = list(rows)
     if batch:
-        connection.executemany(
-            """
-            insert or replace into allele_predictions(
-                chrom_code, pos, allele_code, raw_score, phred,
-                flags, depth, genotype_quality, genotype, filter, observation_count
-            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            batch,
-        )
+        connection.executemany(prediction_storage.INSERT_ROW, batch)
     return len(batch)
 
 

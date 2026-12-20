@@ -143,6 +143,14 @@ def build_parser() -> argparse.ArgumentParser:
     install_parser.add_argument("--ancestry-panel-dir", help="Copy a prebuilt compact ancestry panel directory.")
     install_parser.set_defaults(func=_cmd_install)
 
+    clean_avi = subparsers.add_parser(
+        "clean-avi", help="Preview disk space used by the shared AlphaGenome AVI download."
+    )
+    clean_avi.add_argument(
+        "--apply", action="store_true", help="Remove the shared download and index. Keep personal predictions."
+    )
+    clean_avi.set_defaults(func=lambda args: library_manager.clean_avi(apply=args.apply))
+
     compact_parser = subparsers.add_parser(
         "compact-clinvar", help="Check selected evidence databases for duplicate public ClinVar imports."
     )

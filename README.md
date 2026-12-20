@@ -97,8 +97,8 @@ Need manual setup, CLI flags, or MCP JSON snippets? See [Sources & manual setup]
 
 1. **Install the optional GRCh38 AVI library** with `genomi install --alphagenome-avi-source official` (88.5 GB) or choose the [indexed third-party VCF](docs/sources-and-libraries.md) with `--alphagenome-avi-source huggingface` (75.8 GB). Routine updates exclude AVI.
 2. **Match your genome offline** (`variant.match_effect_predictions`) with multi-core 50 Mb Tabix sharding and per-chromosome resume checkpoints.
-3. **Store only your compact personal predictions** beside your AGI—queryable offline even after deleting the 88.5 GB source file.
-4. **Slice across orthogonal local evidence** in sub-second queries (`variant.query_effect_predictions`): combine AVI PHRED/raw scores with sequencing quality, GENCODE coding/UTR/intronic overlap, ENCODE cCRE regulatory elements, gnomAD v4.1 gene constraint (LOEUF/pLI), local ClinVar matches, and local population frequencies.
+3. **Reclaim space after matching.** Preview the shared download with `genomi clean-avi`, then run `genomi clean-avi --apply` to keep personal predictions queryable offline beside each AGI.
+4. **Filter personal predictions using local evidence** (`variant.query_effect_predictions`): combine AVI PHRED/raw scores with sequencing quality, GENCODE coding/UTR/intronic overlap, ENCODE cCRE regulatory elements, gnomAD v4.1 gene constraint (LOEUF/pLI), local ClinVar matches, and local population frequencies.
 5. **Connected everywhere**: matched predictions surface directly in `variant.resolve`, `variant.gather_allele_context`, `active_genome_index.summarize`, `rare_variants.triage_candidates`, and `evidence_updates`.
 
 > Ask your agent:

@@ -117,3 +117,19 @@ class AviMatchSafetyTests(GenomiRuntimeTestCase):
         self.assertEqual(whole["scope"], "whole_genome")
         self.assertEqual(whole["coverage_audit"]["matched_snv_alleles"], 8)
         self.assertEqual(whole["coverage_audit"]["reference_mismatch_alleles"], 1)
+
+    def test_offline_reuse_requires_completed_scope_and_does_not_claim_freshness(self):
+        self.prepare()
+        match = call_operation(MATCH_OP, {"chromosomes": ["1"]})
+        path = Path(library_manager.status("alphagenome-avi-grch38")["required_paths"][0])
+        path.unlink()
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError):
+            cached = call_operation(MATCH_OP, {"chromosomes": ["chr1"]})
+            self.assertEqual(cached["materialization_state"], "reused_personal_store")
+            self.assertEqual(cached["score_summary"], match["score_summary"])
+            self.assertEqual(cached["materialized_at_utc"], match["materialized_at_utc"])
+            self.assertEqual(cached["evidence_envelope"]["coverage"]["consulted_sources"],
+                             ["personal_alphagenome_avi_store", "active_genome_index"])
+            for params in ({}, {"chromosomes": ["17"]}, {"chromosomes": ["1"], "force": True}):
+                with self.subTest(params=params):
+                    self.assertEqual(call_operation(MATCH_OP, params)["status"], "requires_library_install")

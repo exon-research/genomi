@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -33,6 +34,32 @@ def valid_install(output: Path) -> bool:
         )
     except OSError:
         return False
+
+
+def clean_download(output: Path, *, apply: bool) -> dict[str, Any]:
+    """Remove only a managed, named AVI download. Never traverse a download directory."""
+    result = {"library": registry.AVI_ID, "status": "absent", "bytes": 0}
+    if not output.parent.is_dir():
+        return result
+    lock = transforms.file_lock(output.parent / ".avi.lock", timeout_seconds=2)
+    with lock if apply else contextlib.nullcontext():
+        manifest = Path(str(output) + _MANIFEST)
+        if not any(os.path.lexists(str(output) + suffix) for suffix in _SUFFIXES):
+            return result
+        meta = read_manifest(manifest) or {}
+        if (not valid_install(output) or meta.get("library") != registry.AVI_ID
+                or meta.get("distribution") not in {"official", "huggingface"} or not meta.get("sha256")):
+            raise ValueError("Cleanup requires an intact official or Hugging Face AVI download.")
+        indexes = [p for ext in (".tbi", ".csi") if os.path.lexists(p := Path(str(output) + ext))]
+        files = [output, *indexes, manifest]
+        if len(indexes) != 1 or any(p.is_symlink() or not p.is_file() or p.stat().st_nlink != 1 for p in files):
+            raise ValueError("Unexpected AVI files or links. Leaving them in place.")
+        size = sum(p.stat().st_size for p in files)
+        if apply:
+            for p in files:
+                p.unlink()
+        return {**result, "status": "removed" if apply else "preview", "bytes": size,
+                "distribution": meta["distribution"], "version": meta["version"]}
 
 
 def _link(source: Path, target: Path) -> None:

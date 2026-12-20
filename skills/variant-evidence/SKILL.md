@@ -150,7 +150,7 @@ Each model under `predictions` has its own `coverage_state`: `data_returned` wit
 
 **Not for**: clinical classification or diagnosis; scoring indels, structural variants, or mitochondrial variants (explicitly counted as out-of-scope in `coverage_audit`); or GRCh37 genomes without a matching build library.
 
-**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. Once materialized, personal predictions remain queryable offline even if the large public library file is later removed. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
+**Result semantics**: Completely offline. Streams observed SNVs from the approved Active Genome Index, persists a compact personal prediction store bound to the genome snapshot, and supports resuming interrupted runs by chromosome. After public library cleanup, a covered request can reuse completed personal scores for the approved snapshot. `reused_personal_store` reports the saved release. A forced rebuild or expanded scope requires the public library. Inspect `coverage_audit` for non-SNVs, unsupported contigs, and reference mismatches, and `score_summary` for genome-wide score counts.
 
 ### variant.query_effect_predictions
 

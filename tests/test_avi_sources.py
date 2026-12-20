@@ -130,6 +130,41 @@ class AviDownloads(unittest.TestCase):
         scores = avi_source.lookup_avi_alleles(target, [("1", 10001, "T", "A"), ("1", 10001, "A", "C")])
         self.assertEqual({key: s.raw_score for key, s in scores.items()}, {("chr1", 10001, "T", "A"): -0.03868})
 
+    def test_cleanup_only_removes_named_download_and_its_index_and_manifest(self):
+        files = indexed(self.root, VCF, vcf=True)
+        data = [file.read_bytes() for file in files]
+        checks = tuple((suffix, len(b), hashlib.sha256(b).hexdigest()) for suffix, b in zip(("", ".tbi"), data))
+        with (
+            patch.object(registry, "AVI_MIRROR_FILES", checks),
+            patch.object(avi_transfer, "RemoteFile", side_effect=lambda url: _memory_file(data[int(url.endswith(".tbi"))])),
+            patch.dict(os.environ, GENOMI_HOME=str(self.root)),
+        ):
+            output = Path(self.install(alphagenome_avi_source="huggingface")["output"])
+            sibling = output.parent / "my-original.zip"
+            sibling.write_bytes(b"original")
+            size = sum(p.stat().st_size for p in output.parent.glob(output.name + "*"))
+            preview = build_parser().parse_args(["clean-avi"])
+            self.assertEqual(preview.func(preview)["bytes"], size)
+            self.assertTrue(manager.status(registry.AVI_ID)["installed"])
+            apply = build_parser().parse_args(["clean-avi", "--apply"])
+            self.assertEqual(apply.func(apply)["status"], "removed")
+            self.assertEqual(list(output.parent.iterdir()), [sibling])
+            self.assertEqual(sibling.read_bytes(), b"original")
+            self.assertFalse(manager.status(registry.AVI_ID)["installed"])
+            self.assertEqual(apply.func(apply)["status"], "absent")
+
+    def test_cleanup_preserves_user_source_and_unrecognized_files(self):
+        path, _ = indexed(self.root, TSV)
+        output = Path(self.install(alphagenome_avi=path)["output"])
+        with self.assertRaises(ValueError):
+            manager.clean_avi(root=self.root, apply=True)
+        self.assertEqual(output.read_bytes(), path.read_bytes())
+        output.unlink()
+        output.write_bytes(b"unmanaged")
+        with self.assertRaises(ValueError):
+            manager.clean_avi(root=self.root, apply=True)
+        self.assertEqual(output.read_bytes(), b"unmanaged")
+
     def test_failed_refresh_preserves_old_scores_and_index(self):
         path, _ = indexed(self.root, TSV)
         dest = Path(self.install(alphagenome_avi=path)["output"])

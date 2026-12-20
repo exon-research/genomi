@@ -81,6 +81,21 @@ where possible.
   `genomi install --libraries alphagenome-avi-grch38` to avoid shell history.
   Use `--alphagenome-avi-version` to identify a release.
 
+  **To save disk space**, match all intended genomes first and confirm
+  `variant.query_effect_predictions` works on each approved snapshot.
+  Preview the shared download with `genomi clean-avi`. Run
+  `genomi clean-avi --apply` to remove the named official or Hugging Face
+  download, its index and manifest. This preserves personal scores, original
+  local files, unrelated libraries and unfinished downloads. Fresh matches,
+  additional chromosomes and forced rebuilds need the public source again.
+  Routine updates leave it uninstalled.
+
+  For a small internal disk, keep the indexed BGZF and its index on an
+  external drive and install by local path on systems supporting symlinks.
+  A local ZIP still needs extraction space. Repeating a covered match can
+  compact a previously built personal store without the public download.
+  Genomi compares every decoded row before committing the rewrite.
+
 - [MSigDB Hallmark](https://www.gsea-msigdb.org/gsea/msigdb/human/collections.jsp#H) —
   `msigdb-hallmark`, installed only from a user-supplied official GMT export or URL:
 

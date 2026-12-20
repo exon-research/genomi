@@ -181,8 +181,42 @@ def materialize_effect_predictions(
             },
         )
 
-    lib_status = library_manager.status(ALPHAGENOME_AVI_LIBRARY)
-    if not lib_status.get("installed"):
+    with library_manager.avi_match_source() as avi_path:
+        return _match_or_reuse(
+            reader, avi_path=avi_path, store_file=personal_store.store_path(agi_work_dir, model),
+            query_scope=query_scope, requested_chroms=requested_chroms,
+            parallel_workers=parallel_workers, force=force,
+        )
+
+
+def _match_or_reuse(
+    reader: ActiveGenomeIndexReader, *, avi_path: Path | None, store_file: Path,
+    query_scope: JsonObject, requested_chroms: list[str] | None, parallel_workers: int | None, force: bool,
+) -> JsonObject:
+    model = query_scope["model"]
+    effective_build = query_scope["genome_build"]
+    source_meta = avi_source.avi_source_identity(avi_path) if avi_path else None
+    agi_snapshot_id = reader.verified_snapshot_id
+    agi_origin_snapshot_id = reader.agi_origin_snapshot_id()
+    existing_meta = personal_store.read_metadata(store_file)
+
+    if not force and _is_reusable_completed(
+        existing_meta,
+        agi_snapshot_id=agi_snapshot_id,
+        agi_origin_snapshot_id=agi_origin_snapshot_id,
+        source_fingerprint=source_meta["source_fingerprint"] if source_meta else None,
+        requested_chroms=requested_chroms,
+    ):
+        assert existing_meta is not None
+        personal_store.compact_if_needed(store_file, expected_count=existing_meta["score_summary"]["matched_count"])
+        return _completed_response(
+            materialization_state="already_current" if source_meta else "reused_personal_store",
+            metadata=existing_meta,
+            store_file=store_file,
+            query_scope=query_scope,
+        )
+
+    if not avi_path or not source_meta:
         missing = library_manager.missing_request(
             ALPHAGENOME_AVI_LIBRARY,
             operation=MATERIALIZE_OPERATION,
@@ -205,30 +239,6 @@ def materialize_effect_predictions(
             guidance=["blocked_missing_library:ask_user_to_install"],
         )
         return result
-
-    avi_path = Path(str(lib_status["required_paths"][0]))
-    source_meta = avi_source.avi_source_identity(avi_path)
-    agi_snapshot_id = reader.verified_snapshot_id
-    agi_artifact_sha256 = reader.verified_artifact_sha256
-    agi_origin_snapshot_id = reader.agi_origin_snapshot_id()
-
-    store_file = personal_store.store_path(agi_work_dir, model)
-    existing_meta = personal_store.read_metadata(store_file)
-
-    if not force and _is_reusable_completed(
-        existing_meta,
-        agi_snapshot_id=agi_snapshot_id,
-        agi_origin_snapshot_id=agi_origin_snapshot_id,
-        source_fingerprint=source_meta["source_fingerprint"],
-        requested_chroms=requested_chroms,
-    ):
-        assert existing_meta is not None
-        return _completed_response(
-            materialization_state="already_current",
-            metadata=existing_meta,
-            store_file=store_file,
-            query_scope=query_scope,
-        )
 
     # A second chromosome request can extend the same snapshot and source.
     # Replay the AGI stream for the combined audit, skipping completed matches.
@@ -273,7 +283,7 @@ def materialize_effect_predictions(
         "distribution": source_meta["distribution"],
         "genome_build": effective_build,
         "agi_snapshot_id": agi_snapshot_id,
-        "agi_artifact_sha256": agi_artifact_sha256,
+        "agi_artifact_sha256": reader.verified_artifact_sha256,
         "agi_origin_snapshot_id": agi_origin_snapshot_id,
         "scope": "partial_chromosomes" if requested_chroms is not None else "whole_genome",
         "requested_chromosomes": requested_chroms,
@@ -425,7 +435,7 @@ def _is_reusable_completed(
     *,
     agi_snapshot_id: str | None,
     agi_origin_snapshot_id: str | None,
-    source_fingerprint: str,
+    source_fingerprint: str | None,
     requested_chroms: list[str] | None,
 ) -> bool:
     if not metadata or metadata.get("materialization_status") != "completed":
@@ -437,7 +447,13 @@ def _is_reusable_completed(
     )
     if binding not in {"exact_snapshot_matched", "origin_snapshot_matched"}:
         return False
-    if metadata.get("source_fingerprint") != source_fingerprint:
+    if not metadata.get("source_fingerprint") or metadata.get("model") != ALPHAGENOME_AVI:
+        return False
+    if metadata.get("genome_build") != "GRCh38" or metadata.get("library") != ALPHAGENOME_AVI_LIBRARY:
+        return False
+    if not isinstance((metadata.get("score_summary") or {}).get("matched_count"), int):
+        return False
+    if source_fingerprint and metadata["source_fingerprint"] != source_fingerprint:
         return False
     prev_scope = metadata.get("scope")
     if requested_chroms is None:
@@ -445,7 +461,7 @@ def _is_reusable_completed(
     if prev_scope == "whole_genome":
         return True
     prev_chroms = set(metadata.get("requested_chromosomes") or [])
-    return set(requested_chroms).issubset(prev_chroms)
+    return prev_scope == "partial_chromosomes" and set(requested_chroms).issubset(prev_chroms)
 
 
 def _completed_response(
@@ -492,13 +508,15 @@ def _completed_response(
         "storage_bytes": storage_bytes,
         "materialized_at_utc": metadata.get("materialized_at_utc"),
     }
+    stored_only = materialization_state == "reused_personal_store"
     envelope_fields: JsonObject = {
         "operation": MATERIALIZE_OPERATION,
         "query_scope": query_scope,
         "personal_context": _env._personal_context(uses_personal_dna=True, source="active_genome_index"),
         "coverage": _env._coverage(
-            libraries=[{"library": ALPHAGENOME_AVI_LIBRARY, "state": "complete"}],
-            consulted_sources=[ALPHAGENOME_AVI_LIBRARY, "active_genome_index"],
+            libraries=[] if stored_only else [{"library": ALPHAGENOME_AVI_LIBRARY, "state": "complete"}],
+            consulted_sources=["personal_alphagenome_avi_store" if stored_only else ALPHAGENOME_AVI_LIBRARY,
+                               "active_genome_index"],
         ),
         "observations": {
             "materialization_state": materialization_state,

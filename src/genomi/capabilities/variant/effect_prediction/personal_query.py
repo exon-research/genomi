@@ -284,7 +284,7 @@ def query_effect_predictions(
         offset = int(pos_text)
 
     # 6. Execute SQL query + composable offline post-filters.
-    where_clauses = ["phred >= ?"]
+    where_clauses = [_score_predicate(min_phred)]
     sql_params: list[Any] = [float(min_phred)]
     if min_raw_score is not None:
         where_clauses.append("raw_score >= ?")
@@ -457,6 +457,12 @@ def query_effect_predictions(
     return result
 
 
+def _score_predicate(min_phred: float) -> str:
+    # SQLite needs the literal partial-index predicate to use the index
+    # for a higher, parameterized threshold.
+    return "phred >= 10.0 and phred >= ?" if min_phred >= 10 else "phred >= ?"
+
+
 def _execute_store_query(
     store_file: Path,
     *,
@@ -491,7 +497,8 @@ def _execute_store_query(
         if not include_unreported_quality:
             pass_sql = " and (flags & 1) = 1" if pass_only else ""
             row = connection.execute(
-                f"select count(*) as n from allele_predictions where phred >= ?{pass_sql} and (depth is null or genotype_quality is null)",
+                f"select count(*) as n from allele_predictions where {_score_predicate(min_phred)}{pass_sql} "
+                "and (depth is null or genotype_quality is null)",
                 (float(min_phred),),
             ).fetchone()
             excluded_unreported = int(row["n"]) if row else 0

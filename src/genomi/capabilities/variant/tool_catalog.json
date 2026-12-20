@@ -459,7 +459,7 @@
     "variant.match_effect_predictions": {
       "capability": "variant-evidence",
       "namespace": "variant",
-      "description": "Match observed SNVs in an approved Active Genome Index locally against an installed genome-wide prediction library (such as AlphaGenome AVI for GRCh38) and persist a compact, snapshot-bound personal prediction store.",
+      "description": "Match observed GRCh38 SNVs against local AlphaGenome AVI or reuse completed personal scores for the approved genome snapshot and requested scope.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -514,8 +514,7 @@
       "skill": "skills/variant-evidence/SKILL.md",
       "area": "variant",
       "requires": [
-        "approved_active_genome_index",
-        "alphagenome-avi-grch38"
+        "approved_active_genome_index"
       ],
       "produces": [
         "model",
