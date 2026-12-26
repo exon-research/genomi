@@ -147,14 +147,8 @@ class SkillToolSectionParityTests(unittest.TestCase):
         ]
         self.assertEqual(stale, [], msg="run `python scripts/build_skill_params.py`")
         genotype_support = builder.params_line("active_genome_index.classify_genotype_support")
-        self.assertTrue(
-            genotype_support.startswith(
-                "**Params**: `chrom` (string, required); `pos` (integer, required); "
-                "`ref` (string, required); `alt` (string, required); "
-            ),
-            genotype_support,
-        )
-        self.assertIn("`min_depth` (integer, default 10)", genotype_support)
+        self.assertIn("Supply exactly one group (chrom, pos, ref, alt or alleles).", genotype_support)
+        self.assertIn("`min_depth` (integer [1, 1000000] = 10)", genotype_support)
         self.assertIn("`agi_path` (path, session)", genotype_support)
         self.assertIn(genotype_support, (REPO_ROOT / "skills/active-genome-index/SKILL.md").read_text(encoding="utf-8"))
 

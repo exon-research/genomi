@@ -115,6 +115,9 @@ def test_approval_for_an_exact_allele_reads_only_that_allele(genome):
     assert refused(
         "active_genome_index.classify_genotype_support", allele
     ).code == "outside_approved_read_targets"
+    assert refused(
+        "active_genome_index.classify_genotype_support", {"alleles": [allele]}
+    ).code == "outside_approved_read_targets"
     mitochondrial = approve(read_targets={"alleles": [{"chrom": "chrM", "pos": 3243, "ref": "A", "alt": "G"}]})
     assert mitochondrial["active_genome_index_access"]["read_targets"]["alleles"][0]["chrom"] == "MT"
     assert "genome_not_read" not in call_operation("variant.resolve", {"chrom": "MT", "pos": 3243, "ref": "A", "alt": "G"})

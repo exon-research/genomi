@@ -128,6 +128,8 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
             ("active_genome_index.classify_region_callability", {"region": "1:101-101"}),
             ("variant.resolve", {"chrom": "19", "pos": 45411941}),
             ("active_genome_index.classify_genotype_support", {"chrom": "1", "pos": 101, "ref": "A", "alt": "T"}),
+            ("active_genome_index.classify_genotype_support",
+             {"alleles": [{"chrom": "1", "pos": 101, "ref": "A", "alt": "T"}]}),
         ):
             result = self.tool(name, error=True, **params)
             self.assertEqual(result["status"], "active_genome_index_incomplete")
@@ -248,6 +250,8 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
             ("health_markers.review_genome", {}),
             ("active_genome_index.classify_genotype_support",
              {"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}),
+            ("active_genome_index.classify_genotype_support",
+             {"alleles": [{"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}]}),
             ("active_genome_index.classify_region_callability", {"region": "19:45411941-45411941"}),
             ("variant.resolve", {"chrom": "19", "pos": 45411941, "ref": "T", "alt": "C"}),
             ("ancestry.check_sample_overlap", {}),

@@ -191,22 +191,18 @@ class ActiveGenomeIndexReader:
         with self.connect() as db:
             return measure(db, sites)
 
+    @property
+    def can_assess_retained_allele(self) -> bool:
+        # Retained reads cannot be attributed to an individual in a multi-sample file.
+        return (self.complete and self.readiness.get("agi_sample_count", 1) <= 1
+                and self.readiness.get("agi_record_limit") is None)
+
     def retained_allele_assessment(self, chrom: str, pos: int, ref: str, alt: str) -> JsonObject | None:
-        from .retained_assessment import MAX_LENGTH, criteria
-        from .retained_review import track_review
-        # The source resolver can describe multi-sample records individually.
-        # A retained panel cannot attribute those reads to a specific sample.
-        if self.readiness.get("agi_sample_count", 1) > 1 or self.readiness.get("agi_record_limit") is not None:
+        from .retained_review import single_assessment
+        if not self.can_assess_retained_allele:
             return None
-        allele = (chrom, pos, ref, alt)
-        assessment = self.retained_assessments([allele]).get(allele)
-        if assessment:
-            return dict(assessment, criteria=criteria())
-        if self.complete and (chrom.removeprefix("chr") in ("M", "MT")
-                              or max(len(ref), len(alt)) > MAX_LENGTH):
-            with self.connect() as db:
-                return track_review(db, allele)
-        return None
+        with self.connect() as db:
+            return single_assessment(db, (chrom, pos, ref, alt), self.genome_build)
 
     def allele_read_evidence(self, chrom: str, pos: int, ref: str, alt: str) -> list[JsonObject]:
         from .read_capture import regions

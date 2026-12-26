@@ -1,5 +1,6 @@
 """Map measurement results to the evidence actually available for interpretation."""
 
+from collections import Counter
 from typing import Any
 
 from . import envelope as env
@@ -28,12 +29,20 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
         return None
     if operation in _INDEX_FIELDS:
         facts = {key: result[key] for key in _INDEX_FIELDS[operation] if key in result}
-        if not facts:
-            return None
         scope = {
             k: result[k] for k in ("genome_build", "variant", "region") if k in result
         }
         sources = ["active_genome_index"]
+        if operation == "active_genome_index.classify_genotype_support" and result.get("results"):
+            rows = result["results"]
+            facts["support_counts"] = dict(Counter(row["support_status"] for row in rows))
+            scope["requested_alleles"] = len(rows)
+            if any(row.get("read_panels") for row in rows):
+                sources.append("agi_read_panels")
+            if any(row.get("genome_tracks") for row in rows):
+                sources.append("agi_genome_tracks")
+        if not facts:
+            return None
         if assessment := result.get("retained_assessment"):
             facts["retained_assessment_state"] = assessment["state"]
             if "panel_member" in assessment:
@@ -55,7 +64,9 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
                     "reference_pending:wait_for_reference_pass_before_absence_claims"
                 ],
             )
-        if "support_status" in facts and facts["support_status"] != "supported":
+        if ("support_status" in facts and facts["support_status"] != "supported") or (
+            "support_counts" in facts and not facts["support_counts"].get("supported")
+        ):
             return env.not_assessed(
                 **context,
                 reason="genotype_support_insufficient",

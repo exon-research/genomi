@@ -114,13 +114,13 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 ### active_genome_index.classify_genotype_support
 
-**Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
+**Use when**: Check genotype support for one exact allele or several alleles in the same genome.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string); `pos` (integer); `ref` (string); `alt` (string); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer [1, 1000000] = 10); `min_gq` (integer [1, 999] = 20); `alleles` (array of object). Supply exactly one group (chrom, pos, ref, alt or alleles).
 
-**Example prompts**: Does this exact allele have enough support in my Active Genome Index?
+**Example prompts**: Which of these alleles have enough genotype support in my genome?
 
-**Result semantics**: Returns support_status and evidence_class; the host agent decides whether weak or missing support is a gap.
+**Result semantics**: Supply one locus or up to 100 loci with literal DNA bases in `alleles`. A panel returns `results` in input order, including repeats. Each row carries its own `support_status`, `evidence_class` and observation. Quality thresholds and the genome snapshot apply to every row.
 
 ### active_genome_index.classify_region_callability
 

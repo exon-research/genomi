@@ -13,7 +13,7 @@ from ..runtime.parameters.observations import BLOCK_DEPTH, GQ
 from ..runtime.parameters.sensitivity import READ_PROFILES, use_thresholds
 from .retained_indels import review_spanning
 from .paired_windows import WIDTH
-from .retained_assessment import MAX_LENGTH, assess_observations
+from .retained_assessment import MAX_LENGTH, assess_observations, criteria
 from .retained_windows import ProjectedWindow
 
 # Unique portions between PAR1 and PAR2 on the GRC assemblies, 1-based inclusive.
@@ -151,6 +151,16 @@ def _assess(db, window, blocks, masks, build, allele, panel, row, compare):
             outcomes[name] = {key: trial[key] for key in ("state", "reason", "indel_limitation") if key in trial}
         current["profile_outcomes"] = outcomes
     return current
+
+
+def single_assessment(db, allele, build):
+    """Use the indexed exact-allele lookup, with a track fallback for long and mitochondrial calls."""
+    if result := assessments(db, [allele], build).get(allele):
+        return dict(result, criteria=criteria())
+    chrom, _, ref, alt = allele
+    if chrom.removeprefix("chr") in ("M", "MT") or max(len(ref), len(alt)) > MAX_LENGTH:
+        return track_review(db, allele)
+    return None
 
 
 def assessments(db, alleles, build, *, compare=False):

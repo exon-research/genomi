@@ -777,6 +777,7 @@ def _support_payload(
         "accepted_report_evidence_classes": accepted,
         "sample_observation": observation,
         "matched_records": matched_records[:20],
+        **({"matched_records_truncated": True} if len(matched_records) > 20 else {}),
         "site_observation": site_observation,
     }
 

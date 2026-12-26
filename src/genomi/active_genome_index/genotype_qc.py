@@ -12,6 +12,7 @@ from ..runtime.file_digests import fingerprint
 from ..runtime.handoff import evidence_context
 from ..runtime.paths import run_output_path, sample_slug_from_vcf
 from ..runtime.static_dependencies import _infer_genome_build_from_header, resolve_genome_build
+from . import genotype_support
 from .event_masks import EventMasks
 from .identity import read_agi_snapshot_identity, source_content_sha256
 from .read_scope import check_registered_file
@@ -189,6 +190,37 @@ def assess_genotype_support_from_agi(
 ) -> dict[str, Any]:
     """Classify whether one exact allele has sample support in an AGI."""
 
+    return assess_alleles_from_agi(
+        agi_path,
+        [(chrom, int(pos), ref, alt)],
+        single=True,
+        evidence_db=evidence_db,
+        output=output,
+        genome_build=genome_build,
+        reference_fasta=reference_fasta,
+        min_depth=min_depth,
+        min_genotype_quality=min_genotype_quality,
+        extra_payload=extra_payload,
+    )
+
+
+def assess_alleles_from_agi(
+    agi_path: str | Path,
+    alleles: list[genotype_support.Allele],
+    *,
+    single: bool,
+    evidence_db: str | Path | None = None,
+    output: str | Path | None = None,
+    genome_build: str = "auto",
+    reference_fasta: str | Path | None = None,
+    min_depth: int = DEFAULT_MIN_DEPTH,
+    min_genotype_quality: int = DEFAULT_MIN_GENOTYPE_QUALITY,
+    extra_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Classify one request against a verified index. Save each allele as its own finding."""
+    if not alleles or (single and len(alleles) != 1):
+        raise ValueError("Expected one allele or a non-empty panel.")
+
     agi_path = Path(agi_path)
     inputs = [agi_path]
     if extra_payload and extra_payload.get("agi_intake_source_path"):
@@ -197,59 +229,46 @@ def assess_genotype_support_from_agi(
     effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
     reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=effective_build)
     reader.ensure_ready()
+    if not single:
+        reader.for_personal_evidence()
     identity = read_agi_snapshot_identity(agi_path)
     if len(inputs) > 1:
         _check_intake_source(identity, inputs[1])
     # A raw VCF is keyed by its exact contents. The index stores that digest,
     # so later AGI-only queries retain the link even with the original offline.
     sample_input_ids = [identity["agi_snapshot_id"], identity["source_content_sha256"]]
-    support = reader.resolve_locus_genotype(
-        chrom,
-        pos,
-        ref,
-        alt,
+    rows = genotype_support.observations(
+        reader,
+        alleles,
         reference_fasta=reference_fasta,
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
     )
-    payload = {
+    shared = {
         "workflow_area": "static",
         "status": "completed",
         "step": "genotype-support",
         "agi_path": str(agi_path),
+        "agi_snapshot_id": identity["agi_snapshot_id"],
         "genome_build": effective_build,
-        "variant": {
-            "chrom": chrom,
-            "pos": int(pos),
-            "ref": ref,
-            "alt": alt,
-        },
-        "support_status": support["support_status"],
-        "evidence_class": support["evidence_class"],
-        "accepted_report_evidence_classes": support["accepted_report_evidence_classes"],
-        "sample_observation": support["sample_observation"],
         "quality_thresholds": {
             "min_depth": min_depth,
             "min_genotype_quality": min_genotype_quality,
         },
         "reference_fasta": str(reference_fasta) if reference_fasta is not None else None,
-        "matched_records": support.get("matched_records", [])[:10],
-        "site_observation": support.get("site_observation"),
-        "evidence_boundaries": _genotype_evidence_boundaries(support),
         "evidence_context": evidence_context(
             "research",
             reason="Genotype support is classified; intent research can decide whether this allele may be interpreted, downgraded, or excluded from claims.",
         ),
     }
-    if assessment := reader.retained_allele_assessment(chrom, pos, ref, alt):
-        payload["retained_assessment"] = assessment
     if extra_payload:
-        payload.update(extra_payload)
+        shared.update(extra_payload)
     db_path = Path(evidence_db) if evidence_db is not None else _default_agi_evidence_path(agi_path)
     if before != [fingerprint(path.resolve(strict=True)) for path in inputs]:
         raise RuntimeError("Sample changed during genotype support classification.")
     check_registered_file(agi_path)
-    _record_genotype_support(db_path, payload, sample_input_ids)
+    genotype_support.record(db_path, shared, rows, sample_input_ids)
+    payload = {**shared, **(rows[0] if single else {"results": rows})}
     if output is not None:
         _write_json(Path(output), payload)
         payload["output"] = str(output)
@@ -568,30 +587,6 @@ def _sample_qc_evidence_boundaries(input_type: str) -> dict[str, Any]:
     }
 
 
-def _genotype_evidence_boundaries(support: dict[str, Any]) -> dict[str, Any]:
-    status = support["support_status"]
-    accepted = set(support.get("accepted_report_evidence_classes") or [])
-    if status == "supported":
-        boundary = "This supports sample_observation plus genotype_support_supported evidence."
-    elif "reference_inference_or_assay_completeness" in accepted:
-        boundary = "This supports narrow reference/absence evidence for the queried locus, with target alternate allele carry status kept separate."
-    elif status == "weak":
-        boundary = "This is limitation context until stronger sample evidence supports personal interpretation."
-    elif status == "unknown":
-        boundary = "This is technically incomplete sample context."
-    else:
-        boundary = "Sample carry evidence is absent; public interpretation remains background evidence."
-    return {
-        "component": "sample_genotype_support",
-        "support_status": status,
-        "evidence_boundaries": [
-            boundary,
-            "Keep public interpretation evidence separate from weak/no-call sample observation evidence.",
-            "Store this sample-specific support row in the private evidence DB.",
-        ],
-    }
-
-
 def _callability_evidence_boundaries(callability: dict[str, Any]) -> dict[str, Any]:
     status = callability["callability_status"]
     if callability["can_support_negative_or_reference_claim"]:
@@ -633,50 +628,6 @@ def _record_sample_qc(evidence_db: Path, payload: dict[str, Any]) -> None:
                 int(payload["absence_claims_allowed_by_default"]),
                 json.dumps(payload["summary"], sort_keys=True),
                 json.dumps(payload["evidence_boundaries"], sort_keys=True),
-                utc_now(),
-            ),
-        )
-        connection.commit()
-
-
-def _record_genotype_support(evidence_db: Path, payload: dict[str, Any], sample_input_ids: list[str]) -> None:
-    init_evidence_db(evidence_db)
-    observation = payload["sample_observation"]
-    variant = payload["variant"]
-    chrom = str(variant["chrom"]).removeprefix("chr")
-    if chrom == "M":
-        chrom = "MT"
-    stored = {**payload, "variant": {**variant, "chrom": chrom}, "sample_input_ids": sample_input_ids}
-    with connect_evidence(evidence_db, attach_shared=False) as connection:
-        connection.execute(
-            """
-            insert into genotype_support (
-                agi_path, chrom, pos, ref, alt, genome_build, support_status,
-                evidence_class, genotype, zygosity, depth, genotype_quality,
-                filter, raw_json, created_at
-            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            on conflict (agi_path, chrom, pos, ref, alt, genome_build) do update set
-                support_status = excluded.support_status, evidence_class = excluded.evidence_class,
-                genotype = excluded.genotype, zygosity = excluded.zygosity, depth = excluded.depth,
-                genotype_quality = excluded.genotype_quality, filter = excluded.filter,
-                raw_json = excluded.raw_json, created_at = excluded.created_at
-            where genotype_support.raw_json != excluded.raw_json
-            """,
-            (
-                _private_agi_path(payload),
-                chrom,
-                variant["pos"],
-                variant["ref"],
-                variant["alt"],
-                payload["genome_build"],
-                payload["support_status"],
-                payload["evidence_class"],
-                observation.get("genotype"),
-                observation.get("zygosity"),
-                observation.get("depth"),
-                observation.get("genotype_quality"),
-                observation.get("filter"),
-                json.dumps(stored, sort_keys=True),
                 utc_now(),
             ),
         )

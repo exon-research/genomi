@@ -181,5 +181,11 @@ def test_compact_fastq_alignment_survives_publication_and_restore(tmp_path, monk
     result = call_operation("active_genome_index.classify_genotype_support",
                             {"chrom": "1", "pos": 351, "ref": seq[350], "alt": alt})
     assert result["sample_observation"]["alt_allele_count"] == 2
+    panel = call_operation("active_genome_index.classify_genotype_support", {
+        "alleles": [{"chrom": "1", "pos": 351, "ref": seq[350], "alt": alt}],
+    })
+    assert panel["agi_snapshot_id"] == result["agi_snapshot_id"]
+    assert panel["results"][0]["genome_tracks"] == result["genome_tracks"]
+    assert panel["results"][0]["sample_observation"] == result["sample_observation"]
     region = call_operation("active_genome_index.classify_region_callability", {"region": "1:345-355"})
     assert [d["depth"] for d in region["combined_evidence"]["alignment_depth"]] == [100]

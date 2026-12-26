@@ -230,7 +230,12 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
     projected = project_evidence(operation, result)
     # Publication paging already bounds these records. Preserve every notice
     # and abstract section, even when the source links many related papers.
-    if operation == "research.inspect_publications" and "publications" in projected:
+    if operation == "active_genome_index.classify_genotype_support" and "results" in projected:
+        # Project each exact observation at the same depth as an individual call.
+        rows = projected.pop("results")
+        body = _compact_generic_value(projected)
+        body["results"] = [_compact_generic_value(project_evidence(operation, row)) for row in rows]
+    elif operation == "research.inspect_publications" and "publications" in projected:
         records = projected.pop("publications")
         body = _compact_generic_value(projected)
         body["publications"] = [_compact_generic_value(record) for record in records]

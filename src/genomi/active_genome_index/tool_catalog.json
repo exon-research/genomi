@@ -177,7 +177,7 @@
     "active_genome_index.classify_genotype_support": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Classify whether one exact allele has enough sample support to be used in a personal interpretation.",
+      "description": "Classify genotype support for one exact allele or an ordered list of alleles in one genome.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -202,22 +202,99 @@
           },
           "min_depth": {
             "type": "integer",
-            "default": 10
+            "default": 10,
+            "minimum": 1,
+            "maximum": 1000000
           },
           "min_gq": {
-            "$ref": "#/schema_fragments/properties/limit_20"
+            "type": "integer",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 999
+          },
+          "alleles": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "chrom": {
+                  "type": "string",
+                  "pattern": "^\\S+$"
+                },
+                "pos": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "ref": {
+                  "type": "string",
+                  "pattern": "^[ACGTNacgtn]+$"
+                },
+                "alt": {
+                  "type": "string",
+                  "pattern": "^[ACGTNacgtn]+$"
+                }
+              },
+              "required": [
+                "chrom",
+                "pos",
+                "ref",
+                "alt"
+              ],
+              "additionalProperties": false
+            }
           }
         },
-        "required": [
-          "chrom",
-          "pos",
-          "ref",
-          "alt"
-        ],
         "additionalProperties": false,
         "x_genomi_property_groups": [
           "variant_locus",
           "retained_reads"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "chrom",
+              "pos",
+              "ref",
+              "alt"
+            ],
+            "not": {
+              "required": [
+                "alleles"
+              ]
+            }
+          },
+          {
+            "required": [
+              "alleles"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "chrom"
+                  ]
+                },
+                {
+                  "required": [
+                    "pos"
+                  ]
+                },
+                {
+                  "required": [
+                    "ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "alt"
+                  ]
+                }
+              ]
+            }
+          }
         ]
       },
       "skill": "skills/active-genome-index/SKILL.md",

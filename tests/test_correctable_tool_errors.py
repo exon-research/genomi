@@ -134,12 +134,12 @@ class CorrectableToolErrorTests(GenomiRuntimeTestCase):
         self.assertEqual(payload["status"], "invalid_params")
         self.assertEqual(payload["dispatched_tool"], "active_genome_index.classify_genotype_support")
         self.assertEqual(payload["unknown_params"], ["rsid"])
-        self.assertEqual(payload["missing_required_params"], ["pos", "ref", "alt"])
+        self.assertEqual(payload["missing_required_params"], [])
         self.assertEqual(payload["accepted_params"]["pos"], {"type": "integer"})
-        self.assertEqual(payload["accepted_params"]["min_depth"], {"type": "integer", "default": 10})
+        self.assertEqual(payload["accepted_params"]["min_depth"]["default"], 10)
         self.assertEqual(
             payload["evidence_envelope"]["next_actions"],
-            [{"action": "fix_inputs", "missing_inputs": ["alt", "pos", "ref"]}],
+            [{"action": "complete_one_input_group", "alternatives": [["pos", "ref", "alt"], ["alleles"]]}],
         )
 
     def test_dispatched_call_reports_enum_choices_for_an_accepted_param(self) -> None:

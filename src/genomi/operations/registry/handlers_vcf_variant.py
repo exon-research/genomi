@@ -145,17 +145,25 @@ def _agi_qc(params: JsonObject) -> JsonObject:
 
 
 def _agi_genotype_support(params: JsonObject) -> JsonObject:
-    if _str(params, "ref").upper() == _str(params, "alt").upper():
+    from ...active_genome_index.genotype_qc import assess_alleles_from_agi
+    from .validation import require_params_in_input_schema
+
+    require_params_in_input_schema("active_genome_index.classify_genotype_support", params)
+    alleles = [
+        (item["chrom"], int(item["pos"]), item["ref"], item["alt"])
+        for item in params.get("alleles", [params])
+    ]
+    if any(value.strip() != value for chrom, _, ref, alt in alleles for value in (chrom, ref, alt)):
+        raise OperationError("invalid_params", "A target allele cannot include surrounding whitespace")
+    if any(ref.upper() == alt.upper() for _, _, ref, alt in alleles):
         raise OperationError("invalid_params", "A target allele requires distinct REF and ALT values")
     reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reading Active Genome Index artifacts", params=params)
     reader.ensure_ready()
     resolved = _with_context(params, db=True, reference_fasta=True, genome_build=True, allow_shared_db_without_vcf=False)
-    result = static_annotation.run_static_genotype_support_from_agi(
+    return assess_alleles_from_agi(
         reader.agi_path,
-        _str(params, "chrom"),
-        _int(params, "pos"),
-        _str(params, "ref"),
-        _str(params, "alt"),
+        alleles,
+        single="alleles" not in params,
         evidence_db=_optional_path(resolved, "db"),
         output=_optional_path(params, "output"),
         genome_build=_str(resolved, "genome_build", "auto"),
@@ -163,15 +171,6 @@ def _agi_genotype_support(params: JsonObject) -> JsonObject:
         min_depth=_int(params, "min_depth", 10),
         min_genotype_quality=_int(params, "min_gq", 20),
     )
-    if reader.verified_snapshot_id:
-        result["agi_snapshot_id"] = reader.verified_snapshot_id
-    if panels := reader.allele_read_evidence(
-        _str(params, "chrom"), _int(params, "pos"), _str(params, "ref"), _str(params, "alt")
-    ):
-        result["read_panels"] = panels
-    if tracks := reader.position_evidence(_str(params, "chrom"), _int(params, "pos")):
-        result["genome_tracks"] = tracks
-    return result
 
 
 def _agi_callability(params: JsonObject) -> JsonObject:

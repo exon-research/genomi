@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.observations import normalize_allele
 from ...coordinates import chromosome_aliases
 from .clinvar_index import current_gene_index
 from .connection import (
@@ -120,6 +121,7 @@ def query_genotype_support(
     limit: int = 10,
     sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    ref, alt = normalize_allele(ref), normalize_allele(alt)
     clause, values = sample_filter(sample_scope, "genotype_support")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
