@@ -417,3 +417,41 @@ def test_a_nested_pointer_alone_cannot_authorize_carried_wording(device):
     with pytest.raises(_transfer.JournalError) as malformed:
         _transfer.read_genome_records(plain, copied_from_agi_snapshot_id=snapshot)
     assert malformed.value.code == "invalid_transfer_journal"
+
+
+def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_computer(device):
+    original = _parse()
+    desktop = _invoke("prepare_transfer")["recipient"]
+    device("laptop")
+    laptop = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+
+    def record(content):
+        params = {"rsid": "rs42"}
+        call_operation("variant.resolve", params)
+        return _write("observation", content, decision_status="supported",
+                      evidence_links=[{"operation": "variant.resolve", "params": params}])
+
+    local = record("First review.")
+    first = Path("first.agi.age")
+    sent = _export(original, laptop, first)
+    device("laptop")
+    _restore_with_journal(first, sent, "Laptop")
+    remote = record("Second review.")
+    back = Path("returned.agi.age")
+    returned = _export(context.active_accessible_agi_record(), desktop, back)
+    device("desktop")
+    _restore_with_journal(back, returned, "Desktop owner", replace_agi_snapshot_id=original["agi_snapshot_id"],
+                          overwrite_index_confirmed_by_user=True)
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    home = entries[local["entry_id"]]
+    assert home["evidence_links"] == local["evidence_links"]
+    assert "review_reasons" not in home
+    other = entries[remote["entry_id"]]
+    assert other["evidence_links"][0]["host_supplied"]
+    assert other["review_reasons"] == ["supported_on_evidence_not_recorded_on_this_computer"]
+    assert _write("decision", "Use the original record.", decision_status="supported",
+                  cited_entry_ids=[home["entry_id"]])["decision_status"] == "supported"
+    with pytest.raises(OperationError) as refused:
+        _write("decision", "Use the later record.", decision_status="supported", cited_entry_ids=[other["entry_id"]])
+    assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"

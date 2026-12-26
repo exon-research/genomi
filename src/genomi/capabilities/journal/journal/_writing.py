@@ -222,7 +222,7 @@ def append_entry(
             ),
         )
         for link in normalized_links:
-            _insert_link(connection, entry_id, link, now, scope=selected_scope)
+            _insert_link(connection, entry_id, link, now)
         record_citations(connection, entry_id, notebook["notebook_id"], cited)
         if selected_scope == "genome":
             # Record the snapshot behind the result even if selection changes after insertion.
@@ -313,7 +313,7 @@ def _append_to_existing_entry(
                 "created_at": now,
             }
         for link in evidence_links:
-            _insert_link(connection, entry_id, link, now, scope=selected_scope)
+            _insert_link(connection, entry_id, link, now)
         connection.execute("update journal_entries set updated_at = ? where entry_id = ?", (now, entry_id))
         entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
         notebook = _notebook_for_entry(connection, entry_id)

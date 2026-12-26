@@ -86,14 +86,16 @@ def _agi_export_transfer(params: JsonObject) -> JsonObject:
     return result
 
 
-def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) -> Callable[[], JsonObject]:
+def _read_transfer_journal(
+    path: Path | None, copied_from_agi_snapshot_id: str, replaced: tuple[Path, str] | None,
+) -> Callable[[], JsonObject]:
     """Refuse a journal that is malformed or belongs to another index before the index is kept.
 
     Writing the checked records happens once the index is selected. If that write
     fails the index stays restored and the result says the journal did not arrive.
     """
     try:
-        keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id)
+        keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id, replaced=replaced)
     except journal.JournalError as exc:
         if exc.details:
             raise OperationError(exc.code, exc.message, details=exc.details) from exc

@@ -101,6 +101,9 @@ def validate_records(records: object) -> None:
         for link in entry["evidence_links"]:
             check(isinstance(link, dict))
             fields = {"link_id", "operation", *LINK_TEXT_FIELDS, "linked_payload", "created_at"}
+            if "agi_snapshot_id" in link:
+                check(link.get("private_evidence") is True and snapshot_id(link["agi_snapshot_id"]))
+                fields.add("agi_snapshot_id")
             flags = set(link) - fields
             check(fields <= set(link) and flags <= {"private_evidence", "transferred_call"})
             check(all(link[flag] is True for flag in flags))

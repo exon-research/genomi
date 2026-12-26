@@ -202,3 +202,30 @@ def test_most_recent_eligible_identity_wins_when_a_call_switches_between_public_
     with pytest.raises(OperationError) as error:
         call_operation("journal.append_entry", project)
     assert error.value.code == "private_evidence_not_allowed"
+
+
+def test_a_later_attachment_keeps_its_revision_when_a_file_is_reverted(chat):
+    first = parse("version.vcf", "Owner")
+    note = write(content="Check the original reading.")["entry"]
+    summary = write(entry_type="summary", content="Review the reading.", cited_entry_ids=[note["entry_id"]])["entry"]
+    assert parse("version.vcf", "Owner", rs42="1/1") != first
+    call_operation(RS42["operation"], RS42["params"])
+    amended = call_operation("journal.append_entry", {"entry_id": note["entry_id"], "evidence_links": [RS42]})["entry"]
+    assert amended["review_reasons"] == ["recorded_against_earlier_genome_snapshot"]
+
+    assert parse("version.vcf", "Owner") == first
+    entries = {e["entry_id"]: e for e in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+    original = entries[note["entry_id"]]
+    assert original["genome_snapshot"]["is_current"]
+    assert original["review_reasons"] == ["private_evidence_from_different_snapshot"]
+    assert "cited_entry_private_evidence_from_different_snapshot" in entries[summary["entry_id"]]["review_reasons"]
+    for target in (note, summary):
+        assert refusal(entry_type="decision", decision_status="supported", cited_entry_ids=[target["entry_id"]]) == (
+            "supported_claim_without_genomi_evidence_or_citation"
+        )
+
+    call_operation(RS42["operation"], RS42["params"])
+    replacement = write(content="Checked the new delivery.", supersedes_entry_id=note["entry_id"],
+                        decision_status="supported", evidence_links=[RS42])["entry"]
+    assert write(entry_type="decision", decision_status="supported",
+                 cited_entry_ids=[replacement["entry_id"]])["entry"]["decision_status"] == "supported"

@@ -75,7 +75,7 @@ def snapshot_copies(connection: sqlite3.Connection, agi_id: str) -> list[JsonObj
 class JournalSnapshots:
     same_source: frozenset[str] = frozenset()
     same_measurements: frozenset[str] = frozenset()
-    session_review: dict[str, str] = field(default_factory=dict)
+    link_review: dict[str, str] = field(default_factory=dict)
 
     def current(self, connection: sqlite3.Connection, entry_id: str, snapshot: str) -> bool:
         if snapshot in self.same_measurements:
@@ -112,7 +112,20 @@ def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> Jou
                 pending.extend(parent for parent, changed in edges[snapshot] if not same_measurements or not changed)
         return frozenset(found)
 
-    return JournalSnapshots(related(same_measurements=False), related(same_measurements=True))
+    current = related(same_measurements=True)
+    # The entry can be current even though a private result appended to it
+    # was recorded from another delivery of the same person's file.
+    review = {
+        entry: "private_evidence_from_different_snapshot"
+        for entry, snapshot in connection.execute(
+            """select l.entry_id, s.agi_snapshot_id from journal_evidence_links l
+               join journal_session_link_snapshots s using (link_id)
+               join journal_entry_genome_snapshots e using (entry_id)
+               where l.input_digest is not null"""
+        )
+        if snapshot not in current
+    }
+    return JournalSnapshots(related(same_measurements=False), current, review)
 
 
 def session_snapshots(connection: sqlite3.Connection, scope_id: str, approved: JsonObject | None) -> JournalSnapshots:
@@ -135,4 +148,4 @@ def session_snapshots(connection: sqlite3.Connection, scope_id: str, approved: J
             review.setdefault(entry, "private_evidence_snapshot_unverified")
         elif snapshot not in current:
             review.setdefault(entry, "recorded_against_earlier_genome_snapshot")
-    return JournalSnapshots(session_review=review)
+    return JournalSnapshots(link_review=review)

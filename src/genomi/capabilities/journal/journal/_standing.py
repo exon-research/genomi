@@ -122,12 +122,19 @@ def changes_from_superseded(
     }
 
 
-def _entry_operations(connection: sqlite3.Connection, entry_id: str, *, genomi: bool) -> set[str]:
-    """Operations named by an entry's own links: Genomi's evidence, or what the host supplied."""
+def _entry_operations(
+    connection: sqlite3.Connection, entry_id: str, *, genomi: bool, require_revision: bool = False,
+) -> set[str]:
+    """Retain historical attribution. A new claim needs a verifiable revision for private results."""
+    eligible = """
+        and not exists (
+            select 1 from journal_link_genomes g left join journal_session_link_snapshots s using (link_id)
+            where g.link_id = l.link_id and s.agi_snapshot_id is null
+        )""" if require_revision else ""
     return {
         row["operation"]
         for row in connection.execute(
-            "select distinct operation, input_digest, output_digest from journal_evidence_links where entry_id = ?",
+            "select distinct operation, input_digest, output_digest from journal_evidence_links l where entry_id = ?" + eligible,
             (entry_id,),
         )
         if identifies_genomi_result(dict(row)) is genomi
@@ -138,7 +145,7 @@ def _revision_review(connection: sqlite3.Connection, entry_id: str, current: Jou
     snapshot = _snapshot_id(connection, entry_id)
     if snapshot and not current.current(connection, entry_id, snapshot):
         return "recorded_against_earlier_genome_snapshot"
-    return current.session_review.get(entry_id)
+    return current.link_review.get(entry_id)
 
 
 def rest_on_genomi_evidence(
@@ -167,7 +174,7 @@ def rest_on_genomi_evidence(
         # History retains the original attribution. A new decision must have current support.
         if current is not None and _revision_review(connection, entry_id, current):
             continue
-        if _entry_operations(connection, entry_id, genomi=True):
+        if _entry_operations(connection, entry_id, genomi=True, require_revision=current is not None):
             return True
         pending.extend(cited["entry_id"] for cited in _cited_rows(connection, entry_id))
     return False

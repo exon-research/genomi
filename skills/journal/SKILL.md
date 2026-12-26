@@ -143,9 +143,12 @@ An upgrade that only reorganizes records preserves their standing. When an
 upgrade corrects sample measurements, earlier findings and notes with
 private evidence need review. Citations carry that review forward. Independent
 reports and plans remain usable. The original decisions and links stay in
-the journal. Session notes check each private result against the approved
-revision. Evidence with unavailable access or an unverified revision needs
-review. Check `review_reasons` before relying on an earlier decision.
+the journal. Each private result retains the revision it read, including a
+result added to a note later. A note can belong to the active revision and
+still show `private_evidence_from_different_snapshot` for a later attachment.
+Check `review_reasons` before relying on it. For new decisions, run the call
+again and write a new finding if the prior result came from a different
+revision or an older journal lacks the revision for that result.
 
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
@@ -160,7 +163,9 @@ the other computer are kept as pointers, returned with `host_supplied` and
 `recorded_on_another_computer` in `linked_payload`. A carried `supported`
 entry is listed for review with
 `supported_on_evidence_not_recorded_on_this_computer` until a call completed
-on this computer is linked to it.
+on this computer is linked to it. When replacing an index on the original
+computer, Genomi retains its local receipt if the returning reference,
+entry and recorded result match. Other computers' calls remain pointers.
 
 When the person's own source file changes and is parsed again, or an index is
 extended with more of their files, `genomi.parse_source` reports

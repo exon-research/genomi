@@ -94,7 +94,7 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
 
 def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
                      companion: tuple[str, str] | None = None,
-                     read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None,
+                     read_companion: Callable[[Path | None, str, tuple[Path, str] | None], Callable[[], dict]] | None = None,
                      keep_replaced: Callable[[Path, str], dict] | None = None) -> dict:
     """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
     the snapshot the index was copied from and returns what to run once the index is selected and approved,
@@ -110,12 +110,12 @@ def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_sna
         if companion:
             plain = Path(staging) / "companion"
             transfer.unseal_companion(paths.expand_user_path(companion[0]), companion[1], home, plain)
-        keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"]) if read_companion else None
-        replaced_project_dir = _project_dir(target.agi_id) if target else None
+        previous = (_project_dir(target.agi_id), target.agi_id) if target else None
+        keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"], previous) if read_companion else None
         restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
         kept = keep_companion() if keep_companion else {}
-        if target and keep_replaced:
-            replaced = keep_replaced(replaced_project_dir, target.agi_id)
+        if previous and keep_replaced:
+            replaced = keep_replaced(*previous)
             kept = {**kept, **replaced, "warnings": [*kept.get("warnings", []), *replaced.get("warnings", [])]}
         return {**restored, **{key: value for key, value in kept.items() if value != []}}
 
