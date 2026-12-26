@@ -125,6 +125,77 @@ def test_approval_for_an_exact_allele_reads_only_that_allele(genome):
     assert "genome_not_read" not in call_operation("variant.resolve", {"chrom": "MT", "pos": 3243, "ref": "A", "alt": "G"})
 
 
+@pytest.fixture
+def same_site(genome):
+    source = vcf(
+        "same-site.vcf",
+        "1 20 rs111 A C . PASS . GT:DP:GQ 0|1:29:90",
+        "1 20 rs333 A T . PASS . GT:DP:GQ 1|1:40:80",
+        "1 50 . A <NON_REF> . PASS END=70 GT:DP:GQ 0/0:35:80",
+    )["path"]
+    call_operation("genomi.parse_source", {"source": source})
+
+
+def test_named_allele_returns_direct_records_without_other_calls_at_the_site(same_site):
+    named = {"chrom": "1", "pos": 20, "ref": "A", "alt": "C"}
+    covered = {**named, "pos": 60}
+    approve(read_targets={"alleles": [named, covered]})
+
+    result = call_operation("variant.resolve", named)
+    (record,) = result["sample_context"]["matches"]
+    assert (record["id"], record["genotype"], record["depth"]) == ("rs111", "0|1", 29)
+    assert result["support_context"]["genotype_support"] == []
+    assert result["target_inventory"]["has_genotype_support"] is False
+    assert result["evidence_envelope"]["observations"]["support_record_count"] == 0
+    assert call_operation("variant.resolve", covered)["sample_context"]["matches"] == []
+
+    approve()
+    (support,) = call_operation("variant.resolve", named)["support_context"]["genotype_support"]
+    assert support["site_observation"]["observed_genotypes"] == ["A/C", "T/T"]
+    (block,) = call_operation("variant.resolve", covered)["sample_context"]["matches"]
+    assert block["record_kind"] == "reference_block"
+
+
+def test_public_rsid_coordinates_do_not_expand_a_named_genome_read(same_site):
+    from genomi.evidence import build_clinvar_rsid_index, import_clinvar_vcf
+    from genomi.runtime import context
+
+    public = Path("clinvar.vcf")
+    public.write_text(
+        "##fileformat=VCFv4.2\n##reference=GRCh38\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t20\t111\tA\tC\t.\t.\tALLELEID=111;RS=111\n"
+    )
+    evidence = context.active_agi_record()["evidence_db"]
+    import_clinvar_vcf(public, evidence)
+    build_clinvar_rsid_index(evidence)
+    approve(read_targets={"rsids": ["rs111"]})
+    limited = call_operation("variant.resolve", {"rsid": "rs111"})
+    assert [r["id"] for r in limited["sample_context"]["matches"]] == ["rs111"]
+    assert limited["public_context"]["clinvar_by_rsid"][0]["pos"] == 20
+
+    approve()
+    whole = call_operation("variant.resolve", {"rsid": "rs111"})
+    assert [r["id"] for r in whole["sample_context"]["matches"]] == ["rs111", "rs333"]
+
+
+def test_named_allele_does_not_include_a_cached_prediction_for_a_different_allele(genome):
+    from genomi.runtime.libraries import manager
+
+    scores = Path("scores.tsv")
+    scores.write_text("#chr\tpos\tref\talt\traw\tphred\nchr1\t23\tA\tG\t2.1\t25\n")
+    manager.refresh("alphagenome-avi-grch38", alphagenome_avi=str(scores), alphagenome_avi_version="synthetic")
+    call_operation("variant.match_effect_predictions", {})
+    target = {"chrom": "1", "pos": 23, "ref": "A", "alt": "C"}
+    approve(read_targets={"alleles": [target]})
+    limited = call_operation("variant.resolve", target)
+    assert limited.get("personal_effect_predictions", []) == []
+    assert limited["sample_context"]["matches"] == []
+
+    approve()
+    whole = call_operation("variant.resolve", target)
+    assert whole["personal_effect_predictions"][0]["records"][0]["alt"] == "G"
+
+
 def second_genome():
     source = vcf("other.vcf", "2 50 rs99 G A . PASS . GT:DP:GQ 0/1:30:60", sample="other")["path"]
     return call_operation("genomi.parse_source", {"source": source, "user_nickname": "Bob"})["active_genome_index"]["agi_id"]

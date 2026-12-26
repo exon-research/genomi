@@ -89,16 +89,21 @@ def lookup_variant(
     public_context = _public_context(targets, evidence_dbs=evidence_dbs, genome_build=effective_build, limit=bounded_limit, warnings=warnings)
     inferred_targets = _inferred_allele_targets(public_context, genome_build=effective_build)
     all_targets = _dedupe_targets([*targets, *inferred_targets])
+    # Named targets authorize direct record matches only. Inferred coordinates,
+    # genotype support and cached predictions can include other calls at the site.
+    allow_locus_reads = bool(runs) and not session_read_targets()
+    locus_runs = runs if allow_locus_reads else []
     sample_context, opened_agi_readers = _sample_context(
-        all_targets,
+        all_targets if allow_locus_reads else targets,
         runs=runs,
+        allow_locus_reads=allow_locus_reads,
         include_fail=include_fail,
         limit=bounded_limit,
         warnings=warnings,
     )
     support_context = _support_context(
         all_targets,
-        runs=runs,
+        runs=locus_runs,
         genome_build=effective_build,
         limit=bounded_limit,
         warnings=warnings,
@@ -156,7 +161,7 @@ def lookup_variant(
     personal_predictions = _personal_prediction_context(
         all_targets=all_targets,
         sample_context=sample_context,
-        runs=runs,
+        runs=locus_runs,
         opened_agi_readers=opened_agi_readers,
     )
     if personal_predictions:

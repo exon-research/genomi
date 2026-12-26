@@ -46,6 +46,7 @@ def _query_active_genome_index(
     run: JsonObject,
     selection: str,
     target: JsonObject,
+    allow_locus_reads: bool,
     include_fail: bool,
     limit: int,
     warnings: list[str],
@@ -67,13 +68,13 @@ def _query_active_genome_index(
             rows = reader.query_variant(
                 chrom, pos, str(target["ref"]), str(target["alt"]), limit=limit, pass_only=pass_only
             )
-            if not rows:
+            if not rows and allow_locus_reads:
                 # A reference block is sample context. Callability owns absence.
                 rows = [
                     row for row in reader.query_region(chrom, pos, pos, pass_only=pass_only, limit=limit)
                     if row.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
                 ]
-        elif target_type in {"locus", "region"}:
+        elif allow_locus_reads and target_type in {"locus", "region"}:
             start, end = (target["pos"], target["pos"]) if target_type == "locus" else (target["start"], target["end"])
             rows = reader.query_region(chrom, int(start), int(end), pass_only=pass_only, limit=limit)
         else:
