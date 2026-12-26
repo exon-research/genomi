@@ -55,7 +55,7 @@ def read_current_avi_reading(
         agi_snapshot_id=reader.verified_snapshot_id,
         agi_origin_snapshot_id=reader.agi_origin_snapshot_id(),
     )
-    if binding == "snapshot_mismatch":
+    if binding not in {"exact_snapshot_matched", "origin_snapshot_matched"}:
         return {
             "status": "source_unavailable",
             "reason": "personal_prediction_store_snapshot_mismatch",
@@ -67,6 +67,8 @@ def read_current_avi_reading(
     meta_record: JsonObject = {
         "source_fingerprint": metadata.get("source_fingerprint"),
         "phred_threshold": float(phred_threshold),
+        "scope": metadata.get("scope"),
+        "requested_chromosomes": sorted(metadata.get("requested_chromosomes") or []),
         "score_summary": metadata.get("score_summary") or {},
         "coverage_audit": metadata.get("coverage_audit") or {},
         "agi_origin_snapshot_id": metadata.get("agi_origin_snapshot_id"),
@@ -197,6 +199,8 @@ def prediction_page_position(
         reading["library"],
         reading["library_version"],
         reading.get("source_fingerprint"),
+        reading["meta"]["scope"],
+        reading["meta"]["requested_chromosomes"],
     ):
         digest.update(json.dumps(value, sort_keys=True).encode("utf-8"))
     prefix = digest.hexdigest()[:24]

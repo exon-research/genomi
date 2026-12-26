@@ -29,13 +29,14 @@ def _variant_materialize_effect_predictions(params: JsonObject) -> JsonObject:
         params=params,
     )
     reader.ensure_ready()
+    agi_record = approved_agi_record(params, reader)
     agi_work_dir = _require_agi_work_dir(
-        approved_agi_record(params, reader),
+        agi_record,
         action="materializing personal variant effect predictions",
     )
     genome_build = _optional_str(params, "genome_build")
     try:
-        return effect_prediction.materialize_effect_predictions(
+        result = effect_prediction.materialize_effect_predictions(
             reader,
             agi_work_dir=agi_work_dir,
             model=model,
@@ -45,6 +46,7 @@ def _variant_materialize_effect_predictions(params: JsonObject) -> JsonObject:
             force=force,
             remove_shared_download=_bool(params, "remove_shared_download"),
         )
+        return _bind_actions(result, agi_record["agi_id"])
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
 
@@ -123,7 +125,7 @@ def _variant_query_effect_predictions(params: JsonObject) -> JsonObject:
     db_candidate = Path(str(agi_record["evidence_db"])) if agi_record.get("evidence_db") else agi_work_dir / EVIDENCE_DB_NAME
     evidence_db = db_candidate if db_candidate.is_file() else agi_work_dir / EVIDENCE_DB_NAME
     try:
-        return effect_prediction.query_effect_predictions(
+        result = effect_prediction.query_effect_predictions(
             reader,
             agi_work_dir=agi_work_dir,
             clinvar_matches_path=clinvar_matches_path,
@@ -146,14 +148,30 @@ def _variant_query_effect_predictions(params: JsonObject) -> JsonObject:
             limit=limit,
             cursor=cursor,
         )
+        return _bind_actions(result, agi_record["agi_id"])
     except effect_prediction.InvalidPredictionCursor as exc:
         raise OperationError(
             "invalid_params",
             str(exc),
-            details={"next_actions": [{"action": "restart_prediction_query", "operation": effect_prediction.QUERY_OPERATION}]},
+            details={"next_actions": [{
+                "action": "restart_prediction_query", "operation": effect_prediction.QUERY_OPERATION,
+                "params": {"agi_id": agi_record["agi_id"]},
+            }]},
         ) from exc
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
+
+
+def _bind_actions(result: JsonObject, agi_id: str) -> JsonObject:
+    """A later selection cannot change the target of an offered personal operation."""
+    personal = {
+        effect_prediction.MATERIALIZE_OPERATION, effect_prediction.QUERY_OPERATION,
+        "variant.gather_allele_context", "evidence_updates.record_finding_snapshot", "clinvar.match_variants",
+    }
+    for action in result.get("evidence_envelope", {}).get("next_actions", []):
+        if action.get("operation") in personal:
+            action.setdefault("params", {})["agi_id"] = agi_id
+    return result
 
 
 def _require_agi_work_dir(agi_record: JsonObject, *, action: str) -> Path:

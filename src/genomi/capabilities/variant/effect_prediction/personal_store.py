@@ -373,7 +373,7 @@ def lookup_allele_prediction(
         agi_snapshot_id=agi_snapshot_id,
         agi_origin_snapshot_id=agi_origin_snapshot_id,
     )
-    if binding == "snapshot_mismatch":
+    if binding not in {"exact_snapshot_matched", "origin_snapshot_matched"}:
         return None
 
     chrom_code = CHROM_TO_CODE[canonical]
@@ -450,7 +450,7 @@ def lookup_position_predictions(
         agi_snapshot_id=agi_snapshot_id,
         agi_origin_snapshot_id=agi_origin_snapshot_id,
     )
-    if binding == "snapshot_mismatch":
+    if binding not in {"exact_snapshot_matched", "origin_snapshot_matched"}:
         return None
 
     records: list[JsonObject] = []

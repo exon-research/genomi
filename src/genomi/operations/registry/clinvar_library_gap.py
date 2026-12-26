@@ -131,7 +131,7 @@ def stale_context(
             versions.add(release.version)
             incomplete = release.stale(installed, digest)
     if matches and matches.is_file():
-        current, version = match_release(matches, sample_scope, build, installed=installed, digest=digest)
+        current, version, _ = match_release(matches, sample_scope, build, installed=installed, digest=digest)
         incomplete = incomplete or not current
         versions.add(version)
     stale = sorted(v for v in versions if v and installed and v != installed)

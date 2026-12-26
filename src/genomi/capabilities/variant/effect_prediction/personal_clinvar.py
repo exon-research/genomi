@@ -26,18 +26,18 @@ Allele = tuple[str, int, str, str]
 
 def load_index(
     reader: ActiveGenomeIndexReader, matches: Path | None, build: str,
-) -> tuple[dict[Allele, JsonObject], str]:
+) -> tuple[dict[Allele, JsonObject], str, str | None]:
     if matches is None or not matches.is_file():
-        return {}, "not_materialized"
+        return {}, "not_materialized", None
     scope = SampleEvidenceScope(reader.agi_path, reader.verified_snapshot_id)
     grouped: dict[Allele, dict[str, JsonObject]] = {}
     try:
         with output_lock(matches):
-            current, _ = match_release(
+            current, _, digest = match_release(
                 matches, scope, build, installed=installed_release(build), digest=manager.installed_clinvar_digest(build),
             )
             if not current:
-                return {}, "stale_or_unverified"
+                return {}, "stale_or_unverified", None
             with matches.open(encoding="utf-8") as handle:
                 for line in handle:
                     if not line.strip():
@@ -48,9 +48,9 @@ def load_index(
                         continue
                     key = (chrom, int(record["pos"]), record["ref"].upper(), record["alt"].upper())
                     grouped.setdefault(key, {})[json.dumps(record, sort_keys=True)] = record
-        return {key: _evidence([rows[k] for k in sorted(rows)]) for key, rows in grouped.items()}, "attached"
+        return {key: _evidence([rows[k] for k in sorted(rows)]) for key, rows in grouped.items()}, "attached", digest
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}, "unreadable"
+        return {}, "unreadable", None
 
 
 def _evidence(records: list[JsonObject]) -> JsonObject:

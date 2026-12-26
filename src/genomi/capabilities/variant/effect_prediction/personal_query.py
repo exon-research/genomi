@@ -27,6 +27,7 @@ from ....capabilities.analytical_grounding.analytical_grounding.library import (
 )
 from ....capabilities.rare_variants import gene_constraint
 from ....evidence import envelope as _env
+from ....runtime.external import file_metadata
 from ....runtime.libraries import manager as library_manager
 from ....runtime.parameters.observations import DEPTH, GQ
 from . import local_context, personal_clinvar, personal_store
@@ -137,7 +138,7 @@ def query_effect_predictions(
         agi_snapshot_id=reader.verified_snapshot_id,
         agi_origin_snapshot_id=reader.agi_origin_snapshot_id(),
     )
-    if binding == "snapshot_mismatch":
+    if binding not in {"exact_snapshot_matched", "origin_snapshot_matched"}:
         return _snapshot_mismatch_response(
             model=model,
             metadata=metadata,
@@ -245,7 +246,7 @@ def query_effect_predictions(
         consulted_sources.append(encode_library)
 
     # 4. Optional offline ClinVar & local population frequency cross-reference.
-    clinvar_index, clinvar_state = personal_clinvar.load_index(reader, clinvar_matches_path, genome_build)
+    clinvar_index, clinvar_state, clinvar_digest = personal_clinvar.load_index(reader, clinvar_matches_path, genome_build)
     if clinvar_state == "attached":
         consulted_sources.append("local_clinvar_matches")
     elif clinvar_filter != "any":
@@ -263,14 +264,23 @@ def query_effect_predictions(
 
     # 5. Cursor verification.
     cursor_prefix = _cursor_digest(
-        agi_snapshot_id=metadata.get("agi_snapshot_id"),
+        agi_snapshot_id=reader.verified_snapshot_id,
         source_fingerprint=metadata.get("source_fingerprint"),
         query_scope=query_scope,
+        evidence={
+            "matched_at": metadata.get("materialized_at_utc"),
+            "clinvar": [clinvar_state, clinvar_digest],
+            "intervals": intervals,
+            "constraint_intervals": constrained_intervals if max_gene_loeuf is not None else None,
+            "regulatory_file": file_metadata(encode_bed_for_filter) if encode_bed_for_filter else None,
+            "frequencies": sorted(local_pop_freqs.items()) if max_population_frequency is not None else None,
+        },
     )
     offset = 0
     if cursor is not None:
         token, sep, pos_text = cursor.partition(".")
-        if not sep or token != cursor_prefix or not pos_text.isdecimal() or int(pos_text) < 1:
+        if (not sep or token != cursor_prefix or not pos_text.isdecimal() or int(pos_text) < 1
+                or int(pos_text) % limit):
             raise InvalidPredictionCursor(
                 "Cursor does not match this genome snapshot, prediction release, or query parameters."
             )
@@ -353,23 +363,8 @@ def query_effect_predictions(
     next_actions = _build_next_actions(
         matched_rows=matched_rows,
         next_cursor=next_cursor,
-        model=model,
-        min_phred=min_phred,
-        min_raw_score=min_raw_score,
-        pass_only=pass_only,
-        include_unreported_quality=include_unreported_quality,
         excluded_unreported=excluded_unreported,
-        chrom=chrom,
-        region=region,
-        genes=genes,
-        gene_flank_bp=gene_flank_bp,
-        max_gene_loeuf=max_gene_loeuf,
-        regulatory_only=regulatory_only,
-        clinvar_filter=clinvar_filter,
-        max_population_frequency=max_population_frequency,
-        include_local_context=include_local_context,
-        sort_by=sort_by,
-        limit=limit,
+        query_scope=query_scope,
     )
 
     result: JsonObject = {
@@ -741,12 +736,13 @@ def _intersect_intervals(
     return out
 
 
-def _cursor_digest(*, agi_snapshot_id: Any, source_fingerprint: Any, query_scope: JsonObject) -> str:
+def _cursor_digest(*, agi_snapshot_id: Any, source_fingerprint: Any, query_scope: JsonObject, evidence: JsonObject) -> str:
     payload = json.dumps(
         {
             "agi_snapshot_id": agi_snapshot_id,
             "source_fingerprint": source_fingerprint,
             "query": query_scope,
+            "evidence": evidence,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -758,76 +754,24 @@ def _build_next_actions(
     *,
     matched_rows: list[JsonObject],
     next_cursor: str | None,
-    model: str,
-    min_phred: float,
-    min_raw_score: float | None,
-    pass_only: bool,
-    include_unreported_quality: bool,
     excluded_unreported: int,
-    chrom: str | None,
-    region: str | None,
-    genes: list[str] | None,
-    gene_flank_bp: int,
-    max_gene_loeuf: float | None,
-    regulatory_only: bool,
-    clinvar_filter: str,
-    max_population_frequency: float | None,
-    include_local_context: bool,
-    sort_by: str,
-    limit: int,
+    query_scope: JsonObject,
 ) -> list[JsonObject]:
     actions: list[JsonObject] = []
+    # Reuse every effective filter, including caller overrides for DP and GQ.
+    query = {k: v for k, v in query_scope.items() if k not in {"gene_match_basis", "matched_chromosomes"}}
     if next_cursor:
-        next_params: JsonObject = {
-            "model": model,
-            "min_phred": min_phred,
-            "pass_only": pass_only,
-            "limit": limit,
-            "cursor": next_cursor,
-        }
-        if min_raw_score is not None:
-            next_params["min_raw_score"] = min_raw_score
-        if include_unreported_quality:
-            next_params["include_unreported_quality"] = True
-        if chrom:
-            next_params["chrom"] = chrom
-        if region:
-            next_params["region"] = region
-        if genes:
-            next_params["genes"] = list(genes)
-            next_params["gene_flank_bp"] = gene_flank_bp
-        if max_gene_loeuf is not None:
-            next_params["max_gene_loeuf"] = max_gene_loeuf
-            next_params["gene_flank_bp"] = gene_flank_bp
-        if regulatory_only:
-            next_params["regulatory_only"] = True
-        if clinvar_filter != "any":
-            next_params["clinvar_filter"] = clinvar_filter
-        if max_population_frequency is not None:
-            next_params["max_population_frequency"] = max_population_frequency
-        if not include_local_context:
-            next_params["include_local_context"] = False
-        if sort_by != "phred":
-            next_params["sort_by"] = sort_by
-        actions.append(
-            {
-                "action": "read_next_prediction_page",
-                "operation": QUERY_OPERATION,
-                "params": next_params,
-            }
-        )
-    if not matched_rows and excluded_unreported > 0 and not include_unreported_quality:
-        actions.append(
-            {
-                "action": "retry_including_calls_without_dp_or_gq",
-                "operation": QUERY_OPERATION,
-                "params": {
-                    "model": model,
-                    "min_phred": min_phred,
-                    "include_unreported_quality": True,
-                },
-            }
-        )
+        actions.append({
+            "action": "read_next_prediction_page",
+            "operation": QUERY_OPERATION,
+            "params": {**query, "cursor": next_cursor},
+        })
+    if not matched_rows and excluded_unreported > 0 and not query_scope["include_unreported_quality"]:
+        actions.append({
+            "action": "retry_including_calls_without_dp_or_gq",
+            "operation": QUERY_OPERATION,
+            "params": {**query, "include_unreported_quality": True},
+        })
     if matched_rows:
         top = matched_rows[0]
         actions.append(
@@ -842,7 +786,7 @@ def _build_next_actions(
                 },
             }
         )
-        if max_population_frequency is not None and any(
+        if "max_population_frequency" in query_scope and any(
             (row.get("population_frequency") or {}).get("state") == "frequency_not_reported"
             for row in matched_rows
         ):

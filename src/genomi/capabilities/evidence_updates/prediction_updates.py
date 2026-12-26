@@ -162,6 +162,29 @@ def compare_prediction_snapshot(
         **({"other_snapshot_count": len(other_snapshots)} if len(other_snapshots) > 10 else {}),
     }
 
+    if not _same_coverage(earlier_meta, reading["meta"]):
+        result = context.result(status="not_assessed", comparison_state="different_prediction_scope", **shared)
+        result["evidence_envelope"] = _env.not_assessed(
+            reason="different_prediction_scope",
+            **context.envelope_fields(
+                reading,
+                observations={
+                    "earlier_scope": earlier_meta.get("scope", "unknown"),
+                    "earlier_chromosomes": earlier_meta.get("requested_chromosomes", []),
+                    "current_scope": reading["meta"]["scope"],
+                    "current_chromosomes": reading["meta"]["requested_chromosomes"],
+                },
+                next_actions=[{
+                    "action": "materialize_personal_effect_predictions",
+                    "operation": MATERIALIZE_OPERATION,
+                    "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id, "force": True,
+                               **({"chromosomes": earlier_meta["requested_chromosomes"]}
+                                  if earlier_meta.get("requested_chromosomes") else {})},
+                }] if earlier_meta.get("scope") else [actions.record(agi_id, ALPHAGENOME_AVI)],
+            ),
+        )
+        return result
+
     if _same_prediction_reading(store, earlier, reading, agi_snapshot_id, earlier_meta=earlier_meta):
         if cursor:
             raise ValueError("The change cursor does not match the installed release.")
@@ -325,6 +348,17 @@ def _handle_unready_reading(context: Any, reading: JsonObject, agi_id: str) -> J
     return result
 
 
+def _same_coverage(earlier: JsonObject, current: JsonObject) -> bool:
+    """Silence outside either panel cannot establish a lost or new prediction."""
+    scope = current.get("scope")
+    if not scope or earlier.get("scope") != scope or earlier.get("genome_build") != current.get("genome_build"):
+        return False
+    if scope == "whole_genome":
+        return True
+    return (scope == "partial_chromosomes" and bool(current.get("requested_chromosomes"))
+            and earlier.get("requested_chromosomes") == current["requested_chromosomes"])
+
+
 def _same_prediction_reading(
     store: Path,
     snapshot: JsonObject,
@@ -343,7 +377,7 @@ def _same_prediction_reading(
     if meta is None:
         raw = snapshot_store.snapshot_findings(store, snapshot["finding_snapshot_id"])
         meta, _ = prediction_changes.split_snapshot_findings(raw)
-    return meta.get("source_fingerprint") == reading.get("source_fingerprint")
+    return _same_coverage(meta, reading["meta"]) and meta.get("source_fingerprint") == reading.get("source_fingerprint")
 
 
 def _select_snapshot(snapshots: list[JsonObject], finding_snapshot_id: str | None) -> JsonObject | None:

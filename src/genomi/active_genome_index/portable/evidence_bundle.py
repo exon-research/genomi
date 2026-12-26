@@ -115,7 +115,7 @@ def write_personal_evidence_bundle(
             if not meta or meta.get("materialization_status") != "completed":
                 continue
             stored_ids = {meta.get("agi_snapshot_id"), meta.get("agi_origin_snapshot_id")} - {None, ""}
-            if valid_snapshots and stored_ids and not (valid_snapshots & stored_ids):
+            if not meta.get("agi_snapshot_id") or not valid_snapshots.intersection(stored_ids):
                 continue
             prediction_sources.append((model, sqlite_file, meta))
 
@@ -132,6 +132,16 @@ def write_personal_evidence_bundle(
         for model, src, meta in prediction_sources:
             staged = staging / _PREDICTIONS_DIR_NAME / f"{model}.sqlite"
             _clean_sqlite_copy(src, staged)
+            # The verified export is the immediate parent on the receiving device.
+            # Keep the original prediction snapshot and rebind only this staged copy.
+            require(_read_prediction_meta(staged) == meta, "prediction_store_changed")
+            if meta["agi_snapshot_id"] != agi_snapshot_id:
+                with connect_sqlite(staged) as connection:
+                    connection.execute(
+                        "insert or replace into metadata(key, value) values (?, ?)",
+                        ("agi_origin_snapshot_id", json.dumps(agi_snapshot_id)),
+                    )
+                    connection.commit()
             file_sha, file_size = _sha256_file(staged)
             entries.append(
                 (
@@ -281,6 +291,13 @@ def read_and_verify_evidence_bundle(
             finding_snapshots_file = extracted[name]
         else:
             model = name[len(_PREDICTIONS_DIR_NAME) + 1 : -len(".sqlite")]
+            meta = _read_prediction_meta(extracted[name])
+            require(
+                meta and meta.get("model") == model and meta.get("materialization_status") == "completed"
+                and meta.get("agi_snapshot_id")
+                and expected_origin_snapshot_id in (meta["agi_snapshot_id"], meta.get("agi_origin_snapshot_id")),
+                "evidence_bundle_snapshot_mismatch",
+            )
             prediction_files[model] = extracted[name]
 
     require(declared_names == (set(extracted) - {"manifest.json"}), "invalid_evidence_bundle")

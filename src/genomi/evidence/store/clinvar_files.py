@@ -66,14 +66,14 @@ def match_manifest(matches: Path) -> Record:
 
 def match_release(
     matches: Path, scope: SampleEvidenceScope, build: str, *, installed: str | None, digest: str | None,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str | None]:
     """Check the locked file against the approved snapshot and its annotation release."""
     from .clinvar_release import installed_release
 
     try:
         manifest = match_manifest(matches)
     except (OSError, ValueError):
-        return False, None
+        return False, None, None
     if (
         scope.public_only
         or manifest.get("rule_set_version") != CLINVAR_MATCH_RULE_SET_VERSION
@@ -82,7 +82,7 @@ def match_release(
         or manifest.get("genome_build") != build
         or not isinstance(manifest.get("clinvar_evidence"), dict)
     ):
-        return False, None
+        return False, None, None
     evidence = manifest["clinvar_evidence"]
     cache_build = manifest.get("cache_genome_build")
     version = evidence.get("source_version")
@@ -91,13 +91,14 @@ def match_release(
         or evidence.get("genome_build") != cache_build
         or (version is not None and not isinstance(version, str))
     ):
-        return False, None
+        return False, None, None
     # Lifted matches use the release on the library assembly.
     if cache_build != build:
         installed = installed_release(cache_build)
         digest = manager.installed_clinvar_digest(cache_build)
     current = (not installed or version == installed) and (not digest or evidence.get("source_sha256") == digest)
-    return current, version if cache_build == build else None
+    identity = manifest.get("output_sha256") if current else None
+    return current, version if cache_build == build else None, identity
 
 
 def cached_matches(output: Path, expected: Record) -> Record | None:
