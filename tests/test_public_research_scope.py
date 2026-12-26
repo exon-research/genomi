@@ -125,3 +125,18 @@ class PublicResearchScopeTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
             self.assertEqual(result["target"]["genome_build"], build)
         explicit = self.tool(RISK, db=other, gene="GENEA", genome_build="GRCh37")
         self.assertEqual(explicit["target"]["genome_build"], "GRCh37")
+
+    def test_explicit_opt_out_cannot_be_overridden_by_a_matches_path(self):
+        self.install_earlier_release()
+        self.tool("genomi.parse_source", source=str(fx.GENOME))
+        self.tool("clinvar.match_variants")
+        matches = str(context.active_agi_record()["matches"])
+        included = self.tool(RISK, matches=matches, gene="GENEA")
+        self.assertEqual(included["context_scope"], "active_genome_index_selected")
+        self.assertEqual(included["gene_context_summary"]["sample_gene_match_count"], 1)
+        public = self.tool(RISK, gene="GENEA", include_active_genome_index=False)
+        self.assertEqual(public["context_scope"], "public_only")
+        conflict = self.tool(RISK, gene="GENEA", matches=matches, include_active_genome_index=False, error=True)
+        self.assertEqual(conflict["status"], "invalid_params")
+        self.assertNotIn("sample_gene_match_count", str(conflict))
+        self.assertNotIn(matches, str(conflict))

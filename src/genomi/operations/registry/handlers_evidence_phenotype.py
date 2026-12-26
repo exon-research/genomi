@@ -89,6 +89,12 @@ def _evidence_gather_gene(params: JsonObject) -> JsonObject:
 
 def _risk_investigate(params: JsonObject) -> JsonObject:
     operation = "phenotype.plan_risk_investigation"
+    if params.get("include_active_genome_index") is False and params.get("matches"):
+        raise OperationError(
+            "invalid_params",
+            "Remove matches for a public investigation or allow the selected genome to use its matches.",
+            details={"invalid_params": ["include_active_genome_index", "matches"]},
+        )
     if _risk_include_active(params):
         require_session_access("reading parsed Active Genome Index artifacts for risk investigation")
         with gather_context(
