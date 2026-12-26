@@ -68,21 +68,23 @@ def screen_secondary_findings(
     """Report listed variants this genome carries and, per gene, what was assessable."""
 
     release = clinvar_records.imported_clinvar_release(evidence_db)
-    matches: list[JsonObject] = []
+    matches: dict[tuple[str, observed.Allele], JsonObject] = {}
     clinvar_build = None
     for match in clinvar_records.iter_clinvar_matches(matches_path):
-        clinvar_build = clinvar_build or match["clinvar"]["genome_build"]
-        if acmg.GENES.keys() & set(observed.gene_symbols(match["clinvar"].get("gene_info"))):
-            matches.append(match)
+        record = match["clinvar"]
+        clinvar_build = clinvar_build or record["genome_build"]
+        for gene in observed.gene_symbols(record.get("gene_info")):
+            if gene in acmg.GENES and _covered_by_rule(record, gene):
+                key = (gene, observed.clinvar_allele(record))
+                matches[key] = observed.preferred_match(matches.get(key), match)
     clinvar_build = str(clinvar_build or release["genome_build"] or genome_build)
     listed = listed_variants(evidence_db, clinvar_build)
     listed_alleles = set().union(*listed.values())
-    matches = [match for match in matches if observed.clinvar_allele(match) in listed_alleles]
-    info_by_allele = clinvar_records.clinvar_info_for_alleles(
-        evidence_db, (observed.clinvar_allele(match) for match in matches), genome_build=clinvar_build
-    )
-    best = observed.best_matches_by_allele(matches, info_by_allele)
-    genotypes = matched_genotypes(reader, best)
+    # Only the sample observation is shared between genes at the same allele.
+    samples = {
+        allele: match for (gene, allele), match in sorted(matches.items()) if allele in listed.get(gene, ())
+    }
+    genotypes = matched_genotypes(reader, samples)
 
     callset_scope = reader.callset_scope()
     reasons = allele_reasons(
@@ -101,8 +103,8 @@ def screen_secondary_findings(
             # An allele join alone cannot settle contradictory or weak calls.
             # Apply the site assessment before counting either copy of a pair.
             reason = reasons[allele]
-            if allele in best:
-                finding = _finding(best[allele], info_by_allele.get(allele, {}), definition, genotypes[allele])
+            if match := matches.get((gene, allele)):
+                finding = _finding(match, definition, genotypes[allele])
                 if reason:
                     finding["genotype"] = {
                         key: value for key, value in genotypes[allele].items()
@@ -207,7 +209,7 @@ def screen_secondary_findings(
         reviews = [review]
     else:
         reviews = retained(reader, listed, reasons, genome_build, clinvar_build)
-    if assess_gaps(reader, reviews, result, coverage, listed, reasons, best,
+    if assess_gaps(reader, reviews, result, coverage, listed, reasons, samples,
                    same_build=genome_build == clinvar_build == reader.genome_build):
         guidance.append("technical_read_assessment:do_not_infer_clinical_genotype_or_disease_exclusion")
     if "structural_review" in result:
@@ -287,6 +289,18 @@ def screen_secondary_findings(
     return result
 
 
+def _covered_by_rule(record: JsonObject, gene: str) -> bool:
+    """Apply the same record-scoped rule to the release and to direct matches."""
+    rule = acmg.GENES[gene]["reporting_rule"]
+    if rule == acmg.HFE_C282Y_TWO_COPIES:
+        return acmg.HFE_C282Y_RSID in observed.rsids(record)
+    if observed.classification(record) != observed.PATHOGENIC:
+        return False
+    if rule == acmg.TRUNCATING_ONE_COPY:
+        return (observed.consequence(record) or {}).get("class") == observed.LOSS_OF_FUNCTION
+    return True
+
+
 def listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[observed.Allele]]:
     """The ClinVar alleles each gene's reporting rule covers."""
 
@@ -296,7 +310,6 @@ def listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[obse
     truncating_genes = [
         gene for gene, definition in acmg.GENES.items() if definition["reporting_rule"] == acmg.TRUNCATING_ONE_COPY
     ]
-    pathogenic_by_label: dict[str | None, bool] = {}
     listed: dict[str, set[observed.Allele]] = {}
     for genes, pathogenic_labelled_only in (
         ([gene for gene in acmg.GENES if gene not in site_specific_genes], True),
@@ -306,26 +319,13 @@ def listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[obse
             evidence_db, genes, genome_build=clinvar_build, pathogenic_labelled_only=pathogenic_labelled_only,
             info_genes=truncating_genes if pathogenic_labelled_only else site_specific_genes,
         ):
-            rule = acmg.GENES[record["gene"]]["reporting_rule"]
-            if rule == acmg.HFE_C282Y_TWO_COPIES:
-                covered = acmg.HFE_C282Y_RSID in observed.rsids(record["info"])
-            else:
-                # INFO refines conflicting submissions, never a P/LP label.
-                label = record["clinical_significance"]
-                if label not in pathogenic_by_label:
-                    pathogenic_by_label[label] = observed.classification(label, {}) == observed.PATHOGENIC
-                covered = pathogenic_by_label[label]
-                if covered and rule == acmg.TRUNCATING_ONE_COPY:
-                    covered = (observed.consequence(record["info"]) or {}).get("class") == observed.LOSS_OF_FUNCTION
-            if covered:
-                listed.setdefault(record["gene"], set()).add(
-                    (str(record["chrom"]), int(record["pos"]), str(record["ref"]), str(record["alt"]))
-                )
+            if _covered_by_rule(record, record["gene"]):
+                listed.setdefault(record["gene"], set()).add(observed.clinvar_allele(record))
     return listed
 
 
-def _finding(match: JsonObject, info: JsonObject, definition: JsonObject, genotype: JsonObject) -> JsonObject:
-    identity = observed.variant_identity(match, info)
+def _finding(match: JsonObject, definition: JsonObject, genotype: JsonObject) -> JsonObject:
+    identity = observed.variant_identity(match)
     finding: JsonObject = {
         "row_id": observed.row_id(identity),
         "gene": definition["gene"],
@@ -334,9 +334,9 @@ def _finding(match: JsonObject, info: JsonObject, definition: JsonObject, genoty
         "reporting_rule": definition["reporting_rule"],
         "variant": identity,
         "genotype": genotype,
-        "clinvar": observed.clinvar_evidence(match["clinvar"], info),
+        "clinvar": observed.clinvar_evidence(match["clinvar"]),
     }
-    consequence = observed.consequence(info)
+    consequence = observed.consequence(match["clinvar"])
     if consequence:
         finding["consequence"] = consequence
     return finding

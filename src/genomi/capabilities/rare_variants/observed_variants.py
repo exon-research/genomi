@@ -1,17 +1,18 @@
 """Read what one genome shows at each allele that has a ClinVar record.
 
-One observed variant joins the genotype the genome source reported with the
-ClinVar record of the same allele: classification, review status, molecular
-consequence, and the population frequencies ClinVar carries.
+Classification, review status and consequence stay with one ClinVar record.
+Genotype and population frequencies describe the allele across its records.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 
 from ...active_genome_index.reference_coverage import reference_issue
+from ...evidence.store.helpers import canonical_significance
 from ...runtime.parameters.observations import DEPTH, GQ
 
 JsonObject = dict[str, Any]
@@ -81,16 +82,20 @@ def review_stars(review_status: str | None) -> int:
     return _REVIEW_STARS.get(str(review_status or ""), 0)
 
 
-def classification(clinical_significance: str | None, info: JsonObject) -> str:
-    """Reduce a ClinVar classification string to the class the screens act on."""
+@lru_cache(maxsize=256)
+def _label_class(clinical_significance: str | None) -> str:
+    """Reduce a ClinVar classification label without combining different records."""
 
-    text = str(clinical_significance or "")
-    components = {part.split(",")[0] for part in re.split(r"[|/]", text) if part}
+    text = canonical_significance(clinical_significance)
+    # Comma-underscore introduces a qualifier such as low penetrance. An
+    # unassigned comma-separated vector cannot supply an ALT-specific label.
+    if re.search(r",(?!_)", text):
+        return OTHER_CLASSIFICATION
+    components = {part.partition(",_")[0] for part in re.split(r"[|/]", text) if part}
     if components & {"Pathogenic", "Likely_pathogenic"}:
         return PATHOGENIC
     if "Conflicting_classifications_of_pathogenicity" in components:
-        submissions = ",".join(_info_values(info.get("CLNSIGCONF")))
-        return CONFLICTING_WITH_PATHOGENIC if re.search(r"athogenic[^|(]*\(", submissions) else CONFLICTING
+        return CONFLICTING
     if components & {"Benign", "Likely_benign"}:
         return BENIGN
     if "Uncertain_significance" in components:
@@ -98,9 +103,21 @@ def classification(clinical_significance: str | None, info: JsonObject) -> str:
     return OTHER_CLASSIFICATION
 
 
-def consequence(info: JsonObject) -> JsonObject | None:
-    """The molecular consequence ClinVar records for an allele, with its class."""
+def classification(record: JsonObject) -> str:
+    """Only this record's own submissions can refine its conflicting label."""
 
+    label = _label_class(record.get("clinical_significance"))
+    if label == CONFLICTING:
+        submissions = ",".join(_info_values(record.get("info", {}).get("CLNSIGCONF")))
+        if re.search(r"(?:^|[|/,])(?:Pathogenic|Likely_pathogenic)(?:,_low_penetrance)?\([1-9]\d*\)", submissions):
+            return CONFLICTING_WITH_PATHOGENIC
+    return label
+
+
+def consequence(record: JsonObject) -> JsonObject | None:
+    """The molecular consequence on this ClinVar record, with its class."""
+
+    info = record["info"]
     terms = list(
         dict.fromkeys(value.split("|", 1)[-1] for value in _info_values(info.get("MC")) if value.split("|", 1)[-1])
     )
@@ -115,20 +132,36 @@ def consequence(info: JsonObject) -> JsonObject | None:
     return {"terms": terms, "class": consequence_class, "source": CONSEQUENCE_SOURCE}
 
 
-def clinvar_reported_frequencies(info: JsonObject) -> list[JsonObject]:
-    """Population allele frequencies carried on the ClinVar record itself."""
+def clinvar_reported_frequencies(records: list[JsonObject]) -> list[JsonObject]:
+    """Retain distinct frequencies and their sources across records of one allele."""
 
     frequencies = []
     for field, source in _CLINVAR_FREQUENCY_FIELDS:
-        for value in _info_values(info.get(field))[:1]:
+        reports: dict[float, set[str]] = {}
+        for record in records:
+            values = _info_values(record["info"].get(field))
+            # An unresolved vector cannot be attributed to a particular ALT.
+            if len(values) != 1:
+                continue
             try:
-                frequencies.append({"source": source, "reported_by": "clinvar", "allele_frequency": float(value)})
+                frequency = float(values[0])
             except ValueError:
                 continue
+            if not 0 <= frequency <= 1:
+                continue
+            identifiers = reports.setdefault(frequency, set())
+            if record.get("clinvar_id"):
+                identifiers.add(record["clinvar_id"])
+        for frequency, identifiers in sorted(reports.items()):
+            report = {"source": source, "reported_by": "clinvar", "allele_frequency": frequency}
+            if len(records) > 1 and identifiers:
+                report["clinvar_ids"] = sorted(identifiers)
+            frequencies.append(report)
     return frequencies
 
 
-def rsids(info: JsonObject) -> list[str]:
+def rsids(record: JsonObject) -> list[str]:
+    info = record["info"]
     values = [part for value in _info_values(info.get("RS")) for part in value.split("|")]
     return [f"rs{value.removeprefix('rs')}" for value in values if value and value != "."]
 
@@ -138,14 +171,13 @@ def gene_symbols(gene_info: str | None) -> list[str]:
     return list(dict.fromkeys(symbol for symbol in symbols if symbol))
 
 
-def clinvar_allele(match: JsonObject) -> Allele:
-    """The matched allele in the coordinates of the installed ClinVar release."""
+def clinvar_allele(record: JsonObject) -> Allele:
+    """Group chromosome aliases in the ClinVar build without changing sample coordinates."""
+    chrom = str(record["chrom"]).removeprefix("chr")
+    return ("MT" if chrom == "M" else chrom, int(record["pos"]), str(record["ref"]), str(record["alt"]))
 
-    record = match["clinvar"]
-    return (str(record["chrom"]), int(record["pos"]), str(record["ref"]), str(record["alt"]))
 
-
-def clinvar_evidence(record: JsonObject, info: JsonObject) -> JsonObject:
+def clinvar_evidence(record: JsonObject) -> JsonObject:
     """The ClinVar fields shown beside a variant row."""
 
     conditions = [
@@ -156,7 +188,7 @@ def clinvar_evidence(record: JsonObject, info: JsonObject) -> JsonObject:
     evidence: JsonObject = {
         "clinvar_id": record.get("clinvar_id"),
         "clinical_significance": record.get("clinical_significance"),
-        "classification": classification(record.get("clinical_significance"), info),
+        "classification": classification(record),
         "review_status": record.get("review_status"),
         "review_stars": review_stars(record.get("review_status")),
     }
@@ -217,7 +249,7 @@ def diploid_heterozygote(genotype: JsonObject) -> bool:
     return genotype.get("ploidy") == 2 and genotype["zygosity"] == "heterozygous"
 
 
-def variant_identity(match: JsonObject, info: JsonObject) -> JsonObject:
+def variant_identity(match: JsonObject) -> JsonObject:
     """Where the allele sits in this genome's own build."""
 
     sample = match["sample_variant"]
@@ -230,7 +262,7 @@ def variant_identity(match: JsonObject, info: JsonObject) -> JsonObject:
         "genome_build": sample.get("genome_build"),
     }
     sample_rsid = sample.get("id")
-    rsid = sample_rsid if sample_rsid and str(sample_rsid) != "." else next(iter(rsids(info)), None)
+    rsid = sample_rsid if sample_rsid and str(sample_rsid) != "." else next(iter(rsids(record)), None)
     if rsid:
         identity["rsid"] = rsid
     if record.get("hgvs"):
@@ -242,21 +274,23 @@ def row_id(identity: JsonObject) -> str:
     return f"{identity['chrom']}-{identity['pos']}-{identity['ref']}-{identity['alt']}"
 
 
-def best_matches_by_allele(matches: Iterable[JsonObject], info_by_allele: dict[Allele, JsonObject]) -> dict[Allele, JsonObject]:
-    """Keep, per allele, the ClinVar record with the strongest classification and review."""
+def preferred_match(current: JsonObject | None, candidate: JsonObject) -> JsonObject:
+    """Choose among eligible records, including stable ties with missing or repeated IDs."""
+    if current is None:
+        return candidate
+    return min(current, candidate, key=_match_rank)
 
-    best: dict[Allele, tuple[tuple[int, int, bool], JsonObject]] = {}
-    for match in matches:
-        allele = clinvar_allele(match)
-        record = match["clinvar"]
-        rank = (
-            _CLASSIFICATION_ORDER.index(classification(record.get("clinical_significance"), info_by_allele.get(allele, {}))),
-            -review_stars(record.get("review_status")),
-            quality_issue(match["sample_variant"]) is not None,
-        )
-        if allele not in best or rank < best[allele][0]:
-            best[allele] = (rank, match)
-    return {allele: match for allele, (_rank, match) in best.items()}
+
+def _match_rank(match: JsonObject) -> tuple[Any, ...]:
+    record = match["clinvar"]
+    return (
+        _CLASSIFICATION_ORDER.index(classification(record)),
+        -review_stars(record.get("review_status")),
+        quality_issue(match["sample_variant"]) is not None,
+        record.get("clinvar_id") or "",
+        record.get("allele_id") or "",
+        json.dumps(match, sort_keys=True),
+    )
 
 
 def _info_values(value: Any) -> list[str]:

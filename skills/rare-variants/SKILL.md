@@ -31,8 +31,10 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 ## Contract
 
-- Both operations need the build-matched ClinVar library (`clinvar-grch38` or
-  `clinvar-grch37`). Without it they return `requires_library_install`.
+- Both operations prefer the ClinVar release for the genome's build
+  (`clinvar-grch38` or `clinvar-grch37`). Using the other build requires
+  installed liftover chains. Variant positions stay in the genome's build.
+  Without a compatible release the operations return `requires_library_install`.
 - The first run on a whole genome can outlast the interactive window and
   return `status="in_progress"`; poll `genomi.check_background_job`. Later
   runs reuse the stored match.
@@ -47,11 +49,18 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   counts allele observations. Repeated matches can contribute to one
   candidate. For an array, `array_genotypes_read` counts called probes
   and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
-- A row is kept when no reported allele frequency reaches
-  `max_population_frequency` and it either changes the protein or carries a
-  ClinVar pathogenic assertion. `coverage.excluded_allele_counts` says what was
-  dropped and why. ClinVar pathogenic variants dropped only for being common
-  are listed in `pathogenic_assertions_above_frequency_threshold`.
+- Each allele contributes at most one candidate. A qualifying ClinVar record
+  must be non-benign and either change the protein or carry a pathogenic
+  assertion. The row uses the strongest qualifying classification, then review
+  status. Its gene, consequence and assertion come from that same record.
+- If any reported frequency for that exact allele reaches
+  `max_population_frequency`, the allele is excluded. This includes reports
+  on benign records and stored global population frequencies. Where several
+  records exist, `rarity.frequencies[].clinvar_ids` identifies which ones
+  supplied a value when IDs are available. A ClinVar frequency vector without
+  an ALT mapping supplies no allele-specific frequency.
+  `coverage.excluded_allele_counts` gives counts by reason. Common pathogenic
+  variants remain visible in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
   - `variant`, `gene`, and `genotype`. Resolved genotypes include `ploidy`
     and `alt_allele_count` from the call. A weak, incomplete or conflicting
@@ -97,6 +106,9 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   citation, DOI) and, within it, ClinVar pathogenic and likely pathogenic
   variants under each gene's `reporting_rule`: one copy, two copies,
   truncating variants only (TTN), or HFE p.C282Y in two copies.
+- Each gene counts an allele once. When one allele occurs under several
+  genes, each finding uses a record for that gene that meets its own rule.
+  The genotype is shared across those findings.
 - `findings` lists the listed variants this genome carries, each with its
   ClinVar evidence, genotype, and `acmg_reporting_fit`:
   `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,

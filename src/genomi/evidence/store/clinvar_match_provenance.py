@@ -109,9 +109,11 @@ def build_clinvar_match_payload(
 
     clinical_record = dict(clinvar)
     if "clinvar_info_json" in clinical_record:
-        # Keep the identifiers associated with this precise record. Joining
-        # later by allele would conflate different records at the same site.
-        identifiers = _json_object(clinical_record.pop("clinvar_info_json")).get("CLNDISDB")
+        # These annotations belong to this source record. Neither coordinates
+        # nor the nullable variation and allele IDs uniquely identify it.
+        info = _json_object(clinical_record.pop("clinvar_info_json"))
+        clinical_record["info"] = {key: info[key] for key in ("MC", "RS", "CLNSIGCONF") if key in info}
+        identifiers = info.get("CLNDISDB")
         if isinstance(identifiers, list):
             identifiers = ",".join(str(value) for value in identifiers)
         clinical_record["condition_identifiers"] = _string_value(identifiers)

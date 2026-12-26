@@ -1,0 +1,258 @@
+"""An observation identifies an allele, not one interchangeable set of ClinVar fields."""
+
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+from genomi.evidence import build_clinvar_gene_index, import_clinvar_vcf, import_population_vcf
+from genomi.operations import call_operation
+from genomi.runtime import liftover
+from tests.test_rare_variant_assessment import SCREEN, TRIAGE, _gene, _vcf
+from tests.test_rare_variants import SINGLE, RareVariantTestCase
+
+EXPERT = "reviewed_by_expert_panel"
+CONFLICT = "Conflicting_classifications_of_pathogenicity"
+
+
+def _record(
+    pos: int, variation: int | None, gene: str, consequence: str, *,
+    label: str = "Pathogenic", review: str = SINGLE, alt: str = "G", extra: str = "",
+) -> str:
+    # Different assertions may share the allele ID and even lack a variation ID.
+    info = (
+        f"ALLELEID={pos};GENEINFO={gene}:1;CLNSIG={label};CLNREVSTAT={review};"
+        f"CLNDN=Trait_{gene};CLNHGVS=example.{gene};MC=SO:0|{consequence}{extra}"
+    )
+    return f"1\t{pos}\t{variation or '.'}\tA\t{alt}\t.\t.\t{info}"
+
+
+class RareVariantRecordTests(RareVariantTestCase):
+    def test_triage_uses_one_eligible_record_including_its_conflict_details(self):
+        self._parse("sample.vcf", _vcf(
+            "1 100 . A G . PASS . GT:DP:GQ 0/1:25:80",
+            "1 200 . A G . PASS . GT:DP:GQ 0/1:30:80",
+            "1 300 . A G . PASS . GT:DP:GQ 0/1:37:80",
+        ))
+        records = [
+            _record(100, None, "OTHER", "nonsense", label=CONFLICT, review=EXPERT,
+                    extra=";RS=301;CLNSIGCONF=Benign(2)|Uncertain_significance(1)"),
+            _record(100, None, "FIRST", "synonymous_variant", label=CONFLICT,
+                    extra=";RS=302;CLNSIGCONF=Likely_pathogenic(1)|Uncertain_significance(1)"),
+            _record(200, 21, "SECOND", "synonymous_variant", label="Uncertain_significance", review=EXPERT),
+            _record(200, 22, "THIRD", "missense_variant", label="Uncertain_significance", extra=";RS=303"),
+            _record(300, 31, "OTHER", "nonsense", label="Benign", extra=";RS=304;CLNSIGCONF=Pathogenic(1)"),
+            _record(300, 32, "FOURTH", "synonymous_variant", label=CONFLICT),
+        ]
+        for ordered in (records, list(reversed(records))):
+            self._install_clinvar(ordered)
+            result = call_operation(TRIAGE, {})
+            self.assertEqual([r["gene"] for r in result["candidates"]], ["FIRST", "THIRD"])
+            first, third = result["candidates"]
+            self.assertEqual(first["clinvar"]["classification"], "conflicting_with_pathogenic_submission")
+            self.assertEqual(first["clinvar"]["conditions"], ["Trait FIRST"])
+            self.assertEqual(first["clinvar"]["review_stars"], 1)
+            self.assertEqual(first["variant"]["rsid"], "rs302")
+            self.assertEqual(first["variant"]["hgvs"], "example.FIRST")
+            self.assertEqual(first["consequence"]["terms"], ["synonymous_variant"])
+            self.assertEqual(third["clinvar"]["clinvar_id"], "22")
+            self.assertEqual(third["variant"]["rsid"], "rs303")
+            self.assertEqual(third["consequence"]["terms"], ["missense_variant"])
+            coverage = result["evidence_envelope"]["coverage"]
+            self.assertEqual(coverage["variant_alleles_with_a_clinvar_record"], 3)
+            self.assertEqual(coverage["excluded_allele_counts"], {
+                "no_protein_altering_consequence_and_no_pathogenic_assertion": 1,
+            })
+
+    def test_unassigned_source_vectors_and_nonpathogenic_conflicts_supply_no_positive_assertion(self):
+        self._parse("sample.vcf", _vcf(
+            "1 100 . A C,G . PASS . GT:DP:GQ 0/2:32:90",
+            "1 200 . A C,G . PASS . GT:DP:GQ 0/2:32:90",
+            "1 300 . A G . PASS . GT:DP:GQ 0/1:32:90",
+        ))
+        self._install_clinvar([
+            _record(100, 11, "BRCA1", "synonymous_variant", label="Pathogenic/Likely_pathogenic,Benign", alt="C,G"),
+            _record(200, 21, "BRCA1", "missense_variant", label="Uncertain_significance", alt="C,G",
+                    extra=";AF_EXAC=0.0001,0.3;AF_TGP=NaN"),
+            _record(300, 31, "BRCA1", "synonymous_variant", label=CONFLICT,
+                    extra=";CLNSIGCONF=Conflicting_classifications_of_pathogenicity(2)|Benign(1)"),
+        ])
+        triage = call_operation(TRIAGE, {})
+        only, = triage["candidates"]
+        self.assertEqual(only["row_id"], "1-200-A-G")
+        self.assertEqual(only["clinvar"]["classification"], "uncertain_significance")
+        self.assertEqual(only["rarity"], {"state": "frequency_not_reported"})
+        screen = call_operation(SCREEN, {})
+        self.assertEqual(screen["findings"], [])
+        self.assertEqual(_gene(screen, "BRCA1")["listed_clinvar_variant_count"], 0)
+        self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
+
+    def test_frequency_uses_all_reports_only_on_the_exact_carried_allele(self):
+        self._parse("sample.vcf", _vcf(
+            "chr1 100 . A C,G,T . PASS . GT:DP:GQ 1/2:40:90",
+            "chr1 100 . A C,G,T . PASS . GT:DP:GQ 1/2:40:90",
+            "chr1 200 . A G . PASS . GT:DP:GQ 0/1:30:90",
+        ))
+        population = Path("frequencies.vcf")
+        population.write_text(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t100\t.\tA\tC,G,T\t.\t.\tAF=0.0002,0.003,0.45\n"
+            "chr1\t200\t.\tA\tG\t.\t.\tAF=0.02\n"
+        )
+        db = Path("evidence.sqlite").resolve()
+        import_population_vcf(population, db, source="panel")
+        records = [
+            _record(100, 11, "ONE", "missense_variant", alt="C", extra=";AF_TGP=0.0004;RS=111"),
+            _record(100, 12, "TWO", "nonsense", review=EXPERT, extra=";AF_EXAC=0.0001;RS=112"),
+            _record(100, 13, "THREE", "synonymous_variant", label="Benign", extra=";AF_EXAC=0.01;RS=113"),
+            _record(100, 14, "FOUR", "missense_variant", label="Uncertain_significance", extra=";AF_ESP=0.002"),
+            _record(100, 15, "FIVE", "missense_variant", alt="T", extra=";AF_EXAC=0.2"),
+            _record(200, 21, "SIX", "missense_variant", extra=";AF_TGP=0.001"),
+        ]
+        for ordered in (records, list(reversed(records))):
+            self._install_clinvar(ordered)
+            result = call_operation(TRIAGE, {"db": str(db)})
+            rare, = result["candidates"]
+            self.assertEqual(rare["row_id"], "chr1-100-A-C")
+            self.assertEqual(rare["rarity"]["max_allele_frequency"], 0.0004)
+            self.assertEqual(rare["genotype"]["alt_allele_count"], 1)
+            common, stored = result["pathogenic_assertions_above_frequency_threshold"]
+            self.assertEqual(common["row_id"], "chr1-100-A-G")
+            self.assertEqual(common["clinvar"]["clinvar_id"], "12")
+            self.assertEqual(common["consequence"]["terms"], ["nonsense"])
+            self.assertEqual(common["variant"]["rsid"], "rs112")
+            self.assertEqual(common["rarity"]["max_allele_frequency"], 0.01)
+            self.assertCountEqual(
+                [(f["source"], f["allele_frequency"]) for f in common["rarity"]["frequencies"]],
+                [("ExAC", 0.0001), ("ExAC", 0.01), ("GO-ESP", 0.002), ("panel", 0.003)],
+            )
+            self.assertEqual(
+                [f["clinvar_ids"] for f in common["rarity"]["frequencies"] if f["source"] == "ExAC"],
+                [["12"], ["13"]],
+            )
+            self.assertEqual(stored["rarity"]["max_allele_frequency"], 0.02)
+            coverage = result["evidence_envelope"]["coverage"]
+            self.assertEqual(coverage["variant_alleles_with_a_clinvar_record"], 5)
+            self.assertEqual(coverage["distinct_alleles_with_a_clinvar_record"], 3)
+            self.assertEqual(coverage["excluded_allele_counts"], {"population_frequency_at_or_above_threshold": 2})
+            expanded = call_operation(TRIAGE, {"db": str(db), "max_population_frequency": 0.03})
+            self.assertEqual({r["gene"] for r in expanded["candidates"]}, {"ONE", "TWO", "SIX"})
+
+    def test_screen_selects_per_gene_and_reporting_rule_before_review_strength(self):
+        self._parse("sample.vcf", _vcf(
+            "1 100 . A G . PASS . GT:DP:GQ 0/1:30:80",
+            "1 200 . A G . PASS . GT:DP:GQ 0/1:5:80",
+            "1 300 . A G . PASS . GT:DP:GQ 1/1:30:80",
+            "1 400 . A G . PASS . GT:DP:GQ 0/1:30:80",
+        ))
+        records = [
+            _record(100, 11, "TTN", "missense_variant", review="practice_guideline", extra=";RS=101"),
+            _record(100, 12, "TTN", "frameshift_variant", extra=";RS=102"),
+            _record(100, 13, "MUTYH", "nonsense", extra=";RS=103"),
+            _record(100, 14, "MUTYH", "missense_variant", review=EXPERT, extra=";RS=104"),
+            _record(100, 15, "BRCA1", "nonsense", label="Benign", extra=";RS=105"),
+            _record(200, 21, "BRCA1", "nonsense", review=EXPERT),
+            _record(200, 22, "MUTYH", "missense_variant", label="Likely_pathogenic"),
+            _record(300, 31, "HFE", "nonsense", review=EXPERT, extra=";RS=301"),
+            _record(300, 32, "HFE", "missense_variant", extra=";RS=1800562"),
+            _record(400, 41, "TTN", "missense_variant", review=EXPERT),
+            _record(400, 42, "TTN", "nonsense", label="Uncertain_significance"),
+            _record(400, 43, "HFE", "missense_variant", extra=";RS=401"),
+            _record(400, 44, "OTHER", "nonsense", extra=";RS=1800562"),
+        ]
+        for ordered in (records, list(reversed(records))):
+            self._install_clinvar(ordered)
+            result = call_operation(SCREEN, {})
+            self.assertEqual(
+                [(r["gene"], r["clinvar"]["clinvar_id"], r["variant"]["rsid"], r["consequence"]["terms"])
+                 for r in result["findings"]],
+                [("HFE", "32", "rs1800562", ["missense_variant"]),
+                 ("MUTYH", "14", "rs104", ["missense_variant"]),
+                 ("TTN", "12", "rs102", ["frameshift_variant"])],
+            )
+            self.assertEqual(result["findings"][1]["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+            self.assertEqual(
+                [(r["gene"], r["clinvar"]["clinvar_id"], r["reason"]) for r in result["unresolved_matches"]],
+                [("BRCA1", "21", "low_depth"), ("MUTYH", "22", "low_depth")],
+            )
+            for row in result["findings"] + result["unresolved_matches"]:
+                self.assertEqual(row["clinvar"]["conditions"], ["Trait " + row["gene"]])
+                self.assertEqual(row["variant"]["hgvs"], "example." + row["gene"])
+            self.assertEqual(_gene(result, "MUTYH")["listed_clinvar_variant_count"], 2)
+            self.assertEqual(_gene(result, "MUTYH")["assessed_variant_count"], 1)
+            self.assertEqual(_gene(result, "TTN")["listed_clinvar_variant_count"], 1)
+            coverage = result["evidence_envelope"]["coverage"]
+            self.assertEqual(coverage["listed_clinvar_variant_count"], 5)
+            self.assertEqual(coverage["assessed_variant_count"], 3)
+            self.assertEqual(coverage["not_assessed_reasons"], {"low_depth": 2})
+
+    def test_chromosome_aliases_and_indistinguishable_ids_do_not_create_a_second_hit(self):
+        self._install_gene_libraries()
+        self._parse("sample.vcf", _vcf("chr1 100 . A G . PASS . GT:DP:GQ 0/1:30:80"))
+        records = [
+            _record(100, 10, "MUTYH", "missense_variant", extra=";RS=111;AF_EXAC=0.003"),
+            "chr" + _record(100, 10, "MUTYH", "nonsense", extra=";RS=112;AF_EXAC=0.004"),
+            _record(100, 10, "MUTYH", "synonymous_variant", extra=";RS=113;AF_EXAC=0.005"),
+        ]
+        seen = []
+        for ordered in (records, list(reversed(records))):
+            self._install_clinvar(ordered)
+            triage = call_operation(TRIAGE, {})
+            candidate, = triage["candidates"]
+            self.assertEqual(candidate["row_id"], "chr1-100-A-G")
+            self.assertEqual(candidate["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+            self.assertEqual(candidate["rarity"]["max_allele_frequency"], 0.005)
+            self.assertEqual(triage["evidence_envelope"]["coverage"]["variant_alleles_with_a_clinvar_record"], 1)
+            screen = call_operation(SCREEN, {})
+            finding, = screen["findings"]
+            self.assertEqual(finding["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+            self.assertEqual(_gene(screen, "MUTYH")["listed_clinvar_variant_count"], 1)
+            self.assertEqual(candidate["variant"], finding["variant"])
+            self.assertEqual(candidate["consequence"], finding["consequence"])
+            self.assertIn((candidate["variant"]["rsid"], candidate["consequence"]["terms"][0]),
+                          {("rs111", "missense_variant"), ("rs112", "nonsense"), ("rs113", "synonymous_variant")})
+            seen.append((candidate, finding))
+        self.assertEqual(seen[0], seen[1])
+
+    def test_local_import_lifts_only_the_observed_alt_and_keeps_its_native_location(self):
+        self._parse("sample.vcf", _vcf(
+            "chr1 50 . A C,G . PASS . GT:DP:GQ 0/2:35:80",
+            "chr1 1100 . A G . PASS . GT:DP:GQ 0/1:35:80",
+        ))
+        records = [
+            _record(100, 10, "BRCA1", "nonsense", alt="C", extra=";AF_EXAC=0.1;RS=100"),
+            _record(100, 11, "OTHER", "nonsense", label="Benign", extra=";AF_TGP=0.004;RS=101"),
+            _record(100, 12, "MUTYH", "missense_variant", extra=";AF_EXAC=0.001;RS=102"),
+        ]
+        source = Path("local.vcf")
+        source.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                          + "\n".join(records) + "\n")
+        db = Path("local.sqlite").resolve()
+        import_clinvar_vcf(source, db, genome_build="GRCh37", source_version="local")
+        build_clinvar_gene_index(db)
+        # A synthetic chain shifts the first 1000 positions and leaves a gap.
+        liftover.get_liftover.cache_clear()
+        self.addCleanup(liftover.get_liftover.cache_clear)
+        for builds, start, target in [(("GRCh38", "GRCh37"), 0, 50), (("GRCh37", "GRCh38"), 50, 0)]:
+            path = liftover.chain_file_path(*builds)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(path, "wt") as handle:
+                handle.write(f"chain 1 chr1 2000 + {start} {start + 1000} chr1 2000 + "
+                             f"{target} {target + 1000} 1\n1000\n")
+        triage = call_operation(TRIAGE, {"db": str(db)})
+        candidate, = triage["candidates"]
+        self.assertEqual(candidate["rarity"]["max_allele_frequency"], 0.004)
+        coverage = triage["evidence_envelope"]["coverage"]
+        self.assertEqual(coverage["alleles_not_mapped_to_clinvar_build"], 1)
+        self.assertEqual(coverage["variant_alleles_compared"], 1)
+        self.assertEqual(coverage["variant_alleles_with_a_clinvar_record"], 1)
+        screen = call_operation(SCREEN, {"db": str(db)})
+        finding, = screen["findings"]
+        for row in (candidate, finding):
+            self.assertEqual(row["row_id"], "chr1-50-A-G")
+            self.assertEqual(row["variant"]["genome_build"], "GRCh38")
+            self.assertEqual(row["variant"]["rsid"], "rs102")
+            self.assertEqual(row["clinvar"]["clinvar_id"], "12")
+            self.assertEqual(row["consequence"]["terms"], ["missense_variant"])
+            self.assertEqual(row["genotype"]["genotype"], "0/2")
+            self.assertEqual(row["genotype"]["alt_allele_count"], 1)

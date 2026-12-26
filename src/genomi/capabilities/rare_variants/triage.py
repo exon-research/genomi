@@ -116,44 +116,22 @@ def triage_candidates(
     hpo_ids = list(dict.fromkeys(value.strip().upper() for value in hpo_ids))
     agi_callset_scope = agi_reader.callset_scope()
     release = clinvar_records.imported_clinvar_release(evidence_db)
-    # Most matched alleles are benign; they are counted and dropped as the file is read.
-    matches: list[JsonObject] = []
-    benign_alleles: set[observed.Allele] = set()
-    clinvar_build = None
-    for match in clinvar_records.iter_clinvar_matches(matches_path):
-        clinvar_build = clinvar_build or match["clinvar"]["genome_build"]
-        if observed.classification(match["clinvar"].get("clinical_significance"), {}) == observed.BENIGN:
-            benign_alleles.add(observed.clinvar_allele(match))
-        else:
-            matches.append(match)
-    clinvar_build = str(clinvar_build or release["genome_build"] or genome_build)
-    info_by_allele = clinvar_records.clinvar_info_for_alleles(
-        evidence_db, (observed.clinvar_allele(match) for match in matches), genome_build=clinvar_build
-    )
-    best = observed.best_matches_by_allele(matches, info_by_allele)
-    matched_allele_count = len(benign_alleles | best.keys())
+    best, excluded, matched_build = _select_candidates(matches_path)
+    matched_allele_count = len(best) + sum(excluded.values())
+    clinvar_build = str(matched_build or release["genome_build"] or genome_build)
+    reports = clinvar_records.clinvar_info_for_alleles(evidence_db, best, genome_build=clinvar_build)
     stored_frequencies = clinvar_records.stored_global_population_frequencies(
         evidence_db, best, genome_build=clinvar_build
     )
 
-    excluded: Counter[str] = Counter()
-    if benign_alleles - best.keys():
-        excluded["benign_or_likely_benign_classification"] = len(benign_alleles - best.keys())
     candidates: list[JsonObject] = []
     common_pathogenic: list[JsonObject] = []
     allele_by_row_id: dict[str, observed.Allele] = {}
-    for allele, match in best.items():
-        info = info_by_allele.get(allele, {})
-        row = _evidence_row(match, info, stored_frequencies.get(allele, []), max_population_frequency)
-        clinvar_class = row["clinvar"]["classification"]
-        pathogenic_assertion = clinvar_class in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}
-        functional = row.get("consequence", {}).get("class") in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}
-        if not pathogenic_assertion and not functional:
-            excluded["no_protein_altering_consequence_and_no_pathogenic_assertion"] += 1
-            continue
+    for allele in sorted(best):
+        row = _evidence_row(best[allele], reports[allele], stored_frequencies.get(allele, []), max_population_frequency)
         if row["rarity"]["state"] == AT_OR_ABOVE_THRESHOLD:
             excluded["population_frequency_at_or_above_threshold"] += 1
-            if clinvar_class == observed.PATHOGENIC:
+            if row["clinvar"]["classification"] == observed.PATHOGENIC:
                 common_pathogenic.append(row)
                 allele_by_row_id[row["row_id"]] = allele
             continue
@@ -345,10 +323,35 @@ def _match_coverage(agi_scope: str, stats: JsonObject, distinct_matches: int) ->
     return coverage
 
 
+def _select_candidates(
+    matches_path: Path,
+) -> tuple[dict[observed.Allele, JsonObject], Counter[str], str | None]:
+    """Qualify each record before ranking. Count each excluded allele exactly once."""
+    best: dict[observed.Allele, JsonObject] = {}
+    rejected: dict[observed.Allele, str] = {}
+    build = None
+    for match in clinvar_records.iter_clinvar_matches(matches_path):
+        record = match["clinvar"]
+        build = build or record["genome_build"]
+        allele = observed.clinvar_allele(record)
+        label = observed.classification(record)
+        if label == observed.BENIGN:
+            rejected.setdefault(allele, "benign_or_likely_benign_classification")
+            continue
+        if label not in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}:
+            consequence = observed.consequence(record) or {}
+            if consequence.get("class") not in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}:
+                rejected[allele] = "no_protein_altering_consequence_and_no_pathogenic_assertion"
+                continue
+        best[allele] = observed.preferred_match(best.get(allele), match)
+    excluded = Counter(reason for allele, reason in rejected.items() if allele not in best)
+    return best, excluded, build
+
+
 def _evidence_row(
-    match: JsonObject, info: JsonObject, stored_frequencies: list[JsonObject], max_population_frequency: float
+    match: JsonObject, reports: list[JsonObject], stored_frequencies: list[JsonObject], max_population_frequency: float
 ) -> JsonObject:
-    identity = observed.variant_identity(match, info)
+    identity = observed.variant_identity(match)
     genes = observed.gene_symbols(match["clinvar"].get("gene_info"))
     row: JsonObject = {"row_id": observed.row_id(identity), "variant": identity}
     if genes:
@@ -357,7 +360,7 @@ def _evidence_row(
         row["overlapping_genes"] = genes[1:]
     row["rarity"] = _rarity(
         [
-            *observed.clinvar_reported_frequencies(info),
+            *observed.clinvar_reported_frequencies(reports),
             *(
                 {key: value for key, value in frequency.items() if value is not None}
                 for frequency in stored_frequencies
@@ -366,10 +369,10 @@ def _evidence_row(
         ],
         max_population_frequency,
     )
-    consequence = observed.consequence(info)
+    consequence = observed.consequence(match["clinvar"])
     if consequence:
         row["consequence"] = consequence
-    row["clinvar"] = observed.clinvar_evidence(match["clinvar"], info)
+    row["clinvar"] = observed.clinvar_evidence(match["clinvar"])
     return row
 
 

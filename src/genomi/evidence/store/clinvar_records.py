@@ -1,14 +1,11 @@
 """Set-based reads of imported ClinVar records and stored population rows.
 
-ClinVar matching writes one line per observed allele and ClinVar record. These
-reads add what the match line leaves out: the ClinVar INFO fields of many
-alleles at once, every pathogenic-labelled record of a gene list, and the
-population rows already stored for many alleles.
+ClinVar matching writes one line per observed allele and ClinVar record.
+Allele-wide reads collect all reports, including those on records that
+would not themselves qualify for the screen.
 """
 
 from __future__ import annotations
-
-from ...coordinates import chromosome_aliases
 
 import json
 import sqlite3
@@ -16,6 +13,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from ...coordinates import chromosome_aliases
 from .connection import (
     _attached_table_exists,
     _ensure_schema,
@@ -53,11 +51,11 @@ def clinvar_info_for_alleles(
     alleles: Iterable[Allele],
     *,
     genome_build: str,
-) -> dict[Allele, JsonObject]:
-    """Return the ClinVar INFO fields of each allele that has an imported record."""
+) -> dict[Allele, list[JsonObject]]:
+    """Return every source record's INFO for each exact allele in this release."""
 
     wanted = list(dict.fromkeys(alleles))
-    info_by_allele: dict[Allele, JsonObject] = {}
+    info_by_allele: dict[Allele, list[JsonObject]] = {}
     if not wanted:
         return info_by_allele
     with connect_evidence(evidence_db) as connection:
@@ -66,15 +64,19 @@ def clinvar_info_for_alleles(
         try:
             for row in connection.execute(
                 """
-                select a.allele_index, cv.raw_info_json
+                select a.allele_index, cv.clinvar_id, cv.raw_info_json
                 from temp._clinvar_record_alleles a
                 cross join clinvar_variants as cv
                 where cv.chrom = a.chrom and cv.pos = a.pos and cv.ref = a.ref and cv.alt = a.alt
                   and cv.genome_build = ?
+                order by a.allele_index, cv.clinvar_id, cv.raw_info_json
                 """,
                 (genome_build,),
             ):
-                info_by_allele.setdefault(wanted[int(row["allele_index"])], json.loads(row["raw_info_json"]))
+                allele = wanted[int(row["allele_index"])]
+                info_by_allele.setdefault(allele, []).append({
+                    "clinvar_id": row["clinvar_id"], "info": json.loads(row["raw_info_json"]),
+                })
         finally:
             connection.execute("drop table if exists temp._clinvar_record_alleles")
     return info_by_allele
@@ -145,7 +147,7 @@ def stored_global_population_frequencies(
         return rows_by_allele
     with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
-        _stage_alleles(connection, wanted, chrom_aliases=True)
+        _stage_alleles(connection, wanted)
         try:
             for table in _population_tables(connection):
                 for row in connection.execute(
@@ -156,7 +158,8 @@ def stored_global_population_frequencies(
                     join {table} pf
                       on pf.chrom = a.chrom and pf.pos = a.pos and pf.ref = a.ref and pf.alt = a.alt
                     where pf.genome_build = ? and pf.population = ?
-                    order by a.allele_index, pf.source
+                    order by a.allele_index, pf.source, pf.source_version, pf.allele_frequency,
+                             pf.allele_count, pf.allele_number, pf.homozygote_count
                     """,
                     (genome_build, DEFAULT_POPULATION_LABEL),
                 ):
@@ -167,7 +170,7 @@ def stored_global_population_frequencies(
     return rows_by_allele
 
 
-def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele], *, chrom_aliases: bool = False) -> None:
+def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele]) -> None:
     connection.execute("drop table if exists temp._clinvar_record_alleles")
     connection.execute(
         """
@@ -182,7 +185,7 @@ def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele], *, chr
         (
             (allele_index, chrom_value, int(pos), ref, alt)
             for allele_index, (chrom, pos, ref, alt) in enumerate(alleles)
-            for chrom_value in (chromosome_aliases(str(chrom)) if chrom_aliases else [str(chrom)])
+            for chrom_value in chromosome_aliases(str(chrom))
         ),
     )
 
