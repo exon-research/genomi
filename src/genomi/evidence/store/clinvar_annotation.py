@@ -19,7 +19,6 @@ from .constants import (
 from .helpers import (
     _gene_symbols,
     _has_strict_pathogenic_component,
-    _iter_jsonl,
     _ordered_unique,
 )
 from .connection import (
@@ -28,17 +27,10 @@ from .connection import (
     _ensure_schema,
     connect_evidence,
 )
-from .candidate_scoring import (
-    _candidate_evidence_groups,
-    _ordered_candidate_evidence_group_counts,
-)
-from .clinvar_match_provenance import (
-    MATCH_BASIS_EXACT_ALLELE,
-    _allele_identity,
-    candidate_allele_from_match,
-    match_basis_from_record,
-)
-
+from .candidate_catalog import matched_alleles
+from .candidate_records import _candidate_evidence_groups
+from .candidate_scoring import _ordered_candidate_evidence_group_counts
+from .clinvar_match_provenance import MATCH_BASIS_EXACT_ALLELE
 
 
 def summarize_clinvar_matches(
@@ -189,23 +181,8 @@ def build_clinvar_annotation_index(
             payload["manifest_path"] = str(manifest_path)
             return payload
 
-    grouped: dict[tuple[str, int, str, str], dict[str, Any]] = {}
-    total_match_records = 0
-    for item in _iter_jsonl(matches_path):
-        total_match_records += 1
-        sample = item.get("sample_variant") or {}
-        candidate_allele = candidate_allele_from_match(item, sample)
-        key = (
-            str(candidate_allele.get("chrom")),
-            int(candidate_allele.get("pos") or 0),
-            str(candidate_allele.get("ref")),
-            str(candidate_allele.get("alt")),
-        )
-        group = grouped.setdefault(key, {"candidate_allele": candidate_allele, "sample_variant": sample, "records": []})
-        group["records"].append(item)
-
-    annotations = [_build_clinvar_annotation(group) for group in grouped.values()]
-    annotations.sort(key=_clinvar_annotation_sort_key)
+    annotations = [annotation for _, annotation in matched_alleles(matches_path)]
+    total_match_records = sum(row["clinvar"]["match_records"] for row in annotations)
     clinical_significance_counts: Counter[str] = Counter()
     review_status_counts: Counter[str] = Counter()
     gene_counts: Counter[str] = Counter()
@@ -266,84 +243,6 @@ def build_clinvar_annotation_index(
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     payload["manifest_path"] = str(manifest_path)
     return payload
-
-
-def _build_clinvar_annotation(group: dict[str, Any]) -> dict[str, Any]:
-    sample = dict(group["sample_variant"])
-    candidate_allele = dict(group.get("candidate_allele") or _allele_identity(sample))
-    records = group["records"]
-    clinvar_records = [item.get("clinvar") or {} for item in records]
-    clinical_significance: Counter[str] = Counter(
-        record.get("clinical_significance") or "missing" for record in clinvar_records
-    )
-    review_status: Counter[str] = Counter(record.get("review_status") or "missing" for record in clinvar_records)
-    genes = sorted(
-        {
-            gene
-            for record in clinvar_records
-            for gene in _gene_symbols(record.get("gene_info") or "")
-        }
-    )
-    conditions = _ordered_unique(record.get("conditions") for record in clinvar_records if record.get("conditions"))
-    clinvar_ids = _ordered_unique(record.get("clinvar_id") for record in clinvar_records if record.get("clinvar_id"))
-    match_basis = Counter(match_basis_from_record(item) for item in records)
-    return {
-        "candidate_allele": candidate_allele,
-        "variant": {
-            "chrom": sample.get("chrom"),
-            "pos": sample.get("pos"),
-            "ref": sample.get("ref"),
-            "alt": sample.get("alt"),
-            "id": sample.get("id"),
-            "filter": sample.get("filter"),
-            "genotype": sample.get("genotype"),
-            "depth": sample.get("depth"),
-            "genotype_quality": sample.get("genotype_quality"),
-            "record_kind": sample.get("record_kind"),
-            "observed_alleles": sample.get("observed_alleles"),
-            "source_record_ref": sample.get("source_record_ref"),
-            "source_record_alt": sample.get("source_record_alt"),
-            "source_record_format": sample.get("source_record_format"),
-            "source_record_record_kind": sample.get("source_record_record_kind"),
-            "source_record_observed_alleles": sample.get("source_record_observed_alleles"),
-            "source_record_info": sample.get("source_record_info"),
-            "agi_record_ref": sample.get("agi_record_ref"),
-            "agi_record_alt": sample.get("agi_record_alt"),
-            "agi_record_format": sample.get("agi_record_format"),
-            "agi_record_record_kind": sample.get("agi_record_record_kind"),
-            "agi_record_observed_alleles": sample.get("agi_record_observed_alleles"),
-            "agi_record_info": sample.get("agi_record_info"),
-        },
-        "genes": genes,
-        "evidence_groups": _candidate_evidence_groups(clinical_significance),
-        "match_provenance": {
-            "primary_match_basis": _primary_counter_value(match_basis),
-            "match_basis_counts": match_basis.most_common(),
-        },
-        "clinvar": {
-            "match_records": len(records),
-            "clinical_significance_counts": clinical_significance.most_common(),
-            "review_status_counts": review_status.most_common(),
-            "clinvar_ids": clinvar_ids[:20],
-            "conditions": conditions[:20],
-        },
-    }
-
-
-def _clinvar_annotation_sort_key(annotation: dict[str, Any]) -> tuple[str, int, str, str]:
-    variant = annotation.get("candidate_allele") or annotation["variant"]
-    return (
-        str(variant.get("chrom")),
-        int(variant.get("pos") or 0),
-        str(variant.get("ref")),
-        str(variant.get("alt")),
-    )
-
-
-def _primary_counter_value(counter: Counter[str]) -> str | None:
-    if not counter:
-        return None
-    return counter.most_common(1)[0][0]
 
 
 def build_clinvar_rsid_annotation_index(

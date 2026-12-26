@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from ..clinvar.carried_classifications import release_date
+from .conditions import changed_conditions
 
 JsonObject = dict[str, Any]
 
@@ -38,9 +39,9 @@ def comparison_gap(
             and a["allele_id"] != b["allele_id"]
         ):
             return "variation_identity_mismatch"
-        if now == then and any(
-            a.get(k) != b.get(k)
-            for k in ("clinical_significance", "review_status", "conditions", "genes")
+        if now == then and (
+            changed_conditions(a, b)
+            or any(a.get(k) != b.get(k) for k in ("clinical_significance", "review_status", "genes"))
         ):
             return "release_content_mismatch"
     if (

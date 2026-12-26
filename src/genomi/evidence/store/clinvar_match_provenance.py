@@ -5,7 +5,6 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
-
 from ...clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE as MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
     MATCH_BASIS_EXACT_ALLELE as MATCH_BASIS_EXACT_ALLELE,
@@ -15,6 +14,7 @@ from ...clinvar_match_model import (
     MATCH_BASIS_VALUES as MATCH_BASIS_VALUES,
     evidence_scope_for_match_basis as _evidence_scope_for_match_basis,
 )
+from .helpers import _json_object, _string_value
 
 
 def build_clinvar_match_payload(
@@ -103,9 +103,17 @@ def build_clinvar_match_payload(
     if liftover is not None:
         provenance["liftover"] = liftover
 
+    clinical_record = dict(clinvar)
+    if "clinvar_info_json" in clinical_record:
+        # Keep the identifiers associated with this precise record. Joining
+        # later by allele would conflate different records at the same site.
+        identifiers = _json_object(clinical_record.pop("clinvar_info_json")).get("CLNDISDB")
+        if isinstance(identifiers, list):
+            identifiers = ",".join(str(value) for value in identifiers)
+        clinical_record["condition_identifiers"] = _string_value(identifiers)
     return {
         "sample_variant": sample,
-        "clinvar": dict(clinvar),
+        "clinvar": clinical_record,
         "match_provenance": provenance,
     }
 
@@ -138,6 +146,7 @@ def _write_clinvar_match_rows(
         "clinical_significance",
         "review_status",
         "conditions",
+        "clinvar_info_json",
         "gene_info",
         "hgvs",
         "source_path",

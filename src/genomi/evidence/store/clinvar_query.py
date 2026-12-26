@@ -177,21 +177,24 @@ def _query_clinvar_exact_rows(
     ref: str,
     alt: str,
     genome_build: str,
-    limit: int,
+    limit: int | None,
+    include_info: bool = False,
 ) -> list[sqlite3.Row]:
     chrom_values = chromosome_aliases(chrom)
     chrom_placeholders = ", ".join("?" for _chrom in chrom_values)
+    info = ", raw_info_json as clinvar_info_json" if include_info else ""
+    tiebreak = ", clinvar_info_json" if include_info else ""
     return connection.execute(
         f"""
         select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
                clinical_significance, review_status, conditions, gene_info,
-               hgvs, source_path, source_version, imported_at
+               hgvs, source_path, source_version, imported_at{info}
         from clinvar_variants
         where chrom in ({chrom_placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
-        order by imported_at desc
+        order by imported_at desc, clinvar_id, allele_id, chrom, ref, alt{tiebreak}
         limit ?
         """,
-        (*chrom_values, pos, ref, alt, genome_build, limit),
+        (*chrom_values, pos, ref, alt, genome_build, limit if limit is not None else -1),
     ).fetchall()
 
 

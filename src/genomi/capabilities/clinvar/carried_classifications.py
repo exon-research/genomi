@@ -12,18 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
-from ...evidence.store.candidate_scoring import _candidate_evidence_groups
-from ...evidence.store.constants import CONFLICTING_CLINSIG
-from ...evidence.store.helpers import _gene_symbols, _iter_jsonl
+from ...evidence.store.candidate_records import _candidate_evidence_groups
+from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
 from ...runtime.libraries import manager as library_manager
 from ..variant.variant_lookup.parsing import _clean_chrom
 from . import static_annotation
 from .static_annotation.cache import library_name_for_clinvar
 
 JsonObject = dict[str, Any]
-
-# ClinVar renamed this term in 2024; both labels state the same classification.
-_RENAMED_SIGNIFICANCE = {"Conflicting_interpretations_of_pathogenicity": CONFLICTING_CLINSIG}
 
 
 def release_date(value: str | None) -> date | None:
@@ -103,17 +99,6 @@ def read_carried_classifications(
     return reading
 
 
-def canonical_significance(clinical_significance: str | None) -> str:
-    """A ClinVar significance label that compares equal across releases that spell it differently."""
-
-    components = sorted(
-        _RENAMED_SIGNIFICANCE.get(component.strip(), component.strip())
-        for component in str(clinical_significance or "").split("|")
-        if component.strip()
-    )
-    return "|".join(components)
-
-
 def evidence_groups(clinical_significance: str | None) -> list[str]:
     """The ``clinvar.scan_candidates`` evidence groups a significance label belongs to, most reviewable first."""
 
@@ -147,4 +132,10 @@ def _classification(match: JsonObject) -> JsonObject:
         "clinical_significance": clinvar.get("clinical_significance"),
         "review_status": clinvar.get("review_status"),
     }
-    return {key: value for key, value in classification.items() if value not in (None, "", [])}
+    result = {key: value for key, value in classification.items() if value not in (None, "", [])}
+    # Keep an explicit null when the release supplied no identifiers. Snapshots
+    # from versions predating identifier capture have no such key.
+    if "condition_identifiers" in clinvar:
+        value = clinvar["condition_identifiers"]
+        result["condition_identifiers"] = None if value in ("", ".") else value
+    return result

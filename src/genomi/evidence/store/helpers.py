@@ -15,6 +15,7 @@ from typing import Any
 from ...runtime.http_json import post_json
 from .constants import (
     ASSOCIATION_CLINSIG,
+    CONFLICTING_CLINSIG,
     DRUG_RESPONSE_CLINSIG,
     STRICT_PATHOGENIC_CLINSIG,
 )
@@ -114,11 +115,20 @@ def _iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
                 raise ValueError(f"invalid JSONL at {path}:{line_number}") from exc
 
 
+def canonical_significance(clinical_significance: str | None) -> str:
+    """Compare equivalent ClinVar terms across releases without changing the source record."""
+    # ClinVar renamed this term in 2024.
+    return "|".join(sorted(
+        CONFLICTING_CLINSIG if component == "Conflicting_interpretations_of_pathogenicity" else component
+        for value in str(clinical_significance or "").split("|")
+        if (component := value.strip())
+    ))
+
+
 def _clinical_significance_components(clinical_significance: Counter[str]) -> set[str]:
     components: set[str] = set()
     for significance in clinical_significance:
-        for component in significance.split("|"):
-            component = component.strip()
+        for component in canonical_significance(significance).split("|"):
             if component:
                 components.add(component)
                 for subcomponent in component.split("/"):

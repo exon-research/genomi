@@ -7,6 +7,7 @@ from typing import Any
 
 from ...evidence.store.constants import CANDIDATE_EVIDENCE_GROUPS
 from ..clinvar.carried_classifications import canonical_significance, evidence_groups
+from .conditions import IDENTIFIERS, changed_conditions, identifier_coverage
 
 JsonObject = dict[str, Any]
 
@@ -58,7 +59,10 @@ def compare_classifications(
         if key not in current:
             changes[NO_LONGER_MATCHED].append(_change(before, before=before))
 
+    coverage = identifier_coverage(earlier, current)
     comparison: JsonObject = {
+        "compared_fields": [*COMPARED_FIELDS, *([IDENTIFIERS] if coverage["with_identifiers_compared"] else [])],
+        "condition_identifier_coverage": coverage,
         "change_counts": {**{kind: len(rows) for kind, rows in changes.items()}, "unchanged": unchanged},
         "change_counts_by_evidence_group": {
             kind: _group_transition_counts(rows) for kind, rows in changes.items() if rows
@@ -88,16 +92,15 @@ def _review(record: JsonObject) -> str:
 
 
 def _changed_context(before: JsonObject, after: JsonObject) -> list[str]:
-    def value(record: JsonObject, field: str) -> Any:
-        if field == "conditions":
-            return sorted(str(record.get(field) or "").split("|"))
-        return record.get(field)
-
-    return [field for field in _CONTEXT_FIELDS if value(before, field) != value(after, field)]
+    changed = changed_conditions(before, after)
+    changed.extend(field for field in ("genes", "genotype") if before.get(field) != after.get(field))
+    return changed
 
 
 def _change(identity: JsonObject, *, before: JsonObject | None = None, to: JsonObject | None = None) -> JsonObject:
     change = {field: identity[field] for field in _IDENTITY_FIELDS if field in identity}
+    if (before is None or to is None) and identity.get(IDENTIFIERS):
+        change[IDENTIFIERS] = identity[IDENTIFIERS]
     if before is not None:
         change["from"] = _stated_classification(before)
     if to is not None:

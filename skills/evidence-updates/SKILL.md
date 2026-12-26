@@ -58,6 +58,10 @@ A changed sample revision can also affect matches.
   across all alleles for each depth field. The signed fraction difference
   compares AD with ADALL within this call. It measures sensitivity to the
   read set and does not establish pathogenicity.
+- A condition name or database identifier can change without a change in
+  classification. A missing identifier field in an older baseline is counted
+  as untracked in `condition_identifier_coverage`. Restrict conclusions to
+  the reported `compared_fields`.
 - A condition, gene or genotype change appears on the affected sides of a
   row. `context_changed` holds these changes when classification and review
   status stayed the same. A replacement variation ID produces a lost match
