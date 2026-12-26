@@ -173,6 +173,8 @@ def classify_site_calls(
                             if key not in duplicates:
                                 duplicates[key] = [_anchor_call(previous)]
                             duplicates[key].append(_anchor_call(row))
+                            if row["record_kind"] == RECORD_KIND_VARIANT_CALL:
+                                calls[key] = row
                     current = best.get(site_index)
                     if current is None or _priority(candidate) < _priority(current):
                         best[site_index] = candidate
@@ -195,7 +197,7 @@ def classify_site_calls(
                 connection, chrom, pos, spans.get(key, 1), sample,
                 spanning=index in spanning_variants, blocks=blocks,
             )
-            if overlap is not None and overlap != AGREE:
+            if overlap is not None and overlap.status != AGREE:
                 conflicts.add(index)
             else:
                 reviewed.add(index)

@@ -9,13 +9,13 @@ alleles, phase or quality support can be supplied by this comparison.
 from __future__ import annotations
 
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
-from .anchor_calls import AnchorCall, phase_set, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, phase_set, reconcile_calls
 from .filtering import is_passing_call
 from .observations import called_indices, normalize_allele
 from .record_kinds import is_reference_block_record
@@ -31,52 +31,86 @@ class Overlap:
 
 
 UNRESOLVED = Overlap("complex_projection_unresolved")
-AGREE = Overlap("concordant")
+AGREE = "concordant"
 
 
-def _slice_call(row: dict[str, Any], left: int, right: int) -> AnchorCall | None:
-    """Take an inclusive substring only when copy offsets are meaningful."""
+def _whole_call(row: dict[str, Any]) -> AnchorCall | None:
     ref = normalize_allele(row["ref"] or "")
-    alleles = [ref, *(normalize_allele(a) for a in row["alts"])]
-    indices = called_indices(row["genotype"], alleles[1:])
-    start, stop = left - row["pos"], right + 1 - row["pos"]
-    if not indices or not 0 <= start < stop <= len(ref) or set(ref) - set("ACGT"):
+    alts = tuple(normalize_allele(a) for a in row["alts"])
+    indices = called_indices(row["genotype"], list(alts))
+    if not indices or not ref or set(ref) - set("ACGT"):
         return None
-    copies = [alleles[i] for i in indices]
+    copies = tuple((ref, *alts)[i] for i in indices)
     if any(len(a) != len(ref) or set(a) - set("ACGT") for a in copies):
         return None
-    segment = ref[start:stop]
-    alts = tuple(
-        a[start:stop] for a in alleles[1:] if len(a) == len(ref)
-        and not set(a) - set("ACGT") and a[start:stop] != segment
-    )
-    return AnchorCall(
-        tuple(a[start:stop] for a in copies), segment, alts, phase_set(row["genotype"], row.get("sample") or {})
-    )
+    return AnchorCall(copies, ref, alts, phase_set(row["genotype"], row.get("sample") or {}))
+
+
+def _phased_copies(
+    calls: list[AnchorCall], merged: tuple[str, ...], phase: str,
+) -> tuple[str, ...] | None:
+    """A split zero may denote a different ALT. Fill only forced copies."""
+    known = {}
+    for call in calls:
+        if call.phase_set == phase:
+            for i, base in enumerate(call.bases):
+                if base != call.ref:
+                    known[i] = base
+    remaining = Counter(merged) - Counter(known.values())
+    if len(remaining) > 1:
+        return None
+    filler = next(iter(remaining), "")
+    return tuple(known.get(i, filler) for i in range(len(merged)))
+
+
+def _project_group(
+    rows: list[dict[str, Any]], left: int, right: int,
+) -> tuple[AnchorCall, ...] | None:
+    """Resolve the original genotype before distinct ALTs can project to the same substring."""
+    calls = []
+    for row in rows:
+        call = _whole_call(row)
+        if call is None:
+            return None
+        calls.append(call)
+    merged = reconcile_calls(calls)
+    start, stop = left - rows[0]["pos"], right + 1 - rows[0]["pos"]
+    if start < 0 or any(stop > len(c.ref) for c in calls):
+        return None
+    if merged is None:
+        # Different REF lengths can only be compared as equivalent,
+        # complete calls with proven unchanged suffixes.
+        if calls_conflict(calls):
+            return None
+        copies = [(c.phase_set, c.bases) for c in calls]
+    else:
+        phases = sorted({c.phase_set for c in calls if c.phase_set is not None})
+        copies = [(ps, _phased_copies(calls, merged, ps)) for ps in phases] or [(None, merged)]
+    segment = calls[0].ref[start:stop]
+    projected = []
+    for ps, ordered in copies:
+        if ordered is None:
+            return None
+        bases = tuple(a[start:stop] for a in ordered)
+        projected.append(AnchorCall(bases, segment, tuple(sorted(set(bases) - {segment})), ps))
+    return tuple(projected)
 
 
 def _compare(groups: list[list[dict[str, Any]]], left: int, right: int) -> Overlap:
-    # Preserve phase across the whole intersection. Two matching single-base
-    # counts cannot prove the two changes occur on the same copy.
-    all_calls = []
-    genotypes = set()
+    # Compare entire intersections to retain which bases occur on the same copy.
+    calls = []
     for group in groups:
-        calls = []
-        for row in group:
-            if row["end"] < right:
-                continue
-            call = _slice_call(row, left, right)
-            if call is None:
+        rows = [r for r in group if r["end"] >= right]
+        if rows:
+            projected = _project_group(rows, left, right)
+            if projected is None:
                 return UNRESOLVED
-            calls.append(call)
-        if calls:
-            all_calls.extend(calls)
-            genotypes.add(reconcile_calls(calls))
-    if len({c.ref for c in all_calls}) != 1:
-        return Overlap("reference_mismatch", tuple(all_calls))
-    if None in genotypes or len(genotypes) != 1 or reconcile_calls(all_calls) is None:
-        return Overlap("conflicting_genotypes", tuple(all_calls))
-    return AGREE
+            calls.extend(projected)
+    if len({c.ref for c in calls}) != 1:
+        return Overlap("reference_mismatch", tuple(calls))
+    if len({tuple(sorted(c.bases)) for c in calls}) != 1 or reconcile_calls(calls) is None:
+        return Overlap("conflicting_genotypes", tuple(calls))
+    return Overlap(AGREE, tuple(calls))
 
 
 def compare_overlaps(
@@ -87,13 +121,13 @@ def compare_overlaps(
     for row in records:
         if row.get("sample_index") != sample or not is_passing_call(row.get("filter"), row.get("sample")):
             continue
-        # An explicit 0/0 GT has a known REF at its position. A gVCF
-        # block's interior cannot inherit that sequence.
+        # An explicit 0/0 GT covers its literal REF. A gVCF block cannot
+        # supply bases beyond that sequence from its END coordinate.
         if not row.get("is_variant") and not (is_reference_block_record(row) and row["pos"] >= pos):
             continue
         if row["pos"] <= end and row["end"] >= pos:
             if is_reference_block_record(row):
-                row = {**row, "end": row["pos"]}
+                row = {**row, "end": row["pos"] + max(1, len(row["ref"] or "")) - 1}
             groups[row["pos"]].append(row)
     if len(groups) < 2:
         return None

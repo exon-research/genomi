@@ -387,8 +387,22 @@ def _projection_conflict(
 ) -> dict[str, Any] | None:
     """Independent overlapping substitutions must agree on the whole projected GT."""
     overlap = compare_overlaps(records, pos, pos, selected.get("sample_index"))
-    if overlap == AGREE:
-        return None
+    if overlap and overlap.status == AGREE:
+        # Multiple anchors may agree only after assembling split rows.
+        # The selected source GT cannot supply that merged observation.
+        bases = _project_genotype_bases_at_locus(
+            selected["genotype"], selected["ref"], selected["alts"],
+            record_pos=selected["pos"], target_pos=pos,
+        )
+        if sorted(bases) == sorted(overlap.calls[0].bases):
+            return None
+        return _unresolved_complex_projection(
+            selected, records, _site_observation(
+                selected, matched_by="overlapping_variant_projection", allele_bases=[], alt_allele_count=None,
+                reference_call_supported=False, status="complex_projection_unresolved",
+                limitation="overlapping_variant", record_type="complex_projection",
+            ),
+        )
     if overlap and overlap.status == "conflicting_genotypes":
         return _conflicting_calls(records, list(overlap.calls))
     calls = []

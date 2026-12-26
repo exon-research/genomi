@@ -250,3 +250,51 @@ def test_concordant_single_bases_do_not_hide_disagreement_about_whole_alleles(re
     reader = read_calls((100, "GTCC", "GAGC", "0/1:31:68:82"), (101, "TC", "AC,TG", "1/2:30:69:."))
     for pos, ref, alt in [(100, "GTCC", "GAGC"), (101, "TC", "AC")]:
         assert_conflict(reader.resolve_locus_genotype("1", pos, ref, alt))
+
+
+@pytest.mark.parametrize("gt", ["0/1", "1/1"])
+@pytest.mark.parametrize("phase", [("/", "/"), ("|", "|")])
+def test_merge_distinct_raw_alts_before_slicing_to_the_same_base(read_calls, gt, phase):
+    reader = read_calls(
+        (140, "GT", "AG", f"1{phase[0]}0:30:60:82"),
+        (140, "GT", "GG", f"0{phase[1]}1:30:60:82"),
+        (141, "T", "G", f"{gt}:30:60:82"),
+    )
+    result = reader.resolve_locus_genotype("1", 141, "T", "G")
+    if gt == "1/1":
+        assert result["support_status"] == "supported"
+        assert result["sample_observation"]["alt_allele_count"] == 2
+        expected = "called"
+    else:
+        assert_conflict(result)
+        expected = "conflicting_calls"
+    assert [r["state"] for r in reader.classify_site_calls([("1", 140), ("1", 141)])] == [expected] * 2
+
+
+def test_copy_changing_only_an_outer_base_is_still_one_split_allele(read_calls):
+    reader = read_calls((140, "GT", "AT", "1|0:30:60:82"), (140, "GT", "GG", "0|1:30:60:82"),
+                        (141, "T", "A", "0|0:30:60:82"), (141, "T", "G", "0|1:30:60:82"))
+    assert reader.resolve_locus_genotype("1", 141, "T", "G")["support_status"] == "supported"
+    assert [r["state"] for r in reader.classify_site_calls([("1", 140), ("1", 141)])] == ["called"] * 2
+
+
+@pytest.mark.parametrize("depth", [25, 90])
+def test_projected_split_record_cannot_supply_its_own_partial_gt(read_calls, depth):
+    reader = read_calls(
+        (139, "AGTC", "AGGC,AGAC", "2|1:30:60:82"),
+        (140, "GTC", "GGC", f"0|1:{depth}:60:82"),
+        (140, "GTC", "GAC", "1|0:31:60:82"),
+    )
+    result = reader.resolve_locus_genotype("1", 141, "T", "G")
+    assert result["support_status"] == "unknown"
+    assert result["sample_observation"]["alt_allele_count"] is None
+    assert result["accepted_report_evidence_classes"] == []
+
+
+def test_multi_base_zero_copy_call_covers_its_literal_reference(read_calls):
+    reader = read_calls(
+        (140, "GTC", "GTG", "0/1:30:60:82"),
+        (141, "TC", "TG", "0/0:30:60:82"),
+    )
+    assert_conflict(reader.resolve_locus_genotype("1", 140, "GTC", "GTG"))
+    assert reader.classify_site_calls([("1", 140)])[0]["state"] == "conflicting_calls"
