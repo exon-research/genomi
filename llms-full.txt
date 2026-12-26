@@ -2156,6 +2156,13 @@ untested areas and the evidence needed to resolve them.
 
 Choose follow-ups from the evidence already returned for this snapshot.
 
+Use `research.record` with `scope=private` for personal notes. In a registered
+store these notes follow the approved genome across revisions. Verify the
+current sample evidence separately. Two genomes can use the same database.
+A named profile omits older private notes that have no recorded owner. Keep
+such notes local and establish who they belong to before recording them again.
+Use `scope=shared` only for reusable findings.
+
 | Evidence needed | Focused skill and operation |
 | --- | --- |
 | One marker domain or dated labs | health-markers · `health_markers.scan_markers` or `health_markers.relate_measurements` |
@@ -2214,6 +2221,13 @@ Choose follow-ups from the evidence already returned for this snapshot.
 **Params**: `trait` (string, required); `min_trait_tokens` (integer [1, 100] = 2); `nearby_trait_limit` (integer [0, 10] = 5); `min_trait_target_depth` (integer [1, 500] = 100); `trait_query_limit` (integer [1, 8] = 8); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object); `minimum_clinical_stage` (string, one of APPROVAL | APPROVED | PREAPPROVAL | PHASE_4 | PHASE_3 | PHASE_2_3 | PHASE_2 | PHASE_1_2 | PHASE_1 | EARLY_PHASE_1 | IND | PRECLINICAL, default PHASE_2).
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
+
+## Resuming a review
+
+Keep the profile, genome build and requested evidence store with the
+follow-up. Supply any missing inputs before submitting it. A saved
+profile identifies whose evidence to read. A write uses the revision
+and source release current when it runs. Check both before saving.
 
 ---
 
@@ -2337,7 +2351,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Example prompts**: Does this exact allele have enough support in my Active Genome Index?
 
@@ -2347,7 +2361,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Example prompts**: Can this region support saying a variant was absent?
 
@@ -2357,7 +2371,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 ### active_genome_index.summarize
 
@@ -2756,10 +2770,9 @@ Active Genome Index supports a claim.
 Answer with the smallest evidence packet needed. Use sample support and
 callability checks when the claim requires them.
 
-Run `genomi.describe_context` first if the Active Genome Index is unknown. If an active
-Active Genome Index exists, use it for sample-specific lookup. With public-only
-context, answer from public/source evidence or ask the user for a file only
-when personal evidence is required.
+For public questions use `include_active_genome_index=false` with no genome
+selectors. For personal questions check `genomi.describe_context` first.
+Use the approved `agi_id` for the intended genome.
 
 Use `variant.resolve` as the umbrella first lookup when the user's target is an
 rsID, coordinate, exact allele, locus, region, or mixed text. It resolves
@@ -2779,11 +2792,13 @@ Contract:
 - Absence/reference claims require callability.
 - Positive allele claims use genotype support when answer confidence matters.
 - Medical meaning beyond static rows uses Journal source-review memory.
-- A genotype read says which alleles are carried, not what they mean.
-  `next_actions` names the tool that holds the effect evidence for the variant
-  that was read: `health_markers.scan_markers` for a curated marker,
-  `gwas.compare_variant_associations` for any other rsID, and
-  `variant.fetch_effect_predictions` for a variant with no ClinVar record.
+- Read the cited effect evidence separately from the genotype. For a curated
+  marker, `next_actions` offers `health_markers.list_domains` for public
+  evidence, comparisons across genomes or an unassessed genotype. A personal
+  `health_markers.scan_markers` action carries the approved genome ID and
+  quality thresholds.
+  Other rsIDs can lead to `gwas.compare_variant_associations` and variants with
+  no ClinVar record can lead to `variant.fetch_effect_predictions`.
 - A computational prediction is a model's output, not a clinical
   classification. Report it with the model's name and score, and keep it
   apart from ClinVar and curated evidence.
@@ -2799,13 +2814,26 @@ when other Genomi capabilities can contribute orthogonal evidence to the same
 question. Returning "cannot answer" while applicable capabilities remain
 unexamined is a host-agent failure mode.
 
+## Choosing evidence for a gene or allele
+
+For a public question, set `include_active_genome_index=false` on either gather
+operation. This excludes personal matches and sample rows even in an approved
+session. Omit `agi_id` and `matches` for a public request. Use `agi_id` on its own
+to return to one approved profile, or set `include_active_genome_index=true`
+to require the selected profile. Without a selector, a gather still uses an
+approved profile when available unless given a standalone store.
+
+A follow-up with `required_params` needs the indicated inputs from the original
+request. Supply the same local store when `db` is required. An unfilled
+`missing_inputs` hint describes an optional future step.
+
 ## Tools
 
 ### variant.gather_allele_context
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Result semantics**: Combines stored sample/static/population/research evidence; missing sections are facts for the agent to interpret.
 
@@ -2813,7 +2841,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
-**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `gene` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Result semantics**: Combines stored gene-scoped sample, static, and reviewed research evidence; absence of a section is not negative evidence by itself.
 
@@ -2847,7 +2875,15 @@ genome result.
 
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
-**Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries one ready-to-run `variant.resolve` read per placement (by position for a single-base substitution, by region otherwise); it returns whichever allele the genome carries there. A callset that lists only variant sites returns no record where the genome matches the reference, so confirm an absence with `active_genome_index.classify_region_callability`. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
+`coordinates` lists primary-assembly placements with the reference allele
+first. Each `variant.resolve` action is public and preserves the build. It
+looks up a single-base substitution by position and other variants by region.
+For a personal read, add the original approved `agi_id` and any requested
+quality thresholds to those parameters. Keep `include_active_genome_index=false`
+to exclude any other active genome. Confirm callability before claiming absence.
+
+`in_scope_empty` means no primary placement was returned for this build.
+`source_unavailable` leaves the lookup unresolved.
 
 ### variant.fetch_effect_predictions
 
@@ -3092,6 +3128,13 @@ catalog's `storage_contract` for the target, title, URL, access date and
 specific finding. Use `research.record` with a reviewed payload or a
 file such as `{"input":"finding.json","scope":"shared"}`. A public-only
 call can omit `db`. Choose `private` explicitly for personal findings.
+Check the selected profile before saving. In a registered store, each
+personal note belongs to that profile across index revisions. Sharing a
+file never assigns old or standalone notes to a profile. If a historical
+note is missing, verify its provenance before recording it again. Keep
+both scope and finding ID when citing an item from mixed results.
+When shared copies have the same ID, the latest capture takes precedence.
+Use the source access date separately to assess freshness.
 
 ## Tools
 
@@ -3099,7 +3142,7 @@ call can omit `db`. Choose `private` explicitly for personal findings.
 
 **Use when**: gnomAD population frequency would change interpretation of an exact public allele or candidate variant.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Result semantics**: Writes reusable aggregate public gnomAD frequency rows using selected public allele data.
 
@@ -3712,7 +3755,10 @@ or pharmacogene sample evidence.
 
 1. Use `pharmacogenomics.review_medication` for ordinary medication questions.
    It combines ClinPGx, FDA PGx tables, PGxDB, stored reviewed research, and
-   optional selected sample evidence in one bounded review.
+   optional selected sample evidence in one bounded review. Set
+   `include_active_genome_index=false` for a public review, including
+   when passing a database path. Personal notes require the approved
+   profile and its registered evidence store.
 2. Inspect `evidence_envelope`, `medication_review_matrix`,
    `evidence_matrix`, `target_inventory`, `answer_support`, and
    `unanswered_answer_components` before answering. Treat each
@@ -4351,6 +4397,8 @@ description: >
 tools:
   - prs.search_scores
   - prs.fetch_score_metadata
+  - prs.import_scoring_file
+  - prs.import_reference_genotypes
   - prs.list_imported_scores
   - prs.check_score_overlap
   - prs.calculate_score
@@ -4390,15 +4438,16 @@ published scoring file to their genome.
    already supplies a PGS ID, use that ID directly.
 2. Use `prs.fetch_score_metadata` when the source publication, build, variant
    count, scoring-file URLs, licensing, or cohort/evaluation context matters.
-3. Use `prs.calculate_score` with the chosen `pgs_id` and the user's genome
-   source to get the raw weighted score, overlap QC, and the reference
-   distribution.
+3. Use `prs.calculate_score` with the approved genome and either the installed
+   `pgs_id` or a specific imported `score_dir` to get the raw weighted score,
+   overlap QC and reference distribution.
 4. When `reference_distribution.status` is `requires_reference_genotypes`,
-   surface `ask_user`; after approval call `prs.import_reference_genotypes`
-   with the same `pgs_id`, then calculate again. The import can run for
-   minutes; an `in_progress` result is polled with
-   `genomi.check_background_job`, and a repeated call resumes rather than
-   restarts.
+   surface `ask_user`. After approval, use the `prs.import_reference_genotypes`
+   action for that public score. Supply the original folder whenever
+   `required_params` lists `score_dir`, including on retries. Poll an
+   `in_progress` job with `genomi.check_background_job`. Once the import
+   succeeds, use `recalculate_after_install` on the original calculation to
+   keep the approved genome, sample build and comparison settings.
 5. Use `prs.check_score_overlap` when you only need readiness and QC without a
    calculated score.
 6. Use `prs.list_imported_scores` when the user asks what scores are already
@@ -4608,9 +4657,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 ### prs.import_reference_genotypes
 
-**Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
+**Use when**: The user approves fetching reference genotypes for a public score. Select the installed score by ID or supply its imported folder. If both are supplied, the ID must match the folder.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
+**Params**: `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38). Input constraint: provide at least one of these requirement groups: pgs_id; score_dir.
 
 **Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
 
@@ -4622,7 +4671,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
-**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Not for**: Reading Active Genome Index; import is public/local score materialization only. Interpreting the score as risk; use prs.calculate_score and preserve its limitations.
 
@@ -4678,9 +4727,11 @@ mutating: true
 
 # Established Health Markers
 
-Use one approved, single-sample genome. For a broad first pass call
-`health_markers.review_genome` once. For specific markers use
-`health_markers.scan_markers` with the relevant domains.
+For public marker effects and citations, use `health_markers.list_domains`
+with the relevant `domain_ids`. For a personal question use one approved,
+single-sample genome. Call `health_markers.review_genome` for a broad first
+pass or `health_markers.scan_markers` for selected domains. Keep the returned
+`agi_id` and quality thresholds when following up on a personal result.
 
 ## Reading a marker
 
@@ -4753,21 +4804,24 @@ Use the supplied installation question only within the user's allowed scope.
 
 ### health_markers.list_domains
 
-**Use when**: The user asks which well-known health markers Genomi checks, which lab measurements it can set beside them, or before describing the scope of a first-pass screen.
+List the catalog and supported lab measurements, or choose domains for
+public marker evidence without reading a genome.
 
-**Params**: none.
+**Params**: `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2).
 
 **Not for**: Reading a personal genome. Rare-variant, pharmacogenomic, or polygenic questions.
 
 **Example prompts**: Which health markers do you look for? Does Genomi check Factor V Leiden?
 
-**Result semantics**: Public catalog metadata only; it says nothing about any person.
+With `domain_ids`, join `domains` to `marker_evidence` by `rsid`. Each record
+names the effect allele, coordinates on both supported builds, cited effects,
+caveats and claims outside scope. A public record establishes no personal genotype.
 
 ### health_markers.scan_markers
 
 **Use when**: The user asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
 
 **Not for**: Rare or ClinVar-classified variants (`clinvar.scan_candidates`), medication response, polygenic scores, diagnosis, or an overall risk estimate.
 
@@ -4775,11 +4829,15 @@ Use the supplied installation question only within the user's allowed scope.
 
 **Result semantics**: Each marker is single-marker evidence. A marker whose `call_state` is not `genotype_observed` is not evidence that the effect allele is present or absent.
 
+Choose a named approved genome with `agi_id` or use its approved `agi_path`.
+Omitting both uses the approved active genome. Omitting `domain_ids` scans
+every domain.
+
 ### health_markers.relate_measurements
 
 **Use when**: The user shares a ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, or fasting glucose result and wants to know how it relates to their HFE, LPA, APOE, SERPINA1, or TCF7L2 genotype.
 
-**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `reference_fasta` (path, session).
+**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `reference_fasta` (path, session).
 
 **Not for**: Lab values outside the declared analytes, diagnosis, treatment or monitoring decisions, estimating a lab value from a genotype, or measurements the user has not supplied in this conversation.
 
@@ -4822,9 +4880,11 @@ condition.
    baseline belongs to the approved genome and is removed with it.
 2. With user approval, refresh the build-specific library through
    `genomi.install` using `clinvar-grch38` or `clinvar-grch37`.
-3. Use `evidence_updates.compare_finding_snapshot`. The latest baseline is
-   selected by default. Comparing leaves it intact. Record again only when
-   ready to move the baseline forward.
+3. The comparison action on a recorded baseline names its genome and
+   `finding_snapshot_id`. A fresh `evidence_updates.compare_finding_snapshot`
+   request without a baseline ID selects the latest reading for that genome.
+   Comparing leaves it intact. Record again only when ready to move the
+   baseline forward.
 
 A comparison needs one sample and a complete parse. An untracked source,
 missing library, unavailable release date or inconsistent record identity
@@ -4881,7 +4941,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
-**Params**: `agi_path` (path, session); `source` (string, default clinvar).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar).
 
 **Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`).
 
@@ -4893,7 +4953,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
 **Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 
@@ -5082,13 +5142,21 @@ When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted
 variants.
 
+## Continuing an existing review
+
+Use one approved `agi_id` or one `agi_path` to choose a profile. Preserve
+the returned `agi_id` and quality thresholds when requesting additional
+candidates or following up on a coverage gap. Supply each `required_params`
+input separately. Reuse the original store if `db` is required. Only add a
+local read pair when the user has approved that pair for this profile.
+
 ## Tools
 
 ### rare_variants.triage_candidates
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Not for**: Common-variant markers (`health_markers.scan_markers`), polygenic scores, medication response, the full ClinVar inventory including benign and drug-response rows (`clinvar.scan_candidates`), or naming a diagnosis.
 
@@ -5100,7 +5168,7 @@ variants.
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
-**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 
