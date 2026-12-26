@@ -40,6 +40,7 @@ from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .dosage import dosage_for_variants as _dosage_for_variants
 from .genotype_resolver import LocusResolver
+from .site_lookup import SiteLookup
 from .site_calls import classify_reference_intervals as _classify_reference_intervals
 from .site_calls import callset_scope as _callset_scope
 from .site_calls import classify_site_calls as _classify_site_calls
@@ -320,6 +321,12 @@ class ActiveGenomeIndexReader:
         return self.query_regions(
             [(chrom, start, end)], variants_only=variants_only, pass_only=pass_only, limit=limit
         )[0]
+
+    @contextlib.contextmanager
+    def site_lookup(self) -> Iterator[SiteLookup]:
+        """Reuse a single verified connection for a stream of unfiltered intervals."""
+        with self.for_personal_evidence().connect() as connection:
+            yield SiteLookup(connection)
 
     def query_regions(
         self,

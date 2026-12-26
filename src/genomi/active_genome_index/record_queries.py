@@ -46,6 +46,20 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
     return result
 
 
+def record_group(
+    coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
+) -> JsonObject:
+    chrom, start, end = coords
+    entry = {
+        "chrom": chrom, "start": start, "end": end,
+        "coverage_state": "data_returned" if rows else "in_scope_empty",
+        "records": [_observation(row, mask) for row in rows],
+    }
+    if mask:
+        entry.update(mask.coverage(*coords))
+    return entry
+
+
 def query_records(
     reader: ActiveGenomeIndexReader, regions: list[str], mask_path: Path | None,
 ) -> JsonObject:
@@ -57,17 +71,7 @@ def query_records(
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
         mask = read_mask(mask_path, chain(intervals, spans))
-    entries = []
-    for coords, group in zip(intervals, groups, strict=True):
-        chrom, start, end = coords
-        entry = {
-            "chrom": chrom, "start": start, "end": end,
-            "coverage_state": "data_returned" if group else "in_scope_empty",
-            "records": [_observation(row, mask) for row in group],
-        }
-        if mask:
-            entry.update(mask.coverage(*coords))
-        entries.append(entry)
+    entries = [record_group(coords, rows, mask) for coords, rows in zip(intervals, groups, strict=True)]
     hits = sum(map(len, groups))
     result = {
         "status": "completed",

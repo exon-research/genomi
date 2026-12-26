@@ -59,23 +59,3 @@ def evidence_scope_for_match_basis(match_basis: str) -> str:
     if match_basis in {MATCH_BASIS_MULTIALLELIC_ALT, MATCH_BASIS_LIFTOVER_MULTIALLELIC_ALT}:
         return "selected_alternate_allele"
     return "sample_allele"
-
-
-def trimmed_sample_allele(pos: int, ref: str, alt: str) -> tuple[int, str, str] | None:
-    """Remove unchanged sequence from one carried ALT, retaining a VCF anchor.
-
-    Compare suffix before prefix. Never extend or shift into external reference
-    sequence, split a complex edit, or use the other alleles in the record.
-    """
-    if min(len(ref), len(alt)) < 2 or ref == alt or not set(ref + alt) <= set("ACGT"):
-        return None
-    budget = min(len(ref), len(alt)) - 1
-    right = 0
-    while right < budget and ref[-1 - right] == alt[-1 - right]:
-        right += 1
-    left = 0
-    while left < budget - right and ref[left] == alt[left]:
-        left += 1
-    if not (left or right):
-        return None
-    return pos + left, ref[left:len(ref) - right], alt[left:len(alt) - right]

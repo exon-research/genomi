@@ -230,9 +230,12 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             mock.patch("genomi.runtime.resources.list_resources") as inventory,
         ):
             index = _request("tools/list")["result"]["capability_index"]
-            listing = _call("genomi.list_resources", {"tools": {}}, failed=False)
-            self.assertEqual(listing["toolset_disclosure"], {"capability_index": index})
-            self.assertLess(len(json.dumps(listing).encode()), 4096)
+            result = _request("tools/call", name="genomi.list_resources", arguments={"tools": {}})["result"]
+            self.assertFalse(result.get("isError"))
+            (message,) = result["content"]
+            # Measure what the agent actually receives, including any whitespace on the wire.
+            self.assertLess(len(message["text"].encode()), 4096)
+            self.assertEqual(json.loads(message["text"]), {"toolset_disclosure": {"capability_index": index}})
             for capability in index:
                 with self.subTest(capability=capability):
                     params = {"capability": capability}
@@ -340,6 +343,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         for job, capability in (
             ("active_genome_index.inspect_reads", "active-genome-index"),
             ("active_genome_index.query_records", "active-genome-index"),
+            ("active_genome_index.join_sites", "active-genome-index"),
             ("clinvar.match_variants", "clinvar"),
             ("variant.find_gene_variants", "variant-evidence"),
             ("prs.check_score_overlap", "polygenic-score"),

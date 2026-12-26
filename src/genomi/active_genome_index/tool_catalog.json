@@ -10,6 +10,7 @@
         "active_genome_index.summarize",
         "active_genome_index.classify_callset_qc",
         "active_genome_index.query_records",
+        "active_genome_index.join_sites",
         "active_genome_index.classify_genotype_support",
         "active_genome_index.classify_region_callability",
         "active_genome_index.inspect_reads"
@@ -29,6 +30,7 @@
         "active_genome_index.export_transfer",
         "active_genome_index.extract_originals",
         "active_genome_index.inspect_reads",
+        "active_genome_index.join_sites",
         "active_genome_index.list",
         "active_genome_index.list_privacy_activity",
         "active_genome_index.migrate",
@@ -259,6 +261,136 @@
       "external_io": [],
       "data_access": [
         "active_genome_index"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "active_genome_index.join_sites": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Join an annotation VCF or TSV panel to unfiltered sample calls and optional BED coverage. Export JSON Lines with allele links, genotypes and unmatched sites.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Local sites-only VCF or tab-separated table with a header. One-based closed coordinates. Plain or compressed."
+          },
+          "genome_build": {
+            "type": "string",
+            "enum": [
+              "GRCh37",
+              "GRCh38",
+              "hg19",
+              "hg38"
+            ],
+            "description": "Shared assembly of sites and sample."
+          },
+          "output": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "New private local JSONL file. One row per input site in order, including repeats."
+          },
+          "columns": {
+            "type": "object",
+            "description": "Map TSV roles to exact header names. Default uses chrom, pos and any end, ref, alt of the same names. Supply ref and alt together.",
+            "properties": {
+              "chrom": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "pos": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "alt": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "chrom",
+              "pos"
+            ],
+            "additionalProperties": false
+          },
+          "mask": {
+            "type": "object",
+            "description": "Optional local BED3 or BED3+ confidence mask, zero-based half-open, on the same assembly.",
+            "properties": {
+              "bed": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "genome_build": {
+                "type": "string",
+                "enum": [
+                  "GRCh37",
+                  "GRCh38",
+                  "hg19",
+                  "hg38"
+                ]
+              }
+            },
+            "required": [
+              "bed",
+              "genome_build"
+            ],
+            "additionalProperties": false
+          },
+          "overlaps_only": {
+            "type": "boolean",
+            "default": false,
+            "description": "Omit sites without a record overlap. All overlapping records remain, including other alleles and filtered or unresolved calls."
+          },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          }
+        },
+        "required": [
+          "sites",
+          "genome_build",
+          "output"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [
+        "approved_active_genome_index",
+        "sites",
+        "genome_build",
+        "output"
+      ],
+      "produces": [
+        "joined_sites_export",
+        "agi_snapshot_id",
+        "interval_coverage",
+        "unfiltered_sample_records"
+      ],
+      "context_optional": [
+        "agi_id",
+        "agi_path"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_file"
       ],
       "discovery_role": "entry_tool"
     },

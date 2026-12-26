@@ -60,12 +60,12 @@ class IntervalMask:
         }
 
 
-def read_mask(path: Path, targets: Iterable[tuple[str, int, int]]) -> IntervalMask:
-    """Validate all BED3 coordinates, retaining only rows that touch the requested spans."""
+def read_mask(path: Path, targets: Iterable[tuple[str, int, int]] | None) -> IntervalMask:
+    """Read all BED3 coordinates or retain only those touching a known set of spans."""
     if not path.is_file() or not path.name.lower().endswith((".bed", ".bed.gz", ".bed.bgz")):
         raise ValueError("Supply a local .bed, .bed.gz or .bed.bgz file.")
     regions = defaultdict(list)
-    for chrom, start, end in targets:
+    for chrom, start, end in targets if targets is not None else ():
         regions[_contig(chrom)].append((start, end))
     wanted = {key: _Union.merge(spans) for key, spans in regions.items()}
     matching = defaultdict(list)
@@ -82,6 +82,6 @@ def read_mask(path: Path, targets: Iterable[tuple[str, int, int]]) -> IntervalMa
                 raise ValueError(f"Invalid BED interval on line {number}. Use nonempty zero-based half-open spans.")
             key = _contig(fields[0].decode("utf-8"))
             start, end = int(fields[1]) + 1, int(fields[2])
-            if key in wanted and wanted[key].covered(start, end):
+            if targets is None or (key in wanted and wanted[key].covered(start, end)):
                 matching[key].append((start, end))
     return IntervalMask(digest.hexdigest(), {k: _Union.merge(v) for k, v in matching.items()})

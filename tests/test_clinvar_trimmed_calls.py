@@ -6,7 +6,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from genomi.clinvar_match_model import trimmed_sample_allele
+from genomi.coordinates import trim_allele
 from genomi.runtime.libraries import manager
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -216,7 +216,7 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
     def test_every_short_edit_reconstructs_the_original_alternate(self):
         words = ["".join(x) for n in (1, 2, 3) for x in product("ACGT", repeat=n)]
         for ref, alt in product(words, repeat=2):
-            probe = trimmed_sample_allele(7, ref, alt)
+            probe = trim_allele(7, ref, alt)
             removable = (
                 ref != alt
                 and min(len(ref), len(alt)) > 1
@@ -229,7 +229,7 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 self.assertTrue(r and a)
                 self.assertEqual(ref[left : left + len(r)], r)
                 self.assertEqual(ref[:left] + a + ref[left + len(r) :], alt)
-                self.assertIsNone(trimmed_sample_allele(pos, r, a))
+                self.assertIsNone(trim_allele(pos, r, a))
 
     def test_only_unambiguous_changed_literal_sequences_can_be_shortened(self):
         for r, a in [
@@ -244,6 +244,6 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             ("AC", "GT"),
         ]:
             with self.subTest(ref=r, alt=a):
-                self.assertIsNone(trimmed_sample_allele(45, r, a))
-        self.assertEqual(trimmed_sample_allele(45, "TCACA", "TGACA"), (46, "C", "G"))
-        self.assertEqual(trimmed_sample_allele(45, "AAA", "AA"), (45, "AA", "A"))
+                self.assertIsNone(trim_allele(45, r, a))
+        self.assertEqual(trim_allele(45, "TCACA", "TGACA"), (46, "C", "G"))
+        self.assertEqual(trim_allele(45, "AAA", "AA"), (45, "AA", "A"))

@@ -62,6 +62,7 @@ def test_approval_for_named_variants_reads_only_those_variants(genome):
     # Reads of the whole genome are refused, directly and through genomi.invoke.
     for name, params in (
         ("active_genome_index.summarize", {}),
+        ("active_genome_index.join_sites", {"sites": "panel.tsv", "genome_build": "GRCh38", "output": "rows.jsonl"}),
         ("active_genome_index.query_records", {"regions": ["1:23"]}),
         ("genomi.invoke", {"tool": "active_genome_index.query_records", "params": {"regions": ["1:23"]}}),
         ("genomi.invoke", {"tool": "active_genome_index.summarize", "params": {}}),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 import gzip
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -456,6 +457,22 @@ class ActiveGenomeIndexDownstreamContractTests(
         for key, expected in contract.expected_record_stats.items():
             self.assertEqual(stats[key], expected, f"{contract.case_id}:{key}")
 
+        with tempfile.TemporaryDirectory() as folder:
+            sites, output = Path(folder) / "sites.tsv", Path(folder) / "observations.jsonl"
+            sites.write_text("chrom\tpos\n1\t100\n1\t200\n")
+            join = {"sites": str(sites), "output": str(output), "genome_build": "GRCh37"}
+            if contract.expected_format in {"vcf", "gvcf"}:
+                table = call_operation("active_genome_index.join_sites", join)
+                self.assertEqual(table["joined_sites_export"]["row_count"], 2)
+                self.assertEqual(
+                    [json.loads(line)["records"][0]["genotype"] for line in output.read_bytes().splitlines()],
+                    [locus["vcf_gt"] for locus in LOCUS_MODEL[:2]],
+                )
+            else:
+                with self.assertRaises(OperationError) as denied:
+                    call_operation("active_genome_index.join_sites", join)
+                self.assertEqual(denied.exception.code, "out_of_scope_for_input")
+                self.assertFalse(output.exists())
         regions = {"regions": ["1:100", "1:200"], "genome_build": "GRCh37"}
         if contract.expected_format in {"vcf", "gvcf"}:
             grouped = call_operation("active_genome_index.query_records", regions)

@@ -6,6 +6,7 @@ from typing import Any
 from . import envelope as env
 
 _INDEX_FIELDS = {
+    "active_genome_index.join_sites": ("site_count", "unplaced_sites", "overlapping_sites", "record_overlaps"),
     "active_genome_index.query_records": ("region_count", "record_overlaps"),
     "active_genome_index.classify_callset_qc": (
         "input_type",
@@ -42,7 +43,10 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
                 sources.append("agi_read_panels")
             if any(row.get("genome_tracks") for row in rows):
                 sources.append("agi_genome_tracks")
-        if result.get("mask") and operation == "active_genome_index.query_records":
+        if operation == "active_genome_index.join_sites":
+            sources.append("supplied_site_table")
+            scope["overlaps_only"] = result["overlaps_only"]
+        if result.get("mask") and "record_overlaps" in facts:
             sources.append("supplied_bed_mask")
         if not facts:
             return None
@@ -67,7 +71,7 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
                     "reference_pending:wait_for_reference_pass_before_absence_claims"
                 ],
             )
-        if operation == "active_genome_index.query_records":
+        if "record_overlaps" in facts:
             context["guidance"] = ["unfiltered_observations:verify_genotype_support_and_callability_before_personal_claims"]
             if not facts["record_overlaps"]:
                 return env.empty_consulted_scope(**context)

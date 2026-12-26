@@ -7,14 +7,14 @@ import sqlite3
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
-from ...clinvar_match_model import MATCH_BASIS_TRIMMED_SAMPLE, match_basis_sql_expression, trimmed_sample_allele
-from ...coordinates import chromosome_aliases
+from ...clinvar_match_model import MATCH_BASIS_TRIMMED_SAMPLE, match_basis_sql_expression
+from ...coordinates import chromosome_aliases, trim_allele
 from .clinvar_match_provenance import _write_clinvar_match_rows
 
 
 def _sample_probes(pos: int, ref: str, alt: str) -> str:
     """A null probe keeps the original key. A second probe must describe a different representation."""
-    shortened = trimmed_sample_allele(pos, ref, alt)
+    shortened = trim_allele(pos, ref, alt)
     return json.dumps([None, shortened]) if shortened else "[null]"
 
 

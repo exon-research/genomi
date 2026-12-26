@@ -48,6 +48,8 @@ Check term hits and misses. Expansions and entities are search hints.
   or read a previous index. Record it with `active_genome_index.approve_access`.
 - On an approved index, `active_genome_index.query_records` returns overlapping
   VCF or gVCF records for a list of regions, with optional BED coverage.
+  Use `active_genome_index.join_sites` to export observations beside each row
+  of a local sites-only VCF or TSV, including unfiltered calls and allele links.
   For evidence about an exact allele use `active_genome_index.classify_genotype_support`.
   For retained or archived reads see `active_genome_index.inspect_reads`.
 - For open DNA questions read `skills/genomic-inquiry/SKILL.md`. For broad

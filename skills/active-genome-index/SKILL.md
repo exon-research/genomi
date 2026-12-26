@@ -18,6 +18,7 @@ tools:
   - active_genome_index.summarize
   - active_genome_index.classify_callset_qc
   - active_genome_index.query_records
+  - active_genome_index.join_sites
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - active_genome_index.clear_selection
@@ -124,6 +125,33 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 **Result semantics**: Pass `{"regions":["1:401","2:700-750"]}` for one single-sample VCF or gVCF. Coordinates are 1-based and inclusive. `regions` preserves input order, repeats and empty groups. Each group contains the overlapping indexed `records` in coordinate order, including filtered calls, no-calls, and reference blocks. Use `record_offset` with `agi_snapshot_id` to identify repeated observations. `sample` holds FORMAT values such as GT, PS and AD as strings. `allele_counts` follows REF then each ALT in order. A null count vector means the genotype was unresolved. Counts describe the call before quality checks.
 
 Supply `"mask":{"bed":"confidence.bed.gz","genome_build":"GRCh38"}` to measure the union of BED intervals on that assembly. If the sample assembly was assumed, supply the confirmed sample `genome_build` separately. `mask_covered_bases` and `mask_overlap` apply separately to the requested region and to each entire record. An `indexed_reference_run` may combine adjacent reference blocks with identical quality fields. `reference_anchor_only` limits evidence to the anchor of an uncarried ALT. Coverage uses these indexed spans. Mask overlap alone cannot establish a reference genotype. Split large requests at 500 regions or 5,000 overlaps.
+
+### active_genome_index.join_sites
+
+**Use when**: You want a local table of sample calls beside every row of an annotation file, interval list or scoring panel.
+
+**Params**: `sites` (string, required); `genome_build` (string, required, one of GRCh37 | GRCh38 | hg19 | hg38); `output` (string, required); `columns` (object); `mask` (object); `overlaps_only` (boolean, default false); `agi_id` (string, session); `agi_path` (path, session).
+
+**Example prompts**: Which rows in my panel have usable observations? Which records overlap a different allele at the same position?
+
+**Result semantics**: Supply a new output path for sensitive JSON Lines. For a sites-only VCF use
+`{"sites":"annotations.vcf.gz","genome_build":"GRCh38","overlaps_only":true,"output":"hits.jsonl"}`.
+For a tab-separated file map coordinate columns, for example
+`{"sites":"weights.tsv","columns":{"chrom":"hm_chr","pos":"hm_pos"},"genome_build":"GRCh38","output":"rows.jsonl"}`.
+Keep effect alleles in the original columns. Only map `ref` and `alt` for genomic REF and ALT.
+Set `mask` as for `query_records` to measure whole-span coverage.
+
+Each line has `site_number` (1-based data row), `site` (original fields as strings)
+and `records` as in `query_records`. Check `joined_sites_export` for row count and SHA-256.
+A TSV site covers its position through `end`, otherwise its REF span or a single base.
+Blank, dot or NA coordinates are unplaced. With `overlaps_only`, check counts for omitted sites.
+A site can overlap up to 5,000 records. Sites can repeat.
+
+For literal A/C/G/T alleles, `allele_links` pairs 1-based site and sample ALT indexes.
+`basis` distinguishes exact matches from shared suffix then prefix removal with
+a retained anchor. There is no reference-based realignment. Inspect `copies` (null for
+unresolved GT), phase, filters and other calls before interpreting a link.
+An empty record group does not establish a reference call.
 
 ### active_genome_index.classify_genotype_support
 

@@ -1,0 +1,108 @@
+"""Left-join caller-defined sites to observations. Leave quality policy to the caller."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..coordinates import trim_allele
+from ..runtime.row_export import RowWriter
+from .interval_mask import read_mask
+from .reader import ActiveGenomeIndexReader
+from .record_queries import MAX_RECORDS, record_group
+from .site_table import Site, SiteTable
+
+JsonObject = dict[str, Any]
+_BASES = frozenset("ACGT")
+
+
+def _alleles(pos: int, ref: str, alts: list[str]):
+    if not ref or not set(ref) <= _BASES:
+        return
+    for i, alt in enumerate(alts, 1):
+        alt = alt.upper()
+        if not alt or alt == ref or not set(alt) <= _BASES:
+            continue
+        allele = (pos, ref, alt)
+        yield i, allele, trim_allele(*allele) or allele
+
+
+def _links(site: Site, row: JsonObject) -> list[JsonObject]:
+    """One link per matching ALT pair. A link by itself says nothing about carriage."""
+    left, right = site.pos, row["pos"]
+    ref1, ref2 = site.ref.upper(), (row["ref"] or "").upper()
+    lo, hi = max(left, right), min(left + len(ref1), right + len(ref2))
+    if lo >= hi or ref1[lo-left : hi-left] != ref2[lo-right : hi-right]:
+        return []
+    targets = list(_alleles(left, ref1, site.alt.split(",")))
+    counts = row["allele_counts"]
+    links = []
+    for j, sample, key in _alleles(right, ref2, row["alts"]):
+        for i, original, trimmed in targets:
+            if key == trimmed:
+                links.append({
+                    "site_alt_index": i,
+                    "sample_alt_index": j,
+                    "basis": "exact" if sample == original else "trimmed",
+                    "copies": counts[j] if counts is not None else None,
+                })
+    return links
+
+
+def join_sites(
+    reader: ActiveGenomeIndexReader,
+    sites: SiteTable,
+    writer: RowWriter,
+    *,
+    mask_path: Path | None,
+    overlaps_only: bool,
+) -> JsonObject:
+    mask = read_mask(mask_path, None) if mask_path else None
+    total = unplaced = overlapping = hits = 0
+    with reader.site_lookup() as lookup:
+        for total, site in enumerate(sites, 1):
+            if not site.pos:
+                unplaced += 1
+                if overlaps_only:
+                    continue
+                entry = {"coverage_state": "out_of_scope_for_input", "reason": "missing_coordinates", "records": []}
+            else:
+                span = (site.chrom, site.pos, site.end)
+                group = lookup.overlapping(*span, limit=MAX_RECORDS + 1)
+                if len(group) > MAX_RECORDS:
+                    raise ValueError(f"Site {total} exceeds {MAX_RECORDS} records. Split the interval.")
+                if group:
+                    overlapping += 1
+                    hits += len(group)
+                elif overlaps_only:
+                    continue
+                entry = record_group(span, group, mask)
+                if "ref" in sites.columns.names:
+                    for row in entry["records"]:
+                        row["allele_links"] = _links(site, row)
+            writer.write({
+                "site_number": total,
+                "site": dict(zip(sites.columns.header, site.fields, strict=True)),
+                **entry,
+            })
+    if not total or unplaced == total:
+        raise ValueError("The table needs at least one site with coordinates.")
+    if writer.count != (overlapping if overlaps_only else total):
+        raise ValueError("The site join could not account for every selected row.")
+    return {
+        "status": "completed",
+        "coverage_state": "data_returned" if hits else "in_scope_empty",
+        "record_scope": "indexed_sample_observations",
+        "site_count": total,
+        "unplaced_sites": unplaced,
+        "overlapping_sites": overlapping,
+        "record_overlaps": hits,
+        "overlaps_only": overlaps_only,
+        "sites": {
+            "format": "vcf" if sites.columns.vcf else "tsv",
+            "columns": sites.columns.names,
+            "uncompressed_sha256": sites.digest.hexdigest(),
+        },
+        "joined_sites_export": writer.receipt(),
+        **({"mask": {"uncompressed_sha256": mask.digest, "genome_build": reader.genome_build}} if mask else {}),
+    }

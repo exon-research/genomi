@@ -260,6 +260,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "research.search": "Using Genomi to search reviewed research",
     "active_genome_index.summarize": "Using Genomi to summarize the Active Genome Index",
     "active_genome_index.classify_callset_qc": "Using Genomi to classify callset QC",
+    "active_genome_index.join_sites": "Using Genomi to join sample observations to a local site table",
     "active_genome_index.query_records": "Using Genomi to retrieve sample records across regions",
     "active_genome_index.classify_genotype_support": "Using Genomi to classify genotype support",
     "active_genome_index.classify_region_callability": "Using Genomi to classify region callability",

@@ -41,6 +41,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
         by_name = {tool["name"]: tool for tool in all_operations()}
         expected_reference = {
             "active_genome_index.query_records",
+            "active_genome_index.join_sites",
             "active_genome_index.classify_callset_qc",
             "active_genome_index.classify_genotype_support",
             "active_genome_index.classify_region_callability",

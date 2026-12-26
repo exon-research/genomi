@@ -300,6 +300,11 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         self.assertGreaterEqual(stats["variant_records"], 1, summary)
 
         with self.assertRaises(OperationError) as blocked:
+            run("active_genome_index.join_sites", {
+                "sites": str(root / "panel.tsv"), "genome_build": "GRCh37", "output": str(root / "joined.jsonl"),
+            })
+        self.assertEqual(blocked.exception.code, "out_of_scope_for_input")
+        with self.assertRaises(OperationError) as blocked:
             run("active_genome_index.query_records", {"regions": [f"1:{pos}"]})
         self.assertEqual(blocked.exception.code, "out_of_scope_for_input")
 
