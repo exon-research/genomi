@@ -180,6 +180,14 @@ def clinvar_allele(record: JsonObject) -> Allele:
     return ("MT" if chrom == "M" else chrom, int(record["pos"]), str(record["ref"]), str(record["alt"]))
 
 
+def clinvar_library(build: str, release: JsonObject) -> JsonObject:
+    """Cite the input file once, even when the result has no candidate rows."""
+    library = {"library": f"clinvar-{build.lower()}", "state": "installed", "release": release["release"]}
+    if release.get("source_sha256"):
+        library["source_sha256"] = release["source_sha256"]
+    return library
+
+
 def clinvar_evidence(record: JsonObject) -> JsonObject:
     """The ClinVar fields shown beside a variant row."""
 

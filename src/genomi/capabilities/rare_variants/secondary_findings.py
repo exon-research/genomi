@@ -62,12 +62,12 @@ def screen_secondary_findings(
     *,
     matches_path: Path,
     evidence_db: Path,
+    release: JsonObject,
     genome_build: str,
     fastq_pair: list[str] | None = None,
 ) -> JsonObject:
     """Report listed variants this genome carries and, per gene, what was assessable."""
 
-    release = clinvar_records.imported_clinvar_release(evidence_db)
     matches: dict[tuple[str, observed.Allele], JsonObject] = {}
     clinvar_build = None
     for match in clinvar_records.iter_clinvar_matches(matches_path):
@@ -152,7 +152,7 @@ def screen_secondary_findings(
     if unresolved:
         result["unresolved_matches"] = unresolved
     coverage = _env._coverage(
-        libraries=[{"library": f"clinvar-{clinvar_build.lower()}", "state": "installed", "release": release["release"]}],
+        libraries=[observed.clinvar_library(clinvar_build, release)],
         consulted_sources=["active_genome_index", "clinvar", "acmg_secondary_findings_list"],
     )
     coverage.update(

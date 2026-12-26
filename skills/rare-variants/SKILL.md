@@ -49,6 +49,9 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   counts allele observations. Repeated matches can contribute to one
   candidate. For an array, `array_genotypes_read` counts called probes
   and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
+- For triage and the secondary findings screen, check the ClinVar entry
+  in `evidence_envelope.coverage.libraries`. When available, `source_sha256`
+  identifies the exact local file. Two files can share a release date.
 - Each allele contributes at most one candidate. A qualifying ClinVar record
   must be non-benign and either change the protein or carry a pathogenic
   assertion. The row uses the strongest qualifying classification, then review

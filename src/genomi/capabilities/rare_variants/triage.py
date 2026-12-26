@@ -87,6 +87,7 @@ def triage_candidates(
     agi_reader: ActiveGenomeIndexReader,
     matches_path: Path,
     evidence_db: Path,
+    release: JsonObject,
     match_stats: JsonObject,
     genome_build: str,
     hpo_ids: list[str],
@@ -97,7 +98,6 @@ def triage_candidates(
 
     hpo_ids = list(dict.fromkeys(value.strip().upper() for value in hpo_ids))
     agi_callset_scope = agi_reader.callset_scope()
-    release = clinvar_records.imported_clinvar_release(evidence_db)
     best, excluded, matched_build = _select_candidates(matches_path)
     matched_allele_count = len(best) + sum(excluded.values())
     clinvar_build = str(matched_build or release["genome_build"] or genome_build)
@@ -159,7 +159,7 @@ def triage_candidates(
         "row_order": {"review_tiers": list(REVIEW_TIERS), "order_within_tier": list(ORDER_WITHIN_TIER)},
     }
     coverage = _env._coverage(
-        libraries=[{"library": f"clinvar-{clinvar_build.lower()}", "state": "installed", "release": release["release"]}],
+        libraries=[observed.clinvar_library(clinvar_build, release)],
         consulted_sources=["active_genome_index", "clinvar"],
     )
     coverage.update(_match_coverage(agi_callset_scope, match_stats, matched_allele_count))

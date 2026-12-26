@@ -18,7 +18,7 @@ from .connection import (
     _attached_table_exists,
     _ensure_schema,
     _has_attached_shared_evidence,
-    _read_metadata,
+    _clinvar_cache_identity,
     connect_evidence,
 )
 from .constants import DEFAULT_POPULATION_LABEL, SHARED_EVIDENCE_ALIAS
@@ -34,16 +34,21 @@ def iter_clinvar_matches(matches_path: str | Path) -> Iterator[JsonObject]:
     yield from _iter_jsonl(Path(matches_path))
 
 
-def imported_clinvar_release(evidence_db: str | Path) -> JsonObject:
-    """The genome build and release date of the ClinVar records in this evidence store."""
-
+def imported_clinvar_release(evidence_db: str | Path, *, matched: JsonObject | None = None) -> JsonObject:
+    """Read the stored identity, keeping a mismatched release out of downstream annotations."""
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
-        metadata = _read_metadata(connection)
-    return {
-        "genome_build": metadata.get("clinvar_genome_build"),
-        "release": metadata.get("clinvar_source_version"),
-    }
+        identity = _clinvar_cache_identity(connection)
+    if matched is not None and identity != matched:
+        raise ClinVarReleaseChanged
+    release = {"genome_build": identity["genome_build"], "release": identity["source_version"]}
+    if identity.get("source_sha256"):
+        release["source_sha256"] = identity["source_sha256"]
+    return release
+
+
+class ClinVarReleaseChanged(ValueError):
+    """The imported library no longer matches the one used to find alleles."""
 
 
 def clinvar_info_for_alleles(

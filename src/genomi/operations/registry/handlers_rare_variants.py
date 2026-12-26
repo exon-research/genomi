@@ -5,6 +5,7 @@ from pathlib import Path
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
 from ...capabilities.clinvar import static_annotation
 from ...capabilities.rare_variants import secondary_findings, triage
+from ...evidence.store import clinvar_records
 from ...runtime.paths import CLINVAR_MATCHES_NAME
 from .agi_access import open_agi
 from .coerce import _float, _int, _list_str, _path, _str, _with_context
@@ -42,6 +43,7 @@ def _rare_variants_triage_candidates(params: JsonObject) -> JsonObject:
         agi_reader=agi_reader,
         matches_path=Path(str(materialized["output"])),
         evidence_db=_path(resolved, "db"),
+        release=_matched_release(resolved, materialized),
         match_stats=materialized["stats"],
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         hpo_ids=hpo_ids,
@@ -68,7 +70,7 @@ def _rare_variants_screen_secondary_findings(params: JsonObject) -> JsonObject:
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     inputs = dict(matches_path=Path(str(materialized["output"])), evidence_db=_path(resolved, "db"),
-                  genome_build=_str(resolved, "genome_build", "GRCh38"))
+                  release=_matched_release(resolved, materialized), genome_build=_str(resolved, "genome_build", "GRCh38"))
     if "fastq_pair" not in params:
         return secondary_findings.screen_secondary_findings(agi_reader, **inputs)
     from ...active_genome_index.paired_windows import local_pair
@@ -94,6 +96,13 @@ def _rare_variants_screen_secondary_findings(params: JsonObject) -> JsonObject:
 
 def _rare_variants_list_secondary_findings_genes(_: JsonObject) -> JsonObject:
     return secondary_findings.list_secondary_findings_genes()
+
+
+def _matched_release(resolved: JsonObject, materialized: JsonObject) -> JsonObject:
+    try:
+        return clinvar_records.imported_clinvar_release(_path(resolved, "db"), matched=materialized["clinvar_evidence"])
+    except clinvar_records.ClinVarReleaseChanged as exc:
+        raise OperationError("source_unavailable", "ClinVar changed after matching. Retry with the current library.") from exc
 
 
 def _materialized_clinvar_matches(
