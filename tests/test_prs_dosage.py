@@ -44,9 +44,12 @@ class PrsDosageContractTests(unittest.TestCase):
                 result = agi_dosage.dosage_for_variant(connection, variant)
                 if second == "1|0":
                     self.assertEqual(result["contribution"], 1.0)
+                    self.assertEqual(result["record"]["genotype"], first)
+                    self.assertEqual(result["record"]["record_offset"], 99)
                 else:
                     self.assertEqual((result["status"], result["reason"]),
                                      ("excluded", "conflicting_genotype_calls"))
+                    self.assertIsNone(result.get("record"))
 
     def test_harmonization_does_not_count_third_allele_as_reference_homozygous(self) -> None:
         connection = memory_prs_index()
@@ -80,6 +83,17 @@ class PrsDosageContractTests(unittest.TestCase):
         self.assertEqual(result["effect_allele_dosage"], 2.0)
         self.assertEqual(result["match_type"], "reference_homozygous_inferred")
 
+    def test_span_evidence_retains_the_original_anchor_and_end(self) -> None:
+        connection = memory_prs_index()
+        self.addCleanup(connection.close)
+        insert_prs_record(connection, pos=100, ref="A", alt="<NON_REF>", genotype="0/0")
+        connection.execute("update records set end=180, depth=8")
+        variant = score_variant(pos=155, effect_allele="T", other_allele="C")
+        result = agi_dosage.dosage_for_variant(connection, variant)
+        self.assertEqual((result["pos"], result["reason"]), (155, "unresolved_reference_base"))
+        anchor = result["record"]
+        self.assertEqual((anchor["pos"], anchor["end"], anchor["ref"], anchor["depth"]), (100, 180, "A", 8))
+
     def test_array_harmonization_counts_effect_without_other_allele(self) -> None:
         connection = memory_prs_index()
         insert_array_prs_record(connection, pos=100, genotype="AG")
@@ -90,6 +104,7 @@ class PrsDosageContractTests(unittest.TestCase):
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["effect_allele_dosage"], 1.0)
         self.assertEqual(result["match_type"], "consumer_array_letter_count")
+        self.assertEqual(result["record"]["genotype"], "AG")
 
     def test_array_harmonization_counts_zero_without_other_allele(self) -> None:
         connection = memory_prs_index()

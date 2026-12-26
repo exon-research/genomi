@@ -7,6 +7,7 @@ import stat
 from pathlib import Path
 from unittest import mock
 
+from genomi.active_genome_index.active_genome_index import create_active_genome_index
 from genomi.interfaces.presentation import present_result
 from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
@@ -32,6 +33,44 @@ class ScoreExportTests(McpTrajectoryMixin, PolygenicScoreTestBase):
             "params": {**self.params, **options},
         })
         return present_result("genomi.invoke", response)
+
+    def test_contribution_rows_include_the_indexed_call_without_changing_eligibility(self):
+        source = Path(self._home_tmp.name) / "sample.vcf"
+        source.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+            '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "1\t100\t.\tA\tC\t90\tPASS\t.\tGT:DP:GQ:FT\t0|1:38:71:PASS\n"
+            "1\t200\t.\tG\tT\t20\tPASS\t.\tGT:DP:GQ:FT\t0/1:4:11:LowDP\n"
+            "1\t300\t.\tA\tG\t80\tPASS\t.\tGT:DP:GQ\t0/0:31:52\n"
+            "1\t400\t.\tT\tA\t.\tPASS\t.\tGT:DP\t./.:0\n"
+        )
+        create_active_genome_index(source, parallel_workers=1, reuse_existing=False)
+        self._select_approved_agi(source)
+        review = self.audit(output=str(self.output), limit=6)
+        rows = review["score_terms"]["rows"]
+        self.assertEqual(rows, json.loads(self.output.read_bytes())["score_terms"]["rows"][:6])
+        hit, zero, absent, failed, repeat, no_call = rows
+        call = hit["sample_record"]
+        self.assertEqual(
+            (call["chrom"], call["pos"], call["end"], call["ref"], call["alt"], call["genotype"]),
+            ("1", 100, 100, "A", "C", "0|1"),
+        )
+        self.assertEqual((call["filter"], call["sample_filter"]), ("PASS", "PASS"))
+        self.assertEqual((call["depth"], call["genotype_quality"]), (38, 71))
+        self.assertEqual(hit["effect_allele_dosage"], 1)
+        self.assertEqual(repeat["sample_record"], call)
+        self.assertNotEqual(hit["source_row_number"], repeat["source_row_number"])
+        self.assertEqual((zero["sample_record"]["genotype"], zero["effect_allele_dosage"]), ("0/0", 0))
+        self.assertEqual((absent["reason"], absent.get("sample_record")), ("no_record_at_locus", None))
+        self.assertEqual((failed["reason"], failed["sample_record"]["sample_filter"]), ("genotype_filter_fail", "LowDP"))
+        self.assertEqual((no_call["reason"], no_call["sample_record"]["genotype"]), ("no_call", "./."))
+        for row in (absent, failed, no_call):
+            self.assertIsNone(row.get("effect_allele_dosage"))
+            self.assertIsNone(row.get("contribution"))
 
     def test_full_selection_matches_the_complete_walk(self):
         for status, order in (("all", "score_file"), ("unresolved", "absolute_weight"),

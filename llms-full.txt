@@ -4244,6 +4244,13 @@ when most rows match. Neither fraction measures predictive accuracy.
 - `score_terms` follows scoring-file order by default. File row numbers
   distinguish repeated positions. Missing and excluded rows give reasons.
   A missing genotype has unknown dosage.
+- `sample_record` shows the indexed observation used to resolve or reject a
+  term when one is available. It includes the original call and available
+  quality and filter fields. Keep its coordinates separate from the term's
+  position. A covering interval can start at a different base. The genotype
+  describes the record at its anchor. A conflict can lack a single record.
+  For all overlapping VCF observations see `active_genome_index.query_records`.
+  Treat review rows and exported files as sensitive genome data.
 - To continue, pass `score_terms.next_cursor` as `cursor` in the same session
   with the same genome, score, selection and QC settings. Omit `offset`.
   You may change `limit`. Only `continuity="verified_cursor"` checks the

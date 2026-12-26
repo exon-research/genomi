@@ -123,6 +123,8 @@ def _term_row(term: JsonObject, context: JsonObject) -> JsonObject:
         if term.get(k) is not None
     }
     row["source_row_number"] = original["source_row_number"]
+    if term.get("record"):
+        row["sample_record"] = term["record"]
     qc = context["sample_qc"]
     if qc["score_genome_build"] != qc["genome_build"]:
         # Dropped terms retain score coordinates. Never label them with the sample build.

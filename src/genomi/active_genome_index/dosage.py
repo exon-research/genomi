@@ -315,6 +315,22 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     )
 
 
+def _sample_record(record: JsonObject) -> JsonObject:
+    """Project the indexed call used for this decision, never unrelated FORMAT fields."""
+    evidence = {
+        key: record[key] for key in (
+            "chrom", "pos", "end", "ref", "alt", "genotype", "record_kind",
+            "filter", "depth", "genotype_quality", "observed_alleles", "reference_quality_basis",
+            "sample_index",
+        ) if record.get(key) not in (None, "", [])
+    }
+    if ft := (record.get("sample") or {}).get("FT"):
+        evidence["sample_filter"] = ft
+    if record.get("offset") is not None:
+        evidence["record_offset"] = record["offset"]
+    return evidence
+
+
 def _matched(
     variant: JsonObject,
     *,
@@ -336,16 +352,7 @@ def _matched(
         "effect_allele_dosage": effect_allele_dosage,
         "ploidy": ploidy,
         "contribution": effect_allele_dosage * float(variant["effect_weight"]),
-        "record": {
-            "chrom": record.get("chrom"),
-            "pos": record.get("pos"),
-            "ref": record.get("ref"),
-            "alt": record.get("alt"),
-            "genotype": record.get("genotype"),
-            "record_kind": record.get("record_kind"),
-            **({"reference_quality_basis": basis} if (basis := record.get("reference_quality_basis")) else {}),
-            "observed_alleles": record.get("observed_alleles"),
-        },
+        "record": _sample_record(record),
         "match_type": match_type,
     }
 
@@ -372,16 +379,7 @@ def _nonmatch(status: str, variant: JsonObject, reason: str, *, record: JsonObje
         "effect_weight": float(variant["effect_weight"]),
     }
     if record:
-        payload["record"] = {
-            "chrom": record.get("chrom"),
-            "pos": record.get("pos"),
-            "ref": record.get("ref"),
-            "alt": record.get("alt"),
-            "genotype": record.get("genotype"),
-            "record_kind": record.get("record_kind"),
-            **({"reference_quality_basis": basis} if (basis := record.get("reference_quality_basis")) else {}),
-            "observed_alleles": record.get("observed_alleles"),
-        }
+        payload["record"] = _sample_record(record)
     return payload
 
 

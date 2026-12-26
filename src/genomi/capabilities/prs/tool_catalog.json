@@ -268,7 +268,7 @@
     "prs.check_score_overlap": {
       "capability": "polygenic-score",
       "namespace": "prs",
-      "description": "Audit coverage and inspect or export score terms for an approved Active Genome Index.",
+      "description": "Audit coverage and inspect or export score terms with genotype evidence for an approved Active Genome Index.",
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
