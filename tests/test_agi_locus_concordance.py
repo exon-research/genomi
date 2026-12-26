@@ -1,0 +1,165 @@
+"""Cross-check per-allele support and bulk site calls on synthetic VCFs."""
+
+import pytest
+
+from genomi.active_genome_index.active_genome_index import (
+    ActiveGenomeIndexNeed,
+    create_active_genome_index,
+    open_reader,
+)
+
+
+@pytest.fixture(params=[False, True], ids=["forward", "reversed"])
+def read_calls(request, tmp_path):
+    def build(*rows):
+        vcf = tmp_path / "calls.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.3\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            + "".join(
+                f"1\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ:PS\t{sample}\n"
+                for pos, ref, alt, sample in (reversed(rows) if request.param else rows)
+            )
+        )
+        index = tmp_path / "agi.sqlite"
+        create_active_genome_index(vcf, index)
+        return open_reader(index, need=ActiveGenomeIndexNeed.REFERENCE)
+
+    return build
+
+
+def assert_conflict(support):
+    assert support["support_status"] == "unknown"
+    assert support["accepted_report_evidence_classes"] == []
+    assert support["sample_observation"]["alt_allele_count"] is None
+    site = support["site_observation"]
+    assert site["site_status"] == "conflicting_genotypes"
+    assert site["allele_bases"] == []
+    assert site["reference_call_supported"] is False
+    assert len(site["observed_genotypes"]) >= 2
+
+
+@pytest.mark.parametrize("rows", [
+    [("C", "1/1"), ("G", "0/1")],
+    [("C", "0/1"), ("G", "0/1"), ("T", "0/1")],
+    [("C", "1"), ("G", "0/1")],
+    [("C,G", "0/1"), ("G", "0/1")],
+    [("C", "1|0"), ("G", "1|0")],
+    [("C", "1|0"), ("C", "0|1")],
+    [("C", "0/1"), ("<NON_REF>", "0/0")],
+])
+def test_conflicts_apply_to_every_target(read_calls, rows):
+    reader = read_calls(*[(100, "A", alt, f"{gt}:30:80:7") for alt, gt in rows])
+    assert reader.classify_site_calls([("1", 100)]) == [{"state": "conflicting_calls"}]
+    for alt in "CGT":
+        assert_conflict(reader.resolve_locus_genotype("1", 100, "A", alt))
+
+
+@pytest.mark.parametrize("left,right", [
+    ("1/0:30:80:.", "0/1:30:80:."),
+    ("1|0:30:80:7", "0|1:30:80:7"),
+    ("1|0:30:80:7", "1|0:30:80:8"),
+])
+def test_distinct_split_alts_share_the_available_copies(read_calls, left, right):
+    reader = read_calls((100, "A", "C", left), (100, "A", "G", right), (100, "A", "C", left))
+    assert reader.classify_site_calls([("1", 100)])[0]["state"] == "called"
+    for alt in "CG":
+        support = reader.resolve_locus_genotype("1", 100, "A", alt)
+        assert support["support_status"] == "supported"
+        site = support["site_observation"]
+        assert site["alt_allele_count"] == 1
+        assert sorted(site["allele_bases"]) == ["C", "G"]
+        assert site["source_record"]["alt"] == alt
+
+
+def test_unsplit_and_split_rows_are_consistent(read_calls):
+    reader = read_calls((100, "A", "C,G", "2/1:25:70:."), (100, "A", "G", "1/0:40:60:."))
+    assert reader.classify_site_calls([("1", 100)])[0]["state"] == "called"
+    for alt in "CG":
+        support = reader.resolve_locus_genotype("1", 100, "A", alt)
+        assert support["support_status"] == "supported"
+        assert support["sample_observation"]["alt_allele_count"] == 1
+
+
+def test_concordant_duplicates_choose_quality_then_stable_gt(read_calls):
+    reader = read_calls(
+        (100, "A", "C", "1/0:25:70:."), (100, "A", "C", "0/1:25:70:."),
+        (100, "A", "C", "0/1:100:2:."),
+    )
+    obs = reader.resolve_locus_genotype("1", 100, "A", "C")["sample_observation"]
+    assert (obs["depth"], obs["observed_genotype"], obs["alt_allele_count"]) == (25, "A/C", 1)
+
+
+@pytest.mark.parametrize("alt,gt", [("TA", "1/1"), ("GT", "0/1"), ("GC", "0/1")])
+def test_all_overlapping_projections_must_agree(read_calls, alt, gt):
+    reader = read_calls((98, "TGA", "TGC", "0/1:80:60:."), (99, "GA", alt, f"{gt}:25:70:."))
+    support = reader.resolve_locus_genotype("1", 100, "A", "C")
+    if alt == "GC":
+        assert support["support_status"] == "supported"
+        assert support["sample_observation"]["alt_allele_count"] == 1
+    else:
+        assert_conflict(support)
+
+
+def test_weak_high_depth_projection_cannot_hide_a_supported_duplicate(read_calls):
+    reader = read_calls((98, "TGA", "TGC", "0/1:80:2:."), (99, "GA", "GC", "1/0:25:70:."))
+    support = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert support["support_status"] == "supported"
+    assert support["sample_observation"]["depth"] == 25
+
+
+def test_unprojectable_overlap_cannot_establish_a_target_call(read_calls):
+    reader = read_calls((98, "TGA", "TGC", "0/1:80:60:."), (99, "GA", "GAT", "0/1:25:70:."))
+    support = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert support["support_status"] == "unknown"
+    assert support["site_observation"]["site_status"] == "complex_projection_unresolved"
+    assert support["sample_observation"]["alt_allele_count"] is None
+    assert support["accepted_report_evidence_classes"] == []
+
+
+def test_site_call_cannot_assess_an_unlisted_insertion(read_calls):
+    reader = read_calls((100, "A", "C", "0/1:30:70:."))
+    support = reader.resolve_locus_genotype("1", 100, "A", "AT")
+    assert support["support_status"] == "unknown"
+    assert support["sample_observation"]["alt_allele_count"] is None
+    assert support["site_observation"]["reference_call_supported"] is False
+
+
+def test_an_insertion_preserves_raw_gt_without_assessing_a_different_snv(read_calls):
+    reader = read_calls((100, "A", "AT", "0/1:30:70:."))
+    support = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert support["support_status"] == "unknown"
+    assert support["sample_observation"]["alt_allele_count"] is None
+    assert support["site_observation"]["allele_bases"] == ["A", "AT"]
+    assert support["site_observation"]["reference_call_supported"] is False
+
+
+def test_unmeasured_incompatible_genotypes_cannot_supply_copy_counts(read_calls):
+    reader = read_calls((100, "A", "C", "1/1:.:.:."), (100, "A", "G", "0/1:.:.:."))
+    assert_conflict(reader.resolve_locus_genotype("1", 100, "A", "C"))
+
+
+def test_projected_phase_requires_consistent_positions_in_a_shared_set(read_calls):
+    reader = read_calls((98, "TGA", "TGC", "0|1:80:60:7"), (99, "GA", "GC", "1|0:25:70:7"))
+    assert_conflict(reader.resolve_locus_genotype("1", 100, "A", "C"))
+
+
+@pytest.mark.parametrize("other", ["1/1:30:80:.", "0/1:30:80:."])
+def test_missing_quality_does_not_hide_conflicting_alt_copies(read_calls, other):
+    reader = read_calls((100, "A", "C", "1/1:30:.:."), (100, "A", "G", other))
+    assert reader.classify_site_calls([("1", 100)]) == [{"state": "conflicting_calls"}]
+    for alt in "CG":
+        assert_conflict(reader.resolve_locus_genotype("1", 100, "A", alt))
+
+
+@pytest.mark.parametrize("other", ["0/1:30:.:.", "0/1:30:3:.", "0/1:2:80:."])
+def test_only_measured_eligible_rows_can_contribute_to_a_merged_call(read_calls, other):
+    reader = read_calls((100, "A", "C", "0/1:30:80:."), (100, "A", "G", other))
+    target = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert target["support_status"] == "supported"
+    assert target["site_observation"]["allele_bases"] == ["A", "C"]
+    assert target["site_observation"]["alt_allele_count"] == 1
+    weak = reader.resolve_locus_genotype("1", 100, "A", "G")
+    assert weak["support_status"] in {"weak", "unknown"}
+    assert weak["site_observation"]["allele_bases"] == ["A", "G"]
+    assert weak["accepted_report_evidence_classes"] == []

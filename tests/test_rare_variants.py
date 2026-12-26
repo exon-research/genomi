@@ -425,7 +425,10 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
             ("conflict", "43045712 . C T . PASS . GT:DP:GQ 0/0:30:80", "1/1:30:80", "conflicting_calls_at_position"),
             ("overlap", "43045710 . ACCAA A . PASS . GT:DP:GQ 0/1:30:80", "0/1:30:80", "conflicting_calls_at_position"),
             ("depth", "", "1/1:0:1", "low_depth"),
-            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "missing_genotype_quality"),
+            ("unmeasured", "", "1/1:30:.", "missing_genotype_quality"),
+            # Two copies of T plus a competing G cannot fit a diploid call,
+            # even when the quality of the T call is missing.
+            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "conflicting_calls_at_position"),
         ]
         for name, extra, sample, reason in cases:
             with self.subTest(name=name):

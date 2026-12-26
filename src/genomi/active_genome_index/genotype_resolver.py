@@ -9,6 +9,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
 from .allele_depths import allele_depth_evidence
+from .anchor_calls import AnchorCall, phase_set, reconcile_calls
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -126,10 +127,22 @@ def resolve_locus_genotype_from_records(
                     "reference_call_supported": False, "allele_bases": [],
                 },
             )
+    consensus: dict[int, tuple[str, ...]] = {}
     if len(records) > 1:
-        conflict = _discordant_calls(records, pos, ref, alt)
-        if conflict:
-            return conflict
+        for sample, observations in _anchor_calls(records, pos).items():
+            if len(observations) < 2:
+                continue
+            # Even an unmeasured passing GT can contradict a claim. Only
+            # independently qualified variants can contribute new copies.
+            calls = [call for _, call in observations]
+            if reconcile_calls(calls) is None:
+                return _conflicting_calls(records, calls)
+            eligible = [
+                call for row, call in observations if row.get("is_variant")
+                and reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
+            ]
+            if len(eligible) > 1 and (resolved := reconcile_calls(eligible)):
+                consensus[sample] = resolved
     array_records = [
         record
         for record in records
@@ -189,6 +202,7 @@ def resolve_locus_genotype_from_records(
             min_genotype_quality=min_genotype_quality,
             matched_by="exact_variant",
             records=records,
+            consensus=consensus.get(int(record.get("sample_index") or 0)),
         )
 
     overlapping_complex_variants = [
@@ -197,9 +211,16 @@ def resolve_locus_genotype_from_records(
         if record.get("is_variant")
         and int(record.get("pos") or 0) <= int(pos) <= int(record.get("end") or 0)
         and _record_has_complex_allele(record)
+        # A different insertion at this exact anchor is an observed GT,
+        # but it cannot be projected into a substitution or rule one out.
+        and not (record["pos"] == pos and record["ref"] == ref and len(ref) == 1)
     ]
     if overlapping_complex_variants:
-        record = _best_record(overlapping_complex_variants)
+        record = preferred_call(overlapping_complex_variants)
+        if len(records) > 1 and len(ref) == len(alt) == 1:
+            conflict = _projection_conflict(records, record, pos, ref)
+            if conflict:
+                return conflict
         return _classify_projected_variant_record(
             record,
             target_pos=pos,
@@ -228,6 +249,7 @@ def resolve_locus_genotype_from_records(
             min_genotype_quality=min_genotype_quality,
             matched_by="same_site_variant",
             records=records,
+            consensus=consensus.get(int(record.get("sample_index") or 0)),
             limitation=(
                 "A variant record exists at the site, but the exact target ref/alt was not observed in that row."
             ),
@@ -321,33 +343,82 @@ def _classify_no_call_record(record: dict[str, Any], *, records: list[dict[str, 
     )
 
 
-def _discordant_calls(records: list[dict[str, Any]], pos: int, ref: str, alt: str) -> dict[str, Any] | None:
-    """Compare unphased calls for the same target, including explicit 0/0 rows."""
-    by_sample: dict[int, set[tuple[str, ...]]] = {}
+def _anchor_calls(
+    records: list[dict[str, Any]], pos: int,
+) -> dict[int, list[tuple[dict[str, Any], AnchorCall]]]:
+    """Compare passing calls per sample, including explicit zero-copy rows."""
+    by_sample: dict[int, list[tuple[dict[str, Any], AnchorCall]]] = {}
     for row in records:
         if row.get("pos") != pos or not is_passing_call(row.get("filter"), row.get("sample")):
             continue
+        genotype = str(row.get("genotype") or "")
         if is_array_genotype_record(row):
             bases = array_genotype_bases(row)
-        elif row.get("ref") == ref and alt in (row.get("alts") or []):
-            bases = _genotype_allele_bases(str(row.get("genotype") or ""), ref, row["alts"])
+            call = AnchorCall(tuple(bases or ()), None, (), None)
         else:
-            continue
-        if bases:
-            by_sample.setdefault(int(row.get("sample_index") or 0), set()).add(tuple(sorted(bases)))
-    calls = next((calls for calls in by_sample.values() if len(calls) > 1), None)
-    if not calls:
-        return None
+            if not (row.get("is_variant") or is_reference_block_record(row)):
+                continue
+            alleles = _genotype_allele_bases(genotype, row["ref"], row["alts"])
+            call = AnchorCall(
+                tuple(alleles), row["ref"], tuple(row["alts"]), phase_set(genotype, row.get("sample") or {})
+            )
+        if call.bases:
+            sample = int(row.get("sample_index") or 0)
+            by_sample.setdefault(sample, []).append((row, call))
+    return by_sample
+
+
+def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -> dict[str, Any]:
+    observed = {"/".join(sorted(call.bases)) for call in calls}
+    if len(observed) == 1:
+        phased = {"|".join(call.bases) for call in calls if call.phase_set is not None}
+        if len(phased) > 1:
+            observed = phased
     return _support_payload(
-        "unknown", "genotype_support_unknown", "Conflicting genotypes at the same allele.",
+        "unknown", "genotype_support_unknown", "Conflicting genotypes at the same locus.",
         record=None, alt_allele_count=None, matched_records=records,
         site_observation={
             "site_status": "conflicting_genotypes",
-            "record_type": "consumer_array" if is_array_genotype_record(records[0]) else "variant",
+            "record_type": "consumer_array" if all(call.ref is None for call in calls) else "variant",
             "reference_call_supported": False, "allele_bases": [],
-            "observed_genotypes": ["/".join(call) for call in sorted(calls)],
+            "observed_genotypes": sorted(observed),
         },
     )
+
+
+def _projection_conflict(
+    records: list[dict[str, Any]], selected: dict[str, Any], pos: int, ref: str,
+) -> dict[str, Any] | None:
+    """Independent overlapping substitutions must agree on the whole projected GT."""
+    calls = []
+    for row in records:
+        if (not row.get("is_variant") or row.get("sample_index") != selected.get("sample_index")
+                or not row["pos"] <= pos <= row["end"]
+                or not is_passing_call(row.get("filter"), row.get("sample"))):
+            continue
+        offset = pos - row["pos"]
+        if row["ref"][offset:offset + 1] != ref:
+            return _reference_mismatch(row, records, row["ref"][offset:offset + 1])
+        bases = _project_genotype_bases_at_locus(
+            row["genotype"], row["ref"], row["alts"], record_pos=row["pos"], target_pos=pos
+        )
+        if not bases:
+            return _unresolved_complex_projection(
+                row, records,
+                _site_observation(
+                    row, matched_by="overlapping_variant_projection", allele_bases=[], alt_allele_count=None,
+                    reference_call_supported=False, status="complex_projection_unresolved",
+                    limitation="overlapping_variant", record_type="complex_projection",
+                ),
+            )
+        calls.append(AnchorCall(
+            tuple(bases), ref, tuple(set(bases) - {ref}), phase_set(row["genotype"], row.get("sample") or {})
+        ))
+    if len(calls) > 1 and (
+        len({tuple(sorted(call.bases)) for call in calls}) > 1 or reconcile_calls(calls) is None
+    ):
+        return _conflicting_calls(records, calls)
+    return None
 
 
 def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
@@ -375,12 +446,19 @@ def _classify_variant_record(
     min_genotype_quality: int,
     matched_by: str,
     records: list[dict[str, Any]],
+    consensus: tuple[str, ...] | None = None,
     limitation: str | None = None,
 ) -> dict[str, Any]:
     weak_reason = _weak_call_reason(record, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
     genotype = str(record.get("genotype") or "")
     alts = [str(alt) for alt in (record.get("alts") or [])]
     allele_bases = _genotype_allele_bases(genotype, str(record.get("ref") or ""), alts)
+    merged = (
+        consensus is not None and tuple(sorted(allele_bases)) != consensus and weak_reason is None
+        and record.get("depth") is not None and record.get("genotype_quality") is not None
+    )
+    if merged:
+        allele_bases = list(consensus)
     alt_allele_count = allele_bases.count(target_alt)
     site_observation = _site_observation(
         record,
@@ -397,6 +475,16 @@ def _classify_variant_record(
         status="variant",
         limitation=limitation,
     )
+    if merged:
+        # The selected GT indexes only its own ALT vector. Preserve it under
+        # source_record, but never invent a phase across independent rows.
+        site_observation["observed_genotype"] = "/".join(allele_bases)
+    if target_alt not in alts and {target_alt, target_ref, *allele_bases} - {"A", "C", "G", "T"}:
+        site_observation.update(reference_call_supported=False, alt_allele_count=None)
+        return _support_payload(
+            "unknown", "genotype_support_unknown", "The requested allele is outside the observed allele model.",
+            record=record, alt_allele_count=None, matched_records=records, site_observation=site_observation,
+        )
     return _call_support(
         record, records, site_observation, alt_allele_count, weak_reason,
         absent=limitation or "The site is represented, but this target alternate allele is not carried by the sample.",
@@ -751,6 +839,12 @@ def _best_record(records: list[dict[str, Any]]) -> dict[str, Any]:
             not is_passing_call(item.get("filter"), item.get("sample")),
             -int(item.get("depth") or 0),
             -int(item.get("genotype_quality") or 0),
+            int(item.get("sample_index") or 0),
+            int(item.get("pos") or 0),
+            str(item.get("ref") or ""),
+            tuple(item.get("alts") or ()),
+            str(item.get("genotype") or ""),
+            str(item.get("id") or ""),
         ),
     )[0]
 
