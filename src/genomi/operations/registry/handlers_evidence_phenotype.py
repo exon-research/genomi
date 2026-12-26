@@ -357,6 +357,16 @@ def _trait_retrieve_gene_records(params: JsonObject) -> JsonObject:
     )
 
 
+def _gwas_compare_variant_context(params: JsonObject) -> JsonObject:
+    return intent_research.compare_gwas_variant_context(
+        _str(params, "phenotype"),
+        _list_str(params, "variants"),
+        association_limit=_int(params, "association_limit", 200),
+        api_url=params.get("api_url"),
+        semantic_context=params.get("semantic_context"),
+    )
+
+
 def _gwas_compare_trait_gene_evidence(params: JsonObject) -> JsonObject:
     evidence_intent = _str(params, "evidence_intent", gwas.GWAS_GENE_FIELD_EVIDENCE_INTENT)
     if evidence_intent != gwas.GWAS_GENE_FIELD_EVIDENCE_INTENT:

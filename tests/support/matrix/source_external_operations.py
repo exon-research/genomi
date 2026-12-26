@@ -229,7 +229,7 @@ def _assert_functional_genomics_fetchers(
     testcase.assertEqual(records["coverage_state"], "data_returned", records)
 
     with mock.patch(
-        "genomi.operations.registry.geo.query_geo_datasets",
+        "genomi.capabilities.functional_genomics.geo.query_geo_datasets",
         return_value={
             "status": "geo_metadata_found",
             "coverage_state": "metadata_only",

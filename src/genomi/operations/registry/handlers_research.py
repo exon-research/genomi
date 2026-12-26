@@ -13,6 +13,10 @@ from .errors import JsonObject, OperationError
 from .validation import require_params_in_input_schema
 
 
+def _research_list_sources(params: JsonObject) -> JsonObject:
+    return intent_research.source_catalog(target_type=params.get("target_type"), source_id=params.get("source_id"))
+
+
 def _inspect_publications(params: JsonObject) -> JsonObject:
     from ...capabilities.research.publications import inspect_publications
 

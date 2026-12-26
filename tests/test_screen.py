@@ -350,7 +350,7 @@ class ScreenGeneTests(unittest.TestCase):
 
     def test_query_geo_operation_dispatches(self) -> None:
         with mock.patch(
-            "genomi.operations.registry.geo.query_geo_datasets",
+            "genomi.capabilities.functional_genomics.geo.query_geo_datasets",
             return_value={
                 "status": "geo_metadata_found",
                 "coverage_state": "metadata_only",

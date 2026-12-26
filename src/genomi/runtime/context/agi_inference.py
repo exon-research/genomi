@@ -6,7 +6,6 @@ from pathlib import Path
 
 from ...active_genome_index.active_genome_index import default_agi_path
 from ...active_genome_index.identity import read_agi_snapshot_identity
-from ...active_genome_index.source_intake.published import published_cache
 from ...active_genome_index.revisions import immutable_agi_revision_path, materialize_immutable_agi_revision
 from ..paths import (
     ACTIVE_GENOME_INDEX_DB_NAME,
@@ -64,6 +63,8 @@ def infer_agi_record(
     if is_vcf and not resolved_agi_path.exists() and resolved_agi_path.resolve() == default_agi.resolve():
         digest = vcf_content_hash(agi_intake_path)
         if digest:
+            from ...active_genome_index.source_intake.published import published_cache
+
             resolved_agi_path = published_cache(
                 default_agi, digest, agi_id=sample_slug, agi_format=effective_format, root=root
             ) or resolved_agi_path

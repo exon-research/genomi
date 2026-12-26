@@ -185,7 +185,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
         expected_shared = str(self.genomi_home / "shared-evidence.sqlite")
 
         with mock.patch(
-            "genomi.operations.pgx.review_medication_interaction",
+            "genomi.capabilities.pharmacogenomics.review.review_medication_interaction",
             return_value={"status": "completed"},
         ) as review:
             call_operation("pharmacogenomics.review_medication", {"drug": "clopidogrel"})
@@ -224,7 +224,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
                 self.approve_access()
 
                 with mock.patch(
-                    "genomi.operations.pgx.review_medication_interaction",
+                    "genomi.capabilities.pharmacogenomics.review.review_medication_interaction",
                     return_value={"status": "completed"},
                 ) as review:
                     call_operation("pharmacogenomics.review_medication", {"drug": "clopidogrel"})
@@ -265,7 +265,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
                 expected_shared = str(self.genomi_home / "shared-evidence.sqlite")
 
                 with mock.patch(
-                    "genomi.operations.pgx.review_medication_interaction",
+                    "genomi.capabilities.pharmacogenomics.review.review_medication_interaction",
                     return_value={"status": "completed"},
                 ) as review:
                     call_operation(
@@ -312,11 +312,11 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
 
                 with (
                     mock.patch(
-                        "genomi.operations.static_annotation.match_static_clinvar_from_active_genome_index",
+                        "genomi.capabilities.clinvar.static_annotation.match_static_clinvar_from_active_genome_index",
                         return_value={"status": "completed", "output": str(matches)},
                     ) as materialize,
                     mock.patch(
-                        "genomi.operations.static_annotation.scan_static_candidates",
+                        "genomi.capabilities.clinvar.static_annotation.scan_static_candidates",
                         return_value={"status": "completed", "input": str(matches)},
                     ) as scan,
                 ):

@@ -5,7 +5,6 @@ from pathlib import Path
 from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.read_scope import bind_snapshot
 from ...runtime.job_context import require_job_revision
-from ...active_genome_index.source_intake.published import finish_publication
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
@@ -180,6 +179,8 @@ def _remember_source_result(
     set_default_user: bool = False,
     archive_seal=None,
 ) -> JsonObject:
+    from ...active_genome_index.source_intake.published import finish_publication
+
     try:
         active = runtime_context.set_active_agi_from_source(
             agi_intake_source_path,

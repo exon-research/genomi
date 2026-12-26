@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import (
+from ..registry.handlers_pgx import (
     _clinpgx_lookup,
     _fda_pgx_lookup,
     _pgx_gene_requirements,

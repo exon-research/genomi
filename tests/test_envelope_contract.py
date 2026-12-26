@@ -18,10 +18,12 @@ minimal representative result and asserts:
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from genomi import operations as ops
 from genomi.evidence import envelope as env
+from genomi.operations.registry.table import _OPERATION_BY_NAME
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -30,28 +32,12 @@ class DispatchEnvelopeContractTests(GenomiRuntimeTestCase):
     def _call_with_stub(self, name: str, stub_result: dict[str, Any]) -> dict[str, Any]:
         """Replace the registered handler with a stub, dispatch, restore."""
         operation = ops.get_operation(name)
-        new = ops.Operation(
-            name=operation.name,
-            description=operation.description,
-            input_schema=operation.input_schema,
-            handler=lambda _params, _stub=stub_result: dict(_stub),
-            skill=operation.skill,
-            area=operation.area,
-            requires=operation.requires,
-            produces=operation.produces,
-            context_optional=operation.context_optional,
-            privacy_scope=operation.privacy_scope,
-            operation_scope=operation.operation_scope,
-            mutating=operation.mutating,
-            external_io=operation.external_io,
-            data_access=operation.data_access,
-            agi_need=operation.agi_need,
-        )
-        ops._OPERATION_BY_NAME[name] = new
+        new = replace(operation, implementation=lambda _params: dict(stub_result))
+        _OPERATION_BY_NAME[name] = new
         try:
             return ops.call_operation(name, {})
         finally:
-            ops._OPERATION_BY_NAME[name] = operation
+            _OPERATION_BY_NAME[name] = operation
 
     def test_every_evidence_op_gets_envelope_with_positive_result(self) -> None:
         for name in sorted(ops.EVIDENCE_PRODUCING_OPERATIONS):
@@ -98,7 +84,7 @@ class DispatchEnvelopeContractTests(GenomiRuntimeTestCase):
                 self.assertIn("source_unavailable:retry_or_use_alternate_source", envelope["guidance"])
 
     def test_every_operation_failure_like_result_gets_same_envelope_guidance(self) -> None:
-        for name in sorted(ops._OPERATION_BY_NAME):
+        for name in sorted(_OPERATION_BY_NAME):
             with self.subTest(op=name):
                 result = self._call_with_stub(
                     name,
@@ -207,7 +193,7 @@ class DispatchEnvelopeContractTests(GenomiRuntimeTestCase):
         self.assertNotEqual(envelope["finding_state"], env.EVIDENCE_PRESENT)
 
     def test_allowlist_only_names_known_operations(self) -> None:
-        known = set(ops._OPERATION_BY_NAME.keys())
+        known = set(_OPERATION_BY_NAME.keys())
         for name in ops.EVIDENCE_PRODUCING_OPERATIONS:
             self.assertIn(name, known, f"EVIDENCE_PRODUCING_OPERATIONS references unknown op {name!r}")
 
