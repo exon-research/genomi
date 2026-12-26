@@ -55,7 +55,8 @@ class Callsets:
     iter_alleles() scans without a target list. join_sites() takes a table
     or Python iterable. query() returns overlapping observations by label.
 
-    Pass samples={"label": "column"} for multi-sample files. Supply only files you
+    Pass samples={"label": "column"} for multi-sample files. For many columns
+    at once, use GenotypePanel.batches instead. Supply only files you
     are authorized to read. Each label is independent. No profile, registry,
     network or stored session is consulted or changed. Use GenomeTables for a
     registered genome. Check index provenance before use. Older indexes are

@@ -1,0 +1,222 @@
+"""Public Python workflow for a local multi-sample, multi-ploidy VCF."""
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pysam
+import pytest
+
+from genomi import GenotypePanel
+from tests.test_callsets import indexed
+
+
+@pytest.fixture
+def cohort(tmp_path):
+    return indexed(
+        tmp_path,
+        "local",
+        [
+            "chr2 10 a A G,C 60 PASS AN=5 GT 1|2 2/0 .|.",
+            "chr2 11 b C . . q10 . GT:FT:DP 0/0:PASS:12 .:q10 0/.:.:.",
+            "chr2 11 c C T . PASS AC=3 GT:PS:AD .:.:. 1|0:5:6,8 1/1:.:0,7",
+            "chr2 19 d AC A . . . GT 0|1 1/1 1/0",
+            "chr2 21 e A <DEL> . PASS END=24 DP 9 10 21",
+            "chrM 2 f T A . PASS . GT 1 0 .",
+        ],
+        names=("A", "B", "C"),
+        csi=True,
+    )
+
+
+def test_dosage_and_genotype_quality_are_separate(cohort):
+    with GenotypePanel(cohort, genome_build="GRCh38") as panel:
+        assert panel.samples == ("A", "B", "C")
+        assert panel.genome_build == "GRCh38"
+        assert panel.header_build == "GRCh38"
+        assert panel.contigs == ("chr2", "chrM")
+        first, second = panel.batches()
+        assert not list(panel.batches("22"))
+        assert not list(panel.batches(2, 20, 20))
+        assert not list(panel.batches(2, 22, 24))
+    assert first.chrom == "chr2"
+    assert first.pos.tolist() == [10, 11, 11, 19, 21]
+    assert first.ids.tolist() == list("abcde")
+    assert first.ref.tolist() == ["A", "C", "C", "AC", "A"]
+    assert first.alt.tolist() == ["G,C", ".", "T", "A", "<DEL>"]
+    assert first.qual.tolist() == ["60", ".", ".", ".", "."]
+    assert first.filters.tolist() == ["PASS", "q10", "PASS", ".", "PASS"]
+    assert first.gt[0].tolist() == [[1, 2], [2, 0], [-1, -1]]
+    assert first.phase[0].tolist() == [[-1, 1], [-1, 0], [-1, 1]]
+    assert first.called[0].tolist() == [True, True, False]
+    assert first.phased[0].tolist() == [True, False, True]
+    assert first.field("FT")[1].tolist() == ["PASS", "q10", "."]
+    assert first.field("DP")[1].tolist() == ["12", None, "."]
+    assert first.field("AD")[2].tolist() == [".", "6,8", "0,7"]
+    assert first.field("PS")[2].tolist() == [".", "5", "."]
+    assert first.field("GT")[4].tolist() == [None] * 3
+    assert first.ploidy[1].tolist() == [2, 1, 2]
+    assert first.ploidy[4].tolist() == [0, 0, 0]
+    np.testing.assert_equal(first.dosage()[0], [1, 0, np.nan])
+    np.testing.assert_equal(first.dosage(2)[0], [1, 1, np.nan])
+    np.testing.assert_equal(first.dosage(np.int64(0))[1], [2, np.nan, np.nan])
+    assert np.isnan(first.dosage()[1]).all()
+    assert np.isnan(first.dosage()[4]).all()
+    assert np.isnan(first.dosage(2)[2:]).all()
+    assert second.chrom == "chrM"
+    assert second.gt.shape == (1, 3, 1)
+    np.testing.assert_equal(second.dosage(), [[1, 0, np.nan]])
+
+
+def test_subset_reorder_does_not_recompute_info_or_mutate_state(cohort):
+    sample_order = ["C", "A"]
+    panel = GenotypePanel(cohort, genome_build="GRCh38", samples=sample_order)
+    sample_order.reverse()
+    for _ in range(2):
+        with panel:
+            batches = panel.batches("2", 10, 11, batch_size=1)
+            batch = next(batches)
+            assert batch.samples == ("C", "A")
+            assert batch.info.tolist() == ["AN=5"]
+            assert batch.field("GT").tolist() == [[".|.", "1|2"]]
+            nested = next(panel.batches("MT"))
+            assert nested.field("GT").tolist() == [[".", "1"]]
+            assert [b.ids[0] for b in batches] == ["b", "c"]
+        with pytest.raises(RuntimeError, match="with block"):
+            next(panel.batches())
+
+
+def test_phasing_syntax_and_large_allele_indices(tmp_path):
+    alt = ",".join(f"<X{i}>" for i in range(256))
+    source = indexed(
+        tmp_path,
+        "variable",
+        [
+            f"1 2 b A {alt} . PASS . GT:PS |0/3|256|.:. 0/10:3",
+            "1 3 c G T,C . PASS . GT 0|1|2 /1|2",
+            "1 4 d G T,C . PASS . GT 0|1 ./2",
+            "1 5 e C * . PASS . GT 1 0/0/0/0/1",
+        ],
+        names=("A", "B"),
+    )
+    with GenotypePanel(source, genome_build="GRCh38") as panel:
+        (b,) = panel.batches(1)
+    assert b.gt.shape == (4, 2, 5)
+    assert b.gt[0].tolist() == [[0, 3, 256, -1, -2], [0, 10, -2, -2, -2]]
+    assert b.phase[0].tolist() == [[1, 0, 1, 1, -2], [-1, 0, -2, -2, -2]]
+    assert b.phased[1].tolist() == [True, False]
+    assert b.ploidy.tolist() == [[4, 2], [3, 2], [2, 2], [1, 5]]
+    assert b.called.tolist() == [
+        [False, True],
+        [True, True],
+        [True, False],
+        [True, True],
+    ]
+    np.testing.assert_equal(b.dosage(256)[0], [np.nan, 0])
+    np.testing.assert_equal(b.dosage(1)[3], [1, 1])
+    assert b.field("GT")[0, 0] == "|0/3|256|."
+
+
+def test_agreement_with_separate_vcf_reader(cohort):
+    with (
+        GenotypePanel(cohort, genome_build="GRCh38", samples=["B", "A"]) as panel,
+        pysam.VariantFile(str(cohort)) as f,
+    ):
+        expected = list(f)
+        assert len(expected) == 6
+        observed = 0
+        for b in panel.batches(batch_size=2):
+            for i, pos in enumerate(b.pos):
+                r = expected[observed]
+                observed += 1
+                assert (b.chrom, pos, b.ids[i]) == (r.contig, r.pos, r.id)
+                for j, name in enumerate(b.samples):
+                    gt = r.samples[name].get("GT") or ()
+                    assert b.ploidy[i, j] == len(gt)
+                    assert [x for x in b.gt[i, j] if x != -2] == [
+                        x if x is not None else -1 for x in gt
+                    ]
+        assert observed == len(expected)
+
+
+@pytest.mark.parametrize(
+    "fmt,raw",
+    [
+        ("GT", "3/0"),
+        ("GT", "0|12"),
+        ("GT", "0./"),
+        ("GT", "-/1"),
+        ("GT", "0//1"),
+        ("GT", "00:"),
+        ("GT:DP", "2/3:10"),
+        ("GT:GT", "0/0:1/1"),
+        ("DP:GT", "3:0/1"),
+        ("GT", "0/0:6"),
+        ("GT", "0+1"),
+        ("GT", "/"),
+        ("GT", "0|"),
+    ],
+)
+def test_malformed_calls_rejected(tmp_path, fmt, raw):
+    f = indexed(tmp_path, "bad", [f"1 1 . C A,G . . . {fmt} {raw}"])
+    with GenotypePanel(f, genome_build="GRCh38") as p, pytest.raises(ValueError):
+        next(p.batches())
+
+
+def test_sample_number_is_checked_before_projection(tmp_path):
+    f = indexed(tmp_path, "bad", ["1 1 . C A . . . GT 0/1 1/1"], names=("Only",))
+    with (
+        GenotypePanel(f, genome_build="GRCh38", samples=["Only"]) as p,
+        pytest.raises(ValueError, match="sample count"),
+    ):
+        next(p.batches())
+
+
+def test_validate_inputs_and_limits(cohort):
+    for samples in ("A", [], ["A", "A"], ["UNKNOWN"], [""]):
+        with (
+            pytest.raises(ValueError),
+            GenotypePanel(cohort, genome_build="GRCh38", samples=samples),
+        ):
+            pass
+    with pytest.raises(ValueError), GenotypePanel(cohort, genome_build="GRCh37"):
+        pass
+    with GenotypePanel(cohort, genome_build="GRCh38") as p:
+        for kwargs in (
+            dict(start=3),
+            dict(chrom=1, start=0),
+            dict(chrom=2, start=5, end=4),
+            dict(chrom=" "),
+            dict(chrom=True),
+            dict(batch_size=False),
+            dict(batch_size=-1),
+        ):
+            with pytest.raises(ValueError):
+                list(p.batches(**kwargs))
+        b = next(p.batches())
+        for bad in (False, -1, 1.5, "0"):
+            with pytest.raises(ValueError):
+                b.dosage(bad)
+        for name in ("", ".", "GT:DP"):
+            with pytest.raises(ValueError):
+                b.field(name)
+
+
+def test_recheck_index_and_vcf(cohort):
+    index = Path(str(cohort) + ".csi")
+    with GenotypePanel(cohort, genome_build="GRCh38") as p:
+        batches = p.batches(batch_size=1)
+        assert next(batches).ids.tolist() == ["a"]
+        os.utime(index, ns=(1, 1))
+        with pytest.raises(ValueError, match="changed"):
+            next(batches)
+    with (
+        pytest.raises(ValueError, match="older"),
+        GenotypePanel(cohort, genome_build="GRCh38"),
+    ):
+        pass
+    with GenotypePanel(cohort, genome_build="GRCh38", allow_older_index=True) as p:
+        with cohort.open("ab") as f:
+            f.write(b"change")
+        with pytest.raises(ValueError, match="changed"):
+            next(p.batches())

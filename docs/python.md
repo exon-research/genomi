@@ -1,9 +1,51 @@
-# Compare local callsets in Python
+# Analyze local VCFs in Python
 
-Use `Callsets` for files you explicitly supply in this process. For a registered
-genome, [GenomeTables](architecture-audit/README.md) reads the approved snapshot
-and exports annotation matches and score evidence. Opening `Callsets` leaves the
-registry and active genome alone.
+Use `GenotypePanel` to read many samples in one VCF and `Callsets` to compare
+records across files. Both work on files you explicitly supply, without
+changing the active genome. Only open data you have permission to read.
+For a registered genome, [GenomeTables](architecture-audit/README.md) reads
+the approved snapshot and exports annotation matches and score evidence.
+
+## Read a multi-sample VCF into NumPy
+
+```python
+from genomi import GenotypePanel
+
+with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
+    print(panel.header_build, panel.contigs, panel.samples)
+    for batch in panel.batches("1", 100, 5000):
+        print(batch.chrom, batch.pos, batch.ref, batch.alt)
+        print(batch.gt.shape, batch.ploidy, batch.phased)
+        print(batch.dosage(1), batch.filters, batch.field("FT"))
+```
+
+By default each batch contains up to 512 records from one contig, with every
+sample in header order. Pass `samples=["b", "a"]` to the constructor to select
+and order columns. Use `panel.batches(batch_size=128)` to read the entire
+index in smaller batches. A region selects one-based inclusive POS, including
+aliases such as `chr1`. Duplicates remain separate. An empty result does not
+establish a genotype.
+
+- `gt[record, sample, copy]` contains VCF allele indices. Zero denotes REF.
+  Positive indices refer to that record's ALT list in order. A dot is −1.
+  Absent slots are −2. Ploidy counts the encoded slots, including dots.
+  With no GT in FORMAT all slots are absent and ploidy is zero.
+- `dosage(i)` counts copies for a specific index, including symbolic entries.
+  A missing or incomplete GT or an index absent from that row yields NaN.
+  `called` tests completeness only. Check site filters and sample FT separately.
+- `phase` has the same shape as `gt`. It stores 1 for a pipe, 0 for a slash,
+  −1 for an omitted first indicator and −2 for padding. `phased` marks
+  multi-copy calls with only phased separators. Check `called` and phase sets
+  such as `field("PS")` before comparing order across sites.
+- `field(name)` returns FORMAT strings or `None` for an omitted field.
+  Literal dots stay visible. Site fields `ids`, `qual`, `filters` and `info`
+  preserve the VCF text. INFO may summarize the original cohort even after
+  sample selection.
+
+Both readers require one adjacent tabix or CSI index and a declared genome
+build. See the index checks below.
+
+## Compare records across files
 
 ```python
 from genomi import Callsets

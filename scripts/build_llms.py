@@ -15,7 +15,7 @@ DOCS: list[tuple[str, str, str]] = [
     ("Core entry points", "docs/muse.md", "Muse setup and encrypted index transfers in either direction."),
     ("Core entry points", "SKILL.md", "Top-level Genomi skill contract and runtime axes."),
     ("Core entry points", "README.md", "Project overview, interfaces, architecture, examples, and verification."),
-    ("Core entry points", "docs/python.md", "Compare local VCFs, stream alleles and join site tables with BED coverage from Python."),
+    ("Core entry points", "docs/python.md", "Stream NumPy genotype matrices, compare local VCFs and join site tables with BED coverage from Python."),
     ("Conventions", "skills/conventions/context-routing.md", "Index home, users, scoped access, and Active Genome Index selection rules."),
     ("Conventions", "skills/conventions/evidence-quality.md", "Evidence classes, source precedence, and citation discipline."),
     ("Conventions", "skills/_output-rules.md", "User-facing answer shape and safety language."),

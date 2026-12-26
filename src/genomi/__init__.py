@@ -1,5 +1,6 @@
 """Genomi for local genome analysis.
 
+GenotypePanel streams NumPy matrices from a multi-sample VCF.
 Callsets compares indexed VCFs and BED masks directly in Python. GenomeTables
 joins sites and exports annotation and score evidence for one approved genome.
 """
@@ -8,9 +9,10 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .callsets import Callsets
+    from .panel import GenotypePanel
     from .tables import GenomeTables
 
-__all__ = ["Callsets", "GenomeTables", "__version__"]
+__all__ = ["Callsets", "GenomeTables", "GenotypePanel", "__version__"]
 __version__ = "0.1.0"
 
 
@@ -23,6 +25,10 @@ def __getattr__(name: str):
         from .tables import GenomeTables
 
         return GenomeTables
+    if name == "GenotypePanel":
+        from .panel import GenotypePanel
+
+        return GenotypePanel
     raise AttributeError(name)
 
 

@@ -1,0 +1,181 @@
+"""Decode one batch of selected VCF columns to sample-aligned NumPy arrays."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .sample_fields import allele_cardinality, format_keys, parse_sample
+
+_MISSING = -1
+_PAD = -2
+_GT = re.compile(r"[/|]?(?:[0-9]+|\.)(?:[/|](?:[0-9]+|\.))*")
+_COPY = re.compile(r"([/|]?)([0-9]+|\.)")
+_PHASE = {"": -1, "/": 0, "|": 1}
+
+
+@dataclass(frozen=True, eq=False)
+class GenotypeBatch:
+    """Records by samples, in original row order and requested sample order.
+
+    gt[row, sample, copy] holds the VCF allele index (0 = REF), -1 for an
+    explicit missing allele or -2 for padding. No GT means all padding.
+    phase uses the same shape with 1 for |, 0 for /, -1 where the first
+    indicator was omitted and -2 for padding. Keep PS, PSL and other phase
+    metadata when interpreting order across records. FORMAT and INFO
+    strings are as supplied, including any original cohort statistics.
+    """
+
+    chrom: str
+    samples: tuple[str, ...]
+    pos: np.ndarray
+    ids: np.ndarray
+    ref: np.ndarray
+    alt: np.ndarray
+    qual: np.ndarray
+    filters: np.ndarray
+    info: np.ndarray
+    formats: np.ndarray
+    gt: np.ndarray
+    phase: np.ndarray
+    _values: tuple[str, ...] = field(repr=False)
+    _allele_count: np.ndarray = field(repr=False)
+
+    @property
+    def ploidy(self) -> np.ndarray:
+        """Encoded GT slots, including dots. Zero if GT is absent."""
+        return (self.gt != _PAD).sum(axis=2)
+
+    @property
+    def called(self) -> np.ndarray:
+        """Complete GT at any ploidy, independent of FILTER and FORMAT/FT."""
+        return (self.gt[:, :, 0] >= 0) & ~(self.gt == _MISSING).any(axis=2)
+
+    @property
+    def phased(self) -> np.ndarray:
+        """Multi-copy GT with only phased separators. Check called separately."""
+        return (self.ploidy > 1) & ~(self.phase == 0).any(axis=2)
+
+    def dosage(self, allele: int = 1) -> np.ndarray:
+        """Count copies of this allele index per record and sample.
+
+        Return NaN where GT is absent, incomplete or the index does not exist
+        on that row. Includes filtered and symbolic calls as recorded.
+        """
+        if (
+            isinstance(allele, (bool, np.bool_))
+            or not isinstance(allele, (int, np.integer))
+            or allele < 0
+        ):
+            raise ValueError("Supply a nonnegative allele index.")
+        values = (self.gt == int(allele)).sum(axis=2, dtype=np.float64)
+        values[~self.called] = np.nan
+        values[self._allele_count <= int(allele), :] = np.nan
+        return values
+
+    def field(self, name: str) -> np.ndarray:
+        """Return one FORMAT field. Preserve literal dots. None means omitted."""
+        if not isinstance(name, str) or not name or ":" in name or name == ".":
+            raise ValueError("Supply one FORMAT key.")
+        format_keys(name)
+        result = np.full(self.gt.shape[:2], None, dtype=object)
+        for i, (fmt, raw) in enumerate(zip(self.formats, self._values, strict=True)):
+            keys = format_keys(fmt)
+            if name in keys:
+                col = keys.index(name)
+                for j, value in enumerate(raw.split("\t")):
+                    cells = value.split(":")
+                    if col < len(cells):
+                        result[i, j] = cells[col]
+        return result
+
+
+def _diploid(raw: list[str], width: int) -> np.ndarray | None:
+    """Decode fixed-width, GT-only diploids together. Validate all four bytes."""
+    buf = ("\t".join(raw) + "\t").encode("ascii")
+    cells = np.frombuffer(buf, dtype=np.uint8).reshape(len(raw), width, 4)
+    if not (cells[:, :, 3] == 9).all():
+        return None
+    sep = cells[:, :, 1]
+    if not ((sep == 47) | (sep == 124)).all():
+        return None
+    codes = cells[:, :, ::2]
+    if not ((codes == 46) | ((codes >= 48) & (codes <= 57))).all():
+        return None
+    return cells
+
+
+def _decode(
+    formats: tuple[str, ...], values: tuple[str, ...], counts: np.ndarray, width: int
+):
+    shape = (len(values), width, 2)
+    gt = np.full(shape, _PAD, dtype=np.int32)
+    phase = np.full(shape, _PAD, dtype=np.int8)
+    size = 1
+    fast = [
+        i
+        for i, (fmt, raw) in enumerate(zip(formats, values, strict=True))
+        if fmt == "GT" and len(raw) == width * 4 - 1 and raw.isascii()
+    ]
+    if fast:
+        cells = _diploid([values[i] for i in fast], width)
+        if cells is None:
+            fast = []
+        else:
+            codes = cells[:, :, ::2].astype(np.int32)
+            codes -= 48
+            codes[codes == -2] = _MISSING
+            if (codes >= counts[fast, None, None]).any():
+                raise ValueError("GT allele index exceeds the VCF allele list.")
+            gt[fast] = codes
+            phase[fast, :, 0] = -1
+            phase[fast, :, 1] = cells[:, :, 1] == 124
+            size = 2
+    for i in sorted(set(range(len(values))).difference(fast)):
+        fmt = formats[i]
+        format_keys(fmt)
+        for j, raw in enumerate(values[i].split("\t")):
+            if not raw:
+                raise ValueError("Missing sample field.")
+            token = parse_sample(fmt, raw).get("GT")
+            if token is None:
+                continue
+            if not _GT.fullmatch(token):
+                raise ValueError("Invalid VCF GT.")
+            for k, part in enumerate(_COPY.finditer(token)):
+                prefix, value = part.groups()
+                ix = _MISSING if value == "." else int(value)
+                if ix >= counts[i]:
+                    raise ValueError("GT allele index exceeds the VCF allele list.")
+                if k >= gt.shape[2]:
+                    pads = ((0, 0), (0, 0), (0, k))
+                    gt = np.pad(gt, pads, constant_values=_PAD)
+                    phase = np.pad(phase, pads, constant_values=_PAD)
+                gt[i, j, k] = ix
+                phase[i, j, k] = _PHASE[prefix]
+                size = max(size, k + 1)
+    return gt[:, :, :size], phase[:, :, :size]
+
+
+def genotype_batch(rows: list[list[str]], samples: tuple[str, ...]) -> GenotypeBatch:
+    """Rows contain nine site columns followed by the selected sample text."""
+    chrom, pos, ids, ref, alt, qual, filters, info, fmt, values = zip(
+        *rows, strict=True
+    )
+    counts = np.array([allele_cardinality(a) for a in alt])
+    gt, phase = _decode(fmt, values, counts, len(samples))
+    return GenotypeBatch(
+        chrom[0],
+        samples,
+        np.asarray(pos, dtype=np.int64),
+        *(
+            np.asarray(items, dtype=object)
+            for items in (ids, ref, alt, qual, filters, info, fmt)
+        ),
+        gt,
+        phase,
+        values,
+        counts,
+    )
