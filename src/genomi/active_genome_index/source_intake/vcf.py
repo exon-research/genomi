@@ -13,15 +13,17 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from ...runtime.static_dependencies import genome_build_is_assumed, resolve_genome_build
+from ...runtime.static_dependencies import _infer_genome_build_from_header, resolve_vcf_build
 from ..active_genome_index import (
+    ActiveGenomeIndexReader,
     active_genome_index_readiness,
+    active_genome_index_summary,
     append_reference_pass,
     connect_existing,
     create_active_genome_index,
     default_agi_path,
 )
-from .._agi_schema import _upsert_metadata
+from .._agi_schema import _active_genome_index_build_lock, _upsert_metadata
 from .._agi_build import _cached_active_genome_index_if_usable
 from .published import published_cache, release_completed_build, vcf_publication
 from ..canonical import _is_bgzip, build_canonical_bgzip
@@ -33,6 +35,31 @@ from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
 from .text_io import _compression_of, _read_head, open_genomic_binary
+
+
+def vcf_build_confirmed(reader: ActiveGenomeIndexReader) -> bool:
+    """The chosen assembly must be supported independently of an input BED."""
+    if not reader.genome_build or reader.genome_build == "auto":
+        return False
+    metadata = reader.summary()["metadata"]
+    if metadata.get("genome_build") != reader.genome_build:
+        return False
+    basis = metadata.get("genome_build_source")
+    if basis == "explicit":
+        return True
+    if basis == "assumed":
+        return False
+    return _infer_genome_build_from_header(reader.header()) == reader.genome_build
+
+
+def _record_build_source(agi_path: Path, snapshot: str, basis: str) -> None:
+    """Record provenance on the newly built work file, before publication."""
+    with _active_genome_index_build_lock(agi_path):
+        if read_agi_snapshot_identity(agi_path).get("agi_snapshot_id") != snapshot:
+            raise ValueError("agi_revision_changed")
+        with contextlib.closing(connect_existing(agi_path)) as connection:
+            _upsert_metadata(connection, "genome_build_source", basis)
+            connection.commit()
 
 
 def _parse_vcf_active_genome_index(
@@ -52,7 +79,30 @@ def _parse_vcf_active_genome_index(
     managed: bool = False,
 ) -> JsonObject:
     effective_agi_source_format = agi_source_format or detection.source_format
-    effective_build = resolve_genome_build(source_path, genome_build)
+    effective_build, basis = resolve_vcf_build(source_path, genome_build)
+    intake_content_sha256 = source_content_sha256(source_path)
+    agi_path = default_agi_path(source_path)
+    readiness = active_genome_index_readiness(agi_path)
+    cache = None
+    if managed:
+        cache = published_cache(
+            agi_path, intake_content_sha256,
+            agi_id=sample_slug_from_source(source_path, source_format=detection.source_format),
+            agi_format=detection.source_format, force=force,
+        )
+    previous = cache or (agi_path if readiness.get("variants_ready") else None)
+    if previous and not force:
+        metadata = active_genome_index_summary(previous)["metadata"]
+        same_input = metadata.get("source_content_sha256") == intake_content_sha256
+        prior_basis = metadata.get("genome_build_source")
+        if same_input and basis == "assumed" and prior_basis == "explicit":
+            # Preserve an earlier confirmation for exactly these bytes.
+            effective_build, basis = metadata["genome_build"], "explicit"
+        if (not same_input or metadata.get("genome_build") != effective_build
+                or (basis == "explicit" and prior_basis not in ("header", "explicit"))):
+            # A confirmation changes the evidence. Never patch a sealed revision.
+            cache = None
+            force = True
     resolved_reference_fasta = Path(reference_fasta) if reference_fasta is not None else None
     if resolved_reference_fasta is None and auto_reference_fasta:
         dependency = installed_reference_fasta(
@@ -61,14 +111,12 @@ def _parse_vcf_active_genome_index(
         )
         if dependency.get("status") == "installed" and dependency.get("reference_fasta"):
             resolved_reference_fasta = Path(str(dependency["reference_fasta"]))
-    intake_content_sha256 = source_content_sha256(source_path)
     project_dir = run_project_dir_for_source(source_path, source_format=detection.source_format)
     work_dir = run_work_dir_for_source(source_path, source_format=detection.source_format)
     evidence_dir = run_evidence_dir_for_source(source_path, source_format=detection.source_format)
     reference_dir = run_reference_dir_for_source(source_path, source_format=detection.source_format)
     db_path = Path(evidence_db) if evidence_db is not None else run_evidence_db_path_for_source(source_path, source_format=detection.source_format)
     shared_db = Path(shared_evidence_db) if shared_evidence_db is not None else shared_evidence_db_path()
-    agi_path = default_agi_path(source_path)
 
     project_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -84,18 +132,17 @@ def _parse_vcf_active_genome_index(
     # Plain callsets include scattered hom-ref and no-call genotypes. Store
     # them with the variants so the first query sees one complete revision.
     # Defer only a reference-confidence tail. Always resume a pending build.
-    readiness = active_genome_index_readiness(agi_path)
     reference_job: JsonObject | None = None
     if max_records is None and readiness.get("variants_ready") and not readiness.get("complete") and not force:
         # Phase A already done from a prior call; just make sure the reference
         # tail is (still) being built instead of rebuilding variants.
         agi_result = {
+            **read_agi_snapshot_identity(agi_path),
             "status": "variants_ready",
             "active_genome_index_complete": False,
             "reference_pending": True,
             "agi_path": str(agi_path),
         }
-        reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
     else:
         # Defer native BGZF and plain gVCF, whose seekable copies are a
         # link and a compressed stream respectively. Read archives and other
@@ -107,13 +154,6 @@ def _parse_vcf_active_genome_index(
             canonical_path = Path(build_canonical_bgzip(source_path, work_dir, force=force)["canonical_path"])
         else:
             canonical_path = source_path
-        cache = None
-        if managed:
-            cache = published_cache(
-                agi_path, intake_content_sha256,
-                agi_id=sample_slug_from_source(source_path, source_format=detection.source_format),
-                agi_format=detection.source_format, force=force,
-            )
         cached = _cached_active_genome_index_if_usable(
             canonical_path, cache, include_reference=True, max_records=max_records,
             source_format=effective_agi_source_format, provider=detection.provider,
@@ -142,10 +182,19 @@ def _parse_vcf_active_genome_index(
             if defer and not active_genome_index_readiness(agi_path).get("variants_ready"):
                 _discard_canonical(canonical_path)
             raise
-        if agi_result.get("status") == "variants_ready":
-            reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
-        elif defer:
+        if agi_result["status"] != "cached":
+            _record_build_source(agi_path, agi_result["agi_snapshot_id"], basis)
+        if defer and agi_result["status"] != "variants_ready":
             _discard_canonical(canonical_path)
+    if agi_result["status"] == "variants_ready":
+        reference_job = _enqueue_reference_pass(agi_path, parallel_workers)
+        if reference_job is None and active_genome_index_readiness(agi_path).get("complete"):
+            # Inline completion rotates the snapshot. Return the final identity
+            # and readiness together, including on a resumed reference pass.
+            agi_result.update(
+                read_agi_snapshot_identity(agi_path), status="completed",
+                active_genome_index_complete=True, reference_pending=False,
+            )
     outputs: dict[str, Any] = {"agi_path": agi_result["agi_path"]}
     if reference_job is not None:
         outputs["reference_pass_job_id"] = reference_job.get("job_id")
@@ -177,7 +226,7 @@ def _parse_vcf_active_genome_index(
         ],
         "warnings": (
             [{"code": "genome_build_assumed:confirm_build_or_reparse_with_genome_build", "assumed_genome_build": effective_build}]
-            if genome_build_is_assumed(source_path, genome_build)
+            if basis == "assumed"
             else []
         ),
     }

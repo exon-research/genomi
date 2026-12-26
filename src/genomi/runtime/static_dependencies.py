@@ -14,10 +14,21 @@ from ..active_genome_index.vcf import VcfHeader, read_header
 
 
 def resolve_genome_build(vcf: str | Path, requested: str | None) -> str:
-    requested_normalized = (requested or "auto").strip()
-    if requested_normalized.lower() not in {"", "auto"}:
-        return _normalize_genome_build(requested_normalized)
-    return infer_genome_build_from_vcf(vcf) or "GRCh38"
+    return resolve_vcf_build(vcf, requested)[0]
+
+
+def resolve_vcf_build(vcf: str | Path, requested: str | None) -> tuple[str, str]:
+    """Resolve coordinates and retain the basis for the decision at intake."""
+    value = (requested or "auto").strip()
+    if value.lower() not in {"", "auto"}:
+        return _normalize_genome_build(value), "explicit"
+    inferred = infer_genome_build_from_vcf(vcf)
+    return (inferred, "header") if inferred else ("GRCh38", "assumed")
+
+
+def genome_build_is_assumed(vcf: str | Path, requested: str | None) -> bool:
+    """Return whether the input needs the fallback assembly."""
+    return resolve_vcf_build(vcf, requested)[1] == "assumed"
 
 
 def infer_genome_build_from_vcf(vcf: str | Path) -> str | None:
@@ -53,45 +64,58 @@ def _read_vcf_header_for_build_inference(vcf: str | Path) -> VcfHeader | None:
 
 
 _BUILD_REFERENCE_TOKENS = {
-    "GRCh37": ("grch37", "hg19", "b37", "hs37", "g1k.37", "g1k_v37", "assembly19"),
-    "GRCh38": ("grch38", "hg38", "b38", "hs38", "assembly38"),
+    "GRCh37": ("grch37", "hg19", "b37", "hs37", "hs37d5", "g1k.37", "g1k_v37", "assembly19"),
+    "GRCh38": ("grch38", "hg38", "b38", "hs38", "hs38dh", "hs38d1", "assembly38"),
 }
-_BUILD_BY_CHROMOSOME_1_LENGTH = {249250621: "GRCh37", 248956422: "GRCh38"}
-_CHROMOSOME_1_CONTIG_RE = re.compile(r"##contig=<ID=(?:chr)?1,(?:[^>]*,)?length=(\d+)")
-
-
-def genome_build_is_assumed(vcf: str | Path, requested: str | None) -> bool:
-    """True when ``resolve_genome_build`` falls back to its default: no build
-    was requested and the VCF header does not identify one."""
-
-    if (requested or "auto").strip().lower() not in {"", "auto"}:
-        return False
-    return infer_genome_build_from_vcf(vcf) is None
+# Primary chromosome lengths in the GRCh37 and GRCh38 sequence dictionaries.
+# A chromosome name alone, or the shared mitochondrial sequence, cannot
+# distinguish these assemblies. A chromosome-specific export may omit chr1.
+_PRIMARY_LENGTHS = {
+    "1": (249250621, 248956422), "2": (243199373, 242193529),
+    "3": (198022430, 198295559), "4": (191154276, 190214555),
+    "5": (180915260, 181538259), "6": (171115067, 170805979),
+    "7": (159138663, 159345973), "8": (146364022, 145138636),
+    "9": (141213431, 138394717), "10": (135534747, 133797422),
+    "11": (135006516, 135086622), "12": (133851895, 133275309),
+    "13": (115169878, 114364328), "14": (107349540, 107043718),
+    "15": (102531392, 101991189), "16": (90354753, 90338345),
+    "17": (81195210, 83257441), "18": (78077248, 80373285),
+    "19": (59128983, 58617616), "20": (63025520, 64444167),
+    "21": (48129895, 46709983), "22": (51304566, 50818468),
+    "X": (155270560, 156040895), "Y": (59373566, 57227415),
+}
+_BUILD_BY_CHROMOSOME_1_LENGTH = dict(zip(_PRIMARY_LENGTHS["1"], ("GRCh37", "GRCh38"), strict=True))
+_REFERENCE_PATTERNS = {
+    build: re.compile(
+        r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, tokens)) + r")(?![a-z0-9])",
+        re.IGNORECASE,
+    )
+    for build, tokens in _BUILD_REFERENCE_TOKENS.items()
+}
+_CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>]*)')
 
 
 def _infer_genome_build_from_header(header: VcfHeader) -> str | None:
-    """Identify the build from the header's reference naming, then from the
-    declared length of chromosome 1, which differs between the two builds."""
-
-    text = " ".join(
-        value or ""
-        for value in [
-            header.first_meta_value("reference"),
-            header.first_meta_value("referenceInfo"),
-            header.first_meta_value("assembly"),
-        ]
-    ).lower()
-    for build, tokens in _BUILD_REFERENCE_TOKENS.items():
-        if any(token in text for token in tokens):
-            return build
+    """Require concordance across reference names and primary sequence lengths."""
+    builds = set()
     for line in header.meta:
-        match = _CHROMOSOME_1_CONTIG_RE.match(line)
-        if match and int(match.group(1)) in _BUILD_BY_CHROMOSOME_1_LENGTH:
-            return _BUILD_BY_CHROMOSOME_1_LENGTH[int(match.group(1))]
-    contigs = header.contigs()
-    if contigs and any(contig.startswith("chr") for contig in contigs[:24]):
-        return "GRCh38"
-    return None
+        if line.startswith(("##reference=", "##referenceInfo=", "##assembly=")):
+            label = line.partition("=")[2]
+        elif line.startswith("##contig=<"):
+            attrs = {k: v.strip().strip('"') for k, v in _CONTIG_ATTRIBUTE.findall(line[10:])}
+            label = attrs.get("assembly", "")
+            chrom = attrs.get("ID", "").removeprefix("chr")
+            lengths = _PRIMARY_LENGTHS.get(chrom)
+            if lengths:
+                for build, length in zip(("GRCh37", "GRCh38"), lengths, strict=True):
+                    if attrs.get("length") == str(length):
+                        builds.add(build)
+        else:
+            continue
+        builds.update(build for build, pattern in _REFERENCE_PATTERNS.items() if pattern.search(label))
+    if len(builds) > 1:
+        raise ValueError("conflicting_genome_build")
+    return next(iter(builds), None)
 
 
 def _normalize_genome_build(value: str) -> str:
