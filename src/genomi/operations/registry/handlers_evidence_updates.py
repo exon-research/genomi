@@ -35,7 +35,7 @@ def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject
     if not 1 <= limit <= 100:
         raise OperationError("invalid_params", "limit must be between 1 and 100")
     reader, reading_inputs = _approved_genome_reading_inputs(
-        params, action="comparing Active Genome Index findings against a finding snapshot"
+        params, need=ActiveGenomeIndexNeed.REFERENCE, action="comparing Active Genome Index findings against a finding snapshot"
     )
     return evidence_update_operations.compare_finding_snapshot(
         reader,
@@ -47,14 +47,16 @@ def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject
     )
 
 
-def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple[ActiveGenomeIndexReader, JsonObject]:
+def _approved_genome_reading_inputs(
+    params: JsonObject, *, action: str, need: ActiveGenomeIndexNeed = ActiveGenomeIndexNeed.VARIANT,
+) -> tuple[ActiveGenomeIndexReader, JsonObject]:
     """The session-approved genome's reader and its own evidence store, match file, and snapshot store.
 
     Snapshots live in the genome's work directory, so they are reached only
     through an Active Genome Index this session has approved.
     """
 
-    reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action=action, params=params)
+    reader = open_agi(need=need, action=action, params=params)
     reader.ensure_ready()
     agi_record = resolve_agi_record(params, require_approved=True) or {}
     agi_work_dir = agi_record.get("work_dir")

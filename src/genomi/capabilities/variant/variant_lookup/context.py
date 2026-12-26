@@ -316,7 +316,7 @@ def _target_inventory(
         "allele_targets": allele_targets,
         "genotype_support_loci": genotype_support_loci,
         "has_sample_matches": bool(sample_context.get("matches")),
-        "has_genotype_support": bool(support_rows),
+        "has_genotype_support": any(_has_observation(row) for row in support_rows),
         "has_population_frequency": bool(frequency_rows),
         "has_reviewed_research": bool(research_rows),
     }
@@ -361,10 +361,19 @@ def _unanswered_component(
     }
 
 
+def _has_observation(row: JsonObject) -> bool:
+    """A failed lookup is a support assessment, not an observed genotype."""
+    if row.get("support_status") == "no_call":
+        return False
+    if row.get("support_status") == "unknown":
+        return (row.get("sample_observation") or {}).get("alt_allele_count") is not None
+    return bool(row.get("support_status"))
+
+
 def _has_any_context_evidence(*, sample_context: JsonObject, public_context: JsonObject, support_context: JsonObject) -> bool:
     return bool(
         sample_context.get("matches")
-        or support_context.get("genotype_support")
+        or any(_has_observation(row) for row in support_context.get("genotype_support") or [])
         or public_context.get("clinvar_by_rsid")
         or public_context.get("clinvar_by_allele")
         or public_context.get("clinvar_by_locus")
@@ -480,8 +489,8 @@ def _build_variant_envelope(
     sample_rows = sample_context.get("matches") or []
     unresolved = [
         row for row in support_rows
-        if row.get("support_status") == "no_call"
-        or (row.get("site_observation") or {}).get("site_status") == "conflicting_genotypes"
+        if not _has_observation(row)
+        and (row.get("site_observation") or {}).get("site_status") != "reference_mismatch"
     ]
     unusable_sample = bool(sample_rows) and all(
         row.get("record_kind") in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} for row in sample_rows

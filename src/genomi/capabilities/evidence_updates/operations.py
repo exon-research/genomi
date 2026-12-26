@@ -11,7 +11,7 @@ from ...runtime.libraries import manager as library_manager
 from ..clinvar.carried_classifications import read_carried_classifications, release_date
 from . import clinvar_changes, snapshot_store
 from .comparison_scope import comparison_gap, page_position
-from .sample_support import attach_current_support
+from .sample_support import attach_current_support, call_thresholds
 
 JsonObject = dict[str, Any]
 
@@ -202,7 +202,10 @@ def compare_finding_snapshot(
     snapshot_id = earlier["finding_snapshot_id"]
 
     def position() -> tuple[int, str]:
-        return page_position(cursor, snapshot_id=snapshot_id, agi_snapshot_id=agi_snapshot_id, reading=reading, limit=limit)
+        return page_position(
+            cursor, snapshot_id=snapshot_id, agi_snapshot_id=agi_snapshot_id, reading=reading,
+            limit=limit, thresholds=call_thresholds(),
+        )
 
     # Avoid hashing a genome's classifications for the common single-page case.
     offset, next_cursor = position() if cursor else (0, None)
@@ -217,7 +220,7 @@ def compare_finding_snapshot(
             "operation": COMPARE_OPERATION,
             "params": {
                 "source": source, "finding_snapshot_id": snapshot_id, "limit": limit,
-                "cursor": next_cursor or position()[1],
+                "cursor": next_cursor or position()[1], **call_thresholds(),
             },
         })
     elif changed:

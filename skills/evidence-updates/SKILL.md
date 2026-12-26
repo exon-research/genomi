@@ -64,7 +64,10 @@ A changed sample revision can also affect matches.
   and a new match. Neither establishes a change in the person's DNA.
 - Counts cover the whole comparison. Follow the returned `next_actions`
   parameters for another page when `truncated_change_lists` is present.
-  The cursor is bound to that baseline, sample, evidence and page size.
+  The cursor is bound to that baseline, sample, evidence, page size and
+  current call thresholds. Start a new comparison to change those thresholds.
+  Overlapping or conflicting calls can leave support unknown even when the
+  public record is an exact match.
 - Use the row's alleles and build with `variant.gather_allele_context` for a
   personal follow-up. Distinguish the sample match from ClinVar's aggregate
   label and recommend clinical confirmation for decisions about care.
@@ -94,4 +97,3 @@ A changed sample revision can also affect matches.
 **Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Is anything I carry newly pathogenic?
 
 **Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet.
-

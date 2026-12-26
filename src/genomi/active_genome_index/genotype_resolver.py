@@ -8,6 +8,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
+from .allele_depths import allele_depth_evidence
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -31,6 +32,9 @@ class FastaIndexRow:
     line_width: int
 
 
+_MAX_LOCUS_RECORDS = 500
+
+
 class LocusResolver:
     """Resolve independent alleles on one reader connection with shared event masks."""
 
@@ -51,21 +55,38 @@ class LocusResolver:
         reference_fasta: str | Path | None = None,
         min_depth: int = 10,
         min_genotype_quality: int = 20,
+        include_allele_depths: bool = False,
     ) -> dict[str, Any]:
         records = read_region(
-            self._connection, chrom, pos, pos, variants_only=False, pass_only=False, limit=500,
+            self._connection, chrom, pos, pos, variants_only=False, pass_only=False, limit=_MAX_LOCUS_RECORDS + 1,
             sequencing_blocks=self._blocks,
         )
+        if len(records) > _MAX_LOCUS_RECORDS:
+            # Another record could contradict every visible call.
+            return _support_payload(
+                "unknown", "genotype_support_unknown", "Too many records overlap the locus.",
+                record=None, alt_allele_count=None, matched_records=records,
+                site_observation={
+                    "site_status": "locus_records_truncated", "record_type": None,
+                    "reference_call_supported": False, "allele_bases": [],
+                },
+            )
         if self._agi_format:
             for record in records:
                 record["agi_source_format"] = self._agi_format
-        return resolve_locus_genotype_from_records(
+        support = resolve_locus_genotype_from_records(
             records, chrom, pos, ref, alt,
             reference_fasta=reference_fasta,
             event_mask=self._masks.reason(chrom, pos, pos + len(ref) - 1),
             min_depth=min_depth,
             min_genotype_quality=min_genotype_quality,
         )
+        if include_allele_depths and support["sample_observation"].get("alt_allele_count"):
+            anchors = [r for r in records if r["pos"] == pos]
+            depths = allele_depth_evidence(anchors, ref=ref, alt=alt)
+            if depths:
+                support["allele_depths"] = depths
+        return support
 
 
 def resolve_locus_genotype_from_records(
@@ -124,6 +145,16 @@ def resolve_locus_genotype_from_records(
             records=records,
         )
 
+    def preferred_call(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        # Contradictory calls have already stopped resolution. Among concordant
+        # calls, extra depth cannot compensate for quality below the user's floor.
+        eligible = [
+            r for r in rows
+            if r.get("depth") is not None and r.get("genotype_quality") is not None
+            and _weak_call_reason(r, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
+        ]
+        return _best_record(eligible or rows)
+
     exact_alt_records = [
         record
         for record in records
@@ -133,7 +164,7 @@ def resolve_locus_genotype_from_records(
         and alt in (record.get("alts") or [])
     ]
     if exact_alt_records:
-        record = _best_record(exact_alt_records)
+        record = preferred_call(exact_alt_records)
         # Direct GT cannot resolve how the same sample's spanning call
         # changes copy number or phase at this base. Keep both source rows.
         if any(
@@ -188,7 +219,7 @@ def resolve_locus_genotype_from_records(
         compatible = [row for row in same_site_variants if row.get("ref") == ref]
         if not compatible:
             return _reference_mismatch(_best_record(same_site_variants), records)
-        record = _best_record(compatible)
+        record = preferred_call(compatible)
         return _classify_variant_record(
             record,
             target_ref=ref,
@@ -366,44 +397,10 @@ def _classify_variant_record(
         status="variant",
         limitation=limitation,
     )
-    if weak_reason is not None:
-        return _support_payload(
-            "weak",
-            "genotype_support_weak",
-            weak_reason,
-            record=record,
-            alt_allele_count=alt_allele_count,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    if alt_allele_count == 0:
-        return _support_payload(
-            "not_observed",
-            "genotype_support_not_observed",
-            limitation or "The site is represented, but this target alternate allele is not carried by the sample.",
-            record=record,
-            alt_allele_count=0,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    if record.get("depth") is None or record.get("genotype_quality") is None:
-        return _support_payload(
-            "unknown",
-            "genotype_support_unknown",
-            "The observed alternate allele is present, but DP or GQ is missing from the callset.",
-            record=record,
-            alt_allele_count=alt_allele_count,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    return _support_payload(
-        "supported",
-        "genotype_support_supported",
-        "The observed alternate allele passes filter and meets DP/GQ thresholds.",
-        record=record,
-        alt_allele_count=alt_allele_count,
-        matched_records=records,
-        site_observation=site_observation,
+    return _call_support(
+        record, records, site_observation, alt_allele_count, weak_reason,
+        absent=limitation or "The site is represented, but this target alternate allele is not carried by the sample.",
+        present="The observed alternate allele passes filter and meets DP/GQ thresholds.",
     )
 
 
@@ -462,44 +459,32 @@ def _classify_projected_variant_record(
         and all(base == target_ref for base in allele_bases)
         and weak_reason is None
     )
+    return _call_support(
+        record, records, site_observation, alt_allele_count, weak_reason,
+        absent="An overlapping complex variant record projects to the reference allele at this target site.",
+        present="An overlapping complex variant record unambiguously projects to the target alternate allele.",
+    )
+
+
+def _call_support(
+    record: dict[str, Any], records: list[dict[str, Any]], site_observation: dict[str, Any],
+    alt_allele_count: int, weak_reason: str | None, *, absent: str, present: str,
+) -> dict[str, Any]:
+    """Apply one evidence floor to direct and projected sequence calls."""
     if weak_reason is not None:
-        return _support_payload(
-            "weak",
-            "genotype_support_weak",
-            weak_reason,
-            record=record,
-            alt_allele_count=alt_allele_count,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    if alt_allele_count == 0:
-        return _support_payload(
-            "not_observed",
-            "genotype_support_not_observed",
-            "An overlapping complex variant record projects to the reference allele at this target site.",
-            record=record,
-            alt_allele_count=0,
-            matched_records=records,
-            site_observation=site_observation,
-        )
-    if record.get("depth") is None or record.get("genotype_quality") is None:
-        return _support_payload(
-            "unknown",
-            "genotype_support_unknown",
-            "The projected target allele is present, but DP or GQ is missing from the callset.",
-            record=record,
-            alt_allele_count=alt_allele_count,
-            matched_records=records,
-            site_observation=site_observation,
-        )
+        status, limitation = "weak", weak_reason
+    elif record.get("depth") is None or record.get("genotype_quality") is None:
+        status, limitation = "unknown", "DP or GQ is missing from the callset."
+    elif alt_allele_count == 0:
+        status, limitation = "not_observed", absent
+    else:
+        status, limitation = "supported", present
+    if status != "not_observed":
+        site_observation["reference_call_supported"] = False
     return _support_payload(
-        "supported",
-        "genotype_support_supported",
-        "An overlapping complex variant record unambiguously projects to the target alternate allele.",
-        record=record,
-        alt_allele_count=alt_allele_count,
-        matched_records=records,
-        site_observation=site_observation,
+        status, f"genotype_support_{status}", limitation,
+        record=record, alt_allele_count=alt_allele_count,
+        matched_records=records, site_observation=site_observation,
     )
 
 
@@ -850,10 +835,15 @@ def _project_genotype_bases_at_locus(
     target_pos: int,
 ) -> list[str]:
     offset = target_pos - record_pos
-    if offset < 0:
+    if not 0 <= offset < len(ref):
         return []
     allele_bases: list[str] = []
     for allele in _genotype_allele_bases(genotype, ref, alts):
+        # Only substitutions preserve base offsets. A simple, left-anchored
+        # deletion also identifies its deleted suffix. Inserted bases and
+        # mixed length-changing replacements have no such correspondence.
+        if len(allele) != len(ref) and not ref.startswith(allele):
+            return []
         if offset >= len(allele):
             allele_bases.append("-")
             continue

@@ -59,6 +59,7 @@ def page_position(
     agi_snapshot_id: str | None,
     reading: JsonObject,
     limit: int,
+    thresholds: dict[str, int],
 ) -> tuple[int, str]:
     """Bind a continuation to the baseline, sample, page width and actual current evidence."""
     digest = hashlib.sha256()
@@ -66,6 +67,7 @@ def page_position(
         snapshot_id,
         agi_snapshot_id,
         limit,
+        sorted(thresholds.items()),
         reading["library"],
         reading["library_version"],
     ):
@@ -81,7 +83,7 @@ def page_position(
         token, _, position = cursor.partition(".")
         if token != prefix or not position.isdecimal() or int(position) < 1:
             raise ValueError(
-                "Invalid change cursor for this snapshot, sample, release or page size."
+                "Invalid change cursor for this snapshot, sample, release, quality thresholds or page size."
             )
         offset = int(position)
         if offset % limit:
