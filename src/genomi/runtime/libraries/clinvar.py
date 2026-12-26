@@ -53,7 +53,7 @@ def verified_index(build: str, digest: str) -> dict[str, Any] | None:
 def materialize(source: Path, build: str) -> dict[str, Any]:
     """Publish only a complete, closed SQLite file. Readers never see a partial index."""
     from ...evidence.store.clinvar_index import (
-        IncompleteClinVarRelease, build_index, current_allele_index, current_gene_index, read_index,
+        IncompleteClinVarRelease, build_index, current_allele_index, current_gene_index, read_clinvar_header, read_index,
     )
 
     digest = source_digest(source)
@@ -62,6 +62,8 @@ def materialize(source: Path, build: str) -> dict[str, Any]:
     with transforms.file_lock(target.with_suffix(".lock")):
         metadata = verified_index(build, digest)
         if metadata is not None and current_allele_index(metadata) and current_gene_index(metadata):
+            # The stored summary keeps only the first value for each header key.
+            read_clinvar_header(source, build)
             if source_digest(source) != digest:
                 raise IncompleteClinVarRelease("ClinVar changed while awaiting publication")
             return {"status": "cached", "metadata": metadata}

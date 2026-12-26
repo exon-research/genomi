@@ -10,6 +10,7 @@ from ...runtime.external import file_metadata, utc_now
 from ...runtime.libraries.transforms import file_lock
 
 from .clinvar_binding import BINDING_KEY
+from .clinvar_index import read_clinvar_header
 from .constants import (
     CLINVAR_GENE_INDEX_RULE_SET_VERSION,
     CLINVAR_RSID_INDEX_RULE_SET_VERSION,
@@ -20,7 +21,6 @@ from .helpers import (
     _iter_vcf_records,
     _none_if_dot,
     _string_value,
-    read_vcf_header_metadata,
 )
 from .connection import (
     _clinvar_import_cache,
@@ -78,7 +78,7 @@ def _import_clinvar_vcf_unlocked(
     evidence_db.parent.mkdir(parents=True, exist_ok=True)
 
     imported_at = utc_now()
-    header_metadata = read_vcf_header_metadata(clinvar_vcf)
+    header_metadata = read_clinvar_header(clinvar_vcf, genome_build)
     effective_source_version = source_version or header_metadata.get("fileDate") or header_metadata.get("source")
     inserted = 0
     scanned = 0

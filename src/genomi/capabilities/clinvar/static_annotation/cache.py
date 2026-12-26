@@ -45,17 +45,17 @@ def _resolve_clinvar_cache_build(
         if build != sample_build and not library_manager.status("liftover-chains")["installed"]:
             break
         library = library_name_for_clinvar(build)
-        if library_manager.status(library)["installed"]:
-            try:
+        try:
+            if library_manager.status(library)["installed"]:
                 prepared = bind_installed_clinvar(db_path, build)
-            except IncompleteClinVarRelease:
-                return build, {
-                    "status": "source_unavailable", "library": library,
-                    "reason": "incomplete_clinvar_release", "operation": operation,
-                }, None
-            return build, None, prepared.get("clinvar_compaction")
-        if _has_clinvar_evidence(db_path, build):
-            return build, None, None
+                return build, None, prepared.get("clinvar_compaction")
+            if _has_clinvar_evidence(db_path, build):
+                return build, None, None
+        except IncompleteClinVarRelease:
+            return build, {
+                "status": "source_unavailable", "library": library,
+                "reason": "incomplete_clinvar_release", "operation": operation,
+            }, None
 
     request = library_manager.missing_request(
         library_name_for_clinvar(sample_build), intent=intent, operation=operation, genome_build=sample_build,

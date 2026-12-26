@@ -8,6 +8,7 @@ gunzip+faidx transform now live in the central library manager
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..active_genome_index.vcf import VcfHeader, read_header
@@ -96,9 +97,13 @@ _CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>]*
 
 
 def _infer_genome_build_from_header(header: VcfHeader) -> str | None:
+    return infer_genome_build_from_metadata(header.meta)
+
+
+def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
     """Require concordance across reference names and primary sequence lengths."""
     builds = set()
-    for line in header.meta:
+    for line in lines:
         if line.startswith(("##reference=", "##referenceInfo=", "##assembly=")):
             label = line.partition("=")[2]
         elif line.startswith("##contig=<"):
@@ -112,6 +117,11 @@ def _infer_genome_build_from_header(header: VcfHeader) -> str | None:
                         builds.add(build)
         else:
             continue
+        # Bare numbers identify an assembly only as the entire label. A path,
+        # accession or filename can contain unrelated version numbers.
+        label = label.strip().strip('"')
+        if label in {"37", "38"}:
+            builds.add(_normalize_genome_build(label))
         builds.update(build for build, pattern in _REFERENCE_PATTERNS.items() if pattern.search(label))
     if len(builds) > 1:
         raise ValueError("conflicting_genome_build")

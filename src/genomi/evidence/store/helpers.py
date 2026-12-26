@@ -8,7 +8,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +62,10 @@ def _clinvar_rsids(raw_rsids: Any) -> list[str]:
 
 
 def read_vcf_header_metadata(path: str | Path) -> dict[str, str]:
-    metadata: dict[str, str] = {}
+    return _header_metadata(_vcf_header_lines(path))
+
+
+def _vcf_header_lines(path: str | Path) -> Iterator[str]:
     opener = gzip.open if Path(path).suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -70,8 +73,14 @@ def read_vcf_header_metadata(path: str | Path) -> dict[str, str]:
                 break
             if not line.startswith("##") or "=" not in line:
                 continue
-            key, value = line[2:].rstrip("\r\n").split("=", 1)
-            metadata.setdefault(key, value)
+            yield line.rstrip("\r\n")
+
+
+def _header_metadata(lines: Iterable[str]) -> dict[str, str]:
+    metadata: dict[str, str] = {}
+    for line in lines:
+        key, value = line[2:].split("=", 1)
+        metadata.setdefault(key, value)
     return metadata
 
 

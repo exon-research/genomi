@@ -13,6 +13,7 @@ from ...runtime.sqlite_support import connect_sqlite
 from ..gnomad_dataset import register_frequency_check
 
 from . import clinvar_binding
+from .clinvar_index import require_cached_build
 from .constants import (
     RESEARCH_FINDING_COLUMNS,
     SHARED_EVIDENCE_ALIAS,
@@ -133,7 +134,8 @@ def _attach_linked_shared_evidence(
     if not attach_clinvar:
         return
     binding = clinvar_binding.binding_for(connection)
-    if not binding and not _local_clinvar_import(connection):
+    local = not binding and _local_clinvar_import(connection)
+    if not binding and not local:
         if shared_path is not None:
             binding = clinvar_binding.binding_for(connection, SHARED_EVIDENCE_ALIAS)
         if not binding and clinvar_build:
@@ -141,6 +143,18 @@ def _attach_linked_shared_evidence(
                 binding = clinvar_binding.snapshot(metadata)
     if binding:
         clinvar_binding.attach_index(connection, binding)
+    elif local or (shared_path is not None and _attached_table_exists(connection, "metadata")):
+        # Validate local and linked releases on ClinVar reads only. Private
+        # evidence and forced replacement of a bad import must stay available.
+        schema = "main" if local else SHARED_EVIDENCE_ALIAS
+        imported = {
+            key: json.loads(value)
+            for key, value in connection.execute(
+                f"select key, value from {schema}.metadata where key in ('clinvar_genome_build', 'clinvar_source_header')"
+            )
+        }
+        if build := imported.get("clinvar_genome_build"):
+            require_cached_build(imported, build)
 
 
 def _linked_shared_evidence_path(connection: sqlite3.Connection, evidence_db: Path) -> Path | None:
@@ -539,6 +553,7 @@ def _clinvar_import_cache(
         return None
     if metadata.get("clinvar_genome_build") != genome_build:
         return None
+    require_cached_build(metadata, genome_build)
     if "clinvar_max_records" in metadata and metadata.get("clinvar_max_records") != max_records:
         return None
 

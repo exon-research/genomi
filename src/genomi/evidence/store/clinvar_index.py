@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import gzip
 import json
-import re
 import sqlite3
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,14 +14,17 @@ from typing import Any
 from ...active_genome_index.observations import normalize_allele
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
+from ...runtime.liftover import build_spellings
 from ...runtime.sqlite_support import connect_readonly_sqlite, connect_sqlite
+from ...runtime.static_dependencies import infer_genome_build_from_metadata
 from .constants import CLINVAR_GENE_INDEX_RULE_SET_VERSION, CLINVAR_RSID_INDEX_RULE_SET_VERSION
 from .helpers import (
     _clinvar_rsids,
     _gene_symbols,
+    _header_metadata,
     _none_if_dot,
     _string_value,
-    read_vcf_header_metadata,
+    _vcf_header_lines,
 )
 
 
@@ -76,11 +78,31 @@ def _public_records(source: Path) -> Iterator[list[str]]:
             yield fields
 
 
-def build_index(path: Path, source: Path, build: str, digest: str) -> None:
-    header = read_vcf_header_metadata(source)
-    reference = re.search(r"GRCh3[78](?!\d)", header.get("reference", ""))
-    if reference and reference.group() != build:
+def _require_build(lines: Iterable[str], build: str) -> None:
+    try:
+        reference = infer_genome_build_from_metadata(lines)
+    except ValueError as exc:
+        raise IncompleteClinVarRelease("Conflicting ClinVar reference declarations") from exc
+    if reference and reference not in build_spellings(build):
         raise IncompleteClinVarRelease("ClinVar reference does not match the requested build")
+
+
+def read_clinvar_header(source: Path, build: str) -> dict[str, str]:
+    # Validate every declaration before reducing repeated keys to the first value.
+    lines = list(_vcf_header_lines(source))
+    _require_build(lines, build)
+    return _header_metadata(lines)
+
+
+def require_cached_build(metadata: dict[str, Any], build: str) -> None:
+    header = metadata.get("clinvar_source_header", {})
+    if not isinstance(header, dict):
+        raise IncompleteClinVarRelease("Invalid ClinVar header metadata")
+    _require_build((f"##{key}={value}" for key, value in header.items()), build)
+
+
+def build_index(path: Path, source: Path, build: str, digest: str) -> None:
+    header = read_clinvar_header(source, build)
     version = header.get("fileDate") or header.get("source")
     scanned = alleles = genes = rsids = chr_rows = 0
     imported_at = utc_now()
@@ -200,6 +222,10 @@ def current_allele_index(metadata: dict[str, Any]) -> bool:
 
 
 def validate_index(metadata: dict[str, Any], build: str, digest: str) -> bool:
+    try:
+        require_cached_build(metadata, build)
+    except IncompleteClinVarRelease:
+        return False
     counts = metadata.get("clinvar_counts")
     rsids = metadata.get("clinvar_rsid_index")
     return (
