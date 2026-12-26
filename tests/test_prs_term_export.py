@@ -65,6 +65,19 @@ class ScoreExportTests(McpTrajectoryMixin, PolygenicScoreTestBase):
                 self.assertEqual(len({r["source_row_number"] for r in rows}), len(rows))
                 self.output.unlink()
 
+    def test_full_save_starts_at_the_declared_default_position(self):
+        # Clients can send schema defaults explicitly when constructing requests.
+        implicit = self.output.with_name("implicit.json")
+        first = self.audit(output=str(implicit), limit=2)
+        explicit = self.audit(output=str(self.output), offset=0, limit=2)
+        before = json.loads(implicit.read_bytes())
+        after = json.loads(self.output.read_bytes())
+        self.assertEqual(explicit["score_terms"]["rows"], first["score_terms"]["rows"])
+        self.assertEqual(after["score_terms"], before["score_terms"])
+        self.assertEqual(after["sample_qc"], before["sample_qc"])
+        self.assertEqual(explicit["score_terms_export"]["row_count"], len(after["score_terms"]["rows"]))
+        self.assertGreater(len(after["score_terms"]["rows"]), 2)
+
     def test_background_review_retains_the_receipt_without_repeating_the_write_on_replay(self):
         # A uniform set of matched fields permits lossless compact presentation.
         settings = {**self.params, "output": str(self.output), "limit": 25, "term_status": "matched"}

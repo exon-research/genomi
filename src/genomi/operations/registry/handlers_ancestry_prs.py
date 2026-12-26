@@ -300,14 +300,14 @@ def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
 def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("prs.check_score_overlap", params)
     output = _optional_path(params, "output")
-    if output and ("cursor" in params or "offset" in params):
-        raise OperationError("invalid_params", "Save the complete selection on the first request without cursor or offset.")
+    offset = _optional_int(params, "offset")
+    if output and ("cursor" in params or offset not in (None, 0)):
+        raise OperationError("invalid_params", "Save the complete selection from the start without a cursor.")
     term_status = _str(params, "term_status", "all")
     order_by = _str(params, "order_by", "score_file")
     if order_by == "absolute_contribution" and term_status != "matched":
         raise OperationError("invalid_params", "Contribution order requires term_status=matched.")
     cursor = params.get("cursor")
-    offset = _optional_int(params, "offset")
     try:
         validate_cursor(cursor, offset)
         agi_reader = open_agi(

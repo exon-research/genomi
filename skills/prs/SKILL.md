@@ -87,10 +87,10 @@ predictive accuracy.
   previous page's evidence. Using `next_offset` as `offset` gives unbound
   random access. If a cursor fails, restart without either parameter.
 - For a complete local review, set `output` to a new file in an existing
-  folder chosen by the user. Omit `offset` and `cursor`. The JSON file
-  contains sensitive, unencrypted personal data. Keep it private. It
-  includes the entire selection in the requested order, including selected
-  missing and excluded terms. Check `sample_qc` for
+  folder chosen by the user. Start at the default position (zero), without
+  a cursor. The JSON file contains sensitive, unencrypted personal data.
+  Keep it private. It contains the entire selection in the requested order,
+  including selected missing and excluded terms. Check `sample_qc` for
   unaccounted scoring-file rows and `agi_state` for provisional results.
   The response still shows one page. Verify the file against
   `score_terms_export.sha256` and check `row_count` before analysis.
