@@ -132,6 +132,11 @@ Supply `"mask":{"bed":"confidence.bed.gz","genome_build":"GRCh38"}` to measure t
 
 **Params**: `sites` (string, required); `genome_build` (string, required, one of GRCh37 | GRCh38 | hg19 | hg38); `output` (string, required); `columns` (object); `mask` (object); `overlaps_only` (boolean, default false); `agi_id` (string, session); `agi_path` (path, session).
 
+For Python in an approved session, use `from genomi.tables import GenomeTables` and
+`with GenomeTables() as genome:`. Iterate `genome.join_sites(sites, genome_build=...)`
+inside the block. `sites` can be a path or an iterable of dictionaries. The returned
+table keeps the operation response in `.result`.
+
 **Example prompts**: Which rows in my panel have usable observations? Which records overlap a different allele at the same position?
 
 **Result semantics**: Supply a new output path for sensitive JSON Lines. For a sites-only VCF use

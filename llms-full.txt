@@ -1601,7 +1601,7 @@ Genomi separates four layers so every answer shows its work:
 | Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server (`genomi serve` over stdio) |
 
 - **Library catalog, AlphaGenome AVI setup, manual MCP config & shared ClinVar storage:** [`docs/sources-and-libraries.md`](docs/sources-and-libraries.md)
-- **Local Python composition (`genomi.analysis.analyze`) & architecture audit:** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
+- **Local Python composition (`genomi.tables.GenomeTables`, `genomi.analysis.analyze`) & architecture audit:** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
 - **Evaluations:** [personal research](evals/personal_research.md) · [release comparisons](evals/longitudinal_research.md) · [public VCF benchmark](evals/public_vcf/README.md) · [score audit](evals/score_sensitivity.md) · [tooling](evals/tooling.md)
 
 ---
@@ -2083,6 +2083,11 @@ Supply `"mask":{"bed":"confidence.bed.gz","genome_build":"GRCh38"}` to measure t
 **Use when**: You want a local table of sample calls beside every row of an annotation file, interval list or scoring panel.
 
 **Params**: `sites` (string, required); `genome_build` (string, required, one of GRCh37 | GRCh38 | hg19 | hg38); `output` (string, required); `columns` (object); `mask` (object); `overlaps_only` (boolean, default false); `agi_id` (string, session); `agi_path` (path, session).
+
+For Python in an approved session, use `from genomi.tables import GenomeTables` and
+`with GenomeTables() as genome:`. Iterate `genome.join_sites(sites, genome_build=...)`
+inside the block. `sites` can be a path or an iterable of dictionaries. The returned
+table keeps the operation response in `.result`.
 
 **Example prompts**: Which rows in my panel have usable observations? Which records overlap a different allele at the same position?
 
@@ -2801,6 +2806,10 @@ Find matching source records before ranking, including disagreements,
 repeated observations and unclassified records.
 
 **Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `output` (string); `include_trimmed_sample_alleles` (boolean, default false); `cursor` (string).
+
+In an approved Python session, `genomi.tables.GenomeTables` provides
+`genome.query_matches(**filters)`. Iterate the complete selection inside its
+`with` block and inspect `table.result` for the release and scope.
 
 - Alternatives within each filter are joined by OR. All supplied filters
   must match one source record. Omit filters to inspect every match.
@@ -4449,6 +4458,11 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
 **Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (string); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+
+In an approved Python session, `genomi.tables.GenomeTables` provides
+`genome.check_score_overlap(pgs_id)`. Inside its `with` block, iterate the selected
+terms and read `table.metadata` for QC, criteria and provenance. The full score
+review must fit in memory.
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 

@@ -56,6 +56,33 @@ for (name, _), row in zip(calls, rows):
 
 Read the full result locally before inferring anything. Keep machine observations, defaults, scope and unresolved cases with the analysis. A variant-only input cannot establish normal sequence between anchors. Avoid sending unnecessary sample details into model context.
 
+For row-oriented analysis, use [GenomeTables](../../src/genomi/tables.py) in the same approved session.
+For example, to inspect overlapping records for an in-memory list of one-based positions
+
+```python
+from genomi.tables import GenomeTables
+
+sites = [{"chrom": "1", "pos": 120000}, {"chrom": "1", "pos": 120003}]
+with GenomeTables() as genome:
+    table = genome.join_sites(sites, genome_build="GRCh38")
+    counts = [(row["site"], len(row["records"])) for row in table]
+    scope = table.result["evidence_envelope"]
+```
+
+A TSV or sites-only VCF path also works. Each row retains its original fields.
+An empty record list describes an index lookup and cannot establish a reference genotype.
+`genome.query_matches(genes=[...])` returns the full filtered ClinVar selection.
+`genome.check_score_overlap(pgs_id)` loads all selected terms and their review criteria
+(`table.metadata`). Iterate within the block, or materialize selected fields there.
+The site and ClinVar tables stay on disk. Score reviews load into memory.
+
+For a synchronous adapter to an existing approved host, use `GenomeTables(call, workspace=path)`.
+The callback receives an operation name and a parameter dictionary and returns the decoded
+result dictionary. The workspace must be local, private and writable at the same absolute
+path on both sides. The client verifies the output digest and counts, requires one registered
+genome revision throughout, and removes its temporary files when the block exits. Inspect
+`TableError.result` for a failed operation. An access failure is never an empty table.
+
 [analyze](../../src/genomi/analysis.py) accepts an ordered iterable of name and parameter pairs. All names and schemas are validated before execution. Invalid requests raise `OperationError`. During execution domain errors return presented entries in place, and unexpected exceptions can interrupt later calls. Results stay in order. One invocation is synchronous and non-atomic. The current 69 evidence operations include 16 marked mutating and 24 declaring external I/O, with possible overlap. Inspect [the manifest](operations.tsv) and obtain any necessary authorization first. There is no sandbox or network consent implicit in importing Python. Administrative actions, approvals, installing resources and Lab orchestration stay outside the function. For long jobs use the resumable host interface.
 
 The [scope](../../src/genomi/active_genome_index/read_scope.py) reuses verification only for unchanged registered artifacts within one synchronous computation. The file identity, size, mtime, ctime, digest and snapshot checks complement the existing immutable revision mechanism. Reads still pass through the reader and session gate. Multiple **registered genome** revisions cannot contribute successful reads in one batch. This guarantee excludes live sources, other local state and journal writes. It assumes honest local filesystem metadata and a trusted process. No global time-to-live approval cache. [Anonymous session tests](../../tests/test_anonymous_sessions.py) exercise process isolation and child-worker continuity. Hosts must supply distinct explicit session identities for distinct chats and avoid reusing context overrides. Multiplexing users in one process requires additional isolation. Remote Lab access remains separate.

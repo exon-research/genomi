@@ -1,0 +1,90 @@
+"""Standalone host callback contract and whole-table integrity."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from genomi.tables import GenomeTables, TableError
+
+
+class TableHostTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.workspace = Path(tmp.name)
+        self.snapshot = "one"
+        self.receipt = {}
+        self.client = GenomeTables(self.host, workspace=self.workspace)
+
+    def host(self, name, params):
+        self.assertEqual(name, "active_genome_index.join_sites")
+        self.assertEqual(params["genome_build"], "GRCh38")
+        self.file = Path(params["output"])
+        self.assertTrue(self.file.is_relative_to(self.workspace))
+        self.assertEqual(self.file.parent.stat().st_mode & 0o777, 0o700)
+        self.input = Path(params["sites"]).read_text()
+        data = json.dumps({"records": []}).encode() + b"\n"
+        self.file.write_bytes(data)
+        return {"agi_snapshot_id": self.snapshot, "joined_sites_export": {
+            "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "row_count": 1, **self.receipt,
+        }}
+
+    def read(self, **options):
+        return self.client.join_sites([{"chrom": 1, "pos": 1}], genome_build="GRCh38", **options)
+
+    def test_receipt_verification_and_workspace_lifetime(self):
+        with self.assertRaises(RuntimeError):
+            self.read()
+        with self.client:
+            first = self.read()
+            self.assertEqual(self.input, "chrom\tpos\n1\t1\n")
+            self.assertEqual(list(first), [{"records": []}])
+            self.assertEqual(list(first), [{"records": []}])
+            self.file.write_text('{"records":[1]}\n')
+            with self.assertRaises(TableError):
+                list(first)
+            with self.assertRaises(RuntimeError):
+                with self.client:
+                    self.read()
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        with self.assertRaises(FileNotFoundError):
+            list(first)
+
+    def test_receipt_damage_snapshot_change_and_paging_are_visible(self):
+        with self.client:
+            for bad in ({"size_bytes": 2}, {"row_count": 8}, {"sha256": "bad"}):
+                with self.subTest(bad=bad), self.assertRaises(TableError):
+                    self.receipt = bad
+                    self.read()
+            self.receipt = {}
+            self.read()
+            for identity in (None, "", "two"):
+                with self.subTest(identity=identity), self.assertRaises(TableError):
+                    self.snapshot = identity
+                    self.read()
+            self.assertEqual(self.client.agi_snapshot_id, "one")
+            for conflict in ({"cursor": "a"}, {"offset": 1}, {"output": "foo"}):
+                with self.subTest(conflict=conflict), self.assertRaises(ValueError):
+                    self.read(**conflict)
+        self.snapshot = "two"
+        with self.client:
+            self.assertEqual(len(self.read()), 1)
+            self.assertEqual(self.client.agi_snapshot_id, "two")
+
+    def test_denial_or_inaccessible_file_cannot_look_empty(self):
+        for response in ({"error": "needs_approval"}, {"joined_sites_export": {}, "agi_snapshot_id": "one"}):
+            with self.subTest(response=response), self.assertRaises(TableError) as caught:
+                with GenomeTables(lambda *args: response, workspace=self.workspace) as genome:
+                    genome.join_sites([{"chrom": 1, "pos": 1}], genome_build="GRCh38")
+            self.assertEqual(caught.exception.result, response)
+            self.assertEqual(list(self.workspace.iterdir()), [])
+
+    def test_reject_ambiguous_in_memory_inputs_before_dispatch(self):
+        for rows in ([], [{}], [1], [{1: 1}], [{"x": 1}, {"y": 2}], [{"x": 1}, {"x": 1, "y": 2}],
+                     [{"x": "#label"}], [{"x": "\r"}], [{"x\n": 1}], [{"x": []}], [{"x": "1\t2"}]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError), self.client:
+                self.client.join_sites(rows, genome_build="GRCh38")
+            self.assertEqual(list(self.workspace.iterdir()), [])

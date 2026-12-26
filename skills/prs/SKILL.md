@@ -269,6 +269,11 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (string); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
+In an approved Python session, `genomi.tables.GenomeTables` provides
+`genome.check_score_overlap(pgs_id)`. Inside its `with` block, iterate the selected
+terms and read `table.metadata` for QC, criteria and provenance. The full score
+review must fit in memory.
+
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
 **Example prompts**: Does my genome have enough overlap with PGS000001? Which heavily weighted terms were excluded?

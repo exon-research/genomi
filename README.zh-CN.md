@@ -251,7 +251,7 @@ Genomi 将四层信息清晰分开，让每一条回答都有据可查：
 | Cursor、Gemini CLI、Cline、Goose、Roo Code、Windsurf、Claude Desktop | MCP server（`genomi serve` 走 stdio） |
 
 - **公共库清单、AlphaGenome AVI 配置、手动 MCP 安装与 ClinVar 索引压缩：** [`docs/sources-and-libraries.md`](docs/sources-and-libraries.md)
-- **本地 Python 组合边界（`genomi.analysis.analyze`）与架构审计：** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
+- **本地 Python 组合边界（`genomi.tables.GenomeTables`、`genomi.analysis.analyze`）与架构审计：** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
 - **评测与基准：** [个人研究评测](evals/personal_research.md) · [跨版本对比评测](evals/longitudinal_research.md) · [公开 VCF 基准](evals/public_vcf/README.md) · [评分审计](evals/score_sensitivity.md) · [工具评测](evals/tooling.md)
 
 ---

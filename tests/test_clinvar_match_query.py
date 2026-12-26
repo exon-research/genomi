@@ -9,6 +9,7 @@ from unittest.mock import patch
 from genomi.evidence import import_clinvar_vcf, init_evidence_db
 from genomi.runtime import context
 from genomi.runtime.sqlite_support import connect_sqlite
+from genomi.tables import GenomeTables
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 
@@ -61,6 +62,16 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                     f"2\t{pos}\trs{9000 + pos}\tA\tG\t60\t{status}\tHIDDEN=PRIVATE_INFO\tGT:DP:GQ:FT\t{genotype}:22:0:{ft}\n"
                 )
         self.tool("genomi.parse_source", source=str(vcf), genome_build="GRCh38")
+
+    def test_table_iterates_all_matches_and_keeps_the_release(self):
+        with GenomeTables() as genome:
+            table = genome.query_matches(genes=["DEMO"])
+            self.assertEqual(table.result["page"]["total"], len(table))
+            self.assertEqual([r["match_number"] for r in table], [1, *range(3, 58)])
+            self.assertEqual(table.result["clinvar_release"], self.tool(QUERY)["clinvar_release"])
+            self.assertEqual(table.result["agi_snapshot_id"], genome.agi_snapshot_id)
+            empty = genome.query_matches(genes=["NOWHERE"])
+            self.assertEqual((len(empty), list(empty)), (0, []))
 
     def test_export_is_complete_unpaginated_and_uses_the_same_filtered_records(self):
         path = self.genomi_home / "rows.jsonl"

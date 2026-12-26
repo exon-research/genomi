@@ -50,6 +50,10 @@ repeated observations and unclassified records.
 
 **Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `output` (string); `include_trimmed_sample_alleles` (boolean, default false); `cursor` (string).
 
+In an approved Python session, `genomi.tables.GenomeTables` provides
+`genome.query_matches(**filters)`. Iterate the complete selection inside its
+`with` block and inspect `table.result` for the release and scope.
+
 - Alternatives within each filter are joined by OR. All supplied filters
   must match one source record. Omit filters to inspect every match.
 - `genes`, `rsids` and `condition_ids` match exact public symbols or IDs

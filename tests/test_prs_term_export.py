@@ -11,6 +11,7 @@ from genomi.active_genome_index.active_genome_index import create_active_genome_
 from genomi.interfaces.presentation import present_result
 from genomi.operations import OperationError, all_operations, call_operation
 from genomi.runtime import context
+from genomi.tables import GenomeTables
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 
@@ -26,6 +27,17 @@ class ScoreExportTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         call_operation("prs.import_scoring_file", {"scoring_file": str(source), "pgs_id": self.params["pgs_id"]})
         self._select_approved_agi(self._write_indexed_vcf("example.vcf"))
         self.output = Path(self._home_tmp.name) / "review.json"
+
+    def test_table_retains_score_criteria_and_all_selected_terms(self):
+        with GenomeTables() as genome:
+            table = genome.check_score_overlap(**self.params)
+            self.assertEqual(len(table), 42)
+            self.assertEqual(table.metadata["agi_snapshot_id"], genome.agi_snapshot_id)
+            self.assertEqual(table.metadata["polygenic_score"]["pgs_id"], self.params["pgs_id"])
+            self.assertTrue(table.metadata["criteria"])
+            self.assertEqual(table.metadata["score_terms"]["total"], len(table))
+            self.assertEqual(list(table)[:2], table.result["score_terms"]["rows"][:2])
+            self.assertEqual(list(table), list(table))
 
     def audit(self, **options):
         response = call_operation("genomi.invoke", {

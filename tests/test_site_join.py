@@ -10,6 +10,7 @@ from unittest.mock import patch
 from genomi.operations import call_operation
 from genomi.runtime import context
 from genomi.runtime.row_export import RowWriter
+from genomi.tables import GenomeTables
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 from tests.test_multi_intake import vcf
@@ -38,6 +39,24 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.sites = root / "panel.txt.gz"
         self.output = root / "observed.jsonl"
         self.options = {"sites": str(self.sites), "output": str(self.output), "genome_build": "GRCh38"}
+
+    def test_python_tables_local_and_shared_workspace(self):
+        rows = [{"chrom": "chr1", "pos": pos, "label": "π" if i else None}
+                for i, pos in enumerate([100, 100, 140])]
+        for call in (None, lambda name, params: self.tool(name, **params)):
+            with self.subTest(call=call), GenomeTables(call, workspace=self.genomi_home) as genome:
+                first = genome.join_sites(iter(rows), genome_build="GRCh38")
+                self.assertEqual(first.result["agi_snapshot_id"], genome.agi_snapshot_id)
+                self.assertEqual(len(first), 3)
+                a, b, c = first
+                self.assertEqual(a["site"], {"chrom": "chr1", "pos": "100", "label": ""})
+                self.assertEqual(b["site"]["label"], "π")
+                self.assertEqual(c["records"], [])
+                self.assertEqual(a["records"][1]["sample"]["PS"], "97")
+                second = genome.join_sites(rows, genome_build="GRCh38", overlaps_only=True)
+                self.assertEqual(list(second), list(first)[:2])
+                self.assertEqual(second.result["site_count"], len(first))
+            self.assertEqual(list(self.genomi_home.glob("genomi-*/tmp*/rows.jsonl")), [])
 
     def panel(self, text, **kwargs):
         self.sites.write_bytes(gzip.compress(text.encode()))
