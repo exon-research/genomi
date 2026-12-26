@@ -4214,6 +4214,21 @@ published scoring file to their genome.
 
 ## Auditing an imported score
 
+When you supply a file or URL, `prs.import_scoring_file` checks the full
+scoring file and its imported rows before reusing an installed score.
+`score_cache_conflict` leaves the installed score unchanged. Check which
+file you intend to use. To replace the installed score, repeat the import
+with the intended source and `force=true`.
+
+`scoring_file_sha256` identifies the original file after gzip decompression,
+including headers, skipped lines and supplementary columns. Match it to
+your file before using `source_row_number` to retrieve additional fields.
+`prs.list_imported_scores` separates unverifiable scores in
+`unavailable_scores`. A score without a verified file and weight database
+needs a fresh import before scoring, overlap review or reference panel
+retrieval. If `score_changed_during_read` occurs, check the selected score
+and try again after the replacement finishes.
+
 Use `prs.check_score_overlap` to inspect the evidence before interpreting
 a score. Each additive coefficient row is a score term. The variant counts
 in `sample_qc`, the minimum `min_score_variants` and the overlap thresholds

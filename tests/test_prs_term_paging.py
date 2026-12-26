@@ -9,7 +9,6 @@ from unittest.mock import patch
 from genomi.capabilities.prs import harmonize, scorer, scoring_files
 from genomi.operations import call_operation
 from genomi.runtime import context
-from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 
@@ -23,6 +22,7 @@ class TermPagingTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         if copies > 1:
             lines = path.read_text().splitlines(keepends=True)
             path.write_text("".join(lines[:4] + lines[4:] * copies))
+        self.source = path
         result = call_operation("prs.import_scoring_file", {"scoring_file": str(path)})
         self._select_approved_agi(
             self._write_indexed_vcf("calls.vcf", include_positions=positions), genome_build=build
@@ -115,20 +115,21 @@ class TermPagingTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         self._restart(cursor, term_status="matched")
         manifest_path.write_text(json.dumps(dict(reversed(original.items()))))
         self.assertEqual(self._audit(term_status="matched", cursor=cursor)["score_terms"], same["score_terms"])
-        with connect_sqlite(scoring_files.variants_db_path(directory)) as db:
-            db.execute("UPDATE score_variants SET effect_weight = -effect_weight WHERE variant_index = 3")
-            db.commit()
+        self.source.write_text(self.source.read_text().replace("\t2.0\n", "\t-2.0\n"))
+        changed = call_operation("prs.import_scoring_file", {"scoring_file": str(self.source), "force": True})
+        self.assertEqual(changed["status"], "completed")
         fresh = self._audit(term_status="matched", limit=1)
         self.assertEqual(first["sample_qc"], fresh["sample_qc"])
         self.assertEqual(first["score_terms"]["rows"], fresh["score_terms"]["rows"])
         self._restart(cursor, term_status="matched")
 
     def test_source_row_evidence_beyond_the_first_page_is_checked(self):
-        directory = self._load(copies=35)
+        self._load(copies=35)
         first = self._audit(limit=25)
-        with connect_sqlite(scoring_files.variants_db_path(directory)) as db:
-            db.execute("UPDATE score_variants SET source_row_number = 200 WHERE variant_index = 139")
-            db.commit()
+        lines = self.source.read_text().splitlines(keepends=True)
+        self.source.write_text("".join(lines[:-1]) + "\n" * (200 - len(lines)) + lines[-1])
+        changed = call_operation("prs.import_scoring_file", {"scoring_file": str(self.source), "force": True})
+        self.assertEqual(changed["status"], "completed")
         self._restart(first["score_terms"]["next_cursor"])
         tail = self._audit(offset=139)["score_terms"]
         self.assertEqual(tail["rows"][0]["source_row_number"], 200)

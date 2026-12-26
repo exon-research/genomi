@@ -14,7 +14,7 @@ from typing import Any, BinaryIO
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...runtime.parameters import prs as policy
 from ...runtime.private_storage import PRIVATE_FILE_MODE, _fsync_directory, refuse_symlink
-from . import accounting
+from . import accounting, score_identity
 
 JsonObject = dict[str, Any]
 
@@ -59,12 +59,6 @@ def _stream(
     page = result["score_terms"]
     envelope = result["evidence_envelope"]
     summary = result["polygenic_score"]
-    # Score IDs can be reused for a revised set of weights. Identify every
-    # imported row even if the saved selection contains only a subset.
-    imported = sha256()
-    for variant in collected["score_variants"]:
-        line = json.dumps(variant, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        imported.update(line.encode() + b"\n")
     metadata = {
         "agi_snapshot_id": agi_reader.verified_snapshot_id or agi_reader.readiness.get("agi_snapshot_id"),
         "agi_state": agi_reader.parse_state(),
@@ -72,7 +66,8 @@ def _stream(
         "sample_qc": result["sample_qc"],
         "polygenic_score": {
             **{name: summary[name] for name in ("pgs_id", "genome_build", "variant_count", "harmonized")},
-            "imported_rows_sha256": imported.hexdigest(),
+            "scoring_file_sha256": summary["scoring_file_sha256"],
+            "imported_rows_sha256": score_identity.rows_digest(collected["score_variants"]),
         },
         "criteria": {
             p.name: p.value() for group in ("prs_overlap", "prs_harmonization") for p in policy.GROUPS[group]

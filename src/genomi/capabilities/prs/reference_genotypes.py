@@ -30,13 +30,13 @@ def import_reference_genotypes(
     genome_build: str = "GRCh38",
 ) -> JsonObject:
     normalized_build = score_builds.normalize_build(genome_build)
-    cache = scoring_files.resolve_score_cache(pgs_id=pgs_id, score_dir=score_dir, genome_build=normalized_build)
+    cache = scoring_files.load_score(pgs_id=pgs_id, score_dir=score_dir, genome_build=normalized_build)
     if cache.get("status") != "installed":
         return dict(cache)
     score_manifest = cache["manifest"]
     score_id = str(score_manifest.get("pgs_id") or pgs_id or "")
     score_build = score_builds.normalize_build(str(score_manifest.get("genome_build") or normalized_build))
-    variants = scoring_files.load_variants(cache["score_dir"])
+    variants = cache["variants"]
     if len(variants) > panel_genotypes.VARIANT_LIMIT:
         return _outside_retrieval_limit(score_id, score_build, len(variants))
     digest = variants_digest(variants)

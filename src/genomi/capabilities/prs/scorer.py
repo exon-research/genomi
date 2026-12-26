@@ -167,7 +167,7 @@ def collect_score_context(
     )
     if mismatch is not None:
         return mismatch
-    cache = scoring_files.resolve_score_cache(pgs_id=pgs_id, score_dir=score_dir, genome_build=normalized_build)
+    cache = scoring_files.load_score(pgs_id=pgs_id, score_dir=score_dir, genome_build=normalized_build)
     if cache.get("status") == "out_of_scope_for_input":
         result = dict(cache)
         _add_unsupported_genome_build_envelope(
@@ -187,7 +187,7 @@ def collect_score_context(
     score_build = score_builds.normalize_build(str(manifest.get("genome_build") or normalized_build))
     score_summary = _polygenic_score_summary(cache["score_dir"], manifest)
 
-    score_variants = scoring_files.load_variants(cache["score_dir"])
+    score_variants = cache["variants"]
     variants = score_variants
     original_variant_count = score_summary["variant_count"]
     lift_summary: JsonObject | None = None
@@ -398,6 +398,7 @@ def _polygenic_score_summary(score_dir: str | Path, manifest: JsonObject) -> Jso
         "harmonized": manifest["coordinate_basis"] == "harmonized_pair",
         "score_dir": str(score_dir),
         "source": manifest.get("source"),
+        "scoring_file_sha256": manifest.get("scoring_file_sha256"),
         "publication": catalog_meta.get("publication") or {},
         "ancestry_distribution": catalog_meta.get("ancestry_distribution") or {},
         "license_terms": manifest.get("scoring_file_metadata", {}).get("license"),
@@ -512,7 +513,7 @@ def _score_import_required_envelope(operation: str, result: JsonObject, genome_b
         )
     return evidence_envelope.not_assessed(
         operation=operation,
-        reason="The requested polygenic score has not been imported into the local score cache.",
+        reason=result.get("reason") or "The requested polygenic score has not been imported into the local score cache.",
         personal_context={"uses_personal_dna": True},
         query_scope={"pgs_id": pgs_id or None, "genome_build": genome_build},
         next_actions=result.get("next_actions") or [],
