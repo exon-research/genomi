@@ -13,8 +13,9 @@ from ....active_genome_index.observations import observed_alleles_from_record
 from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
 from ....evidence.store.clinvar_release import installed_release, stored_release
-from ....runtime.context.agi_access import open_approved_agi_revision
+from ....runtime.context.agi_access import open_approved_agi_revision, session_read_targets
 from ....runtime.libraries import manager as library_manager
+from ...health_markers.actions import public_marker_actions
 from ..effect_evidence import effect_evidence_actions
 from .parsing import _chrom_aliases, _dedupe_records
 from .queries import (
@@ -460,7 +461,17 @@ def _build_variant_envelope(
     }
     # Named and multi-profile reads can both exclude the active selection.
     # Even a search with no matching rows has consulted the approved index.
-    searched = any(entry.get("query_available") for entry in sample_context["searched_active_genome_indexes"])
+    indexes = sample_context["searched_active_genome_indexes"]
+    searched = any(entry.get("query_available") for entry in indexes)
+    # A domain scan can read additional sites. A target-limited approval
+    # or a comparison across profiles only supports the public catalog.
+    marker_agi_id = None
+    if (
+        searched and len(indexes) == 1
+        and not query_scope["include_known_active_genome_indexes"]
+        and not session_read_targets()
+    ):
+        marker_agi_id = indexes[0].get("agi_id")
     personal_context = _env._personal_context(uses_personal_dna=searched)
     consulted = ["active_genome_index"] if searched else []
     for store in public_context["evidence_stores"]:
@@ -485,6 +496,7 @@ def _build_variant_envelope(
     for target in targets:
         for allele in _alleles_to_explain(target, sample_context):
             for action in effect_evidence_actions(
+                agi_id=marker_agi_id,
                 rsid=target.get("rsid"),
                 genome_build=query_scope["genome_build"],
                 chrom=target.get("chrom"),
@@ -519,6 +531,7 @@ def _build_variant_envelope(
                 operation="variant.resolve", reason="genotype_support_insufficient",
                 query_scope=query_scope, personal_context=personal_context,
                 coverage=coverage, observations=observations, guidance=guidance,
+                next_actions=public_marker_actions(next_actions),
             )
     mismatches = sum((row.get("site_observation") or {}).get("site_status") == "reference_mismatch"
                      for row in support_rows)
@@ -531,6 +544,7 @@ def _build_variant_envelope(
                 query_scope=query_scope, personal_context=personal_context,
                 coverage=coverage, observations=observations,
                 guidance=guidance,
+                next_actions=public_marker_actions(next_actions),
             )
     if not targets:
         return _env.not_assessed(

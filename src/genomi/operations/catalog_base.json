@@ -11,6 +11,22 @@
           "type": "string"
         }
       },
+      "health_marker_domain_ids": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "enum": [
+            "alzheimer_disease_apoe",
+            "venous_thrombosis",
+            "hfe_hemochromatosis",
+            "alpha_1_antitrypsin_deficiency",
+            "lipoprotein_a",
+            "coronary_artery_disease_9p21",
+            "type_2_diabetes_tcf7l2"
+          ]
+        }
+      },
       "source_record_array": {
         "type": "array",
         "items": {

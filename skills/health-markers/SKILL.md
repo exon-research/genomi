@@ -18,9 +18,11 @@ mutating: true
 
 # Established Health Markers
 
-Use one approved, single-sample genome. For a broad first pass call
-`health_markers.review_genome` once. For specific markers use
-`health_markers.scan_markers` with the relevant domains.
+For public marker effects and citations, use `health_markers.list_domains`
+with the relevant `domain_ids`. For a personal question use one approved,
+single-sample genome. Call `health_markers.review_genome` for a broad first
+pass or `health_markers.scan_markers` for selected domains. Keep the returned
+`agi_id` and quality thresholds when following up on a personal result.
 
 ## Reading a marker
 
@@ -93,21 +95,24 @@ Use the supplied installation question only within the user's allowed scope.
 
 ### health_markers.list_domains
 
-**Use when**: The user asks which well-known health markers Genomi checks, which lab measurements it can set beside them, or before describing the scope of a first-pass screen.
+List the catalog and supported lab measurements, or choose domains for
+public marker evidence without reading a genome.
 
-**Params**: none.
+**Params**: `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2).
 
 **Not for**: Reading a personal genome. Rare-variant, pharmacogenomic, or polygenic questions.
 
 **Example prompts**: Which health markers do you look for? Does Genomi check Factor V Leiden?
 
-**Result semantics**: Public catalog metadata only; it says nothing about any person.
+With `domain_ids`, join `domains` to `marker_evidence` by `rsid`. Each record
+names the effect allele, coordinates on both supported builds, cited effects,
+caveats and claims outside scope. A public record establishes no personal genotype.
 
 ### health_markers.scan_markers
 
 **Use when**: The user asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
 
 **Not for**: Rare or ClinVar-classified variants (`clinvar.scan_candidates`), medication response, polygenic scores, diagnosis, or an overall risk estimate.
 
@@ -115,11 +120,15 @@ Use the supplied installation question only within the user's allowed scope.
 
 **Result semantics**: Each marker is single-marker evidence. A marker whose `call_state` is not `genotype_observed` is not evidence that the effect allele is present or absent.
 
+Choose a named approved genome with `agi_id` or use its approved `agi_path`.
+Omitting both uses the approved active genome. Omitting `domain_ids` scans
+every domain.
+
 ### health_markers.relate_measurements
 
 **Use when**: The user shares a ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, or fasting glucose result and wants to know how it relates to their HFE, LPA, APOE, SERPINA1, or TCF7L2 genotype.
 
-**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `reference_fasta` (path, session).
+**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `reference_fasta` (path, session).
 
 **Not for**: Lab values outside the declared analytes, diagnosis, treatment or monitoring decisions, estimating a lab value from a genotype, or measurements the user has not supplied in this conversation.
 

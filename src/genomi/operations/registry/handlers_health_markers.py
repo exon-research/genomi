@@ -9,48 +9,61 @@ from ...capabilities.health_markers import measurement_catalog, measurement_inta
 from ...capabilities.health_markers import operations as health_marker_operations
 from ...capabilities.health_markers.review import genome_review
 from ...runtime import liftover
-from .agi_access import open_agi
-from .coerce import _list_str, _optional_path, _with_context
+from .agi_access import approved_agi_record, open_agi
+from .coerce import _optional_path, _with_context
 from .errors import JsonObject, OperationError
 from .handlers_clinvar import scan_agi_candidates
 
 
-def _health_markers_list_domains(_: JsonObject) -> JsonObject:
-    return health_marker_operations.list_domains()
+def _domain_ids(params: JsonObject) -> list[str] | None:
+    if "domain_ids" not in params:
+        return None
+    selected = params["domain_ids"]
+    if not isinstance(selected, list) or not selected or not all(isinstance(item, str) for item in selected):
+        raise OperationError("invalid_params", "domain_ids must be a non-empty array of strings")
+    return selected
 
 
-def _open_personal_genome(params: JsonObject) -> ActiveGenomeIndexReader:
+def _health_markers_list_domains(params: JsonObject) -> JsonObject:
+    if params.keys() - {"domain_ids"}:
+        raise OperationError("invalid_params", "The public marker catalog accepts only domain_ids.")
+    return health_marker_operations.list_domains(_domain_ids(params))
+
+
+def _open_personal_genome(params: JsonObject) -> tuple[ActiveGenomeIndexReader, JsonObject]:
+    for selector in ("agi_id", "agi_path"):
+        if selector in params and (not isinstance(params[selector], str) or not params[selector].strip()):
+            raise OperationError("invalid_params", f"{selector} must be a non-empty string")
     agi_reader = open_agi(
         need=ActiveGenomeIndexNeed.REFERENCE, action="reviewing personal genome findings", params=params,
     )
     agi_reader.ensure_ready()
-    return agi_reader
+    agi_id = approved_agi_record(params, agi_reader)["agi_id"]
+    resolved = _with_context({"agi_id": agi_id, "reference_fasta": params.get("reference_fasta")}, reference_fasta=True)
+    return agi_reader, {
+        "agi_id": agi_id,
+        "genome_build": _agi_marker_build(agi_reader.genome_build),
+        "reference_fasta": _optional_path(resolved, "reference_fasta"),
+    }
 
 
 def _health_markers_review_genome(params: JsonObject) -> JsonObject:
-    agi_reader = _open_personal_genome(params)
-    build = _agi_marker_build(agi_reader.genome_build)
-    resolved = _with_context(params, reference_fasta=True)
-    markers = health_marker_operations.scan_markers(
-        agi_reader, genome_build=build, reference_fasta=_optional_path(resolved, "reference_fasta"),
-    )
+    agi_reader, context = _open_personal_genome(params)
+    markers = health_marker_operations.scan_markers(agi_reader, **context)
     # Do not materialize matches or request a library for a suspect assembly.
     mismatch = markers["evidence_envelope"]["observations"].get("markers_read_at_other_build_coordinates")
-    scan = None if mismatch else scan_agi_candidates(agi_reader, {"genome_build": build}, row_budget=REVIEW_ROWS)
+    scan = None if mismatch else scan_agi_candidates(
+        agi_reader, {"genome_build": context["genome_build"], "agi_id": context["agi_id"]}, row_budget=REVIEW_ROWS,
+    )
     return genome_review(
         markers, scan, agi_snapshot_id=agi_reader.verified_snapshot_id, agi_callset_scope=agi_reader.callset_scope(),
     )
 
 
 def _health_markers_scan_markers(params: JsonObject) -> JsonObject:
-    agi_reader = _open_personal_genome(params)
-    resolved = _with_context(params, reference_fasta=True)
-    return health_marker_operations.scan_markers(
-        agi_reader,
-        genome_build=_agi_marker_build(agi_reader.genome_build),
-        domain_ids=_list_str(params, "domain_ids") or None,
-        reference_fasta=_optional_path(resolved, "reference_fasta"),
-    )
+    domain_ids = _domain_ids(params)
+    agi_reader, context = _open_personal_genome(params)
+    return health_marker_operations.scan_markers(agi_reader, domain_ids=domain_ids, **context)
 
 
 def _health_markers_relate_measurements(params: JsonObject) -> JsonObject:
@@ -67,15 +80,8 @@ def _health_markers_relate_measurements(params: JsonObject) -> JsonObject:
     if not accepted:
         # Nothing is inside the declared scope, so no genome is read.
         return measurement_pairing.refuse_measurements(refused)
-    agi_reader = _open_personal_genome(params)
-    resolved = _with_context(params, reference_fasta=True)
-    return measurement_pairing.relate_measurements(
-        agi_reader,
-        genome_build=_agi_marker_build(agi_reader.genome_build),
-        accepted=accepted,
-        refused=refused,
-        reference_fasta=_optional_path(resolved, "reference_fasta"),
-    )
+    agi_reader, context = _open_personal_genome(params)
+    return measurement_pairing.relate_measurements(agi_reader, accepted=accepted, refused=refused, **context)
 
 
 def _agi_marker_build(agi_build: str | None) -> str:

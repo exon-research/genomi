@@ -509,9 +509,11 @@ def marker_domains_at(
     return domains
 
 
-def domain_summary() -> list[dict[str, Any]]:
+def domain_summary(domain_ids: list[str] | None = None) -> list[dict[str, Any]]:
     summary = []
     for domain_id, definition in DOMAIN_DEFINITIONS.items():
+        if domain_ids is not None and domain_id not in domain_ids:
+            continue
         summary.append(
             {
                 "domain_id": domain_id,

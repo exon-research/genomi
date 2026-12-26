@@ -7,24 +7,68 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from . import catalog, genotyping, measurement_catalog
-from .measurement_pairing import RELATE_MEASUREMENTS_OPERATION
+from .actions import LIST_DOMAINS_OPERATION, SCAN_MARKERS_OPERATION, measurement_action
 
 JsonObject = dict[str, Any]
 
-SCAN_MARKERS_OPERATION = "health_markers.scan_markers"
 
+def list_domains(domain_ids: list[str] | None = None) -> JsonObject:
+    """List the catalog, or give the cited effects for selected public domains."""
 
-def list_domains() -> JsonObject:
-    """Return the declared marker domains and what a marker screen leaves out."""
-
-    return {
+    selected = list(dict.fromkeys(domain_ids)) if domain_ids else None
+    result: JsonObject = {
         "capability": catalog.CAPABILITY_ID,
-        "domains": catalog.domain_summary(),
-        "measurement_analytes": measurement_catalog.analyte_summary(),
-        "measurement_sources": measurement_catalog.cited_sources(list(measurement_catalog.SOURCES)),
+        "domains": catalog.domain_summary(selected),
         "supported_genome_builds": list(catalog.SUPPORTED_GENOME_BUILDS),
         "not_covered_by_marker_screen": list(catalog.NOT_COVERED_BY_MARKER_SCREEN),
         "coverage_state": "data_returned",
+    }
+    if selected is None:
+        result["measurement_analytes"] = measurement_catalog.analyte_summary()
+        result["measurement_sources"] = measurement_catalog.cited_sources(list(measurement_catalog.SOURCES))
+        return result
+
+    query_scope = {"domain_ids": selected}
+    if refusal := _domain_refusal(LIST_DOMAINS_OPERATION, query_scope):
+        return refusal
+    result["marker_evidence"] = [
+        {
+            **_evidence_row(record),
+            "effect_allele": record["effect_allele"],
+            "other_allele": record["other_allele"],
+            "locus": record["locus"],
+        }
+        for record in catalog.marker_records(selected)
+    ]
+    result["evidence_envelope"] = _env.evidence_present(
+        operation=LIST_DOMAINS_OPERATION,
+        query_scope=query_scope,
+        coverage=_env._coverage(consulted_sources=["genomi_health_marker_catalog"]),
+        observations={"marker_count": len(result["marker_evidence"])},
+        answer_readiness=_env.SCOPED_ANSWER_ONLY,
+        guidance=["public_marker_evidence:do_not_infer_a_personal_genotype"],
+    )
+    return result
+
+
+def _domain_refusal(operation: str, query_scope: JsonObject) -> JsonObject | None:
+    unknown = [domain for domain in query_scope["domain_ids"] if domain not in catalog.DOMAIN_DEFINITIONS]
+    if not unknown:
+        return None
+    return {
+        "capability": catalog.CAPABILITY_ID,
+        "status": "out_of_scope_for_input",
+        "coverage_state": "out_of_scope_for_input",
+        "unknown_domain_ids": unknown,
+        "declared_domain_ids": list(catalog.DOMAIN_DEFINITIONS),
+        "evidence_envelope": _env.not_assessed(
+            operation=operation,
+            reason="domain_ids names a domain outside the declared marker domains",
+            query_scope=query_scope,
+            personal_context=_env._personal_context(uses_personal_dna=operation == SCAN_MARKERS_OPERATION),
+            observations={"status": "out_of_scope_for_input"},
+            guidance=["out_of_scope_for_input:use_declared_domain_ids"],
+        ),
     }
 
 
@@ -32,6 +76,7 @@ def scan_markers(
     reader: ActiveGenomeIndexReader,
     *,
     genome_build: str,
+    agi_id: str | None = None,
     domain_ids: list[str] | None = None,
     reference_fasta: Path | None = None,
 ) -> JsonObject:
@@ -43,26 +88,12 @@ def scan_markers(
     """
 
     selected_domains = list(dict.fromkeys(domain_ids or catalog.DOMAIN_DEFINITIONS))
-    query_scope = {"genome_build": genome_build, "domain_ids": selected_domains}
+    query_scope: JsonObject = {"genome_build": genome_build, "domain_ids": selected_domains}
+    if agi_id:
+        query_scope["agi_id"] = agi_id
+    if refusal := _domain_refusal(SCAN_MARKERS_OPERATION, query_scope):
+        return refusal
     personal_context = _env._personal_context(uses_personal_dna=True, source="active_genome_index")
-    unknown_domains = [domain for domain in selected_domains if domain not in catalog.DOMAIN_DEFINITIONS]
-    if unknown_domains:
-        result: JsonObject = {
-            "capability": catalog.CAPABILITY_ID,
-            "status": "out_of_scope_for_input",
-            "coverage_state": "out_of_scope_for_input",
-            "unknown_domain_ids": unknown_domains,
-            "declared_domain_ids": list(catalog.DOMAIN_DEFINITIONS),
-        }
-        result["evidence_envelope"] = _env.not_assessed(
-            operation=SCAN_MARKERS_OPERATION,
-            reason="domain_ids names a domain outside the declared marker domains",
-            query_scope=query_scope,
-            personal_context=personal_context,
-            observations={"status": "out_of_scope_for_input"},
-            guidance=["out_of_scope_for_input:use_declared_domain_ids"],
-        )
-        return result
 
     marker_calls: list[JsonObject] = []
     marker_evidence: list[JsonObject] = []
@@ -145,13 +176,7 @@ def scan_markers(
     relatable_analytes = [
         pair["analyte"] for pair in measurement_catalog.MEASUREMENT_PAIRS if pair["domain"] in genotyped_domains
     ]
-    next_actions = [
-        {
-            "action": "relate_user_supplied_measurements",
-            "operation": RELATE_MEASUREMENTS_OPERATION,
-            "analytes": relatable_analytes,
-        }
-    ] if relatable_analytes else []
+    next_actions = [measurement_action(relatable_analytes, agi_id=agi_id)] if relatable_analytes and agi_id else []
     other_build = _other_build_with_marker_reads(reader, selected_domains, genome_build) if not marker_evidence else None
     if other_build:
         # Nothing was read on the index's build, yet called records carry marker

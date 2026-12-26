@@ -86,9 +86,9 @@ def fetch_rsid_coordinates(
         coverage=coverage,
         observations={"coordinate_count": len(coordinates)},
         answer_readiness=_env.SCOPED_ANSWER_ONLY,
-        guidance=["rsid_coordinates_resolved:read_the_genotype_at_these_coordinates_before_answering"],
+        guidance=["rsid_coordinates_resolved:use_the_same_build_for_coordinate_lookups"],
         next_actions=[
-            *(action for coordinate in coordinates for action in _genotype_read_actions(coordinate)),
+            *(_coordinate_action(coordinate, genome_build) for coordinate in coordinates),
             *effect_evidence_actions(rsid=current_rsid),
         ],
     )
@@ -115,8 +115,8 @@ def _primary_assembly_coordinates(record: JsonObject, genome_build: str) -> list
     return coordinates
 
 
-def _genotype_read_actions(coordinate: JsonObject) -> list[JsonObject]:
-    """The call that reads the selected genome at a resolved coordinate.
+def _coordinate_action(coordinate: JsonObject, genome_build: str) -> JsonObject:
+    """Resolve this placement publicly unless the caller adds an approved agi_id.
 
     One read by position returns whichever allele the genome carries there, so
     a site with several alternate alleles needs one call, not one per allele.
@@ -129,4 +129,8 @@ def _genotype_read_actions(coordinate: JsonObject) -> list[JsonObject]:
         params: JsonObject = {"chrom": coordinate["chrom"], "pos": start}
     else:
         params = {"region": f"{coordinate['chrom']}:{start}-{end}"}
-    return [{"action": "read_genome_at_coordinate", "operation": "variant.resolve", "params": params}]
+    return {
+        "action": "resolve_public_coordinate",
+        "operation": "variant.resolve",
+        "params": {**params, "genome_build": genome_build, "include_active_genome_index": False},
+    }

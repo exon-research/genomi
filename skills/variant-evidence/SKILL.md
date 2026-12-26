@@ -27,10 +27,9 @@ Active Genome Index supports a claim.
 Answer with the smallest evidence packet needed. Use sample support and
 callability checks when the claim requires them.
 
-Run `genomi.describe_context` first if the Active Genome Index is unknown. If an active
-Active Genome Index exists, use it for sample-specific lookup. With public-only
-context, answer from public/source evidence or ask the user for a file only
-when personal evidence is required.
+For public questions use `include_active_genome_index=false` with no genome
+selectors. For personal questions check `genomi.describe_context` first.
+Use the approved `agi_id` for the intended genome.
 
 Use `variant.resolve` as the umbrella first lookup when the user's target is an
 rsID, coordinate, exact allele, locus, region, or mixed text. It resolves
@@ -50,11 +49,13 @@ Contract:
 - Absence/reference claims require callability.
 - Positive allele claims use genotype support when answer confidence matters.
 - Medical meaning beyond static rows uses Journal source-review memory.
-- A genotype read says which alleles are carried, not what they mean.
-  `next_actions` names the tool that holds the effect evidence for the variant
-  that was read: `health_markers.scan_markers` for a curated marker,
-  `gwas.compare_variant_associations` for any other rsID, and
-  `variant.fetch_effect_predictions` for a variant with no ClinVar record.
+- Read the cited effect evidence separately from the genotype. For a curated
+  marker, `next_actions` offers `health_markers.list_domains` for public
+  evidence, comparisons across genomes or an unassessed genotype. A personal
+  `health_markers.scan_markers` action carries the approved genome ID and
+  quality thresholds.
+  Other rsIDs can lead to `gwas.compare_variant_associations` and variants with
+  no ClinVar record can lead to `variant.fetch_effect_predictions`.
 - A computational prediction is a model's output, not a clinical
   classification. Report it with the model's name and score, and keep it
   apart from ClinVar and curated evidence.
@@ -131,7 +132,15 @@ genome result.
 
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
-**Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries one ready-to-run `variant.resolve` read per placement (by position for a single-base substitution, by region otherwise); it returns whichever allele the genome carries there. A callset that lists only variant sites returns no record where the genome matches the reference, so confirm an absence with `active_genome_index.classify_region_callability`. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
+`coordinates` lists primary-assembly placements with the reference allele
+first. Each `variant.resolve` action is public and preserves the build. It
+looks up a single-base substitution by position and other variants by region.
+For a personal read, add the original approved `agi_id` and any requested
+quality thresholds to those parameters. Keep `include_active_genome_index=false`
+to exclude any other active genome. Confirm callability before claiming absence.
+
+`in_scope_empty` means no primary placement was returned for this build.
+`source_unavailable` leaves the lookup unresolved.
 
 ### variant.fetch_effect_predictions
 
