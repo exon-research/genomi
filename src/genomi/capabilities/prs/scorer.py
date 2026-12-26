@@ -31,6 +31,7 @@ REFERENCE_GUIDANCE = {
 def check_score_overlap(
     agi_reader: ActiveGenomeIndexReader,
     *,
+    agi_id: str,
     pgs_id: str | None = None,
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
@@ -52,18 +53,22 @@ def check_score_overlap(
     )
     if collected.get("status") != "completed":
         return collected
+    sample_qc = collected["sample_qc"]
     result = {
-        "status": collected["sample_qc"]["overlap_status"],
+        "status": sample_qc["overlap_status"],
         "personal_context": {"uses_personal_dna": True},
         "polygenic_score": collected["polygenic_score"],
-        "sample_qc": collected["sample_qc"],
+        "sample_qc": sample_qc,
         "score_terms": TermSelection(term_status, order_by, skip_ambiguous_palindromic).page(
             agi_reader, collected, offset=offset, limit=limit, cursor=cursor
         ),
         "limitations": source_context.limitations(),
-        "next_actions": _overlap_next_actions(collected["sample_qc"], collected["polygenic_score"]),
+        "next_actions": _overlap_next_actions(
+            agi_id, collected, explicit_directory=bool(score_dir),
+            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+        ),
     }
-    result["evidence_envelope"] = _prs_envelope("prs.check_score_overlap", result)
+    result["evidence_envelope"] = _prs_envelope("prs.check_score_overlap", result, collected)
     if export is not None:
         result["score_terms_export"] = export.write(agi_reader, collected, result)
     return result
@@ -95,11 +100,11 @@ def calculate_score(
             "polygenic_score": collected["polygenic_score"],
             "sample_qc": sample_qc,
             "score_result": None,
-            "interpretation": _interpretation(sample_qc, score_result=None),
+            "interpretation": _interpretation(collected, score_result=None),
             "limitations": source_context.limitations(),
-            "next_actions": _overlap_next_actions(sample_qc, collected["polygenic_score"]),
+            "next_actions": _insufficient_overlap_actions(),
         }
-        result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result)
+        result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result, collected)
         return result
 
     from .reference_distribution import build_reference_distribution
@@ -121,13 +126,13 @@ def calculate_score(
         "polygenic_score": collected["polygenic_score"],
         "sample_qc": sample_qc,
         "score_result": score_result,
-        "interpretation": _interpretation(sample_qc, score_result=score_result),
+        "interpretation": _interpretation(collected, score_result=score_result),
         "limitations": source_context.limitations(),
         "next_actions": _score_next_actions(sample_qc, collected["polygenic_score"], reference),
     }
     if isinstance(reference.get("ask_user"), dict):
         result["ask_user"] = reference["ask_user"]
-    result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result)
+    result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result, collected)
     return result
 
 
@@ -261,6 +266,7 @@ def collect_score_context(
         "score_manifest": manifest,
         "score_variants": score_variants,
         "sample_qc": sample_qc,
+        "distinct_matched_position_count": accounting.distinct_matched_positions(matched),
         "matched_variants": matched,
         "missing_variants": missing,
         "excluded_variants": excluded,
@@ -414,33 +420,41 @@ def _overlap_quality(overlap_fraction: float) -> str:
 
 def _overlap_note(status: str, total_count: int) -> str:
     if total_count <= 0:
-        return "The imported score contains no usable variants."
+        return "The imported score contains no usable terms."
     if status == "insufficient_overlap":
-        return "Too few score variants were observed for a usable raw PRS calculation."
+        return "Too few score terms matched for a raw PRS calculation."
     if status == "low_overlap":
         return "A raw score can be calculated, but overlap is low and interpretation should be cautious."
     return "The sample has enough direct overlap for a raw score calculation."
 
 
-def _interpretation(sample_qc: JsonObject, *, score_result: JsonObject | None) -> JsonObject:
+def _interpretation(collected: JsonObject, *, score_result: JsonObject | None) -> JsonObject:
+    sample_qc = collected["sample_qc"]
+    terms = sample_qc["matched_variant_count"]
+    positions = collected["distinct_matched_position_count"]
+    support = (
+        f"{terms} matched score {'term' if terms == 1 else 'terms'} across "
+        f"{positions} distinct {sample_qc['genome_build']} {'position' if positions == 1 else 'positions'}"
+    )
     if score_result is None:
         return {
-            "summary": "No polygenic score was calculated because score overlap was insufficient or setup was incomplete.",
+            "summary": f"With {support}, score overlap was insufficient for calculation.",
             "claim_boundary": "This is not negative evidence for disease risk.",
         }
     reference = score_result.get("reference_distribution") or {}
     if reference.get("status") == "completed":
+        compared = reference["compared_variants"]["count"]
         detail = (
             f" Among {reference['adjustment']['reference_sample_count']} 1000 Genomes reference samples scored on the same "
-            f"{reference['compared_variants']['count']} variants, the ancestry-adjusted score is z={reference['z_score']:.2f} "
+            f"{compared} score {'term' if compared == 1 else 'terms'}, the ancestry-adjusted score is z={reference['z_score']:.2f} "
             f"(percentile {reference['percentile']:.1f}). No absolute risk or clinical category was inferred."
         )
     else:
         detail = " No percentile, absolute risk, or clinical category was inferred."
     return {
         "summary": (
-            f"The raw weighted polygenic score was calculated from {sample_qc['matched_variant_count']} "
-            f"matched score variants with {sample_qc['overlap_quality']} overlap quality.{detail}"
+            f"The raw weighted polygenic score used {support} "
+            f"with {sample_qc['overlap_quality']} term overlap.{detail}"
         ),
         "claim_boundary": (
             "A percentile is a position among reference samples, not a probability of disease; "
@@ -449,9 +463,33 @@ def _interpretation(sample_qc: JsonObject, *, score_result: JsonObject | None) -
     }
 
 
-def _overlap_next_actions(sample_qc: JsonObject, score: JsonObject) -> list[JsonObject]:
-    if sample_qc.get("calculation_allowed"):
-        return [{"action": "calculate_score", "operation": "prs.calculate_score", "pgs_id": score.get("pgs_id")}]
+def _overlap_next_actions(
+    agi_id: str, collected: JsonObject, *, explicit_directory: bool, skip_ambiguous_palindromic: bool,
+) -> list[JsonObject]:
+    """Carry only the inputs that determine this audit's full-score result."""
+    if not collected["sample_qc"]["calculation_allowed"]:
+        return _insufficient_overlap_actions()
+    genome_build = collected["sample_qc"]["genome_build"]
+    score = collected["polygenic_score"]
+    params = {
+        "agi_id": agi_id,
+        "genome_build": genome_build,
+        **{p.name: p.value() for p in policy.GROUPS["prs_overlap"]},
+        "skip_ambiguous_palindromic": skip_ambiguous_palindromic,
+    }
+    action: JsonObject = {"action": "calculate_score", "operation": "prs.calculate_score", "params": params}
+    if explicit_directory:
+        # A caller-owned cache can share an ID with a different installed score.
+        # Keep private paths with the caller and never silently select the latter.
+        by_id = scoring_files.resolve_score_cache(pgs_id=score["pgs_id"], genome_build=genome_build)
+        if by_id["status"] != "installed" or Path(by_id["score_dir"]).resolve() != Path(score["score_dir"]).resolve():
+            action["required_params"] = ["score_dir"]
+            return [action]
+    params["pgs_id"] = score["pgs_id"]
+    return [action]
+
+
+def _insufficient_overlap_actions() -> list[JsonObject]:
     return [
         {"action": "check_sample_build_and_score_build"},
         {"action": "use_more_complete_or_matching_genotype_source"},
@@ -614,18 +652,22 @@ def _liftover_setup_required_envelope(
     )
 
 
-def _prs_envelope(operation: str, result: JsonObject) -> JsonObject:
-    sample_qc = result.get("sample_qc") if isinstance(result.get("sample_qc"), dict) else {}
-    score = result.get("polygenic_score") if isinstance(result.get("polygenic_score"), dict) else {}
+def _prs_envelope(operation: str, result: JsonObject, collected: JsonObject) -> JsonObject:
+    sample_qc = collected["sample_qc"]
+    score = collected["polygenic_score"]
     score_result = result.get("score_result") if isinstance(result.get("score_result"), dict) else {}
     reference = score_result.get("reference_distribution") if isinstance(score_result.get("reference_distribution"), dict) else {}
     query_scope = {"method": "published_polygenic_score", "pgs_id": score.get("pgs_id"), "genome_build": sample_qc.get("genome_build")}
     score_library = {"library": str(score.get("pgs_id") or "local_prs_score"), "state": "installed"}
+    observations: JsonObject = {
+        "overlap_unit": "additive_score_term",
+        "score_variant_count": sample_qc["score_variant_count"],
+        "matched_variant_count": sample_qc["matched_variant_count"],
+        "min_score_variants": policy.MIN_SCORE_VARIANTS.value(),
+        "distinct_matched_position_count": collected["distinct_matched_position_count"],
+        "overlap_fraction": sample_qc["overlap_fraction"],
+    }
     if result.get("status") == "completed" or operation == "prs.check_score_overlap":
-        observations: JsonObject = {
-            "matched_variant_count": sample_qc.get("matched_variant_count"),
-            "overlap_fraction": sample_qc.get("overlap_fraction"),
-        }
         libraries = [score_library]
         consulted = ["local_active_genome_index", "local_prs_score_cache"]
         guidance = RAW_SCORE_GUIDANCE
@@ -692,10 +734,9 @@ def _prs_envelope(operation: str, result: JsonObject) -> JsonObject:
             "materialization": [],
         },
         observations={
-            "matched_variant_count": sample_qc.get("matched_variant_count"),
+            **observations,
             "missing_variant_count": sample_qc.get("missing_variant_count"),
             "excluded_variant_count": sample_qc.get("excluded_variant_count"),
-            "overlap_fraction": sample_qc.get("overlap_fraction"),
             "overlap_status": sample_qc.get("overlap_status"),
         },
         next_actions=result.get("next_actions") or [],

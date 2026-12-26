@@ -31,7 +31,7 @@ published scoring file to their genome.
   risk, treatment recommendation, or clinical category.
 - A z-score or percentile comes only from
   `score_result.reference_distribution` with `status` `completed`. It places
-  the score among 1000 Genomes reference samples scored on the same variants,
+  the score among 1000 Genomes reference samples scored on the same terms,
   adjusted for genetic ancestry by principal components. It is a position in
   that reference distribution, not a probability of disease.
 - Reference genotypes are fetched from the public 1000 Genomes 30x panel for
@@ -65,13 +65,23 @@ published scoring file to their genome.
 ## Auditing an imported score
 
 Use `prs.check_score_overlap` to inspect the evidence before interpreting
-a score. Compare `sample_qc.overlap_fraction` with
-`sample_qc.absolute_weight_coverage.fraction`. The latter counts the
-absolute coefficients of matched terms, including measured zero dosages,
-divided by the total absolute coefficient weight. A few missing high-weight
-terms can matter even when most sites match. Neither fraction measures
-predictive accuracy.
+a score. Each additive coefficient row is a score term. The variant counts
+in `sample_qc`, the minimum `min_score_variants` and the overlap thresholds
+count terms. Several terms can share a position, including weights for
+different alleles. `evidence_envelope.observations.distinct_matched_position_count`
+counts matched chromosome and position pairs in the sample build after any
+liftover. Neither count establishes how many independent signals are present.
 
+Compare `sample_qc.overlap_fraction` (matched terms divided by all scoring-file
+rows) with `sample_qc.absolute_weight_coverage.fraction` (the fraction of
+total absolute coefficient weight covered by matched terms). Both include
+measured zero dosages. A few missing high-weight terms can matter even
+when most rows match. Neither fraction measures predictive accuracy.
+
+- When `sample_qc.calculation_allowed` is true, use the `prs.calculate_score`
+  action in `next_actions` with its `params`. If `required_params` lists
+  `score_dir`, add the original directory from the audit request. The action
+  applies to the full score regardless of the page or selection.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use
@@ -113,9 +123,10 @@ depends on. Report these with the number, not after it:
 - `adjustment.reference_sample_count` and `adjustment.method`: how many
   reference samples, and that the score's mean and variance were regressed on
   ancestry principal components.
-- `compared_variants`: how many of the score's variants were compared, as a
-  count, a fraction of the score's variants, and a fraction of its total
-  absolute weight. The percentile describes that subset of the score.
+- Read `compared_variants` for the number of score terms compared, their
+  fraction of all terms and their fraction of total absolute weight. The
+  percentile describes that subset of the score. `min_compared_variants`
+  sets a separate minimum for comparison.
 - `development_population_distance`: how far the person sits from the
   reference groups that stand for the score's development samples.
   `relative_distance` is in units of the typical distance of those groups' own
@@ -154,14 +165,15 @@ independence, ancestry of the allele-frequency source).
 
 When an Active Genome Index is scored or its overlap changes the result, report
 the score ID/source, genome build, overlap status, matched/missing/excluded
-variant counts, and whether a reference-distribution percentile was returned.
+term counts, distinct matched positions and whether a reference-distribution
+percentile was returned.
 Do not add a routine Active Genome Index status line for public score metadata
 lookups.
 
 Use careful language:
 
-- "The raw weighted score was calculated from N matched score variants."
-- "Among N 1000 Genomes reference samples scored on the same M variants (F% of
+- "The raw weighted score used N matched terms across M distinct positions."
+- "Among N 1000 Genomes reference samples scored on the same M terms (F% of
   the score), your ancestry-adjusted score is at about the Pth percentile."
 - "This score was developed in <development ancestry> samples; your genome
   sits <relative_distance> times the typical distance from that group, so the
@@ -221,7 +233,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Example prompts**: Calculate PGS000001 for my Active Genome Index. Apply this local scoring file to my GRCh38 genome.
 
-**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`; they come with the reference sample count, compared-variant fraction, and distance from the score's development population. Every other status is a raw score with a typed reason. Do not phrase any of it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
+**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`. They come with the reference sample count, fraction of score terms compared, and distance from the score's development population. Other reference statuses give a raw score with a typed reason. Insufficient score overlap blocks the raw score. Keep the interpretation within the boundaries above.
 
 ### prs.check_score_overlap
 

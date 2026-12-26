@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterator
 from heapq import merge, nsmallest
-from itertools import chain, islice
+from itertools import chain, groupby, islice
 from math import fsum
 from operator import itemgetter
 from typing import Any
@@ -22,6 +23,21 @@ def source_term_count(imported: int, skipped: dict[str, int], metadata: JsonObje
         declared = str(metadata["variants_number"]).strip()
         if not declared.isdecimal() or int(declared) != count:
             raise ValueError(f"Scoring file declares variants_number={declared!r} but contains {count} rows.")
+    return count
+
+
+def distinct_matched_positions(matched: list[JsonObject]) -> int:
+    """Count sample-build coordinates after liftover, without changing any score rows."""
+    # Sort references to the existing integers per chromosome. Large scores
+    # need neither a tuple and hash table entry per site nor a copy of each row.
+    positions: dict[str, list[int]] = defaultdict(list)
+    for term in matched:
+        chrom = term["chrom"].removeprefix("chr")
+        positions["MT" if chrom == "M" else chrom].append(term["pos"])
+    count = 0
+    for values in positions.values():
+        values.sort()
+        count += sum(1 for _ in groupby(values))
     return count
 
 
