@@ -112,6 +112,23 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         self.assertLess(named_bytes, category_bytes)
         self.assertLess(exact_text_bytes, 0.8 * full_text_bytes)
 
+    def test_focused_help_keeps_authored_guidance_and_one_parameter_contract(self):
+        from genomi.operations.registry.discovery import _operation_guidance
+
+        content = (
+            "## Shared guidance\n\n### clinvar.query_matches\n\nChoose source records.\n\n"
+            "**Params**: `genes` (array of string).\n\nCheck review status.\n\n"
+            "### clinvar.match_variants\n\nWrite the matches.\n\n**Params**: `force` (boolean).\n\n"
+            "## Limitations\n\nOnly available evidence.\n"
+        )
+        rendered = _operation_guidance(content, {"clinvar.query_matches"}, exact=False)
+        self.assertEqual(rendered, content.replace("**Params**: `genes` (array of string).\n\n", ""))
+        expanded = _request("tools/list", operation="clinvar.query_matches")["result"]
+        definition, = expanded["tools"]
+        self.assertEqual(definition["inputSchema"]["properties"]["genes"]["items"]["type"], "string")
+        self.assertIn("agi_id", definition["annotations"]["contextOptional"])
+        self.assertIn("continue_match_query", expanded["skill_context"]["documents"][0]["content"])
+
     def test_invalid_named_inspection_rejects_ambiguous_requests_before_loading_skills(self):
         with mock.patch("genomi.runtime.skill_assets.skill_document_path") as read:
             for params in (

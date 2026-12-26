@@ -124,21 +124,26 @@ def match_operations(operations: list[Operation], query: str) -> JsonObject:
     return {"operation_matches": matches}
 
 
-def _operation_guidance(content: str, name: str) -> str:
-    """Keep shared guidance and the named operation's complete reference.
+def _operation_guidance(content: str, definitions: set[str], *, exact: bool) -> str:
+    """Keep authored guidance. Each emitted definition already includes its parameter contract.
 
-    Skill sources use a level-three qualified name for each reference. Only
-    sibling catalog entries are elided. Non-tool sections remain verbatim.
+    Standalone skill files also contain generated Params lines for readers without
+    tool schemas. For a partial expansion keep those lines on all other operations.
     """
-    if f"### {name}" not in content.splitlines():
-        return content
-    lines = []
+    lines: list[str] = []
     include = True
+    covered = False
+    focused = exact and any(f"### {name}" in content.splitlines() for name in definitions)
     for line in content.splitlines(keepends=True):
         if line.startswith(("# ", "## ", "### ")):
             heading = line.removeprefix("### ").strip()
-            include = heading == name or heading not in TOOL_CATALOG_OPERATIONS
+            covered = line.startswith("### ") and heading in definitions
+            include = not focused or covered or heading not in TOOL_CATALOG_OPERATIONS
         if include:
+            if covered and line.startswith("**Params**: "):
+                if lines and not lines[-1].strip():
+                    lines.pop()
+                continue
             lines.append(line)
     return "".join(lines)
 
@@ -152,6 +157,7 @@ def focused_skill_context(
         {_operation_capability(operation) for operation in operations}
     )
     documents: list[JsonObject] = []
+    definitions = {operation.name for operation in operations}
     seen_paths: set[str] = set()
     for capability_id in capability_ids:
         metadata = CAPABILITY_METADATA.get(capability_id) or {}
@@ -169,7 +175,7 @@ def focused_skill_context(
             }
             if candidate is not None:
                 content = candidate.read_text(encoding="utf-8")
-                document["content"] = _operation_guidance(content, operations[0].name) if exact else content
+                document["content"] = _operation_guidance(content, definitions, exact=exact)
             documents.append(document)
     return {
         "capabilities": capability_ids,
