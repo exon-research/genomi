@@ -23,6 +23,7 @@ from ....evidence.candidate_evidence import (
     lane,
 )
 from ....evidence.store.candidate_groups import ALL_CLINVAR_REVIEW_EVIDENCE_GROUPS
+from ....evidence.store.sample_scope import SampleEvidenceScope
 from ....evidence.sources import evidence_source_catalog
 
 from ._base import (
@@ -43,6 +44,7 @@ from .review_groups import (
 def _stored_research_context(
     evidence_db: Path,
     *,
+    scope: SampleEvidenceScope,
     genes: list[str],
     condition: str | None,
     topic: str | None,
@@ -52,15 +54,15 @@ def _stored_research_context(
 ) -> dict[str, Any]:
     exact_targets: list[dict[str, Any]] = []
     for gene in genes:
-        exact_targets.append(_query_research(evidence_db, "gene", gene=gene, genome_build=genome_build, limit=limit))
+        exact_targets.append(_query_research(evidence_db, "gene", gene=gene, genome_build=genome_build, scope=scope, limit=limit))
     if condition:
-        exact_targets.append(_query_research(evidence_db, "condition", condition=condition, genome_build=genome_build, limit=limit))
+        exact_targets.append(_query_research(evidence_db, "condition", condition=condition, genome_build=genome_build, scope=scope, limit=limit))
     if topic:
-        exact_targets.append(_query_research(evidence_db, "topic", topic=topic, genome_build=genome_build, limit=limit))
+        exact_targets.append(_query_research(evidence_db, "topic", topic=topic, genome_build=genome_build, scope=scope, limit=limit))
 
     searches = []
     for query in _stored_search_queries(genes=genes, condition=condition, topic=topic, question=question):
-        searches.append(_search_research(evidence_db, query, limit=limit))
+        searches.append(_search_research(evidence_db, query, scope=scope, limit=limit))
     record_count = sum(int(item.get("count") or 0) for item in exact_targets) + sum(int(item.get("count") or 0) for item in searches)
     return {
         "status": "searched",
@@ -78,6 +80,7 @@ def _query_research(
     evidence_db: Path,
     target_type: str,
     *,
+    scope: SampleEvidenceScope,
     gene: str | None = None,
     condition: str | None = None,
     topic: str | None = None,
@@ -91,6 +94,7 @@ def _query_research(
             gene=gene,
             condition=condition,
             topic=topic,
+            **scope.research_params,
             genome_build=genome_build,
             limit=limit,
         )
@@ -98,9 +102,9 @@ def _query_research(
         return {"status": "unavailable", "target_type": target_type, "count": 0, "records": [], "error": str(exc)}
 
 
-def _search_research(evidence_db: Path, query: str, *, limit: int) -> dict[str, Any]:
+def _search_research(evidence_db: Path, query: str, *, scope: SampleEvidenceScope, limit: int) -> dict[str, Any]:
     try:
-        return search_research_findings(evidence_db, query, limit=limit)
+        return search_research_findings(evidence_db, query, **scope.research_params, limit=limit)
     except (OSError, ValueError, sqlite3.Error) as exc:
         return {"status": "unavailable", "query": {"search": query}, "count": 0, "records": [], "error": str(exc)}
 
@@ -131,6 +135,7 @@ def _gene_context(
     genes: list[str],
     *,
     matches_path: Path | None,
+    research_scope: SampleEvidenceScope,
     genome_build: str,
     limit: int,
 ) -> dict[str, Any]:
@@ -141,6 +146,7 @@ def _gene_context(
                 gene,
                 evidence_db,
                 matches_path=matches_path,
+                sample_scope=research_scope,
                 genome_build=genome_build,
                 clinvar_limit=limit,
                 sample_limit=limit,
@@ -694,14 +700,18 @@ def _warnings(
     return warnings
 
 
-def _next_actions(mode: str, *, target: dict[str, Any], context_scope: str) -> list[dict[str, Any]]:
+def _next_actions(
+    mode: str, *, target: dict[str, Any], context_scope: str, agi_id: str | None, requires_db: bool,
+) -> list[dict[str, Any]]:
     actions = []
+    selector = {"agi_id": agi_id} if agi_id else {"include_active_genome_index": False}
     for gene in target.get("genes") or []:
         actions.append(
             {
                 "operation": "variant.gather_gene_context",
-                "params": {"gene": gene, "genome_build": target.get("genome_build")},
-                "reason": "refresh gene-level ClinVar, sample-match, and reviewed-source context",
+                "params": {"gene": gene, "genome_build": target.get("genome_build"), **selector},
+                **({"required_params": ["db"]} if requires_db else {}),
+                "reason": "refresh gene-level ClinVar and reviewed-source context in the selected scope",
             }
         )
     if context_scope == "active_genome_index_selected":
@@ -723,7 +733,8 @@ def _next_actions(mode: str, *, target: dict[str, Any], context_scope: str) -> l
         actions.append(
             {
                 "operation": "research.query",
-                "params": {"target_type": "gene", "gene": gene},
+                "params": {"target_type": "gene", "gene": gene, "scope": "shared", "genome_build": target.get("genome_build")},
+                **({"required_params": ["db"]} if requires_db else {}),
                 "reason": "separate hereditary cancer source support from somatic cancer-gene context before final synthesis",
             }
         )

@@ -169,9 +169,11 @@ def review_medication_interaction(
     genome_build: str = "GRCh38",
     db: str | Path | None = None,
     shared_db: str | Path | None = None,
-    include_active_genome_index: bool = False,
+    include_active_genome_index: bool | None = None,
     include_known_active_genome_indexes: bool = False,
     include_stored_research: bool = True,
+    research_agi_id: str | None = None,
+    public_research_only: bool = False,
     include_record_research_payloads: bool = False,
     has_active_genome_index_context: bool = False,
     limit: int = 10,
@@ -182,7 +184,7 @@ def review_medication_interaction(
     semantic_context: object = None,
     ancestry_context_provider: Callable[[], JsonObject] | None = None,
 ) -> JsonObject:
-    """Compose public PGx evidence with Active Genome Index lookup."""
+    """Compose PGx evidence, inferring local context only when the flag is omitted."""
 
     semantic = retrieval_semantic.parse_semantic_context(semantic_context)
     raw_drug = _clean(drug)
@@ -248,8 +250,18 @@ def review_medication_interaction(
     )
     rsid_targets = _follow_up_rsids(selected_rsid, clinpgx_result, pgxdb_result, limit=bounded_limit)
     star_genes = _follow_up_star_genes(selected_gene, clinpgx_result)
+    # A caller can still supply a fact or a store of shared citations while
+    # opting out of every sample read, including follow-up marker lookups.
+    lookup_allowed = include_active_genome_index is not False
+    if not lookup_allowed:
+        has_active_genome_index_context = False
+        include_known_active_genome_indexes = False
+        ancestry_context_provider = None
+        public_research_only = True
     stored_research = _stored_research_context(
         db=db,
+        research_agi_id=None if public_research_only else research_agi_id,
+        public_only=public_research_only,
         shared_db=shared_db,
         drug=selected_drug,
         gene=selected_gene,
@@ -268,13 +280,14 @@ def review_medication_interaction(
         source_sample_pgx_row_id=source_sample_pgx_row_id,
     )
     stored_sample_evidence_count = _stored_sample_evidence_count(stored_research)
-    active_sample_lookup_requested = bool(include_active_genome_index or has_active_genome_index_context or db)
+    active_sample_lookup_requested = lookup_allowed and bool(include_active_genome_index or has_active_genome_index_context or db)
     sample_context_requested = bool(
         active_sample_lookup_requested
         or include_known_active_genome_indexes
         or known_sample_fact_count
         or stored_sample_evidence_count
     )
+    perform_lookups = lookup_allowed and sample_context_requested
     sample_lookups = [
         variant_lookup.lookup_variant(
             rsid=target,
@@ -286,7 +299,7 @@ def review_medication_interaction(
             limit=bounded_limit,
         )
         for target in rsid_targets
-    ] if sample_context_requested else []
+    ] if perform_lookups else []
     star_allele_calls = [
         pgx_star.call_star_alleles(
             gene=target_gene,
@@ -299,7 +312,7 @@ def review_medication_interaction(
         )
         for target_gene in star_genes
         if target_gene in pgx_star.implemented_marker_definition_genes()
-    ] if sample_context_requested else []
+    ] if perform_lookups else []
     sample_match_count = sum(int(lookup.get("sample_context", {}).get("count") or 0) for lookup in sample_lookups)
     technical_support_count = _technical_support_count(sample_lookups)
     sequencing_sample_match_count = _sequencing_sample_match_count(sample_lookups)
@@ -403,6 +416,7 @@ def review_medication_interaction(
         sample_context_requested=sample_context_requested,
     )
     evidence_components = _evidence_components(
+        source_availability=source_availability,
         selected_drug=selected_drug,
         atc_code=atc_code,
         drugbank_id=drugbank_id,

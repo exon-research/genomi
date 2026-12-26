@@ -28,6 +28,10 @@
         ],
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -71,6 +75,7 @@
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path",
         "db"
       ],
@@ -95,7 +100,7 @@
     "rare_variants.screen_secondary_findings": {
       "capability": "rare-variants",
       "namespace": "rare_variants",
-      "description": "Screen an approved Active Genome Index for ClinVar pathogenic and likely pathogenic variants in ACMG secondary-findings genes and review gaps using retained evidence or a supplied FASTQ pair.",
+      "description": "Screen an approved Active Genome Index for pathogenic or likely pathogenic ClinVar records in ACMG secondary-findings genes. Inspect copy counts, uncertain assignments and coverage gaps separately. Retained evidence or a supplied FASTQ pair can support read review.",
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
@@ -112,6 +117,10 @@
             "minItems": 2,
             "maxItems": 2,
             "uniqueItems": true
+          },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
           },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -132,6 +141,8 @@
       "produces": [
         "secondary_findings_list",
         "findings",
+        "unassigned_matches",
+        "unresolved_matches",
         "gene_assessability",
         "sensitivity",
         "structural_review",
@@ -140,6 +151,7 @@
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path",
         "db"
       ],

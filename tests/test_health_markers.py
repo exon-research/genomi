@@ -60,6 +60,31 @@ class HealthMarkerCatalogTests(GenomiRuntimeTestCase):
             result["not_covered_by_marker_screen"],
         )
 
+    def test_filtered_catalog_cites_each_selected_marker_once_without_personal_evidence(self) -> None:
+        for domain_id in catalog.DOMAIN_DEFINITIONS:
+            with self.subTest(domain_id=domain_id):
+                result = call_operation("health_markers.list_domains", {"domain_ids": [domain_id, domain_id]})
+                self.assertEqual([domain["domain_id"] for domain in result["domains"]], [domain_id])
+                expected = catalog.marker_records([domain_id])
+                self.assertEqual([row["rsid"] for row in result["marker_evidence"]], [row["rsid"] for row in expected])
+                for row, record in zip(result["marker_evidence"], expected, strict=True):
+                    for field in ("sources", "effect_allele", "locus", "established_effect", "established_caveats"):
+                        self.assertEqual(row[field], record[field])
+                envelope = result["evidence_envelope"]
+                self.assertEqual(envelope["query_scope"], {"domain_ids": [domain_id]})
+                self.assertFalse(envelope["personal_context"]["uses_personal_dna"])
+                self.assertFalse(envelope["negative_inference"]["allowed"])
+
+    def test_catalog_refuses_a_mixed_scope_and_rejects_empty_or_private_selectors(self) -> None:
+        result = call_operation("health_markers.list_domains", {"domain_ids": ["venous_thrombosis", "unknown"]})
+        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+        self.assertEqual(result["unknown_domain_ids"], ["unknown"])
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+        for params in ({"domain_ids": []}, {"domain_ids": [None]}, {"agi_id": "other"}, {"agi_path": "other.sqlite"}):
+            with self.subTest(params=params), self.assertRaises(OperationError) as raised:
+                call_operation("health_markers.list_domains", params)
+            self.assertEqual(raised.exception.code, "invalid_params")
+
 
 class ApoeEpsilonCallTests(GenomiRuntimeTestCase):
     def _call(self, e4_copies: int | None, e2_copies: int | None) -> dict[str, object]:
@@ -518,7 +543,12 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
             {
                 "action": "read_curated_marker_effect",
                 "operation": "health_markers.scan_markers",
-                "params": {"domain_ids": ["venous_thrombosis"]},
+                "params": {
+                    "domain_ids": ["venous_thrombosis"],
+                    "agi_id": resolved["sample_context"]["matches"][0]["agi_id"],
+                    "min_depth": 10,
+                    "min_genotype_quality": 20,
+                },
             },
             envelope["next_actions"],
         )

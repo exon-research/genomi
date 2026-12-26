@@ -47,7 +47,7 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         self.assertEqual(summary["not_in_panel_variant_count"], 1)
         self.assertEqual(summary["outside_panel_scope_variant_count"], 1)
         self.assertIn("internationalgenome.org", summary["source_urls"]["igsr_collection"])
-        self.assertEqual(result["next_actions"][0]["operation"], "prs.calculate_score")
+        self.assertEqual(result["next_actions"], [{"action": "repeat_original_score_calculation"}])
         self.assertEqual(result["defaults_applied"][0]["parameter"], "genome_build")
 
         cached = self._cached_dosages()
@@ -174,6 +174,8 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         tools = {tool["name"]: tool for tool in list_operations(capability="polygenic-score")}
         annotations = tools["prs.import_reference_genotypes"]["annotations"]
 
-        self.assertEqual(tools["prs.import_reference_genotypes"]["inputSchema"]["required"], ["pgs_id"])
+        schema = tools["prs.import_reference_genotypes"]["inputSchema"]
+        self.assertEqual(set(schema["properties"]), {"pgs_id", "score_dir", "genome_build"})
+        self.assertIn("pgs_id_or_score_dir", annotations["requires"])
         self.assertIn("igsr_1000_genomes_ftp", annotations["dependencyContract"]["externalNetwork"])
         self.assertEqual(annotations["operationScope"], "write")

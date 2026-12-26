@@ -10,18 +10,16 @@ from ...evidence import envelope as _env
 from ...runtime.libraries import manager as library_manager
 from ..variant.effect_prediction.models import ALPHAGENOME_AVI, ALPHAGENOME_AVI_LIBRARY
 from ..variant.effect_prediction.personal_materialize import MATERIALIZE_OPERATION
-from . import prediction_changes, snapshot_store
+from . import actions, prediction_changes, snapshot_store
 
 JsonObject = dict[str, Any]
-
-RECORD_OPERATION = "evidence_updates.record_finding_snapshot"
-COMPARE_OPERATION = "evidence_updates.compare_finding_snapshot"
 
 
 def record_prediction_snapshot(
     reader: ActiveGenomeIndexReader,
     *,
     context: Any,
+    agi_id: str,
     store: Path,
     agi_work_dir: Path,
     agi_snapshot_id: str | None,
@@ -35,7 +33,7 @@ def record_prediction_snapshot(
         agi_work_dir=agi_work_dir,
         phred_threshold=prediction_changes.DEFAULT_SNAPSHOT_PHRED_THRESHOLD,
     )
-    if blocked := _handle_unready_reading(context, reading):
+    if blocked := _handle_unready_reading(context, reading, agi_id):
         return blocked
 
     alleles = reading["alleles"]
@@ -74,13 +72,7 @@ def record_prediction_snapshot(
             "finding_count": len(alleles),
             "phred_threshold": prediction_changes.DEFAULT_SNAPSHOT_PHRED_THRESHOLD,
         },
-        next_actions=[
-            {
-                "action": "compare_finding_snapshot",
-                "operation": COMPARE_OPERATION,
-                "params": {"source": ALPHAGENOME_AVI},
-            },
-        ],
+        next_actions=[actions.compare(agi_id, ALPHAGENOME_AVI, snapshot["finding_snapshot_id"])],
     )
     if alleles:
         result["evidence_envelope"] = _env.evidence_present(
@@ -103,6 +95,7 @@ def compare_prediction_snapshot(
     reader: ActiveGenomeIndexReader,
     *,
     context: Any,
+    agi_id: str,
     store: Path,
     agi_work_dir: Path,
     agi_snapshot_id: str | None,
@@ -132,7 +125,7 @@ def compare_prediction_snapshot(
         agi_work_dir=agi_work_dir,
         phred_threshold=threshold,
     )
-    if blocked := _handle_unready_reading(context, reading):
+    if blocked := _handle_unready_reading(context, reading, agi_id):
         return blocked
 
     alleles = reading["alleles"]
@@ -152,13 +145,7 @@ def compare_prediction_snapshot(
             **context.envelope_fields(
                 reading,
                 observations={"comparison_state": "no_earlier_snapshot"},
-                next_actions=[
-                    {
-                        "action": "record_finding_snapshot",
-                        "operation": RECORD_OPERATION,
-                        "params": {"source": ALPHAGENOME_AVI},
-                    }
-                ],
+                next_actions=[actions.record(agi_id, ALPHAGENOME_AVI)],
             ),
         )
         return result
@@ -193,7 +180,7 @@ def compare_prediction_snapshot(
                     {
                         "action": "materialize_personal_effect_predictions",
                         "operation": MATERIALIZE_OPERATION,
-                        "params": {"model": ALPHAGENOME_AVI},
+                        "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id},
                     }
                 ],
             ),
@@ -231,26 +218,11 @@ def compare_prediction_snapshot(
             reading=reading,
             limit=limit,
         )[1]
-        next_actions.append(
-            {
-                "action": "read_next_change_page",
-                "operation": COMPARE_OPERATION,
-                "params": {
-                    "source": ALPHAGENOME_AVI,
-                    "finding_snapshot_id": snapshot_id,
-                    "limit": limit,
-                    "cursor": page_cursor,
-                },
-            }
-        )
+        next_actions.append(actions.compare(
+            agi_id, ALPHAGENOME_AVI, snapshot_id, limit=limit, cursor=page_cursor,
+        ))
     elif changed:
-        next_actions.append(
-            {
-                "action": "record_finding_snapshot",
-                "operation": RECORD_OPERATION,
-                "params": {"source": ALPHAGENOME_AVI},
-            }
-        )
+        next_actions.append(actions.record(agi_id, ALPHAGENOME_AVI))
 
     agi_changed = earlier.get("agi_snapshot_id") != agi_snapshot_id
     global_shifted = bool((comparison.get("calibration_summary") or {}).get("global_distribution_shifted"))
@@ -300,7 +272,7 @@ def compare_prediction_snapshot(
     return result
 
 
-def _handle_unready_reading(context: Any, reading: JsonObject) -> JsonObject | None:
+def _handle_unready_reading(context: Any, reading: JsonObject, agi_id: str) -> JsonObject | None:
     if reading.get("status") == "source_unavailable":
         return context.blocked(reading, str(reading.get("reason") or "source_unavailable"))
     if reading.get("status") != "not_materialized":
@@ -345,7 +317,7 @@ def _handle_unready_reading(context: Any, reading: JsonObject) -> JsonObject | N
             {
                 "action": "materialize_personal_effect_predictions",
                 "operation": MATERIALIZE_OPERATION,
-                "params": {"model": ALPHAGENOME_AVI},
+                "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id},
             }
         ],
         guidance=["personal_predictions_not_materialized:run_variant_match_effect_predictions"],

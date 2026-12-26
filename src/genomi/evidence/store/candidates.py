@@ -25,7 +25,7 @@ from .constants import (
     CANDIDATE_RULE_SET_VERSION,
 )
 from .candidate_cache import CandidateCache
-from .clinvar_files import match_manifest, output_lock, require_separate_output
+from .clinvar_files import match_checksum, match_manifest, output_lock, require_separate_output
 from .candidate_catalog import CandidateCatalog, select_matches
 from .allele_evidence import Allele, AlleleEvidence, read_allele_evidence
 from .candidate_scoring import (
@@ -61,6 +61,7 @@ def extract_clinvar_candidates(
     limit: int = 200,
     evidence_groups: list[str] | None = None,
     expected_agi_snapshot_id: str | None = None,
+    complete_group_rows: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     matches_path = Path(matches_path)
@@ -97,7 +98,14 @@ def extract_clinvar_candidates(
         if expected_agi_snapshot_id and sample_input_id != expected_agi_snapshot_id:
             raise ValueError("ClinVar matches do not belong to the selected Active Genome Index snapshot.")
         selection["thresholds"] = {p.name: p.value() for p in (COMMON_AF, RARE_AF, DEPTH, GQ)}
-        cache = CandidateCache(matches_path, provenance, evidence_db_path, output, selection) if output else None
+        # A page needs every compact group row in stable order, independent of
+        # the detailed inventory's limit. Cache one private projection across
+        # pages, including the first call that omitted the default groups.
+        cache_selection = selection
+        if complete_group_rows:
+            cache_selection = {**selection, "complete_group_rows": True}
+            del cache_selection["default_groups_applied"]
+        cache = CandidateCache(matches_path, provenance, evidence_db_path, output, cache_selection) if output else None
 
         def evidence_for(alleles: list[Allele]) -> AlleleEvidence | None:
             if evidence_db_path is None:
@@ -107,21 +115,34 @@ def extract_clinvar_candidates(
                 population=population, sample_input_id=sample_input_id, output=output,
             )
 
+        def result(payload: dict[str, Any], evidence_sha256: str | None) -> dict[str, Any]:
+            if complete_group_rows:
+                payload["selection"]["default_groups_applied"] = evidence_groups is None
+                payload["_inventory_source"] = {
+                    "matches": provenance["output_sha256"] if sample_input_id else match_checksum(matches_path, None),
+                    "evidence": evidence_sha256,
+                    "release": provenance.get("clinvar_evidence"),
+                }
+            return payload
+
         projection = cache.lookup() if cache and not force else None
         evidence = None
         if projection is not None:
             evidence = evidence_for(projection.alleles)
             if (evidence.digest() if evidence else None) == projection.evidence_sha256:
-                return cache.restore(projection)
+                return result(cache.restore(projection), projection.evidence_sha256)
 
         catalog = select_matches(matches_path, selected_evidence_groups)
         alleles = list(catalog.selected)
         if projection is None or projection.alleles != alleles:
             evidence = evidence_for(alleles)
-        payload = _build_inventory(matches_path, output, selection, catalog, evidence)
+        payload = _build_inventory(
+            matches_path, output, selection, catalog, evidence, complete_group_rows=complete_group_rows,
+        )
+        evidence_sha256 = evidence.digest() if evidence and (cache or complete_group_rows) else None
         if cache:
-            cache.store(payload, alleles, evidence.digest() if evidence else None)
-        return payload
+            cache.store(payload, alleles, evidence_sha256)
+        return result(payload, evidence_sha256)
 
 
 def _build_inventory(
@@ -130,6 +151,8 @@ def _build_inventory(
     selection: dict[str, Any],
     catalog: CandidateCatalog,
     evidence: AlleleEvidence | None,
+    *,
+    complete_group_rows: bool,
 ) -> dict[str, Any]:
     genome_build = selection["genome_build"]
     population_source = selection["population_source"]
@@ -232,7 +255,7 @@ def _build_inventory(
         ],
         "candidates_by_evidence_group": _candidates_by_evidence_group(
             candidates,
-            emitted_candidates,
+            candidates if complete_group_rows else emitted_candidates,
             selected_evidence_groups=selected_evidence_groups,
         ),
         "candidate_inventory": emitted_candidates,
@@ -314,6 +337,7 @@ def _clinvar_candidate_matrix_row(candidate: dict[str, Any], *, rank: int) -> di
             {
                 "source": "ClinVar",
                 "clinvar_ids": clinvar.get("clinvar_ids") or [],
+                "clinvar_records": clinvar.get("records") or [],
                 "clinical_significance_counts": clinvar.get("clinical_significance_counts") or [],
                 "review_status_counts": clinvar.get("review_status_counts") or [],
                 "conditions": clinvar.get("conditions") or [],

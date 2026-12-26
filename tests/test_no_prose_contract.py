@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import re
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from genomi import operations as ops
 from genomi.evidence import envelope as env
+from genomi.operations.registry.table import _OPERATION_BY_NAME
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
@@ -43,28 +45,12 @@ def _walk(value: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...],
 
 def _stub_dispatch(name: str, stub_result: dict[str, Any]) -> dict[str, Any]:
     operation = ops.get_operation(name)
-    replaced = ops.Operation(
-        name=operation.name,
-        description=operation.description,
-        input_schema=operation.input_schema,
-        handler=lambda _params, _stub=stub_result: dict(_stub),
-        skill=operation.skill,
-        area=operation.area,
-        requires=operation.requires,
-        produces=operation.produces,
-        context_optional=operation.context_optional,
-        privacy_scope=operation.privacy_scope,
-        operation_scope=operation.operation_scope,
-        mutating=operation.mutating,
-        external_io=operation.external_io,
-        data_access=operation.data_access,
-        agi_need=operation.agi_need,
-    )
-    ops._OPERATION_BY_NAME[name] = replaced
+    replaced = replace(operation, implementation=lambda _params: dict(stub_result))
+    _OPERATION_BY_NAME[name] = replaced
     try:
         return ops.call_operation(name, {})
     finally:
-        ops._OPERATION_BY_NAME[name] = operation
+        _OPERATION_BY_NAME[name] = operation
 
 
 class NoProseContractTests(GenomiRuntimeTestCase):

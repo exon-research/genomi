@@ -5,17 +5,32 @@ from __future__ import annotations
 from typing import Any
 
 
+def measurement(value: str) -> int | None:
+    """Read a nonnegative VCF Integer without accepting Python-specific notation."""
+    digits = value[1:] if value.startswith(("+", "-")) else value
+    if not digits.isascii() or not digits.isdecimal():
+        return None
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > 10 or (value.startswith("-") and digits != "0"):
+        return None
+    n = int(digits)
+    return n if n <= 2**31 - 1 else None
+
+
 def depth_vector(value: str | None, expected: int | None) -> list[int] | None:
     """Reject partial, negative and malformed Number=R measurements as a unit."""
     if not value or value == ".":
         return None
     tokens = value.split(",")
-    if (expected is not None and len(tokens) != expected) or any(
-        not t.isascii() or not t.isdecimal() or len(t) > 10 for t in tokens
-    ):
+    if expected is not None and len(tokens) != expected:
         return None
-    depths = list(map(int, tokens))
-    return depths if max(depths) <= 2**31 - 1 else None
+    depths = []
+    for token in tokens:
+        n = measurement(token)
+        if n is None:
+            return None
+        depths.append(n)
+    return depths
 
 
 def allele_depth_evidence(records: list[dict[str, Any]], *, ref: str, alt: str) -> dict[str, Any]:

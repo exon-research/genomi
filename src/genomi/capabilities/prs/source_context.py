@@ -34,7 +34,7 @@ def limitations() -> list[str]:
     return [
         "Polygenic scores are published score formulas applied to observed genotypes; this capability does not train or validate new risk models.",
         "The default genome build is GRCh38 when omitted, and it is reported in defaults_applied. Use GRCh37 only with a matching imported scoring file and Active Genome Index.",
-        "A raw weighted score has no meaning on its own. With reference genotypes imported for the score, the result adds a z-score and percentile among 1000 Genomes reference samples scored on the same matched variants, adjusted for genetic ancestry by principal components. A score, z-score, or percentile is not an absolute risk, diagnosis, or clinical category.",
+        "A raw weighted score has no meaning on its own. With reference genotypes imported for the score, the result adds a z-score and percentile among 1000 Genomes reference samples scored on the same comparable terms, adjusted for genetic ancestry by principal components. A score, z-score, or percentile is not an absolute risk, diagnosis, or clinical category.",
         "A percentile places the score among 1000 Genomes reference samples, not among the score's own development cohort or a clinical population. Score accuracy falls as genetic distance from the development population grows; the result reports that distance beside the percentile.",
         f"Reference genotypes are fetched per score from the public 1000 Genomes 30x panel for scores of up to {library_manager.PRS_REFERENCE_VARIANT_LIMIT:,} variants on chromosomes 1-22. Larger scores and genome sources that omit homozygous-reference sites return a raw score with no percentile.",
         "Missing variants, low overlap, imputation differences, strand/build harmonization, array versus WGS coverage, and source population mismatch can materially change score behavior.",
@@ -58,7 +58,7 @@ def build_source_context() -> JsonObject:
                 "Check local genotype overlap against a selected score.",
                 "Apply effect weights to approved local genotypes and return raw weighted score context.",
                 "Fetch public 1000 Genomes reference genotypes at one imported score's variants and keep them in a per-score cache.",
-                "Place the score among those reference samples as an ancestry-adjusted z-score and percentile, with the reference sample count, compared-variant fraction, and distance from the score's development population.",
+                "Place the score among those reference samples as an ancestry-adjusted z-score and percentile, with the reference sample count, fraction of score terms compared, and distance from the score's development population.",
             ],
             "does_not": [
                 "Train new PRS models from GWAS summary statistics.",

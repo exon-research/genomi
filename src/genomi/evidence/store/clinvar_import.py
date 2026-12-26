@@ -10,6 +10,7 @@ from ...runtime.libraries.transforms import file_lock
 
 from .clinvar_binding import BINDING_KEY
 from .constants import (
+    CLINVAR_GENE_INDEX_RULE_SET_VERSION,
     CLINVAR_RSID_INDEX_RULE_SET_VERSION,
 )
 from .helpers import (
@@ -213,6 +214,7 @@ def _build_clinvar_gene_index_unlocked(
             connection.execute("select count(*) as records from clinvar_variant_genes").fetchone()["records"]
         )
         expected_cache = {
+            "rule_set_version": CLINVAR_GENE_INDEX_RULE_SET_VERSION,
             "clinvar_records": clinvar_records,
             "clinvar_source": metadata.get("clinvar_source"),
             "clinvar_source_version": metadata.get("clinvar_source_version"),

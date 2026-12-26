@@ -319,3 +319,175 @@ def test_restore_keeps_nothing_when_the_journal_is_not_the_one_sealed_with_the_i
 
     received = _restore_with_journal(package, sent, "Muse owner")
     assert received["journal_entries_added"] == 3
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_transfer_preserves_a_migrations_effect_on_the_journal(device, tmp_path, corrected):
+    from tests.support.active_genome_index.migration_fixtures import registered_snapshot
+
+    def prepare_previous(db):
+        if corrected:
+            db.execute("update records set genotype_quality=99 where pos=20")
+
+    run = registered_snapshot(tmp_path, version=12, edit=prepare_previous)
+    report = _write("patient_report", "I received the kit on Tuesday.")
+    observation = _write("observation", "Heterozygous at rs20.", evidence_links=[ran("variant.resolve", rsid="rs20")])
+    linked_plan = _write("plan", "Check this record again.", evidence_links=[ran("variant.resolve", rsid="rs20")])
+    decision = _write("summary", "An earlier observation.", cited_entry_ids=[observation["entry_id"]])
+    result = call_operation("active_genome_index.migrate", {"agi_snapshot_id": run["agi_snapshot_id"]})
+    assert result["migration"] == "migrated"
+    device("remote")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    package = Path("migrated.agi.age")
+    sent = _export(context.active_agi_record(), recipient, package)
+    device("remote", "receive")
+    _restore_with_journal(package, sent, "Recipient")
+    records = {x["entry_id"]: x for x in _genome_entries()}
+    assert records[report["entry_id"]]["genome_snapshot"]["is_current"] is True
+    for item in (observation, linked_plan, decision):
+        restored = records[item["entry_id"]]
+        assert restored["genome_snapshot"] == {"agi_snapshot_id": run["agi_snapshot_id"], "is_current": not corrected}
+    if corrected:
+        assert "cited_entry_recorded_against_earlier_genome_snapshot" in records[decision["entry_id"]]["review_reasons"]
+
+
+def test_imported_source_for_wording_remains_a_pointer_after_a_second_transfer(device):
+    original = _parse()
+    device("review")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("other")
+    next_recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    params = {"rsid": "rs42"}
+    call_operation("variant.resolve", params)
+    observation = _write(
+        "observation", "This variant is pathogenic.",
+        evidence_links=[{"operation": "variant.resolve", "params": params}],
+    )
+    summary = _write("summary", "Check the reported classification.",
+                     decision_status="supported", cited_entry_ids=[observation["entry_id"]])
+    file = Path("first.agi.age")
+    sent = _export(original, recipient, file)
+    device("review", "receive")
+    _restore_with_journal(file, sent, "Review")
+    plan = _write("plan", "Look up the source record.")
+    forward = Path("forward.agi.age")
+    onward = _export(context.active_accessible_agi_record(), next_recipient, forward)
+    device("other", "receive")
+    _restore_with_journal(forward, onward, "Other")
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert entries[plan["entry_id"]]["content"] == plan["content"]
+    prior, = entries[observation["entry_id"]]["evidence_links"]
+    assert prior["host_supplied"] is True
+    assert prior["linked_payload"]["recorded_on_another_computer"]["output_digest"] == (
+        observation["evidence_links"][0]["output_digest"]
+    )
+    assert "supported_on_evidence_not_recorded_on_this_computer" in entries[summary["entry_id"]]["review_reasons"]
+    with pytest.raises(OperationError) as error:
+        _write("decision", "Proceed with interpretation.", decision_status="supported",
+               cited_entry_ids=[observation["entry_id"]])
+    assert error.value.code == "supported_claim_without_genomi_evidence_or_citation"
+
+
+def test_a_nested_pointer_alone_cannot_authorize_carried_wording(device):
+    from genomi.capabilities.journal.journal import _transfer
+
+    snapshot = _parse()["agi_snapshot_id"]
+    params = {"rsid": "rs42"}
+    call_operation("variant.resolve", params)
+    _write(
+        "observation", "This variant is pathogenic.",
+        evidence_links=[{"operation": "variant.resolve", "params": params}],
+    )
+    plain = Path("outgoing.json")
+    _transfer.write_genome_records(plain, agi_snapshot_id=snapshot)
+    records = json.loads(plain.read_bytes())
+    link = records["entries"][0]["evidence_links"][0]
+    pointer = {field: link[field] for field in ("input_digest", "output_digest")}
+    link.update(input_digest=None, output_digest=None, linked_payload={"recorded_on_another_computer": pointer})
+    plain.write_text(json.dumps(records))
+    with pytest.raises(_transfer.JournalError) as refused:
+        _transfer.read_genome_records(plain, copied_from_agi_snapshot_id=snapshot)
+    assert refused.value.code == "transfer_journal_entry_refused"
+
+    link["transferred_call"] = True
+    pointer.pop("output_digest")
+    plain.write_text(json.dumps(records))
+    with pytest.raises(_transfer.JournalError) as malformed:
+        _transfer.read_genome_records(plain, copied_from_agi_snapshot_id=snapshot)
+    assert malformed.value.code == "invalid_transfer_journal"
+
+
+def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_computer(device):
+    original = _parse()
+    desktop = _invoke("prepare_transfer")["recipient"]
+    device("laptop")
+    laptop = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+
+    def record(content):
+        params = {"rsid": "rs42"}
+        call_operation("variant.resolve", params)
+        return _write("observation", content, decision_status="supported",
+                      evidence_links=[{"operation": "variant.resolve", "params": params}])
+
+    local = record("First review.")
+    first = Path("first.agi.age")
+    sent = _export(original, laptop, first)
+    device("laptop")
+    _restore_with_journal(first, sent, "Laptop")
+    remote = record("Second review.")
+    back = Path("returned.agi.age")
+    returned = _export(context.active_accessible_agi_record(), desktop, back)
+    device("desktop")
+    _restore_with_journal(back, returned, "Desktop owner", replace_agi_snapshot_id=original["agi_snapshot_id"],
+                          overwrite_index_confirmed_by_user=True)
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    home = entries[local["entry_id"]]
+    assert home["evidence_links"] == local["evidence_links"]
+    assert "review_reasons" not in home
+    other = entries[remote["entry_id"]]
+    assert other["evidence_links"][0]["host_supplied"]
+    assert other["review_reasons"] == ["supported_on_evidence_not_recorded_on_this_computer"]
+    assert _write("decision", "Use the original record.", decision_status="supported",
+                  cited_entry_ids=[home["entry_id"]])["decision_status"] == "supported"
+    with pytest.raises(OperationError) as refused:
+        _write("decision", "Use the later record.", decision_status="supported", cited_entry_ids=[other["entry_id"]])
+    assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"
+
+
+@pytest.mark.parametrize("corrected", [True, False])
+def test_imported_history_reflects_the_verified_transfer_measurements(device, monkeypatch, corrected):
+    from tests.support.active_genome_index.migration_fixtures import stage_portable_version
+
+    original = _parse()
+    note = _write("patient_report", "Patient described a long walk.")
+    finding = _write("observation", "The original analysis reported a genotype.")
+    device("receiver")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    package = Path("delivery.agi.age")
+    with monkeypatch.context() as writer:
+        stage_portable_version(writer, edit="update records set depth=75" if corrected else None)
+        sent = _export(original, recipient, package)
+    device("receiver", "receive")
+    for _ in range(2):
+        _restore_with_journal(package, sent, "Owner")
+        entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+        assert entries[note["entry_id"]]["genome_snapshot"]["is_current"]
+        assert entries[finding["entry_id"]]["genome_snapshot"]["is_current"] is not corrected
+
+    # Send on from the current writer. A second hop must retain the first
+    # correction without changing ordinary, independent notes.
+    current = context.active_accessible_agi_record()
+    device("next")
+    next_recipient = _invoke("prepare_transfer")["recipient"]
+    device("receiver", "receive")
+    forwarded = Path("next.agi.age")
+    sent = _export(current, next_recipient, forwarded)
+    device("next")
+    _restore_with_journal(forwarded, sent, "Owner")
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert entries[note["entry_id"]]["genome_snapshot"]["is_current"]
+    assert entries[finding["entry_id"]]["genome_snapshot"]["is_current"] is not corrected

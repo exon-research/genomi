@@ -7,6 +7,8 @@ from typing import Any
 
 from ...evidence.store.constants import CANDIDATE_EVIDENCE_GROUPS
 from ..clinvar.carried_classifications import canonical_significance, evidence_groups
+from .conditions import IDENTIFIERS, changed_conditions, identifier_coverage
+from .genotypes import GENOTYPE_STATES, compare_genotypes
 
 JsonObject = dict[str, Any]
 
@@ -17,13 +19,14 @@ NO_LONGER_MATCHED = "no_longer_matched"
 CONTEXT_CHANGED = "context_changed"
 CHANGE_KINDS = (RECLASSIFIED, REVIEW_STATUS_CHANGED, CONTEXT_CHANGED, NEWLY_MATCHED, NO_LONGER_MATCHED)
 _CLASSIFICATION_FIELDS = ("clinical_significance", "review_status")
-_CONTEXT_FIELDS = ("conditions", "genes", "genotype")
+_CONTEXT_FIELDS = ("conditions", "genes")
 COMPARED_FIELDS = _CLASSIFICATION_FIELDS + _CONTEXT_FIELDS
 PATHOGENIC_GROUP = "clinvar_p_lp"
 UNGROUPED = "other_classification"
 
 _GROUP_ORDER = {group: index for index, (group, _description) in enumerate(CANDIDATE_EVIDENCE_GROUPS)}
-_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "allele_id", "match_basis", *_CONTEXT_FIELDS)
+_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "sample_record_id", "allele_id", "match_basis",
+                    "sample_call_state", "locus_issues", "genotype", "genotype_alts", "observed_genotypes", *_CONTEXT_FIELDS)
 
 
 def compare_classifications(
@@ -36,29 +39,58 @@ def compare_classifications(
     """
 
     changes: dict[str, list[JsonObject]] = {kind: [] for kind in CHANGE_KINDS}
+    genotypes = dict.fromkeys(GENOTYPE_STATES, 0)
     unchanged = 0
     for key, now in current.items():
         before = earlier.get(key)
         if before is None:
             changes[NEWLY_MATCHED].append(_change(now, to=now))
-        elif canonical_significance(before.get("clinical_significance")) != canonical_significance(
+            continue
+        genotype = compare_genotypes(before, now)
+        genotypes[genotype.state] += 1
+        context = changed_conditions(before, now)
+        if before.get("genes") != now.get("genes"):
+            context.append("genes")
+        if genotype.changed:
+            context.append("genotype")
+        review_changed = _review(before) != _review(now)
+        if canonical_significance(before.get("clinical_significance")) != canonical_significance(
             now.get("clinical_significance")
         ):
-            change = _change(now, before=before, to=now)
-            if _review(before) != _review(now):
-                change["review_status_also_changed"] = True
-            changes[RECLASSIFIED].append(change)
-        elif _review(before) != _review(now):
-            changes[REVIEW_STATUS_CHANGED].append(_change(now, before=before, to=now))
-        elif _changed_context(before, now):
-            changes[CONTEXT_CHANGED].append(_change(now, before=before, to=now))
+            kind = RECLASSIFIED
+        elif review_changed:
+            kind = REVIEW_STATUS_CHANGED
+        elif context:
+            kind = CONTEXT_CHANGED
         else:
             unchanged += 1
+            continue
+        change = _change(now, before=before, to=now, context=context)
+        if kind == RECLASSIFIED and review_changed:
+            change["review_status_also_changed"] = True
+        if genotype.state != "compared":
+            change["genotype_comparison"] = genotype.state
+        if genotype.changed and genotype.target_counts:
+            change["from"]["alt_allele_count"], change["to"]["alt_allele_count"] = genotype.target_counts
+        changes[kind].append(change)
     for key, before in earlier.items():
         if key not in current:
             changes[NO_LONGER_MATCHED].append(_change(before, before=before))
 
+    coverage = identifier_coverage(earlier, current)
+    fields = list(COMPARED_FIELDS)
+    if genotypes["compared"]:
+        fields.append("genotype")
+    if genotypes["copy_pattern_only"] or genotypes["partial_with_target_dosage"]:
+        fields.append("genotype_copy_pattern")
+    if genotypes["partial_with_target_dosage"]:
+        fields.append("alt_allele_count")
+    if coverage["with_identifiers_compared"]:
+        fields.append(IDENTIFIERS)
     comparison: JsonObject = {
+        "compared_fields": fields,
+        "genotype_coverage": genotypes,
+        "condition_identifier_coverage": coverage,
         "change_counts": {**{kind: len(rows) for kind, rows in changes.items()}, "unchanged": unchanged},
         "change_counts_by_evidence_group": {
             kind: _group_transition_counts(rows) for kind, rows in changes.items() if rows
@@ -87,26 +119,28 @@ def _review(record: JsonObject) -> str:
     return str(record.get("review_status") or "").replace("conflicting_interpretations", "conflicting_classifications")
 
 
-def _changed_context(before: JsonObject, after: JsonObject) -> list[str]:
-    def value(record: JsonObject, field: str) -> Any:
-        if field == "conditions":
-            return sorted(str(record.get(field) or "").split("|"))
-        return record.get(field)
-
-    return [field for field in _CONTEXT_FIELDS if value(before, field) != value(after, field)]
-
-
-def _change(identity: JsonObject, *, before: JsonObject | None = None, to: JsonObject | None = None) -> JsonObject:
+def _change(
+    identity: JsonObject, *, before: JsonObject | None = None, to: JsonObject | None = None,
+    context: list[str] | None = None,
+) -> JsonObject:
     change = {field: identity[field] for field in _IDENTITY_FIELDS if field in identity}
+    if (before is None or to is None) and identity.get(IDENTIFIERS):
+        change[IDENTIFIERS] = identity[IDENTIFIERS]
     if before is not None:
         change["from"] = _stated_classification(before)
     if to is not None:
         change["to"] = _stated_classification(to)
     if before is not None and to is not None:
-        for field in _changed_context(before, to):
+        for field in context or []:
             change.pop(field, None)
             change["from"][field] = before.get(field)
             change["to"][field] = to.get(field)
+            if field == "genotype":
+                for detail in ("genotype_alts", "observed_genotypes"):
+                    change.pop(detail, None)
+                    for side, source in (("from", before), ("to", to)):
+                        if detail in source:
+                            change[side][detail] = source[detail]
     if str(identity.get("clinvar_id", "")).isdigit():
         change["variation_url"] = f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{identity['clinvar_id']}/"
     return change

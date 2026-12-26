@@ -21,6 +21,8 @@ from ...evidence import (
 from ...evidence.candidate_evidence import envelope_from_evidence_view
 from ...evidence.investigation import prepare_investigation_packet
 from ...evidence.sources import evidence_source_catalog
+from ...evidence.store.research import ResearchPriority
+from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...runtime.handoff import attach_evidence_context, evidence_context
 from ...runtime.paths import (
     enclosing_work_dir,
@@ -97,6 +99,9 @@ def evidence_packet(
     alt: str | None = None,
     genome_build: str = "GRCh38",
     source_id: str | None = None,
+    scope: str | None = "shared",
+    agi_id: str | None = None,
+    requires_db: bool = True,
     limit: int = 20,
 ) -> dict[str, Any]:
     payload = prepare_investigation_packet(
@@ -112,6 +117,9 @@ def evidence_packet(
         alt=alt,
         genome_build=genome_build,
         source_id=source_id,
+        scope=scope,
+        agi_id=agi_id,
+        requires_db=requires_db,
         limit=limit,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
@@ -163,6 +171,7 @@ def gather_allele_context(
     alt: str,
     *,
     matches: str | Path | None = None,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     population_source: str | None = None,
     population: str | None = None,
@@ -176,7 +185,8 @@ def gather_allele_context(
         pos,
         ref,
         alt,
-        matches_path=matches,
+        matches_path=matches if not sample_scope.public_only else None,
+        sample_scope=sample_scope,
         genome_build=genome_build,
         population_source=population_source,
         population=population,
@@ -197,6 +207,7 @@ def gather_gene_context(
     gene: str,
     *,
     matches: str | Path | None = None,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     clinvar_limit: int = 50,
     sample_limit: int = 50,
@@ -204,7 +215,8 @@ def gather_gene_context(
     payload = fetch_gene_evidence(
         gene,
         evidence_db,
-        matches_path=matches,
+        matches_path=matches if not sample_scope.public_only else None,
+        sample_scope=sample_scope,
         genome_build=genome_build,
         clinvar_limit=clinvar_limit,
         sample_limit=sample_limit,
@@ -580,10 +592,12 @@ def risk_investigation_context(
     condition: str | None = None,
     topic: str | None = None,
     matches: str | Path | None = None,
+    research_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     limit: int = 25,
     search_stored_research: bool = True,
     approved_agi_source_kind: str | None = None,
+    requires_db: bool = True,
 ) -> dict[str, Any]:
     payload = prepare_risk_investigation(
         evidence_db,
@@ -594,10 +608,12 @@ def risk_investigation_context(
         condition=condition,
         topic=topic,
         matches=matches,
+        research_scope=research_scope,
         genome_build=genome_build,
         limit=limit,
         search_stored_research=search_stored_research,
         approved_agi_source_kind=approved_agi_source_kind,
+        requires_db=requires_db,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
     payload["evidence_context"] = evidence_context(
@@ -612,12 +628,13 @@ def record_reviewed_research(
     payload: dict[str, Any] | list[dict[str, Any]],
     *,
     scope: str = "shared",
+    research_agi_id: str | None = None,
     agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
 ) -> dict[str, Any]:
     scoped_payload = _apply_scope(payload, scope, agi_genome_build)
-    result = record_research_findings(evidence_db, scoped_payload)
+    result = record_research_findings(evidence_db, scoped_payload, research_agi_id=research_agi_id)
     result["workflow_area"] = WORKFLOW_AREA_ID
     result["scope"] = scope
     result["shared_sync"] = _sync_research_to_shared(
@@ -639,6 +656,7 @@ def record_reviewed_research_file(
     input_path: str | Path,
     *,
     scope: str = "shared",
+    research_agi_id: str | None = None,
     agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
@@ -647,6 +665,7 @@ def record_reviewed_research_file(
         evidence_db,
         json.loads(Path(input_path).read_text(encoding="utf-8")),
         scope=scope,
+        research_agi_id=research_agi_id,
         agi_genome_build=agi_genome_build,
         shared_evidence_db=shared_evidence_db,
         sync_shared=sync_shared,
@@ -667,7 +686,9 @@ def query_reviewed_research(
     alt: str | None = None,
     genome_build: str = "GRCh38",
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 20,
+    priority: ResearchPriority | None = None,
 ) -> dict[str, Any]:
     payload = query_research_findings(
         evidence_db,
@@ -682,7 +703,9 @@ def query_reviewed_research(
         alt=alt,
         genome_build=genome_build,
         scope=scope,
+        research_agi_id=research_agi_id,
         limit=limit,
+        priority=priority,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
     payload["evidence_context"] = evidence_context(
@@ -698,6 +721,7 @@ def search_reviewed_research(
     *,
     target_type: str | None = None,
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 50,
     semantic_context: object = None,
 ) -> dict[str, Any]:
@@ -706,6 +730,7 @@ def search_reviewed_research(
         query,
         target_type=target_type,
         scope=scope,
+        research_agi_id=research_agi_id,
         limit=limit,
         semantic_context=semantic_context,
     )
@@ -805,8 +830,8 @@ def _apply_scope_to_item(
     target = item.get("target") or item
     if agi_genome_build and isinstance(target, dict):
         kind = str(target.get("type") or target.get("target_type") or "").strip().lower()
-        if kind == "variant":
+        if kind in {"variant", "gene"}:
             build = require_agi_build(str(target.get("genome_build") or ""), agi_genome_build)
-            variant = {**target, "genome_build": build}
-            item = variant if target is item else {**item, "target": variant}
+            bound = {**target, "genome_build": build}
+            item = bound if target is item else {**item, "target": bound}
     return {**item, "scope": scope}

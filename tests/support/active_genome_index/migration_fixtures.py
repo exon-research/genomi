@@ -14,6 +14,15 @@ from genomi.runtime import context
 ANNOTATION = "CSQ=" + "sample|evidence|" * 40
 
 
+def _as_version(db, version):
+    meta = {key: json.loads(value) for key, value in db.execute("select key,value from metadata")}
+    if version != SCHEMA_VERSION:
+        for key, value in mint_agi_snapshot_identity(
+            source_content_sha256=meta["source_content_sha256"], genome_build=meta["genome_build"], schema_version=version
+        ).items():
+            _upsert_metadata(db, key, value)
+
+
 def registered_snapshot(home: Path, *, version=11, edit=None, grant=True):
     home.mkdir(parents=True, exist_ok=True)
     source = home / "case.vcf"
@@ -27,12 +36,7 @@ def registered_snapshot(home: Path, *, version=11, edit=None, grant=True):
     build = home / "index.sqlite"
     create_active_genome_index(source, build, genome_build="GRCh38")
     with closing(connect_existing(build)) as db:
-        meta = {key: json.loads(value) for key, value in db.execute("select key,value from metadata")}
-        if version != SCHEMA_VERSION:
-            for key, value in mint_agi_snapshot_identity(
-                source_content_sha256=meta["source_content_sha256"], genome_build="GRCh38", schema_version=version
-            ).items():
-                _upsert_metadata(db, key, value)
+        _as_version(db, version)
         if version < 12:
             # Older INFO values were either plain text or individual zlib streams.
             info = zlib.compress(ANNOTATION.encode()) if version in (10, 11) else ANNOTATION
@@ -50,13 +54,15 @@ def registered_snapshot(home: Path, *, version=11, edit=None, grant=True):
     return run
 
 
-def registered_group(home, *, alignment=False, edit=None, owner="Case"):
+def registered_group(home, *, alignment=False, edit=None, owner="Case", version=SCHEMA_VERSION, extra_calls=()):
     from tests.test_multi_intake import group, vcf
 
     inputs = [
         vcf(home / "case.vcf", "1 201 rs201 A G . PASS . GT:DP:GQ 0/1:30:60"),
         vcf(home / "event.vcf", "1 70 sv A <DEL> . PASS END=78;SVTYPE=DEL GT 0/1"),
     ]
+    if extra_calls:
+        inputs.append(vcf(home / "extra.vcf", *extra_calls))
     options = {}
     if alignment:
         from tests.test_multi_alignment import alignments
@@ -67,6 +73,7 @@ def registered_group(home, *, alignment=False, edit=None, owner="Case"):
     result = parse_source(group(*inputs), **options)
     build = Path(result["outputs"]["agi_path"])
     with closing(connect_existing(build)) as db:
+        _as_version(db, version)
         db.execute("drop index agi_masks_region")
         if edit:
             edit(db)
@@ -77,3 +84,26 @@ def registered_group(home, *, alignment=False, edit=None, owner="Case"):
     for path in [result["source"], build, *options.values(), *(m["path"] for m in inputs)]:
         Path(path).unlink()
     return run
+
+
+def stage_portable_version(monkeypatch, *, version=12, edit=None):
+    """Generate an older synthetic index inside an otherwise genuine local package."""
+    from genomi.active_genome_index import portable
+
+    make = portable.make_snapshot
+
+    def write(run, target):
+        meta = make(run, target)
+        identity = mint_agi_snapshot_identity(
+            source_content_sha256=meta["source_content_sha256"], genome_build=meta["genome_build"],
+            schema_version=version, build_revision=meta["agi_build_revision"],
+        )
+        with closing(connect_existing(target)) as db:
+            for key, value in identity.items():
+                _upsert_metadata(db, key, value)
+            if edit:
+                db.execute(edit)
+            db.commit()
+        return {**meta, **identity}
+
+    monkeypatch.setattr(portable, "make_snapshot", write)

@@ -13,12 +13,15 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
+from ...evidence.gnomad_dataset import GNOMAD_API, population_lookup
 from ...evidence.store import clinvar_records
 from ...runtime.libraries import manager as library_manager
-from ..phenotype import gene_context
-from . import gene_constraint, predicted_effect
+from ...runtime.parameters.observations import DEPTH, GQ
+from . import gene_assignment, predicted_effect
 from . import observed_variants as observed
+from .assessability import matched_genotypes
 
 JsonObject = dict[str, Any]
 
@@ -45,29 +48,15 @@ ORDER_WITHIN_TIER = (
 
 RARE = "rare"
 FREQUENCY_NOT_REPORTED = "frequency_not_reported"
+FREQUENCY_UNRESOLVED = "frequency_unresolved"
 AT_OR_ABOVE_THRESHOLD = "at_or_above_frequency_threshold"
 
-HOMOZYGOUS = "two_copies_homozygous"
-HEMIZYGOUS = "single_allele_call_hemizygous"
-POSSIBLE_COMPOUND_HETEROZYGOTE = "possible_compound_heterozygote_phase_unknown"
-SINGLE_COPY_DOMINANT = "single_copy_in_dominant_gene"
-SINGLE_COPY_X_LINKED = "single_copy_in_x_linked_gene"
-SINGLE_COPY_MIXED = "single_copy_in_gene_with_dominant_and_recessive_conditions"
-SINGLE_COPY_UNKNOWN = "single_copy_gene_inheritance_not_available"
-CARRIER = "single_copy_carrier_of_recessive_gene"
-ZYGOSITY_UNRESOLVED = "zygosity_unresolved"
-_INHERITANCE_FIT_ORDER = (
-    (HOMOZYGOUS, HEMIZYGOUS, SINGLE_COPY_DOMINANT, SINGLE_COPY_X_LINKED),
-    (POSSIBLE_COMPOUND_HETEROZYGOTE,),
-    (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN),
-    (CARRIER,),
-    (ZYGOSITY_UNRESOLVED,),
-)
 _CALL_CONFIDENCE_ORDER = (
     observed.CONFIDENT_CALL,
     observed.QUALITY_NOT_REPORTED,
     observed.ARRAY_GENOTYPE,
     observed.LOW_QUALITY_CALL,
+    observed.UNRESOLVED_CALL,
 )
 _PREDICTED_CLASS_ORDER = {predicted_effect.DAMAGING: 0, predicted_effect.AMBIGUOUS: 1, predicted_effect.TOLERATED: 2}
 _HPO_ID = re.compile(r"HP:\d{7}")
@@ -97,11 +86,14 @@ def out_of_scope_hpo_ids(hpo_ids: list[str]) -> JsonObject | None:
 
 def triage_candidates(
     *,
+    agi_reader: ActiveGenomeIndexReader,
+    agi_id: str,
+    custom_db: bool,
     matches_path: Path,
     evidence_db: Path,
+    release: JsonObject,
     match_stats: JsonObject,
     genome_build: str,
-    agi_callset_scope: str,
     hpo_ids: list[str],
     max_population_frequency: float,
     limit: int,
@@ -109,75 +101,46 @@ def triage_candidates(
     """Build the ranked candidate rows from one genome's materialized ClinVar matches."""
 
     hpo_ids = list(dict.fromkeys(value.strip().upper() for value in hpo_ids))
-    release = clinvar_records.imported_clinvar_release(evidence_db)
-    # Most matched alleles are benign; they are counted and dropped as the file is read.
-    matches: list[JsonObject] = []
-    benign_alleles: set[observed.Allele] = set()
-    clinvar_build = None
-    for match in clinvar_records.iter_clinvar_matches(matches_path):
-        clinvar_build = clinvar_build or match["clinvar"]["genome_build"]
-        if observed.classification(match["clinvar"].get("clinical_significance"), {}) == observed.BENIGN:
-            benign_alleles.add(observed.clinvar_allele(match))
-        else:
-            matches.append(match)
-    clinvar_build = str(clinvar_build or release["genome_build"] or genome_build)
-    info_by_allele = clinvar_records.clinvar_info_for_alleles(
-        evidence_db, (observed.clinvar_allele(match) for match in matches), genome_build=clinvar_build
-    )
-    best = observed.best_matches_by_allele(matches, info_by_allele)
-    matched_allele_count = len(benign_alleles | best.keys())
-    stored_frequencies = clinvar_records.stored_global_population_frequencies(
-        evidence_db, best, genome_build=clinvar_build
-    )
+    agi_callset_scope = agi_reader.callset_scope()
+    best, excluded, matched_build = _select_candidates(matches_path)
+    matched_allele_count = len(best) + sum(excluded.values())
+    clinvar_build = str(matched_build or release["genome_build"] or genome_build)
+    reports = clinvar_records.clinvar_info_for_alleles(evidence_db, best, genome_build=clinvar_build)
+    stored_frequencies = _stored_frequencies(evidence_db, best, clinvar_build=clinvar_build, genome_build=genome_build)
 
-    excluded: Counter[str] = Counter()
-    if benign_alleles - best.keys():
-        excluded["benign_or_likely_benign_classification"] = len(benign_alleles - best.keys())
     candidates: list[JsonObject] = []
     common_pathogenic: list[JsonObject] = []
     allele_by_row_id: dict[str, observed.Allele] = {}
-    for allele, match in best.items():
-        info = info_by_allele.get(allele, {})
-        row = _evidence_row(match, info, stored_frequencies.get(allele, []), max_population_frequency)
-        clinvar_class = row["clinvar"]["classification"]
-        pathogenic_assertion = clinvar_class in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}
-        functional = row.get("consequence", {}).get("class") in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}
-        if not pathogenic_assertion and not functional:
-            excluded["no_protein_altering_consequence_and_no_pathogenic_assertion"] += 1
-            continue
+    for allele in sorted(best):
+        row = _evidence_row(best[allele], reports[allele], stored_frequencies.get(allele, []), max_population_frequency)
         if row["rarity"]["state"] == AT_OR_ABOVE_THRESHOLD:
             excluded["population_frequency_at_or_above_threshold"] += 1
-            if clinvar_class == observed.PATHOGENIC:
+            if row["clinvar"]["classification"] == observed.PATHOGENIC:
                 common_pathogenic.append(row)
+                allele_by_row_id[row["row_id"]] = allele
             continue
         allele_by_row_id[row["row_id"]] = allele
         candidates.append(row)
 
-    genes = sorted({row["gene"] for row in candidates if row.get("gene")})
-    constraint = gene_constraint.constraint_by_gene(genes)
-    inheritance_modes = gene_context.inheritance_modes_by_gene(genes)
-    matched_hpo_ids = gene_context.matched_hpo_ids_by_gene(genes, hpo_ids) if hpo_ids else {}
+    common_pathogenic.sort(key=lambda row: _position_key(row["variant"]))
+    common_listed = common_pathogenic[:COMMON_PATHOGENIC_ROW_LIMIT]
+    # Resolve all candidates before ranking or pairing them, including
+    # partners beyond the display limit and the separate common-allele list.
+    reviewed = candidates + common_listed
+    selected = {allele_by_row_id[row["row_id"]] for row in reviewed}
+    genotypes = matched_genotypes(agi_reader, {allele: best[allele] for allele in sorted(selected)})
+    gene_info = {}
+    for row in reviewed:
+        allele = allele_by_row_id[row["row_id"]]
+        row["genotype"] = genotypes[allele]
+        gene_info[row["row_id"]] = best[allele]["clinvar"].get("gene_info")
+
+    optional_libraries, repeated_genes = gene_assignment.annotate_genes(candidates, common_listed, gene_info, hpo_ids)
     effects = predicted_effect.predicted_effects_for_alleles(
-        sorted(allele_by_row_id.values()), genome_build=clinvar_build
+        sorted(allele_by_row_id[row["row_id"]] for row in candidates), genome_build=clinvar_build
     )
 
-    rows_by_gene: dict[str, list[JsonObject]] = {}
     for row in candidates:
-        if row.get("gene"):
-            rows_by_gene.setdefault(row["gene"], []).append(row)
-    for row in candidates:
-        gene = row.get("gene")
-        if constraint and gene in constraint:
-            row["gene_constraint"] = constraint[gene]
-        row["inheritance_fit"] = _inheritance_fit(row, rows_by_gene.get(gene, [row]), (inheritance_modes or {}).get(gene))
-        if hpo_ids and matched_hpo_ids is not None:
-            matched = matched_hpo_ids.get(gene, [])
-            row["phenotype_match"] = {
-                "matched_hpo_ids": matched,
-                "matched_count": len(matched),
-                "supplied_count": len(hpo_ids),
-                "source": "HPO gene annotations",
-            }
         effect = (effects or {}).get(allele_by_row_id[row["row_id"]])
         if effect:
             row["predicted_effect"] = dict(effect)
@@ -186,7 +149,6 @@ def triage_candidates(
     candidates.sort(key=_ranking_key)
     for rank, row in enumerate(candidates, start=1):
         row["rank"] = rank
-    common_pathogenic.sort(key=lambda row: _position_key(row["variant"]))
     listed = candidates[: max(0, limit)]
 
     result: JsonObject = {
@@ -195,34 +157,14 @@ def triage_candidates(
         "coverage_state": "data_returned" if candidates or common_pathogenic else "in_scope_empty",
         "genome_build": genome_build,
         "candidates": listed,
-        "pathogenic_assertions_above_frequency_threshold": common_pathogenic[:COMMON_PATHOGENIC_ROW_LIMIT],
+        "pathogenic_assertions_above_frequency_threshold": common_listed,
         "row_order": {"review_tiers": list(REVIEW_TIERS), "order_within_tier": list(ORDER_WITHIN_TIER)},
     }
-    queried = int(match_stats.get("queried_alleles") or 0)
     coverage = _env._coverage(
-        libraries=[{"library": f"clinvar-{clinvar_build.lower()}", "state": "installed", "release": release["release"]}],
+        libraries=[observed.clinvar_library(clinvar_build, release)],
         consulted_sources=["active_genome_index", "clinvar"],
     )
-    coverage["genome_source_scope"] = agi_callset_scope
-    if agi_callset_scope == "array_positions":
-        # An array reads a fixed set of positions; a rare variant it has no probe for is never seen.
-        coverage.update(
-            {
-                "candidate_restriction": "array_genotypes_carrying_an_allele_with_a_clinvar_record",
-                "array_positions_compared": queried,
-                "alleles_with_a_clinvar_record": matched_allele_count,
-            }
-        )
-    else:
-        coverage.update(
-            {
-                "candidate_restriction": "variant_alleles_with_a_clinvar_record",
-                "variant_alleles_compared": queried,
-                "variant_alleles_with_a_clinvar_record": matched_allele_count,
-                "variant_alleles_without_a_clinvar_record_not_assessed": max(queried - matched_allele_count, 0),
-                "variant_records_not_passing_filter_not_compared": int(match_stats.get("skipped_non_pass_records") or 0),
-            }
-        )
+    coverage.update(_match_coverage(agi_callset_scope, match_stats, matched_allele_count))
     coverage.update(
         {
             "excluded_allele_counts": dict(excluded),
@@ -238,12 +180,18 @@ def triage_candidates(
         }
     )
     tier_counts = Counter(row["review_tier"] for row in candidates)
+    criteria = {
+        "min_depth": DEPTH.value(),
+        "min_genotype_quality": GQ.value(),
+        "max_population_frequency": max_population_frequency,
+        "hpo_ids": hpo_ids,
+    }
+    unresolved = Counter(row["genotype"]["issue"] for row in candidates if "issue" in row["genotype"])
     envelope_fields: JsonObject = {
         "operation": TRIAGE_OPERATION,
         "query_scope": {
             "genome_build": genome_build,
-            "max_population_frequency": max_population_frequency,
-            "hpo_ids": hpo_ids,
+            **criteria,
             "limit": limit,
         },
         "personal_context": _env._personal_context(uses_personal_dna=True, source="active_genome_index"),
@@ -253,7 +201,8 @@ def triage_candidates(
             "listed_candidate_count": len(listed),
             "candidates_beyond_limit": len(candidates) - len(listed),
             "review_tier_counts": {tier: tier_counts[tier] for tier in REVIEW_TIERS if tier_counts[tier]},
-            "genes_with_more_than_one_candidate": sum(1 for rows in rows_by_gene.values() if len(rows) > 1),
+            "genes_with_more_than_one_candidate": repeated_genes,
+            "unresolved_candidate_genotypes": dict(unresolved),
             "pathogenic_assertions_above_frequency_threshold_count": len(common_pathogenic),
         },
     }
@@ -271,24 +220,39 @@ def triage_candidates(
             guidance.append("pathogenic_assertion_observed:recommend_clinical_confirmation_before_acting")
         else:
             guidance.append("no_reviewed_pathogenic_assertion_among_candidates:present_rows_as_leads_not_findings")
-        if any(row["inheritance_fit"]["state"] == POSSIBLE_COMPOUND_HETEROZYGOTE for row in listed):
+        if any("overlapping_genes" in row for row in listed + common_listed):
+            guidance.append("multiple_overlapping_genes:do_not_assign_the_consequence_to_a_specific_gene")
+        if any(row["inheritance_fit"]["state"] == gene_assignment.POSSIBLE_COMPOUND_HETEROZYGOTE for row in listed):
             guidance.append("two_variants_in_one_gene_phase_unknown:do_not_state_both_gene_copies_affected")
+        if any(row["rarity"]["state"] == FREQUENCY_UNRESOLVED for row in listed):
+            guidance.append("population_counts_incomplete:check_counts_before_calling_row_rare")
         if any(row["rarity"]["state"] == FREQUENCY_NOT_REPORTED for row in listed):
             guidance.append("population_frequency_not_reported:fetch_population_frequency_before_calling_row_rare")
-            next_actions.append(
-                {
-                    "action": "fetch_population_frequency_for_row",
-                    "operation": "gnomad.fetch_population_frequency",
-                    "params_from": "candidates[].variant",
-                }
-            )
-        if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed):
+            for row in listed:
+                if row["rarity"]["state"] == FREQUENCY_NOT_REPORTED and (lookup := population_lookup(row["variant"])):
+                    row["population_lookup"] = lookup
+            if any("population_lookup" in row for row in listed):
+                next_actions.append(
+                    {
+                        "action": "fetch_population_frequency_for_row",
+                        "operation": "gnomad.fetch_population_frequency",
+                        "params_from": "candidates[].population_lookup",
+                        **({"required_params": ["db"]} if custom_db else {}),
+                    }
+                )
+        if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed + common_listed):
             guidance.append("unconfirmed_genotype:recommend_clinical_test_before_acting")
         if any((row.get("predicted_effect") or {}).get("composite_model") for row in listed):
             guidance.append("composite_prediction_model:do_not_double_count_dependent_sources")
+        if unresolved or any("issue" in row["genotype"] for row in common_listed):
+            guidance.append("unresolved_genotype:do_not_infer_inheritance_or_carrier_status")
         if len(candidates) > len(listed):
             next_actions.append(
-                {"action": "list_remaining_candidates", "operation": TRIAGE_OPERATION, "params": {"limit": len(candidates)}}
+                {
+                    "action": "list_remaining_candidates", "operation": TRIAGE_OPERATION,
+                    "params": {"agi_id": agi_id, **criteria, "limit": len(candidates)},
+                    **({"required_params": ["db"]} if custom_db else {}),
+                }
             )
         envelope = _env.evidence_present(
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION if pathogenic_observed else _env.SCOPED_ANSWER_ONLY,
@@ -296,14 +260,8 @@ def triage_candidates(
             next_actions=next_actions,
             **envelope_fields,
         )
-    optional_libraries = [
-        (gene_constraint.LIBRARY_ID, "gnomad_gene_constraint", constraint),
-        ("gencc", "gencc", inheritance_modes),
-    ]
-    if hpo_ids:
-        optional_libraries.append(("hpo", "hpo_gene_annotations", matched_hpo_ids))
-    for library, source, answer in optional_libraries:
-        if answer is None:
+    for library, source, available in optional_libraries:
+        if not available:
             _env.note_missing_library(envelope, library_manager.status(library))
         else:
             envelope["coverage"]["libraries"].append({"library": library, "state": "installed"})
@@ -317,20 +275,97 @@ def triage_candidates(
     return result
 
 
+def _match_coverage(agi_scope: str, stats: JsonObject, distinct_matches: int) -> JsonObject:
+    """Compare like units. Multiple observations can match one ClinVar allele."""
+    unmapped = stats["lift_dropped_alleles"]
+    compared = stats["queried_alleles"] - unmapped
+    matched = stats["matched_alleles"]
+    coverage: JsonObject = {"genome_source_scope": agi_scope}
+    if unmapped:
+        coverage["alleles_not_mapped_to_clinvar_build"] = unmapped
+    if distinct_matches != matched:
+        coverage["distinct_alleles_with_a_clinvar_record"] = distinct_matches
+    if agi_scope == "array_positions":
+        coverage.update(
+            candidate_restriction="array_genotypes_carrying_an_allele_with_a_clinvar_record",
+            array_genotypes_read=stats["scanned_records"],
+            array_alleles_compared=compared,
+            alleles_with_a_clinvar_record=matched,
+        )
+    else:
+        coverage.update(
+            candidate_restriction="variant_alleles_with_a_clinvar_record",
+            variant_alleles_compared=compared,
+            variant_alleles_with_a_clinvar_record=matched,
+            variant_alleles_without_a_clinvar_record_not_assessed=compared - matched,
+            variant_records_not_passing_filter_not_compared=stats["skipped_non_pass_records"],
+        )
+    return coverage
+
+
+def _select_candidates(
+    matches_path: Path,
+) -> tuple[dict[observed.Allele, JsonObject], Counter[str], str | None]:
+    """Qualify each record before ranking. Count each excluded allele exactly once."""
+    best: dict[observed.Allele, JsonObject] = {}
+    rejected: dict[observed.Allele, str] = {}
+    build = None
+    for match in clinvar_records.iter_clinvar_matches(matches_path):
+        record = match["clinvar"]
+        build = build or record["genome_build"]
+        allele = observed.clinvar_allele(record)
+        label = observed.classification(record)
+        if label == observed.BENIGN:
+            rejected.setdefault(allele, "benign_or_likely_benign_classification")
+            continue
+        if label not in observed.PATHOGENIC_SIGNALS:
+            consequence = observed.consequence(record) or {}
+            if consequence.get("class") not in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}:
+                rejected[allele] = "no_protein_altering_consequence_and_no_pathogenic_assertion"
+                continue
+        # The last tie-break compares the entire match, including GENEINFO.
+        # Permuting its tokens must not select a different record for this allele.
+        gene_info = record.get("gene_info") or ""
+        if "|" in gene_info:
+            ordered = "|".join(sorted(gene_info.split("|")))
+            match = {**match, "clinvar": {**record, "gene_info": ordered}}
+        best[allele] = observed.preferred_match(best.get(allele), match)
+    excluded = Counter(reason for allele, reason in rejected.items() if allele not in best)
+    return best, excluded, build
+
+
+def _stored_frequencies(
+    evidence_db: Path,
+    matches: dict[observed.Allele, JsonObject],
+    *,
+    clinvar_build: str,
+    genome_build: str,
+) -> dict[observed.Allele, list[JsonObject]]:
+    """Keep each measured frequency on its own assembly. Never pool denominators."""
+    stored = clinvar_records.stored_global_population_frequencies(evidence_db, matches, genome_build=clinvar_build)
+    if genome_build == clinvar_build:
+        return stored
+    # The matcher has already linked each ClinVar record to an observed allele.
+    # A lookup requested from the candidate uses the sample's native coordinates.
+    native = {key: observed.clinvar_allele(observed.variant_identity(match)) for key, match in matches.items()}
+    sample_rows = clinvar_records.stored_global_population_frequencies(evidence_db, native.values(), genome_build=genome_build)
+    return {
+        key: [
+            *({**r, "genome_build": genome_build} for r in sample_rows.get(allele, [])),
+            *({**r, "genome_build": clinvar_build} for r in stored.get(key, [])),
+        ]
+        for key, allele in native.items()
+    }
+
+
 def _evidence_row(
-    match: JsonObject, info: JsonObject, stored_frequencies: list[JsonObject], max_population_frequency: float
+    match: JsonObject, reports: list[JsonObject], stored_frequencies: list[JsonObject], max_population_frequency: float
 ) -> JsonObject:
-    identity = observed.variant_identity(match, info)
-    genes = observed.gene_symbols(match["clinvar"].get("gene_info"))
+    identity = observed.variant_identity(match)
     row: JsonObject = {"row_id": observed.row_id(identity), "variant": identity}
-    if genes:
-        row["gene"] = genes[0]
-    if len(genes) > 1:
-        row["overlapping_genes"] = genes[1:]
-    row["genotype"] = observed.genotype_evidence(match)
     row["rarity"] = _rarity(
         [
-            *observed.clinvar_reported_frequencies(info),
+            *observed.clinvar_reported_frequencies(reports),
             *(
                 {key: value for key, value in frequency.items() if value is not None}
                 for frequency in stored_frequencies
@@ -339,59 +374,41 @@ def _evidence_row(
         ],
         max_population_frequency,
     )
-    consequence = observed.consequence(info)
+    consequence = observed.consequence(match["clinvar"])
     if consequence:
         row["consequence"] = consequence
-    row["clinvar"] = observed.clinvar_evidence(match["clinvar"], info)
+    row["clinvar"] = observed.clinvar_evidence(match["clinvar"])
     return row
 
 
 def _rarity(frequencies: list[JsonObject], max_population_frequency: float) -> JsonObject:
     if not frequencies:
         return {"state": FREQUENCY_NOT_REPORTED}
-    highest = max(float(frequency["allele_frequency"]) for frequency in frequencies)
-    return {
-        "state": AT_OR_ABOVE_THRESHOLD if highest >= max_population_frequency else RARE,
-        "max_allele_frequency": highest,
-        "frequencies": frequencies,
-    }
-
-
-def _inheritance_fit(row: JsonObject, rows_in_gene: list[JsonObject], modes: list[str] | None) -> JsonObject:
-    zygosity = row["genotype"]["zygosity"]
-    others = [other["row_id"] for other in rows_in_gene if other is not row]
-    dominant = bool(modes) and bool({"autosomal_dominant", "semidominant"}.intersection(modes))
-    recessive = bool(modes) and "autosomal_recessive" in modes
-    fit: JsonObject = {}
-    if zygosity == "homozygous":
-        fit["state"] = HOMOZYGOUS
-    elif zygosity == "hemizygous":
-        fit["state"] = HEMIZYGOUS
-    elif zygosity != "heterozygous":
-        fit["state"] = ZYGOSITY_UNRESOLVED
-    elif others:
-        fit.update({"state": POSSIBLE_COMPOUND_HETEROZYGOTE, "phase": "unknown", "other_rows_in_gene": others})
-    elif dominant and recessive:
-        fit["state"] = SINGLE_COPY_MIXED
-    elif dominant:
-        fit["state"] = SINGLE_COPY_DOMINANT
-    elif recessive:
-        fit["state"] = CARRIER
-    elif modes and "x_linked" in modes:
-        fit["state"] = SINGLE_COPY_X_LINKED
+    estimates = []
+    for record in frequencies:
+        if record.get("reported_by") != GNOMAD_API:
+            # File annotations can be independent estimates without allele counts.
+            estimates.append(float(record["allele_frequency"]))
+        elif record.get("allele_number") and record.get("allele_count") is not None:
+            # The caller validated the API count pair. Preserve the supplied
+            # precision in the evidence, but compare the same ratio even if
+            # the service omitted AF or rounded it across the cutoff.
+            estimates.append(record["allele_count"] / record["allele_number"])
+    highest = max(estimates, default=None)
+    if highest is not None and highest >= max_population_frequency:
+        state = AT_OR_ABOVE_THRESHOLD
+    elif len(estimates) < len(frequencies):
+        return {"state": FREQUENCY_UNRESOLVED, "frequencies": frequencies}
     else:
-        fit["state"] = SINGLE_COPY_UNKNOWN
-    if modes:
-        fit["gene_inheritance_modes"] = modes
-        fit["inheritance_source"] = "GenCC"
-    return fit
+        state = RARE
+    return {"state": state, "max_allele_frequency": highest, "frequencies": frequencies}
 
 
 def _review_tier(row: JsonObject) -> str:
     clinvar = row["clinvar"]
     if clinvar["classification"] == observed.PATHOGENIC and clinvar["review_stars"] >= 1:
         return TIER_PATHOGENIC_WITH_CRITERIA
-    if clinvar["classification"] in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}:
+    if clinvar["classification"] in observed.PATHOGENIC_SIGNALS:
         return TIER_PATHOGENIC_WEAK
     if row.get("consequence", {}).get("class") == observed.LOSS_OF_FUNCTION:
         return TIER_LOSS_OF_FUNCTION
@@ -404,7 +421,7 @@ def _ranking_key(row: JsonObject) -> tuple[Any, ...]:
     return (
         REVIEW_TIERS.index(row["review_tier"]),
         -row.get("phenotype_match", {}).get("matched_count", 0),
-        next(index for index, states in enumerate(_INHERITANCE_FIT_ORDER) if fit_state in states),
+        next(index for index, states in enumerate(gene_assignment.INHERITANCE_FIT_ORDER) if fit_state in states),
         _CALL_CONFIDENCE_ORDER.index(row["genotype"]["call_confidence"]),
         -row["clinvar"]["review_stars"],
         _PREDICTED_CLASS_ORDER.get(effect["predicted_class"], 1) if effect else 1,

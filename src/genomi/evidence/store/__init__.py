@@ -134,8 +134,6 @@ from .clinvar_query import (
 )
 from .population import (
     _compact_population_record,
-    _count_population_rows_for_sources,
-    _delete_population_rows_for_sources,
     _gnomad_population_batch,
     _gnomad_population_row,
     _population_freshness_summary,
@@ -184,15 +182,22 @@ from .clinvar_match import (
     match_clinvar_variants,
     match_clinvar_variants_from_active_genome_index,
 )
+from .candidate_catalog import _build_clinvar_annotation
 from .clinvar_annotation import (
-    _build_clinvar_annotation,
     _build_clinvar_rsid_annotation,
-    _clinvar_annotation_sort_key,
     _clinvar_rsid_annotation_sort_key,
     _query_clinvar_by_rsid,
     build_clinvar_annotation_index,
     build_clinvar_rsid_annotation_index,
     summarize_clinvar_matches,
+)
+from .candidate_records import (
+    _candidate_evidence_groups,
+    _candidate_tags,
+    _clinvar_triage_score,
+    _has_low_penetrance_component,
+    _ordered_candidate_evidence_groups,
+    _review_status_score,
 )
 from .candidate_scoring import (
     _available_evidence_group_summary,
@@ -202,25 +207,19 @@ from .candidate_scoring import (
     _candidate_bucket_summary,
     _candidate_buckets,
     _candidate_decision_points,
-    _candidate_evidence_groups,
     _candidate_identity,
     _candidate_inventory_sort_key,
     _candidate_population_evidence,
     _candidate_population_tags,
     _candidate_private_genotype_support,
     _candidate_quality_context_needed,
-    _candidate_tags,
-    _clinvar_triage_score,
     _genotype_support_evidence_class,
-    _has_low_penetrance_component,
     _is_heterozygous_genotype,
     _max_global_allele_frequency,
     _normalize_candidate_evidence_groups,
     _ordered_bucket_counts,
     _ordered_bucket_names,
     _ordered_candidate_evidence_group_counts,
-    _ordered_candidate_evidence_groups,
-    _review_status_score,
     _sample_quality_context_needed,
     _with_population_tags,
 )
@@ -310,7 +309,6 @@ __all__ = [
     '_chrom_match_modes',
     '_chrom_style_from_counts',
     '_clinical_significance_components',
-    '_clinvar_annotation_sort_key',
     '_clinvar_cache_identity',
     '_clinvar_candidate_evidence_view',
     '_clinvar_candidate_matched_text',
@@ -324,8 +322,6 @@ __all__ = [
     '_clinvar_table_chrom_style',
     '_clinvar_triage_score',
     '_compact_population_record',
-    '_count_population_rows_for_sources',
-    '_delete_population_rows_for_sources',
     '_drop_linked_shared_views',
     '_ensure_research_finding_columns',
     '_ensure_schema',

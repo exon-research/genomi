@@ -14,10 +14,9 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from . import catalog, genotyping, measurement_catalog
+from .actions import RELATE_MEASUREMENTS_OPERATION
 
 JsonObject = dict[str, Any]
-
-RELATE_MEASUREMENTS_OPERATION = "health_markers.relate_measurements"
 
 GENOTYPE_CLASS_OBSERVED = "genotype_class_observed"
 GENOTYPE_NOT_ASSESSED = "not_assessed"
@@ -68,6 +67,7 @@ def refuse_measurements(refused: list[JsonObject]) -> JsonObject:
 def relate_measurements(
     reader: ActiveGenomeIndexReader,
     *,
+    agi_id: str,
     genome_build: str,
     accepted: list[JsonObject],
     refused: list[JsonObject],
@@ -118,7 +118,7 @@ def relate_measurements(
     compared = [row for row in pairings if row["comparison"] != NOT_COMPARED]
     envelope_fields: JsonObject = {
         "operation": RELATE_MEASUREMENTS_OPERATION,
-        "query_scope": {"genome_build": genome_build, "analytes": sorted(supplied_analytes)},
+        "query_scope": {"agi_id": agi_id, "genome_build": genome_build, "analytes": sorted(supplied_analytes)},
         "personal_context": _env._personal_context(uses_personal_dna=True, source="active_genome_index"),
         "coverage": _env._coverage(
             consulted_sources=["genomi_health_marker_measurement_catalog", "active_genome_index"]

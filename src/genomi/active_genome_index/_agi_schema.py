@@ -31,12 +31,12 @@ import sqlite3
 import time
 
 
-# Annotations share independently compressed blocks in the same snapshot.
-SCHEMA_VERSION = 12
+# Depth is always sample-specific, including on projections of a cohort VCF.
+SCHEMA_VERSION = 13
 AGI_PAGE_BYTES = 16384
 
 # Only reviewed, evidence-preserving conversions may enter the offline migrator.
-MIGRATABLE_SCHEMA_VERSIONS = frozenset({9, 10, 11, 12})
+MIGRATABLE_SCHEMA_VERSIONS = frozenset({9, 10, 11, 12, 13})
 GROUP_TABLES = {"agi_members", "agi_events", "agi_masks", "agi_supplement"}
 GROUP_INDEXES = {"agi_events_region", "agi_masks_region", "agi_supplement_region"}
 

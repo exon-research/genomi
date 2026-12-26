@@ -1340,11 +1340,13 @@ advice informational and recommending clinical confirmation for decisions.
 <p align="center">
   <img src="assets/genomi-logo.png" alt="Genomi logo" width="160">
   <br>
-  <strong>Your genome. Decoded.</strong>
+  <strong>Your DNA, your discovery.</strong>
   <br>
   <a href="https://www.genomiagent.com/">Website</a>
   ·
-  <a href="https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md">Install guide</a>
+  <a href="INSTALL_FOR_AGENTS.md">Install guide</a>
+  ·
+  <a href="docs/sources-and-libraries.md">Sources &amp; manual setup</a>
   ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
@@ -1354,37 +1356,25 @@ advice informational and recommending clinical confirmation for decisions.
   <a href="https://github.com/exon-research/genomi/releases/tag/v0.1.0"><img alt="Version" src="https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square&labelColor=111827"></a>
   <a href="https://modelcontextprotocol.io/"><img alt="MCP" src="https://img.shields.io/badge/MCP-agent--native-7C3AED?style=flat-square&labelColor=111827"></a>
   <a href="SKILL.md"><img alt="Skill" src="https://img.shields.io/badge/skill-agent--ready-0E7490?style=flat-square&labelColor=111827"></a>
-  <a href="#privacy"><img alt="Local-first" src="https://img.shields.io/badge/privacy-local--first-15803D?style=flat-square&labelColor=111827"></a>
+  <a href="#privacy-and-evidence"><img alt="Local-first" src="https://img.shields.io/badge/privacy-local--first-15803D?style=flat-square&labelColor=111827"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-64748B?style=flat-square&labelColor=111827"></a>
 </p>
 
 # Genomi
 
-> Am I going bald? What does my DNA say about Alzheimer's risk? Why does
-> ibuprofen do nothing for me?
+**The next breakthrough in biology could change what we know about your DNA. The next breakthrough in AI could change what you're able to discover about it. Genomi gives you a way to benefit from both.**
 
-DNA is the layer underneath all of that. It shapes the proteins, enzymes,
-receptors, and pathways behind nutrition, medication response, sleep,
-exercise, inherited traits, and risk for some conditions. Not destiny. But
-the most personal data you carry.
+**Genomi** is an open-source **agent harness for personal genomics**. It gives your AI agent—Codex, Claude Code, Gemini CLI, OpenCode, OpenClaw, Hermes, or any MCP host—a searchable local index of your DNA, offline scientific evidence, versioned model predictions, and a research memory that grows with you.
 
-And it is overwhelming. ~3 billion base pairs, 20,000+ genes, millions of
-observed variants per person. No clinician, no lab, no individual holds that
-in their head. It is too much.
+Ask a question today. Revisit it when a new study or model comes out. Bring your investigation to a better model next year.
 
-We live in an era where AI can take on tasks that were not possible before,
-at scales never seen before. Your genome is exactly that kind of task. And
-for the first time, we have the tools to actually read it at the scale it
-lives at.
+*Your DNA stays the same. What you can discover keeps growing. As science advances, so can you.*
 
-Genomi is an open-source AI agent runtime that turns your AI agent into a personal DNA expert.
-Works with Claude Code, Codex, OpenClaw, Hermes, and any MCP-capable host. It gives the agent a private
-workspace: your variants in a local [Active Genome Index (AGI)](#what-is-agi),
-public genetics evidence ready to query, memory of what you explored, and
-report tools that turn DNA questions into evidence-backed answers. Your
-index lives on the computer running Genomi. For Muse, that’s your cloud VM.
+[Watch the demo](#demo) · [Get started](#get-started) · [AlphaGenome predictions](#which-discoveries-matter-to-you) · [Try a public genome](#no-dna-file-yet-try-a-public-one)
 
-## Launch video
+---
+
+## Demo
 
 <p align="center">
   <a href="https://youtu.be/8CkoDNlyvZ0">
@@ -1392,595 +1382,232 @@ index lives on the computer running Genomi. For Muse, that’s your cloud VM.
   </a>
 </p>
 
-## See it in action
+- [Parse your raw DNA file into a local searchable index](https://youtu.be/mJUw6Lf8zEk)
+- [Keep your raw DNA file on your own host](https://youtu.be/Paj2ixdeZGk)
+- [Know when to say "No" and "I don't know"](https://youtu.be/-yXZhFDiYP0)
+- [Re-evaluate as new research arrives](https://youtu.be/ih_7elp2H2w)
 
-- [Genomi parses your raw DNA file into a local database your agent can query](https://youtu.be/mJUw6Lf8zEk)
-- [Genomi keeps your raw DNA file on your machine](https://youtu.be/Paj2ixdeZGk)
-- [Genomi knows when to say "No" and "I don't know"](https://youtu.be/-yXZhFDiYP0)
-- [Genomi evolves — your agent self-updates to sync with the latest research](https://youtu.be/ih_7elp2H2w)
+---
 
-## TL;DR
+## Why an Agent Harness?
 
-Even TL;DR is too long, just paste this to your agent:
+Frontier and persistent-reasoning agents excel at synthesis, hypothesis testing, and multi-hour research. Genomi supplies the deterministic foundation underneath them:
 
-```text
-Hey please read this and tell me why Genomi is different from other AI
-agent harnesses. Why is this actually useful for understanding my DNA privately?
-https://raw.githubusercontent.com/exon-research/genomi/master/llms-full.txt
-```
+| Capability | What Genomi handles in code |
+| --- | --- |
+| **Hard privacy & integrity boundary** | Immutable SHA-256-verified snapshots, per-session approval gates, and strictly offline whole-genome matching. |
+| **Deterministic personal genome kernel (AGI)** | Exact callability, reference blocks, multiallelic splitting, `FILTER` + `FORMAT/FT`, and retained read evidence on every query. |
+| **Structured scientific evidence** | Observations, computational predictions, clinical assertions, and agent memory stay cleanly separated with explicit model dependencies. |
+| **Longitudinal continuity** | Versioned personal predictions, release-over-release diffs (`evidence_updates`), append-only Journal, and encrypted `.agi.age` transfers across devices and future models. |
 
-## Just Install It
+> **Local-first. Agent-native. Evidence-grounded.**
+> You sequenced your DNA once. Every better model and every new study should keep making it more useful.
 
-Install it through your agent. Paste one instruction, answer a few questions,
-and let your agent wire up the runtime:
+---
+
+## Get Started
+
+| On your computer | On your Muse |
+| --- | --- |
+| Works with Claude Code, Codex, OpenCode, Gemini CLI, Cursor, and MCP hosts | Chat with Meta's personal AI agent directly from your phone |
+| Builds the Active Genome Index locally on your machine | Runs on your private Muse cloud VM |
+| Best for large WGS/FASTQ imports and bulk offline matching | Continue existing investigations anywhere |
+| Paste one install instruction to your agent | Ask Muse to install from `poppy.json` |
+
+**On your computer** — paste this to your agent:
 
 ```text
 Install and configure Genomi by following the instructions here:
 https://raw.githubusercontent.com/exon-research/genomi/master/INSTALL_FOR_AGENTS.md
 ```
 
-The install guide covers dependency checks, library selection, MCP
-registration, optional genome-source import, and verification. If Genomi is
-already packaged or otherwise present, the canonical install/update path is
-`genomi install` or the MCP operation `genomi.install`; the source bootstrap is
-only for hosts that do not have Genomi yet.
+**On Muse** — ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json` ([Muse setup](INSTALL_FOR_AGENTS.md#muse-setup) · [Tailscale migration](docs/muse.md#automatic-migration-over-tailscale)).
 
-A stdio `genomi serve` process exits after one hour without requests. The
-timer starts after the response or the last local worker finishes. If the
-host does not reconnect automatically, start a new session. HTTP servers run
-independently of this timeout.
+> **Start on your computer. Continue on your phone.**
+> Transfer your genome index (`.agi.age`), research journal (`.journal.age`), and personal predictions & finding snapshots (`.evidence.age`) between devices with end-to-end `age` encryption.
 
-### Install on Muse
+Need manual setup, CLI flags, or MCP JSON snippets? See [Sources & manual setup](docs/sources-and-libraries.md#manual-installation--mcp-configuration). For URL-based ingestion, see [`llms.txt`](llms.txt) and [`llms-full.txt`](llms-full.txt).
 
-Ask Muse to install Genomi from `https://www.genomiagent.com/.well-known/poppy.json`.
-The [Muse setup guide](INSTALL_FOR_AGENTS.md#muse-setup) uses the standard
-installer and a private stdio client on your Muse cloud computer.
-Say “Update Genomi” to check for a new version and confirm the update.
-Muse keeps your settings and offers a reminder during use at most once a day.
-With Tailscale connected, ask both agents to [transfer your index automatically](docs/muse.md#automatic-migration-over-tailscale).
-You can also [copy a selected index in either direction](docs/muse.md) using
-an encrypted `.agi.age` file. Archived originals stay on the sender.
+---
 
-## Investigations That Continue
+## Which Discoveries Matter to You?
 
-A hard question about your own genome rarely fits in one chat. Genomi keeps
-the investigation with the genome, and your agent does the rest.
+**AlphaGenome Atlas** predicts the molecular impact of ~9 billion possible single-letter DNA changes across the human genome. Genomi matches those predictions locally against the DNA *you* actually carry.
 
-- **A journal per genome.** The agent records what you tell it about yourself,
-  its plans, observations, hypotheses, contradictions, open questions and
-  summaries, each linked to the evidence behind it. The journal is stored
-  beside the genome's own files and is deleted with it.
-- **Pick up where you left off.** In a new chat, approve access to your genome
-  and ask the agent to continue. It reads the journal for that condition,
-  gene or medication and carries on from the last summary.
-- **Your agent runs the work.** Planning, subagents, follow-up questions and
-  the written answer belong to Claude Code, Codex or whichever host you use.
-  Genomi supplies the evidence tools and the record.
-- **Checks before claims.** A protein change can be verified against its
-  reference sequence, scored with public effect predictors, and compared with
-  disease, phenotype, drug-target and trial sources before it is used.
-- **A record that stays honest.** Journal entries are never edited or removed.
-  A note counts as backed by Genomi only when it links a call Genomi completed
-  in that chat. A summary names the entries it rests on, and Genomi flags it when one of
-  them is later corrected or replaced, or when the genome index has been
-  rebuilt since. A new version of a hypothesis or summary reports what
-  changed from the one before.
-- **Genomi does not upload your genome.** Public sources are asked only about the
-  gene, variant, drug or condition your agent names. Your genotypes are read
-  on the computer that holds them.
+1. **Install the optional GRCh38 AVI library** with `genomi install --alphagenome-avi-source official` (88.5 GB) or choose the [indexed third-party VCF](docs/sources-and-libraries.md) with `--alphagenome-avi-source huggingface` (75.8 GB). Routine updates exclude AVI.
+2. **Match your genome offline** (`variant.match_effect_predictions`) with multi-core 50 Mb Tabix sharding and per-chromosome resume checkpoints.
+3. **Choose whether to keep the shared download.** By default it remains available for other genomes. Ask Genomi to free the space after a verified whole-genome match. Personal predictions stay available offline.
+4. **Filter personal predictions using local evidence** (`variant.query_effect_predictions`): combine AVI PHRED/raw scores with sequencing quality, GENCODE coding/UTR/intronic overlap, ENCODE cCRE regulatory elements, gnomAD v4.1 gene constraint (LOEUF/pLI), local ClinVar matches, and local population frequencies.
+5. **Connected everywhere**: matched predictions surface directly in `variant.resolve`, `variant.gather_allele_context`, `active_genome_index.summarize`, `rare_variants.triage_candidates`, and `evidence_updates`.
 
-Approval is per chat. A new chat sees nothing from a genome's journal until
-you approve that genome again. You can approve reading for named genes or
-variants only, and you can ask to approve each public lookup before it is
-sent. Findings are research support, not a diagnosis or treatment plan, and
-need clinical confirmation before clinical decisions: a genome's journal
-refuses an entry that states a diagnosis or directs care, and keeps what to
-ask your clinician as its own kind of entry.
+> Ask your agent:
+> - *Which of my confidently called variants have the strongest predicted regulatory impact (`AVI PHRED >= 20`) inside constrained genes or ENCODE enhancers, and no ClinVar record yet?*
+> - *What changed in my high-impact predictions after updating to the latest AlphaGenome AVI release?*
 
-## Works With Every Agent
+Supports GRCh38 nuclear SNVs from precomputed AlphaGenome AVI scores, keeping composite-model dependencies (AlphaMissense and gnomAD v4.1 frequency labels) explicit alongside every prediction.
 
-Genomi is not tied to one chat app. Any agent host that can use MCP tools,
-local commands, or installed skills can talk to the same local Genomi runtime.
+---
 
-| Host family | How Genomi connects |
-| --- | --- |
-| Claude Code | MCP server plus Genomi skills |
-| Codex CLI | MCP server plus Genomi skill |
-| OpenCode, OpenClaw, Hermes | MCP server plus host skill where supported |
-| Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server |
-| Any other MCP-capable host | `genomi serve` over stdio |
+## What Is the Active Genome Index?
 
-One local Genomi home can hold the public libraries, Active Genome Index
-records, score caches, and journals. Session access still follows Genomi's
-approval rules, but the underlying evidence workspace is reusable across host
-agents.
+The **Active Genome Index (AGI)** turns one or more DNA files for a person into a single compact, searchable local database—so your agent queries exact genotypes, coverage, and retained reads without reopening massive raw files. *(In one five-file WGS example, **51.20 GB** indexed down to **8.32 GB**.)*
 
-## Or If You Prefer The Old-School Way
+```text
+Small variants (VCF/gVCF) ─┐
+Copy number changes (CNV) ─┤
+Structural variants (SV)  ─┼──▶ Active Genome Index (AGI)
+FASTQ · Read 1            ─┤            compact local DB
+FASTQ · Read 2            ─┘               │
+                                           ├── Ask site, gene & callability questions
+                                           ├── Match ClinVar & AlphaGenome AVI offline
+                                           ├── Track release changes over time
+                                           └── Migrate encrypted across devices
+```
 
-Clone, install, point your MCP-capable agent at it. Same flow the installer
-script runs, just done by hand. The
-[install guide for agents](INSTALL_FOR_AGENTS.md) is the canonical reference —
-if anything below drifts from it, that doc wins.
-
-1. **Get the source.**
-
-   ```bash
-   git clone git@github.com:exon-research/genomi.git ~/.genomi/genomi
-   cd ~/.genomi/genomi
-   ```
-
-2. **Install the package + public libraries.** The recommended install grabs
-   every default reference library so Genomi can answer real questions without
-   stopping later to fetch missing data. Use a smaller purpose from the catalog
-   only when disk, bandwidth, or time is constrained (`common-questions`,
-   `medication-response`, `ancestry-context`, `sequence-and-regions`,
-   `cell-and-tissue`, `everything`, or `setup-only`):
-
-   ```bash
-   export GENOMI_HOME=~/.genomi
-   python3 scripts/install_for_agents.py --libraries everything
-   ```
-
-   The installer creates a stable command at `$GENOMI_HOME/bin/genomi`.
-   Add it to PATH if you want `genomi` available from any shell:
-
-   ```bash
-   export PATH="$GENOMI_HOME/bin:$PATH"
-   ```
-
-   Once the `genomi` command exists, use it for install/update:
-
-   ```bash
-   genomi install --libraries everything
-   ```
-
-3. **Register the MCP server with your host agent.**
-
-   ```json
-   {
-     "mcpServers": {
-       "genomi": {
-         "command": "/absolute/path/to/GENOMI_HOME/bin/genomi",
-         "args": ["serve"]
-       }
-     }
-   }
-   ```
-
-   For a source checkout where the stable shim is unavailable:
-
-   ```json
-   {
-     "mcpServers": {
-       "genomi": {
-         "command": "bash",
-         "args": ["-lc", "cd /path/to/genomi && PYTHONPATH=src python3 -m genomi serve"]
-       }
-     }
-   }
-   ```
-
-   Reload your host's MCP servers. For URL-based ingestion, `llms.txt` is the
-   compact public map and `llms-full.txt` is one inlined reference file.
-
-## Ask It Things Like
-
-Once Genomi is wired up, you talk to the agent like this. In Codex, use
-`$genomi` instead of `/genomi`. The quick stuff first:
-
-> `/genomi` What does my DNA say about Alzheimer's risk?
->
-> `/genomi` Am I at risk for early heart disease?
->
-> `/genomi` Am I going bald?
->
-> `/genomi` Am I a fast or slow metabolizer?
->
-> `/genomi` Should I worry about diabetes?
->
-> `/genomi` Am I lactose intolerant?
->
-> `/genomi` Is alcohol bad for me specifically?
-
-Then hand it something bigger:
-
-> `/genomi` I'm about to start an SSRI. Walk me through my CYP2D6 and
-> CYP2C19 status, what the major guideline sources say about dosing, and
-> what's preliminary vs actually actionable.
-
-> `/genomi` Run a pharmacogenomic review across every medication I take.
-> Lead with guideline-backed dose adjustments. Flag lower-evidence signals
-> second. Tell me what's outside scope.
-
-> `/genomi` Build me a one-page rare-disease workup for my HPO terms.
-> Rank candidate genes by source-backed evidence, cite each call, and
-> show me what's missing before this is worth taking to a clinician.
-
-Or come back a week later:
-
-> `/genomi` Pick up my cataract investigation where we left off.
-
-The agent reads the journal kept with your genome, shows what was found and
-what is still open, and continues from there.
-
-Behind those, Genomi gives the agent grounded tools across 20,000+ human
-genes, millions of genotype observations from your file, and the public
-evidence sources that keep the answer honest.
-
-## What Genomi Provides
-
-| Layer | What you get |
-| --- | --- |
-| Active Genome Index (AGI) | A local database of genotypes, read depth, quality scores, and filters you can query by site or region. |
-| Evidence Library | Focused tools for variants, ClinVar, GWAS, HPO, pharmacogenomics, ancestry context, PRS, and sequence utilities. |
-| Journal | A running log of what you explored, what mattered, and which evidence supported it. |
-| Skills | Agent instructions for routing questions, asking for approval, preserving source priors, and answering clearly. |
-
-### What is AGI?
-
-The **Active Genome Index (AGI)** is a local database Genomi builds from
-your DNA files. It lets your agent query genotypes, coverage, and quality
-at a specific site without reopening those files.
-
-**“My VCF doesn’t list this variant. Did the test get a clear result at that site?”**
-A high-quality reference block in a gVCF can show
-that the site matched the reference sequence. A missing entry in a
-variant-only VCF leaves that question open.
-
-- **`compact` (default)** keeps the extracted evidence without
-  storing a second copy of the raw reads. With the originals offline, you
-  can still review calls against updated ClinVar records, add files, and
-  export a backup.
-- **`complete`** also archives the original files for byte-exact
-  recovery or reanalysis from the supplied reads. Allow extra disk space
-  and keep [archives and backups](docs/agi-storage.md) on protected storage.
-  Both are unencrypted.
-
-To check how sensitive a result is to a cutoff, rerun the same query with
-one [research parameter](docs/research-parameters.md) changed. For example,
-`min_read_depth` adjusts the depth required for retained reads. The next
-call uses the default again, and the AGI stays unchanged.
-
-### Bringing your own genome
-
-Point Genomi at a local VCF or gVCF, or [combine files for one sample](docs/multi-file-agi.md).
-For example, start with small-variant, CNV, and SV files, then add paired
-FASTQs or a BAM/CRAM alignment later. Genomi checks for sample mismatches
-and keeps the previous snapshot available for comparison. Originals stay
-in place unless you approve a move on the same filesystem.
-
-Importing paired FASTQs with an established small-variant callset saves
-[targeted read evidence](docs/targeted-read-review.md) in the AGI. You can
-review CFTR TG/poly-T lengths, matching pairs for secondary findings from
-the installed ClinVar panel, and selected reads with their quality scores
-even after the FASTQs go offline. Check the import receipt for gaps. Future
-whole-genome realignment still requires the original reads.
-
-For new regions beyond the panel, Genomi also stores [genome-wide base
-counts](docs/agi-storage.md#genome-wide-observations) when alignment evidence
-is available. The [retention receipt](docs/agi-retention.md) lists what can
-be queried offline for each input, including any missing tracks.
-
-Direct-to-consumer providers are supported natively too. Hand Genomi the
-deliverable straight from your account export and it figures out the rest:
-
-- **23andMe**, **AncestryDNA**, **MyHeritage**, **FamilyTreeDNA** (Family
-  Finder), and **Living DNA** — raw genotype text/CSV as exported by the
-  provider, including gzip/bzip2/xz-compressed files and zip/tar archives.
-- **genome.computer** — `.genome/1.0` bundles with `manifest.json`,
-  `schema.json`, and partitioned `variants.parquet` records.
-- **Nebula Genomics**, **Dante Labs**, and **Sequencing.com** — their VCF
-  deliverables are recognized and tagged with the originating provider.
-- **Nebula / Dante / Sequencing.com FASTQ** — standalone paired-end raw reads are
-  aligned locally from sibling R1/R2 files or a zip/tar archive containing
-  the pair. Large pairs use compressed CRAM sorting runs. For short reads
-  Genomi usually uses bwa-mem2. When its reference index is missing, large
-  pairs can use minimap2 to avoid building that index. Long reads use
-  minimap2. The `wgs-alignment` install purpose provides both aligners.
-  See [import space and recovery](docs/agi-storage.md#disk-space).
+- **Import once.** Combine VCF, gVCF, CNV, SV, BAM/CRAM, or paired FASTQ files for one individual with automatic sample-consistency checks.
+- **Unplug the drive.** Default `compact` mode retains genotypes, reference blocks, [targeted read evidence](docs/targeted-read-review.md) (such as CFTR TG/poly-T and secondary-finding reads), and [genome-wide base counts](docs/agi-storage.md#genome-wide-observations) at a fraction of the raw footprint. Choose `complete` mode to archive byte-exact originals as well.
+- **Know reference from unmeasured.** High-quality gVCF reference blocks support reference calls; absent sites in variant-only VCFs stay explicitly unresolved.
+- **Native format support:** 23andMe, AncestryDNA, MyHeritage, FamilyTreeDNA, Living DNA, `genome.computer` (`.genome/1.0`), Nebula Genomics, Dante Labs, and Sequencing.com.
 
 ### No DNA file yet? Try a public one
 
-If you don't have your own genome yet but want to see what Genomi actually
-does, the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data)
-publishes real consumer-DNA deliverables from real participants. Their
-catalog includes public examples for the common consumer-array, VCF, gVCF,
-BAM, and paired FASTQ shapes above; the checked public inventory did not
-include a Living DNA example, even though Genomi supports that export shape.
-Pick a matching participant export, point Genomi at it, and ask questions.
-It is the cleanest way to kick the tires without sequencing yourself.
+Grab a real public deliverable (consumer array, VCF, gVCF, BAM, or paired FASTQ) from the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data) and point Genomi at it. Public-only genetics questions work without a genome file.
 
-Genome data is optional for public-only genetics questions.
+---
+
+## Same DNA. One Year Later.
+
+Science advances while your DNA stays constant. Comparing ClinVar `2025-12-08` against `2026-12-08` across four public NIST Genome in a Bottle GRCh38 callsets in the [public VCF benchmark](evals/public_vcf/README.md#measured-results):
+
+| Public genome | Reclassified interpretations |
+| --- | ---: |
+| HG001 (GRCh38) | 8 |
+| HG002 (GRCh38) | 11 |
+| HG003 (GRCh38) | 9 |
+| HG004 (GRCh38) | 7 |
+| **Total** | **35** *(+ 2 newly matched, 5 no longer matched)* |
+
+> **35 interpretations changed. The DNA didn't.**
+
+With `evidence_updates.record_finding_snapshot` and `evidence_updates.compare_finding_snapshot`, you can track release-over-release updates across **both ClinVar and AlphaGenome AVI**—separating classification or score shifts, newly covered variants, calibration drift, and live sequencing call support.
+
+---
+
+## Your Next AI Can Pick Up Where You Left Off
+
+In July, you investigate a family trait or a set of unexplained variants. Six months later, there are new papers, updated ClinVar and AlphaGenome releases, and a stronger AI model. Open a new chat and ask:
+
+> **“What's changed since we last checked?”**
+
+- **An append-only Journal per genome.** Stored beside the genome and deleted with it. Every Genomi-backed claim links directly to the completed tool call behind it, and summaries flag when underlying evidence or genome snapshots update.
+- **Built for long-running research.** Heavy matching reports live per-chromosome progress via `genomi.check_background_job`, and [research parameters](docs/research-parameters.md) tune thresholds per call without touching the AGI.
+- **Portable across devices and models.** Export encrypted `.agi.age` + `.journal.age` + `.evidence.age` bundles and pick up immediately on another computer or Muse.
+
+---
+
+## What Can You Ask?
+
+Use `/genomi` in Claude Code or `$genomi` in Codex. Start simple:
+
+> `/genomi` What does my DNA say about Alzheimer's risk?
+>
+> `/genomi` Am I a fast or slow metabolizer?
+>
+> `/genomi` Am I lactose intolerant? Is alcohol bad for me specifically?
+
+Hand it something bigger:
+
+> `/genomi` I'm about to start an SSRI. Walk me through my CYP2D6 and CYP2C19 status, what the major guideline sources say about dosing, and what's preliminary vs actionable.
+>
+> `/genomi` Run a pharmacogenomic review across every medication I take. Lead with guideline-backed dose adjustments, flag lower-evidence signals second, and say what's outside scope.
+>
+> `/genomi` Build a rare-disease workup for my HPO terms. Keep ClinVar assertions, gene constraint, local AVI predictions, and missing coverage separate.
+
+Go open-ended, or come back months later:
+
+> `/genomi` Find my highest-impact unclassified SNVs (`AVI PHRED >= 20`) overlapping ENCODE regulatory elements near loss-of-function-intolerant genes (`LOEUF <= 0.35`), inspect PubMed and functional screens, and log open questions to my Journal.
+>
+> `/genomi` Pick up my cataract investigation where we left off—and check what changed in ClinVar and AlphaGenome AVI since our last baseline.
+
+---
 
 ## Why We Built This
 
-I built Genomi because I want AI to take on the things it never could before,
-at the scale it never could before — and DNA is exactly that.
+A single human genome is overwhelming: ~3 billion base pairs, 20,000+ genes, millions of variants per person. Labs spend careers on one gene. Static PDF reports flatten thousands of variants into a single line. No clinician holds all of it in their head.
 
-A single human genome is overwhelming. Labs spend careers on one gene. Reports
-flatten thousands of variants into a single line. Even the best clinician
-cannot hold 20,000+ genes and millions of genotype observations in their head.
-That is not a limitation of effort. It is a limitation of scale. And it is
-the kind of limitation AI is finally good enough to push against.
+We built Genomi for our own health and our families' health—a private workspace where an AI agent shows its work, keeps observations separate from predictions and clinical assertions, and builds a record that stays useful as both AI and biology move forward.
 
-I want this for my own health. I want it for my family's health. And I want
-it to be honest — grounded in real evidence, local by default, with the agent
-showing its work instead of guessing from memory.
+---
 
-Raw genome files stay on the host running Genomi. Genomi is a workspace, not a static
-PDF report. Answers trace back to a source record or they don't get to call
-themselves answers. And the whole thing is built for agents over MCP from
-the start, not bolted on after.
+## Performance
 
-Generic AI can explain genetics. It should not guess when the question
-depends on an exact variant, your genome file, a guideline source, or a
-coverage limitation. Genomi gives the agent the tools for the parts that
-need evidence, and stays out of the way for the rest.
+**3.67× faster imports · 16.45× faster regional queries · 24.17× faster repeated gene lookups**
 
-## What Genomi Can Help Explore
+<details>
+<summary>Full timing comparison</summary>
 
-For a broad first review, your agent can call `health_markers.review_genome`
-on one approved genome. It returns curated markers and a separate table of
-ClinVar matches, with counts for each evidence group and gaps in coverage.
-If the matching ClinVar library is missing, you still get the marker review.
-To track changes over time, record a finding snapshot before refreshing
-ClinVar. Compare it after the refresh to see which carried variants changed
-classification, review status or context. Both release dates stay visible.
+| Operation | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| Index construction | 295.64 s | 80.65 s | **3.67×** |
+| Single-variant lookup | 3.834 s | 0.876 s | **4.38×** |
+| Index summary | 5.892 s | 1.274 s | **4.62×** |
+| ClinVar candidate generation | 176.94 s | 19.96 s | **8.87×** |
+| First gene lookup | 29.30 s | 3.242 s | **9.04×** |
+| Eight queries | 127.84 s | 9.952 s | **12.85×** |
+| 100 regional queries | 2.844 s | 0.173 s | **16.45×** |
+| Repeated gene lookup | 22.93 s | 0.949 s | **24.17×** |
 
-See the [personal research evaluations](evals/personal_research.md),
-[release comparison evaluations](evals/longitudinal_research.md) and
-[tooling evaluations](evals/tooling.md) for synthetic examples, evidence
-checks and context budgets. The [public VCF benchmark](evals/public_vcf/README.md)
-compares Genomi with independent readings of five public callsets on two assemblies.
-The [score audit](evals/score_sensitivity.md) checks term-level evidence,
-absolute weight coverage and bounds for unresolved contributions.
+</details>
 
-- Traits and everyday responses: lactose, caffeine, alcohol, taste, nutrition,
-  sleep, exercise, and similar personal questions.
-- Medication response: genes and variants that may affect how your body handles
-  specific drugs.
-- Carrier and inherited-risk context: exact variant checks, ClinVar assertions,
-  and gene-disease evidence.
-- Common-trait research: GWAS and published score context for complex traits,
-  with clear limits.
-- Rare-disease and phenotype review: HPO terms, gene-disease validity, and
-  source-backed candidate comparisons.
-- Ancestry reference-panel context: qualitative reference-panel similarity and
-  overlap checks, not race or ethnicity prediction.
-- Reports and memory: cited Markdown reports and a journal of what you explored,
-  what mattered, and what still needs follow-up.
+See also the reproducible benchmarks in [public VCF evaluations](evals/public_vcf/README.md) and [architecture measurements](docs/architecture-audit/measurements.md).
 
-## How Genomi Keeps Answers Honest
+---
 
-DNA questions can be personal, messy, and easy to overstate. Genomi keeps the
-pieces separated so an agent can show its work.
+## Privacy and Evidence
 
-- Your genome evidence: genotype, zygosity, depth, quality, filters, exact
-  allele observation, and callability.
-- Public evidence: ClinVar assertions, population frequencies, GWAS records,
-  gene-disease validity, phenotype annotations, and source versions.
-- Reviewed findings: narrow source-backed notes recorded for a specific target
-  or question.
-- Agent memory: observations, decisions, unresolved questions, and links back to
-  evidence.
-- Personal context: optional phenotype, medications, family history, or other
-  details you choose to provide.
+Genomi separates four layers so every answer shows its work:
 
-Different evidence families can point in different directions. Genomi helps the
-agent compare them without pretending that one database is the whole truth.
+1. **Personal observations** — genotypes, zygosity, depth, GQ, site `FILTER` & sample `FORMAT/FT`, read panels, and callability.
+2. **Computational predictions** — AlphaGenome AVI, AlphaMissense, LOFTEE, and gnomAD gene constraint, with explicit scope and dependency metadata.
+3. **Public & clinical evidence** — ClinVar assertions, population frequencies, GWAS, HPO, GenCC, PGx guidelines, pathways, ENCODE cCREs, and PubMed/ClinicalTrials/openFDA records.
+4. **Agent memory** — append-only Journal entries, hypotheses, and open questions.
 
-## Privacy
+**Privacy by construction:**
+- Raw genome files stay on the host running Genomi (your machine, or your private Muse cloud VM).
+- Reading an existing AGI or its journal requires explicit approval per chat.
+- Whole-genome matching (`clinvar.match_variants`, `variant.match_effect_predictions`, `variant.query_effect_predictions`) runs 100% offline.
+- Live public adapters query explicit public targets (rsIDs, genes, drugs, or conditions).
 
-Genomi keeps the most sensitive data close to you.
+---
 
-- Raw genome sources stay on the chosen host, including the cloud VM for Muse.
-- Genomi creates Active Genome Index records for personal genome files locally so agents query only the
-  variants needed for the current question.
-- Genomi asks for current-session approval before read operations use any
-  existing Active Genome Index artifact. A configured default user is
-  auto-selected as metadata, but that selection does not approve a private
-  read.
-- Public lookups use selected targets such as rsIDs, genes, drugs, conditions,
-  or guideline questions.
-- Journal entries are agent-authored memory, not evidence.
-- Project journals reject private/sample evidence links.
-- Memory exports omit private evidence links unless explicitly requested and
-  approved.
+## Compatible Hosts & Build With Genomi
 
-### Local ClinVar storage
+| Host family | Connection |
+| --- | --- |
+| Claude Code | MCP server + Genomi skills |
+| Codex CLI | MCP server + Genomi skill |
+| OpenCode, OpenClaw, Hermes | MCP server + host skill where supported |
+| Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server (`genomi serve` over stdio) |
 
-When matching against an installed ClinVar library, Genomi builds one read-only
-index per reference build and source file digest. Samples keep separate matches,
-quality checks and private notes. Older indexes stay available to runs that still
-use those releases.
+- **Library catalog, AlphaGenome AVI setup, manual MCP config & shared ClinVar storage:** [`docs/sources-and-libraries.md`](docs/sources-and-libraries.md)
+- **Local Python composition (`genomi.analysis.analyze`) & architecture audit:** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
+- **Evaluations:** [personal research](evals/personal_research.md) · [release comparisons](evals/longitudinal_research.md) · [public VCF benchmark](evals/public_vcf/README.md) · [score audit](evals/score_sensitivity.md) · [tooling](evals/tooling.md)
 
-During `clinvar.match_variants` or `clinvar.scan_candidates`, Genomi checks the
-selected genome's existing import against the installed release. It verifies
-every allele, INFO field, gene link and rsID link before reclaiming a duplicate.
-Custom, partial and historical imports remain intact.
-
-When storage changes, `clinvar_compaction` reports the bytes reclaimed from
-the selected evidence database. If another reader holds a snapshot, matching
-can continue with `status="pending"` in that field. The next match or candidate
-scan retries reclamation automatically.
-
-## Sources, Libraries, And Attribution
-
-Genomi talks to trusted, verified databases and specialist genomics tools so
-your agent can ground answers in real evidence instead of vibes. Install-time
-downloads write source manifests where possible. Live adapters return source
-URLs and access context in their result envelopes. Reviewed source families are
-not treated as background knowledge; agents cite or journal the specific source
-records they used.
-
-Installed Genomi libraries:
-
-- [ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/docs/downloads/) —
-  `clinvar-grch38` and `clinvar-grch37` VCF caches for exact variant
-  interpretation lookup.
-- [Human Phenotype Ontology](https://obophenotype.github.io/human-phenotype-ontology/annotations/) —
-  `hpo` phenotype-to-gene and disease annotation files.
-- [GenCC](https://search.thegencc.org/download) — `gencc` gene-disease
-  validity submissions.
-- [gnomAD constraint](https://gnomad.broadinstitute.org/downloads#v4-constraint) —
-  `gnomad-gene-constraint` per-gene pLI, LOEUF, and missense Z metrics shown
-  beside rare-variant candidates.
-- [UCSC Genome Browser downloads](https://hgdownload.soe.ucsc.edu/downloads.html) —
-  `reference-grch38` and `reference-grch37` hg38/hg19 FASTA files for
-  sequence, normalization, and callability workflows.
-- [UCSC liftOver chain files](https://hgdownload.soe.ucsc.edu/downloads.html#liftover) —
-  `liftover-chains` for GRCh37/GRCh38 coordinate translation.
-- [GENCODE](https://www.gencodegenes.org/human/) — `gencode-grch38` and
-  `gencode-grch37` transcript annotation GTFs.
-- [ENCODE SCREEN](https://www.encodeproject.org/software/screen/) —
-  `encode-ccre-grch38` candidate cis-regulatory element annotations.
-- [PanglaoDB](https://panglaodb.se/markers.html?cell_type=%27all_cells%27)
-  and [CellMarker 2.0](http://bio-bigdata.hrbmu.edu.cn/CellMarker/) —
-  `panglaodb-markers` and `cellmarker-human` marker tables.
-- [MSigDB Hallmark](https://www.gsea-msigdb.org/gsea/msigdb/human/collections.jsp#H) —
-  `msigdb-hallmark`, installed only from a user-supplied official GMT export
-  or URL.
-- [PharmCAT](https://pharmcat.org/) and
-  [PharmGKB](https://www.pharmgkb.org/) — `pharmcat` all-in-one JAR for
-  pharmacogene diplotypes, phenotypes, and recommendation artifacts.
-- [1000 Genomes 30x GRCh38](https://www.internationalgenome.org/data-portal/data-collections/30x-grch38.html) —
-  `ancestry-1000g-30x-grch38` compact ancestry PCA panel, distributed from
-  the [genomi-ancestry-panel](https://github.com/exon-research/genomi-ancestry-panel)
-  build project. `ancestry-1000g-30x-grch37` is derived locally from that
-  panel with UCSC liftOver chains.
-- [minimap2](https://github.com/lh3/minimap2) and
-  [bwa-mem2](https://github.com/bwa-mem2/bwa-mem2) —
-  `minimap2-binary` and `bwa-mem2-binary` for optional FASTQ alignment.
-  BAM/FASTQ workflows also use [samtools and bcftools](https://www.htslib.org/)
-  when those tools are needed on the host.
-
-Live public adapters and configured public data:
-
-- [gnomAD](https://gnomad.broadinstitute.org/) population frequency lookups.
-- [GWAS Catalog](https://www.ebi.ac.uk/gwas/) association-record retrieval.
-- [PGS Catalog](https://www.pgscatalog.org/) score metadata and scoring files.
-- [ClinPGx](https://www.clinpgx.org/), [PharmGKB](https://www.pharmgkb.org/),
-  [PGxDB](https://pgx-db.org/), [CPIC](https://cpicpgx.org/guidelines/),
-  and FDA [pharmacogenomic biomarker](https://www.fda.gov/drugs/science-and-research-drugs/table-pharmacogenomic-biomarkers-drug-labeling/)
-  and [pharmacogenetic association](https://www.fda.gov/medical-devices/precision-medicine/table-pharmacogenetic-associations)
-  tables for pharmacogenomic guideline, label, and association context.
-- [KEGG](https://www.kegg.jp/kegg/pathway.html),
-  [Reactome](https://reactome.org/),
-  [QuickGO](https://www.ebi.ac.uk/QuickGO/),
-  [Human Protein Atlas](https://www.proteinatlas.org/), and
-  [ChEMBL](https://www.ebi.ac.uk/chembl/) for pathway, ontology,
-  tissue/cell-type, compound, and drug-target relationships.
-- [Open Targets Platform](https://platform.opentargets.org/) for disease and
-  clinical drug-target context.
-- [BioGRID ORCS](https://orcs.thebiogrid.org/),
-  [DepMap](https://depmap.org/portal/download/), and
-  [NCBI GEO](https://www.ncbi.nlm.nih.gov/geo/) for configured or discovered
-  functional-genomics perturbation evidence.
-
-Reviewed source families:
-
-- [ClinGen Gene-Disease Validity](https://search.clinicalgenome.org/kb/gene-validity),
-  [GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1116/),
-  [MONDO](https://mondo.monarchinitiative.org/),
-  [Orphanet](https://www.orpha.net/), [OMIM](https://www.omim.org/),
-  [GeneCards](https://www.genecards.org/), [MalaCards](https://www.malacards.org/),
-  [NCI cancer genetics resources](https://www.cancer.gov/about-cancer/causes-prevention/genetics),
-  and the [COSMIC Cancer Gene Census](https://www.cosmickb.org/knowledgebase/cosmic-modules/)
-  are source families agents may review, cite, and journal for disease,
-  cancer-risk, and gene-context investigations.
-- [DrugBank](https://go.drugbank.com/),
-  [PharmaProjects](https://pharmaintelligence.informa.com/products-and-services/data-and-analysis/pharmaprojects),
-  and [PubMed](https://pubmed.ncbi.nlm.nih.gov/) support reviewed
-  drug-target, mechanism, and primary-literature context when the agent records
-  specific source-backed findings.
-
-## How It Works
-
-Genomi exposes a small base MCP surface plus a dispatcher for specialized
-genomics tools. The host agent does the conversation; Genomi does the grounded
-lookup, Active Genome Index creation, evidence retrieval, and report assembly.
-
-1. Connect an agent over MCP — see [the install steps](#or-if-you-prefer-the-old-school-way)
-   above for the config snippet.
-
-2. Give the agent a genome file when you want personal context.
-
-Genomi parses the file into an Active Genome Index: a local query substrate for
-variants, zygosity, quality, depth, filters, and callability context. Public-only
-questions do not require a genome file.
-
-```json
-{
-  "tool": "genomi.parse_source",
-  "params": {
-    "source": "<genome-file>"
-  }
-}
-```
-
-3. Ask questions. The agent calls the smallest useful Genomi operation.
-
-Base operations such as `genomi.parse_source`, `genomi.describe_context`, and
-`journal.append_entry` are direct MCP tools. Capability operations go through
-`genomi.invoke` after the agent reads the matching `skills/<capability>/SKILL.md`.
-
-```json
-{
-  "tool": "genomi.invoke",
-  "params": {
-    "tool": "variant.resolve",
-    "params": {
-      "rsid": "rs429358"
-    }
-  }
-}
-```
-
-4. Inspect evidence, defaults, and limitations.
-
-Genomi results include structured evidence, source coverage, and
-`defaults_applied` where assumptions matter. Missing libraries, unavailable
-external sources, and background jobs return explicit statuses instead of being
-treated as negative evidence.
-
-5. Remember.
-
-The Journal records observations, decisions, unresolved questions, and evidence
-links.
-
-## Build With Genomi
-
-Genomi is open source and built for people who want AI agents to work with
-genomics responsibly: local-first, evidence-grounded, and honest about
-limitations. Use it to explore, explain, remember, and report on DNA questions
-without uploading the raw genome file.
-
-For trusted local Python sessions, [compose evidence calls](docs/architecture-audit/README.md#how-to-use-the-local-boundary)
-with `genomi.analysis.analyze`. Each operation retains its own access and I/O
-requirements. See the [architecture audit](docs/architecture-audit/README.md)
-for public-data comparisons, limitations and index migration requirements.
+---
 
 ## Status
 
 > [!WARNING]
 > **Experimental. Research and informational use only.**
-> Genomi is not a diagnostic device. It does not replace qualified clinical
-> review for diagnosis or treatment. Raw genome data stays on the selected host
-> by design — but you are still responsible for how you share what comes out
-> of it.
-
-The schema, tool surface, and capability layout are still moving — pin a
-commit if you need stability across upgrades.
+> Genomi is not a diagnostic device and does not replace qualified clinical review for diagnosis or treatment.
 
 ## License
 
-Genomi is released under the [Apache License 2.0](LICENSE).
+Released under the [Apache License 2.0](LICENSE).
 
 ## Citation
 
-If you use Genomi in research, publications, reports, benchmarks, demos, or
-derived tools, please cite the project using [CITATION.cff](CITATION.cff) and
-acknowledge Genomi where appropriate.
+If you use Genomi in research, publications, reports, benchmarks, demos, or derived tools, please cite [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @software{genomi2026,
@@ -1992,33 +1619,11 @@ acknowledge Genomi where appropriate.
 }
 ```
 
-## Contributing
+## Contributing & Acknowledgements
 
-Issues and pull requests welcome. If you are reporting a bug, include the
-genome source format (VCF / gVCF / 23andMe / AncestryDNA / etc.), the
-operation you ran, and the structured error envelope the agent received —
-that is usually enough to reproduce.
+Issues and pull requests are welcome—include the genome source format, operation name, and structured error envelope when reporting bugs.
 
-## Acknowledgements
-
-Genomi owes a direct implementation debt to the
-[Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data)
-public genetic data catalog.
-
-That same PGP-HMS public dataset also did the unglamorous work of letting
-Genomi support these provider shapes natively. Detectors, column quirks,
-header banners, archive wrappers, and provider-tagged VCF paths are
-sanity-checked against real PGP participant exports when the public catalog
-contains that format. Native 23andMe, AncestryDNA, MyHeritage,
-FamilyTreeDNA, Nebula, Dante, Sequencing.com, VCF, gVCF, BAM, and FASTQ
-coverage benefits directly from those examples; Living DNA and `.genome`
-remain supported formats, but the checked PGP-HMS public inventory did not
-include examples for those shapes.
-
-Thanks also to [GBrain](https://github.com/garrytan/gbrain), Garry Tan's
-OpenClaw/Hermes agent-brain project, for inspiration around making agent
-systems source-grounded, memory-aware, and useful from a single fetched
-documentation entry point.
+Genomi builds on the [Personal Genome Project — Harvard Medical School](https://my.pgp-hms.org/public_genetic_data) public genetic data catalog for validating native multi-provider support, and thanks [GBrain](https://github.com/garrytan/gbrain) for inspiration around source-grounded, memory-aware agent systems.
 
 ---
 
@@ -2257,6 +1862,13 @@ untested areas and the evidence needed to resolve them.
 
 Choose follow-ups from the evidence already returned for this snapshot.
 
+Use `research.record` with `scope=private` for personal notes. In a registered
+store these notes follow the approved genome across revisions. Verify the
+current sample evidence separately. Two genomes can use the same database.
+A named profile omits older private notes that have no recorded owner. Keep
+such notes local and establish who they belong to before recording them again.
+Use `scope=shared` only for reusable findings.
+
 | Evidence needed | Focused skill and operation |
 | --- | --- |
 | One marker domain or dated labs | health-markers · `health_markers.scan_markers` or `health_markers.relate_measurements` |
@@ -2315,6 +1927,13 @@ Choose follow-ups from the evidence already returned for this snapshot.
 **Params**: `trait` (string, required); `min_trait_tokens` (integer [1, 100] = 2); `nearby_trait_limit` (integer [0, 10] = 5); `min_trait_target_depth` (integer [1, 500] = 100); `trait_query_limit` (integer [1, 8] = 8); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object); `minimum_clinical_stage` (string, one of APPROVAL | APPROVED | PREAPPROVAL | PHASE_4 | PHASE_3 | PHASE_2_3 | PHASE_2 | PHASE_1_2 | PHASE_1 | EARLY_PHASE_1 | IND | PRECLINICAL, default PHASE_2).
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
+
+## Resuming a review
+
+Keep the profile, genome build and requested evidence store with the
+follow-up. Supply any missing inputs before submitting it. A saved
+profile identifies whose evidence to read. A write uses the revision
+and source release current when it runs. Check both before saving.
 
 ---
 
@@ -2438,7 +2057,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Example prompts**: Does this exact allele have enough support in my Active Genome Index?
 
@@ -2448,7 +2067,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Example prompts**: Can this region support saying a variant was absent?
 
@@ -2458,7 +2077,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 ### active_genome_index.summarize
 
@@ -2566,6 +2185,16 @@ Verify the supplied local AGI backup and compute its SHA-256 digest without sele
 
 Supply the saved SHA-256 to check the intended backup. Computing a fresh digest alone cannot establish origin. Verification uses private temporary storage.
 
+When verification returns `upgraded_from_schema_version`, it checked the
+original package and rebuilt its index in temporary storage. The package
+`sha256` still identifies the original file. `backup_agi_snapshot_id` and
+`backup_agi_artifact_sha256` describe the enclosed index. `agi_snapshot_id`
+and `agi_artifact_sha256` identify the current revision that restoration
+will register. The same upgrade applies when receiving an encrypted transfer.
+A positive `revised_measurements` means that one or more retained calls had a
+depth or quality correction. Recheck dependent observations before reuse.
+Keep the original backup even if a conversion fails.
+
 ### active_genome_index.restore_backup
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.
@@ -2588,6 +2217,8 @@ On the sending computer, confirm the selected snapshot, local .agi.age path and 
 
 When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
 
+Check that the export completed and reports a digest for each file you send. A failed second write triggers an attempt to roll back the first. After interruption, keep the last verified pair and export to a new path if either digest differs.
+
 Give the user each ciphertext SHA-256 separately. Only transfer the encrypted files through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
 ### active_genome_index.restore_transfer
@@ -2597,6 +2228,8 @@ Confirm the encrypted file, the sender's SHA-256 obtained independently of the f
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string); `evidence` (path); `evidence_sha256` (string).
 
 To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
+
+Journal entries follow the restored index even if the session selects another profile during import. Check the returned `agi_id` and `agi_snapshot_id` before continuing. A journal warning means the index was restored but some entries may still be on the sender or in the earlier index. Confirm approval and follow the recovery instruction in the warning.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 
@@ -2845,10 +2478,9 @@ Active Genome Index supports a claim.
 Answer with the smallest evidence packet needed. Use sample support and
 callability checks when the claim requires them.
 
-Run `genomi.describe_context` first if the Active Genome Index is unknown. If an active
-Active Genome Index exists, use it for sample-specific lookup. With public-only
-context, answer from public/source evidence or ask the user for a file only
-when personal evidence is required.
+For public questions use `include_active_genome_index=false` with no genome
+selectors. For personal questions check `genomi.describe_context` first.
+Use the approved `agi_id` for the intended genome.
 
 Use `variant.resolve` as the umbrella first lookup when the user's target is an
 rsID, coordinate, exact allele, locus, region, or mixed text. It resolves
@@ -2868,11 +2500,13 @@ Contract:
 - Absence/reference claims require callability.
 - Positive allele claims use genotype support when answer confidence matters.
 - Medical meaning beyond static rows uses Journal source-review memory.
-- A genotype read says which alleles are carried, not what they mean.
-  `next_actions` names the tool that holds the effect evidence for the variant
-  that was read: `health_markers.scan_markers` for a curated marker,
-  `gwas.compare_variant_associations` for any other rsID, and
-  `variant.fetch_effect_predictions` for a variant with no ClinVar record.
+- Read the cited effect evidence separately from the genotype. For a curated
+  marker, `next_actions` offers `health_markers.list_domains` for public
+  evidence, comparisons across genomes or an unassessed genotype. A personal
+  `health_markers.scan_markers` action carries the approved genome ID and
+  quality thresholds.
+  Other rsIDs can lead to `gwas.compare_variant_associations` and variants with
+  no ClinVar record can lead to `variant.fetch_effect_predictions`.
 - A computational prediction is a model's output, not a clinical
   classification. Report it with the model's name and score, and keep it
   apart from ClinVar and curated evidence.
@@ -2888,13 +2522,26 @@ when other Genomi capabilities can contribute orthogonal evidence to the same
 question. Returning "cannot answer" while applicable capabilities remain
 unexamined is a host-agent failure mode.
 
+## Choosing evidence for a gene or allele
+
+For a public question, set `include_active_genome_index=false` on either gather
+operation. This excludes personal matches and sample rows even in an approved
+session. Omit `agi_id` and `matches` for a public request. Use `agi_id` on its own
+to return to one approved profile, or set `include_active_genome_index=true`
+to require the selected profile. Without a selector, a gather still uses an
+approved profile when available unless given a standalone store.
+
+A follow-up with `required_params` needs the indicated inputs from the original
+request. Supply the same local store when `db` is required. An unfilled
+`missing_inputs` hint describes an optional future step.
+
 ## Tools
 
 ### variant.gather_allele_context
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Result semantics**: Combines stored sample/static/population/research evidence; missing sections are facts for the agent to interpret.
 
@@ -2902,7 +2549,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
-**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `gene` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Result semantics**: Combines stored gene-scoped sample, static, and reviewed research evidence; absence of a section is not negative evidence by itself.
 
@@ -2936,7 +2583,15 @@ genome result.
 
 **Not for**: interpreting the variant, or reading the genome; it sends only the public rsID to Ensembl and returns public coordinates.
 
-**Result semantics**: `coordinates` lists each primary-assembly placement with `alleles` (reference allele first). `next_actions` carries one ready-to-run `variant.resolve` read per placement (by position for a single-base substitution, by region otherwise); it returns whichever allele the genome carries there. A callset that lists only variant sites returns no record where the genome matches the reference, so confirm an absence with `active_genome_index.classify_region_callability`. `in_scope_empty` means Ensembl does not hold the rsID; `source_unavailable` means the lookup could not be made and is not evidence either way.
+`coordinates` lists primary-assembly placements with the reference allele
+first. Each `variant.resolve` action is public and preserves the build. It
+looks up a single-base substitution by position and other variants by region.
+For a personal read, add the original approved `agi_id` and any requested
+quality thresholds to those parameters. Keep `include_active_genome_index=false`
+to exclude any other active genome. Confirm callability before claiming absence.
+
+`in_scope_empty` means no primary placement was returned for this build.
+`source_unavailable` leaves the lookup unresolved.
 
 ### variant.fetch_effect_predictions
 
@@ -3086,10 +2741,21 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
-- The emitted inventory is capped. `candidates_by_evidence_group` lists compact
-  candidate rows under each group with `selected` (candidates in the group)
-  and `emitted` (rows shown); pass `evidence_groups` to inventory one
-  group in more depth when `emitted` is below `selected`.
+- `summary.selected_candidate_variants` counts unique alleles. One allele can
+  appear in several groups. `summary.group_rows` counts those rows across the
+  selection. Each group reports its `selected` total, zero-based `offset`
+  and `emitted` count for this page.
+- To continue a scan or the health overview, use the
+  `continue_candidate_inventory` action in `evidence_envelope.next_actions`
+  with its returned parameters until `remaining` reaches zero. A group's
+  `how_to_select` starts that group from its first row. If an action lists
+  `db` in `required_params`, reuse the original local database override.
+- Restart without a cursor when changing the selection or after a change to
+  the approved genome, evidence or ClinVar release.
+- When a lookup identifies a single approved genome with stale evidence,
+  the `refresh_genome_matches` action supplies its `agi_id` and build in
+  `params`. Running `clinvar.match_variants` separately writes local matches
+  for that genome. Pick one profile before refreshing a multi-profile review.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - When matching or scanning reclaims duplicate public records,
@@ -3113,13 +2779,13 @@ unexamined is a host-agent failure mode.
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
-**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
 
 ### clinvar.scan_candidates
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 
@@ -3195,6 +2861,13 @@ catalog's `storage_contract` for the target, title, URL, access date and
 specific finding. Use `research.record` with a reviewed payload or a
 file such as `{"input":"finding.json","scope":"shared"}`. A public-only
 call can omit `db`. Choose `private` explicitly for personal findings.
+Check the selected profile before saving. In a registered store, each
+personal note belongs to that profile across index revisions. Sharing a
+file never assigns old or standalone notes to a profile. If a historical
+note is missing, verify its provenance before recording it again. Keep
+both scope and finding ID when citing an item from mixed results.
+When shared copies have the same ID, the latest capture takes precedence.
+Use the source access date separately to assess freshness.
 
 ## Tools
 
@@ -3202,7 +2875,7 @@ call can omit `db`. Choose `private` explicitly for personal findings.
 
 **Use when**: gnomAD population frequency would change interpretation of an exact public allele or candidate variant.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Result semantics**: Writes reusable aggregate public gnomAD frequency rows using selected public allele data.
 
@@ -3815,11 +3488,20 @@ or pharmacogene sample evidence.
 
 1. Use `pharmacogenomics.review_medication` for ordinary medication questions.
    It combines ClinPGx, FDA PGx tables, PGxDB, stored reviewed research, and
-   optional selected sample evidence in one bounded review.
+   optional selected sample evidence in one bounded review. Set
+   `include_active_genome_index=false` for a public review, including
+   when passing a database path. Personal notes require the approved
+   profile and its registered evidence store.
 2. Inspect `evidence_envelope`, `medication_review_matrix`,
    `evidence_matrix`, `target_inventory`, `answer_support`, and
    `unanswered_answer_components` before answering. Treat each
    `medication_review_matrix.rows[]` entry as the review unit.
+   Check `public_evidence.source_availability.stored_research_status`.
+   A `limit_reached` review has further records. A query failure can also
+   leave records unread. With `stored_research_incomplete`, no public
+   source was returned and its availability remains unresolved. Try a
+   public-only review, increase `limit` up to 25 or check the store as
+   appropriate. A private observation cannot substitute for a source.
 3. If the answer needs source review beyond returned public records, use
    `research.list_sources`, review the selected public target, then store the
    finding with `research.record`.
@@ -4353,6 +4035,10 @@ Do not treat a missing panel as evidence about the sample.
 - Marker-overlap quality is graded by the fraction of the loaded panel covered
   by usable sample dosages. There is no absolute marker-count floor.
 - Read `sample_qc.thresholds` for the active projection and grading cutoffs.
+  An allowed projection carries the approved index ID, build and cutoffs
+  in the `params` of its `ancestry.project_pca` action. A direct request
+  accepts one selector, `agi_id` or `agi_path`. Without either, it uses
+  the current selection.
   Defaults require 20% usable overlap for projection. Moderate and high
   overlap begin at 50% and 80%. Low overlap supports neighbor context only.
 - Use wording like: "The sample projects closest to the EUR reference cluster
@@ -4391,7 +4077,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Public panel metadata; use ancestry.list_reference_panels. Ethnicity or origin prediction; ancestry tools provide reference-panel similarity only.
 
@@ -4403,7 +4089,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Ethnicity prediction, determining origin, component percentages, haplogroups, local ancestry, or relative matching.
 
@@ -4429,7 +4115,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Haplogroups, local ancestry, relative matching, component proportions, or identity/origin prediction.
 
@@ -4450,6 +4136,8 @@ description: >
 tools:
   - prs.search_scores
   - prs.fetch_score_metadata
+  - prs.import_scoring_file
+  - prs.import_reference_genotypes
   - prs.list_imported_scores
   - prs.check_score_overlap
   - prs.calculate_score
@@ -4474,7 +4162,7 @@ published scoring file to their genome.
   risk, treatment recommendation, or clinical category.
 - A z-score or percentile comes only from
   `score_result.reference_distribution` with `status` `completed`. It places
-  the score among 1000 Genomes reference samples scored on the same variants,
+  the score among 1000 Genomes reference samples scored on the same terms,
   adjusted for genetic ancestry by principal components. It is a position in
   that reference distribution, not a probability of disease.
 - Reference genotypes are fetched from the public 1000 Genomes 30x panel for
@@ -4489,15 +4177,16 @@ published scoring file to their genome.
    already supplies a PGS ID, use that ID directly.
 2. Use `prs.fetch_score_metadata` when the source publication, build, variant
    count, scoring-file URLs, licensing, or cohort/evaluation context matters.
-3. Use `prs.calculate_score` with the chosen `pgs_id` and the user's genome
-   source to get the raw weighted score, overlap QC, and the reference
-   distribution.
+3. Use `prs.calculate_score` with the approved genome and either the installed
+   `pgs_id` or a specific imported `score_dir` to get the raw weighted score,
+   overlap QC and reference distribution.
 4. When `reference_distribution.status` is `requires_reference_genotypes`,
-   surface `ask_user`; after approval call `prs.import_reference_genotypes`
-   with the same `pgs_id`, then calculate again. The import can run for
-   minutes; an `in_progress` result is polled with
-   `genomi.check_background_job`, and a repeated call resumes rather than
-   restarts.
+   surface `ask_user`. After approval, use the `prs.import_reference_genotypes`
+   action for that public score. Supply the original folder whenever
+   `required_params` lists `score_dir`, including on retries. Poll an
+   `in_progress` job with `genomi.check_background_job`. Once the import
+   succeeds, use `recalculate_after_install` on the original calculation to
+   keep the approved genome, sample build and comparison settings.
 5. Use `prs.check_score_overlap` when you only need readiness and QC without a
    calculated score.
 6. Use `prs.list_imported_scores` when the user asks what scores are already
@@ -4508,23 +4197,51 @@ published scoring file to their genome.
 ## Auditing an imported score
 
 Use `prs.check_score_overlap` to inspect the evidence before interpreting
-a score. Compare `sample_qc.overlap_fraction` with
-`sample_qc.absolute_weight_coverage.fraction`. The latter counts the
-absolute coefficients of matched terms, including measured zero dosages,
-divided by the total absolute coefficient weight. A few missing high-weight
-terms can matter even when most sites match. Neither fraction measures
-predictive accuracy.
+a score. Each additive coefficient row is a score term. The variant counts
+in `sample_qc`, the minimum `min_score_variants` and the overlap thresholds
+count terms. Several terms can share a position, including weights for
+different alleles. `evidence_envelope.observations.distinct_matched_position_count`
+counts matched chromosome and position pairs in the sample build after any
+liftover. Neither count establishes how many independent signals are present.
 
+Compare `sample_qc.overlap_fraction` (matched terms divided by all scoring-file
+rows) with `sample_qc.absolute_weight_coverage.fraction` (the fraction of
+total absolute coefficient weight covered by matched terms). Both include
+measured zero dosages. A few missing high-weight terms can matter even
+when most rows match. Neither fraction measures predictive accuracy.
+
+- When `sample_qc.calculation_allowed` is true, the `prs.calculate_score`
+  action applies to the full score regardless of the page or selection.
+  To check a result, follow its `prs.check_score_overlap` action. Each
+  direction supplies the approved index ID, sample build and term settings
+  in `params`. If `required_params` lists `score_dir`, supply the same local
+  directory used in the original request. A new call uses the current
+  approved index and score file. Recheck both if either was replaced.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use
   `term_status="matched"` and `order_by="absolute_contribution"`.
   Read the signed contribution, effect allele, dosage and match method
   together. Magnitude describes this calculation only.
-- `score_terms` follows scoring-file order by default. Use its
-  `next_offset` as `offset` with the same selection to continue. File row
-  numbers distinguish repeated positions. Missing and excluded rows give
-  reasons. A missing genotype has unknown dosage.
+- `score_terms` follows scoring-file order by default. File row numbers
+  distinguish repeated positions. Missing and excluded rows give reasons.
+  A missing genotype has unknown dosage.
+- To continue, pass `score_terms.next_cursor` as `cursor` in the same session
+  with the same genome, score, selection and QC settings. Omit `offset`.
+  You may change `limit`. Only `continuity="verified_cursor"` checks the
+  previous page's evidence. Using `next_offset` as `offset` gives unbound
+  random access. If a cursor fails, restart without either parameter.
+- For a complete local review, set `output` to a new file in an existing
+  folder chosen by the user. Start at the default position (zero), without
+  a cursor. The JSON file contains sensitive, unencrypted personal data.
+  Keep it private. It contains the entire selection in the requested order,
+  including selected missing and excluded terms. Check `sample_qc` for
+  unaccounted scoring-file rows and `agi_state` for provisional results.
+  The response still shows one page. Verify the file against
+  `score_terms_export.sha256` and check `row_count` before analysis.
+  Existing files stay unchanged. The file identifies the approved genome
+  snapshot and the ordered imported score rows. Changing the score's
+  weights changes `imported_rows_sha256` even if its name stays the same.
 
 For a calculated score, `score_result.unresolved_contribution_bounds`
 gives the minimum and maximum **additional** raw contribution under
@@ -4541,9 +4258,10 @@ depends on. Report these with the number, not after it:
 - `adjustment.reference_sample_count` and `adjustment.method`: how many
   reference samples, and that the score's mean and variance were regressed on
   ancestry principal components.
-- `compared_variants`: how many of the score's variants were compared, as a
-  count, a fraction of the score's variants, and a fraction of its total
-  absolute weight. The percentile describes that subset of the score.
+- Read `compared_variants` for the number of score terms compared, their
+  fraction of all terms and their fraction of total absolute weight. The
+  percentile describes that subset of the score. `min_compared_variants`
+  sets a separate minimum for comparison.
 - `development_population_distance`: how far the person sits from the
   reference groups that stand for the score's development samples.
   `relative_distance` is in units of the typical distance of those groups' own
@@ -4582,14 +4300,15 @@ independence, ancestry of the allele-frequency source).
 
 When an Active Genome Index is scored or its overlap changes the result, report
 the score ID/source, genome build, overlap status, matched/missing/excluded
-variant counts, and whether a reference-distribution percentile was returned.
+term counts, distinct matched positions and whether a reference-distribution
+percentile was returned.
 Do not add a routine Active Genome Index status line for public score metadata
 lookups.
 
 Use careful language:
 
-- "The raw weighted score was calculated from N matched score variants."
-- "Among N 1000 Genomes reference samples scored on the same M variants (F% of
+- "The raw weighted score used N matched terms across M distinct positions."
+- "Among N 1000 Genomes reference samples scored on the same M terms (F% of
   the score), your ancestry-adjusted score is at about the Pth percentile."
 - "This score was developed in <development ancestry> samples; your genome
   sits <relative_distance> times the typical distance from that group, so the
@@ -4649,13 +4368,13 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Example prompts**: Calculate PGS000001 for my Active Genome Index. Apply this local scoring file to my GRCh38 genome.
 
-**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`; they come with the reference sample count, compared-variant fraction, and distance from the score's development population. Every other status is a raw score with a typed reason. Do not phrase any of it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
+**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`. They come with the reference sample count, fraction of score terms compared, and distance from the score's development population. Other reference statuses give a raw score with a typed reason. Insufficient score overlap blocks the raw score. Keep the interpretation within the boundaries above.
 
 ### prs.check_score_overlap
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (path); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
@@ -4677,9 +4396,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 ### prs.import_reference_genotypes
 
-**Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
+**Use when**: The user approves fetching reference genotypes for a public score. Select the installed score by ID or supply its imported folder. If both are supplied, the ID must match the folder.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
+**Params**: `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38). Input constraint: provide at least one of these requirement groups: pgs_id; score_dir.
 
 **Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
 
@@ -4691,7 +4410,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
-**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Not for**: Reading Active Genome Index; import is public/local score materialization only. Interpreting the score as risk; use prs.calculate_score and preserve its limitations.
 
@@ -4747,9 +4466,11 @@ mutating: true
 
 # Established Health Markers
 
-Use one approved, single-sample genome. For a broad first pass call
-`health_markers.review_genome` once. For specific markers use
-`health_markers.scan_markers` with the relevant domains.
+For public marker effects and citations, use `health_markers.list_domains`
+with the relevant `domain_ids`. For a personal question use one approved,
+single-sample genome. Call `health_markers.review_genome` for a broad first
+pass or `health_markers.scan_markers` for selected domains. Keep the returned
+`agi_id` and quality thresholds when following up on a personal result.
 
 ## Reading a marker
 
@@ -4822,21 +4543,24 @@ Use the supplied installation question only within the user's allowed scope.
 
 ### health_markers.list_domains
 
-**Use when**: The user asks which well-known health markers Genomi checks, which lab measurements it can set beside them, or before describing the scope of a first-pass screen.
+List the catalog and supported lab measurements, or choose domains for
+public marker evidence without reading a genome.
 
-**Params**: none.
+**Params**: `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2).
 
 **Not for**: Reading a personal genome. Rare-variant, pharmacogenomic, or polygenic questions.
 
 **Example prompts**: Which health markers do you look for? Does Genomi check Factor V Leiden?
 
-**Result semantics**: Public catalog metadata only; it says nothing about any person.
+With `domain_ids`, join `domains` to `marker_evidence` by `rsid`. Each record
+names the effect allele, coordinates on both supported builds, cited effects,
+caveats and claims outside scope. A public record establishes no personal genotype.
 
 ### health_markers.scan_markers
 
 **Use when**: The user asks whether they carry APOE ε4, Factor V Leiden, prothrombin G20210A, HFE C282Y/H63D, alpha-1 antitrypsin Pi*Z/Pi*S, or the Lp(a), 9p21, or TCF7L2 markers.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `domain_ids` (array of alzheimer_disease_apoe | venous_thrombosis | hfe_hemochromatosis | alpha_1_antitrypsin_deficiency | lipoprotein_a | coronary_artery_disease_9p21 | type_2_diabetes_tcf7l2); `reference_fasta` (path, session).
 
 **Not for**: Rare or ClinVar-classified variants (`clinvar.scan_candidates`), medication response, polygenic scores, diagnosis, or an overall risk estimate.
 
@@ -4844,11 +4568,15 @@ Use the supplied installation question only within the user's allowed scope.
 
 **Result semantics**: Each marker is single-marker evidence. A marker whose `call_state` is not `genotype_observed` is not evidence that the effect allele is present or absent.
 
+Choose a named approved genome with `agi_id` or use its approved `agi_path`.
+Omitting both uses the approved active genome. Omitting `domain_ids` scans
+every domain.
+
 ### health_markers.relate_measurements
 
 **Use when**: The user shares a ferritin, transferrin saturation, Lp(a), LDL cholesterol, alpha-1 antitrypsin, HbA1c, or fasting glucose result and wants to know how it relates to their HFE, LPA, APOE, SERPINA1, or TCF7L2 genotype.
 
-**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `reference_fasta` (path, session).
+**Params**: `measurements` (array of object, required); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `reference_fasta` (path, session).
 
 **Not for**: Lab values outside the declared analytes, diagnosis, treatment or monitoring decisions, estimating a lab value from a genotype, or measurements the user has not supplied in this conversation.
 
@@ -4894,9 +4622,11 @@ rank score, not a clinical classification or disease probability.
    baseline belongs to the approved genome and is removed with it.
 2. With user approval, refresh the build-specific library through
    `genomi.install` using `clinvar-grch38` or `clinvar-grch37`.
-3. Use `evidence_updates.compare_finding_snapshot`. The latest baseline is
-   selected by default. Comparing leaves it intact. Record again only when
-   ready to move the baseline forward.
+3. The comparison action on a recorded baseline names its genome and
+   `finding_snapshot_id`. A fresh `evidence_updates.compare_finding_snapshot`
+   request without a baseline ID selects the latest reading for that genome.
+   Comparing leaves it intact. Record again only when ready to move the
+   baseline forward.
 
 A comparison needs one sample and a complete parse. An untracked source,
 missing library, unavailable release date or inconsistent record identity
@@ -4923,13 +4653,26 @@ A changed sample revision can also affect matches.
   across all alleles for each depth field. The signed fraction difference
   compares AD with ADALL within this call. It measures sensitivity to the
   read set and does not establish pathogenicity.
+- A condition name or database identifier can change without a change in
+  classification. A missing identifier field in an older baseline is counted
+  as untracked in `condition_identifier_coverage`. Restrict conclusions to
+  the reported `compared_fields`.
 - A condition, gene or genotype change appears on the affected sides of a
   row. `context_changed` holds these changes when classification and review
   status stayed the same. A replacement variation ID produces a lost match
   and a new match. Neither establishes a change in the person's DNA.
+- `genotype_coverage` counts each paired record once. `compared` means the
+  alleles were resolved. A missing ALT list may still leave ploidy, phase,
+  reference copies and repeated alleles measurable (`copy_pattern_only`).
+  `partial_with_target_dosage` also compares the target allele count.
+  `untracked` means neither call pattern nor dosage could be compared.
+  A partial or untracked comparison cannot establish genotype stability.
 - Counts cover the whole comparison. Follow the returned `next_actions`
   parameters for another page when `truncated_change_lists` is present.
-  The cursor is bound to that baseline, sample, evidence and page size.
+  The cursor is bound to that baseline, sample, evidence, page size and
+  current call thresholds. Start a new comparison to change those thresholds.
+  Overlapping or conflicting calls can leave support unknown even when the
+  public record is an exact match.
 - Use the row's alleles and build with `variant.gather_allele_context` for a
   personal follow-up. Distinguish the sample match from ClinVar's aggregate
   label and recommend clinical confirmation for decisions about care.
@@ -4940,7 +4683,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: Before the user refreshes ClinVar or updates and re-materializes AlphaGenome AVI predictions, or after reporting a comparison, so the next update has a baseline to compare against.
 
-**Params**: `agi_path` (path, session); `source` (string, default clinvar).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar).
 
 **Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`) or querying personal predictions (`variant.query_effect_predictions`).
 
@@ -4952,7 +4695,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: The user asks what changed for them since last time, whether a ClinVar update reclassified any variant they carry, or what changed after refreshing and re-materializing AlphaGenome AVI predictions.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
 **Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`, `variant.query_effect_predictions`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 
@@ -4997,8 +4740,10 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 ## Contract
 
-- Both operations need the build-matched ClinVar library (`clinvar-grch38` or
-  `clinvar-grch37`). Without it they return `requires_library_install`.
+- Both operations prefer the ClinVar release for the genome's build
+  (`clinvar-grch38` or `clinvar-grch37`). Using the other build requires
+  installed liftover chains. Variant positions stay in the genome's build.
+  Without a compatible release the operations return `requires_library_install`.
 - The first run on a whole genome can outlast the interactive window and
   return `status="in_progress"`; poll `genomi.check_background_job`. Later
   runs reuse the stored match.
@@ -5009,33 +4754,80 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   record, because consequence and classification are read from ClinVar.
   `coverage.candidate_restriction` states this, and
   `coverage.variant_alleles_without_a_clinvar_record_not_assessed` counts what
-  was left out: novel and private variants are not triaged. For an array
-  source, only positions on the array were read.
-- A row is kept when no reported allele frequency reaches
-  `max_population_frequency` and it either changes the protein or carries a
-  ClinVar pathogenic assertion. `coverage.excluded_allele_counts` says what was
-  dropped and why. ClinVar pathogenic variants dropped only for being common
-  are listed in `pathogenic_assertions_above_frequency_threshold`.
+  was left out. Novel and private variants are outside the triage. Coverage
+  counts allele observations. Repeated matches can contribute to one
+  candidate. For an array, `array_genotypes_read` counts called probes
+  and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
+- For triage and the secondary findings screen, check the ClinVar entry
+  in `evidence_envelope.coverage.libraries`. When available, `source_sha256`
+  identifies the exact local file. Two files can share a release date.
+- Each allele contributes at most one candidate. A qualifying ClinVar record
+  must be non-benign and either change the protein or carry a pathogenic
+  assertion. The row uses the strongest qualifying classification, then review
+  status. Its reported genes, consequences and assertion come from that
+  same record.
+- `clinvar.reported_genes` pairs each selected record's `symbol` with its
+  `ncbi_gene_id` when available. Symbols retain their case and colons.
+  Within the release, labels with the same GeneID count as one gene.
+  For one distinct gene, `gene` displays a label from that record.
+  Symbol-only rows can group by an unambiguous name, separately from
+  rows with an ID. GenCC and gnomAD look up the displayed symbol.
+- With several distinct genes, `gene_assignment` is
+  `unresolved_multiple_clinvar_genes`. `overlapping_genes` maps each reported
+  symbol to its available GenCC inheritance modes, HPO matches and gnomAD
+  constraint metrics. A repeated symbol with conflicting IDs separates them
+  under `by_ncbi_gene_id`. These annotations describe each gene. ClinVar's
+  consequence terms apply to the record as a whole. Gene order does not link
+  a term to a gene. This also applies to common pathogenic assertions.
+- For a gnomAD API measurement, `rarity.max_allele_frequency` compares
+  the allele count divided by the allele number at full precision.
+  `rarity.frequencies` preserves the reported value, which may be rounded.
+  File-based estimates use the source frequency.
+- If any supported frequency for that exact allele reaches
+  `max_population_frequency`, the allele is excluded. This includes reports
+  on benign records and stored global population frequencies. Where several
+  records exist, `rarity.frequencies[].clinvar_ids` identifies which ones
+  supplied a value when IDs are available. A ClinVar frequency vector without
+  an ALT mapping supplies no allele-specific frequency.
+  `coverage.excluded_allele_counts` gives counts by reason. Common pathogenic
+  variants remain visible in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
-  - `variant`, `gene`, and `genotype` (`zygosity`, `call_confidence`).
+  - `variant` and `genotype`. Resolved genotypes include `ploidy`
+    and `alt_allele_count` from the call. A weak, incomplete or conflicting
+    call retains the reported genotype with its `issue` and unresolved
+    zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
-    `frequency_not_reported` when no installed source reports one. An
-    unreported frequency is not evidence of rarity; fetch it with
-    `gnomad.fetch_population_frequency` for the rows you care about, then run
-    the triage again.
+    `frequency_not_reported` when no installed source reports one.
+    `frequency_unresolved` preserves API estimates without adequate
+    counts. Rarity remains unknown in both cases. Where available, use the row's
+    `population_lookup` parameters for an approved
+    `gnomad.fetch_population_frequency` request. Supply the original
+    database if requested and repeat the triage. For mapped alleles,
+    check each stored frequency's assembly before comparing sources.
   - `consequence`: ClinVar's molecular consequence and its class
     (`loss_of_function`, `protein_altering`, `other`).
   - `clinvar`: classification, review status, and `review_stars` (0-4).
-  - `gene_constraint`: pLI, LOEUF, and missense Z when `gnomad-gene-constraint`
-    is installed.
+  - For a single reported gene, `gene_constraint` gives pLI, LOEUF and
+    missense Z when available. `phenotype_match` lists which supplied
+    `hpo_ids` the HPO annotations associate with that gene. Each entry in
+    `matches` identifies the source label and how it matched. A declared
+    NCBI or Entrez GeneID takes precedence when both sources report one.
+    Otherwise an unambiguous symbol can match. `conflicting_annotations`
+    records same-name disagreements separately. An empty `matched_hpo_ids`
+    means the gene had annotations but none of the supplied terms matched.
+    Missing annotations and conflicting IDs do not establish a phenotype
+    mismatch.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
-    `single_copy_carrier_of_recessive_gene` is carrier status.
-    `possible_compound_heterozygote_phase_unknown` means two different
-    candidate variants sit in one gene and nothing shows whether they are on
-    the same or opposite copies; `other_rows_in_gene` names the partner rows.
+    `single_copy_in_recessive_gene` describes the observed allele count.
+    Gene inheritance alone cannot establish carrier status.
+    `possible_compound_heterozygote_phase_unknown` requires distinct resolved
+    diploid heterozygotes each assigned to the same single gene.
+    `other_rows_in_gene` names up to 20 eligible partners.
+    `other_row_count` gives the total when there are more.
     `two_copies_homozygous` is two copies of the same variant.
-  - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
-    for the row's gene.
+    For a diploid heterozygote with several overlapping genes, the state is
+    `gene_assignment_unresolved`. This state, `non_diploid_call` and
+    `zygosity_unresolved` do not establish a pair or carrier status.
   - `predicted_effect`: a computational prediction when a local predictor is
     installed (such as `alphagenome-avi-grch38` on GRCh38);
     `coverage.predicted_effect` says whether one was consulted. Note that
@@ -5043,8 +4835,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     gnomAD v4.1 allele-frequency labels, so do not double-count those as
     independent confirmations.
 - `review_tier` groups rows by the kind of evidence they have, strongest
-  first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
-  is a reading order, not a probability.
+  first. `row_order` lists the tiers and the ordering keys inside a tier.
+  `rank` indicates reading order. Annotations in `overlapping_genes` do not
+  affect ranking or count toward `genes_with_more_than_one_candidate`.
+- To expand a limited list, run `list_remaining_candidates` from
+  `evidence_envelope.next_actions` in the same approved context. Its parameters
+  keep the original frequency cutoff, phenotype terms and quality thresholds.
 - `gencc`, `hpo`, and `gnomad-gene-constraint` are optional. When one is not
   installed, `coverage.libraries` marks it `missing` and the rows lack that
   field; the missing field says nothing about the gene.
@@ -5053,20 +4849,40 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 **Secondary-findings screen** (`rare_variants.screen_secondary_findings`)
 
-- The declared scope is the gene list in `secondary_findings_list` (version,
-  citation, DOI) and, within it, ClinVar pathogenic and likely pathogenic
-  variants under each gene's `reporting_rule`: one copy, two copies,
-  truncating variants only (TTN), or HFE p.C282Y in two copies.
-- `findings` lists the listed variants this genome carries, each with its
-  ClinVar evidence, genotype, and `acmg_reporting_fit`:
-  `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,
-  `single_copy_carrier_below_reporting_rule`, or `zygosity_unresolved`.
+- Read `secondary_findings_list` for the version and source. This is a
+  research screen for sequence variants with a pathogenic or likely
+  pathogenic ClinVar label. Retain any low-penetrance qualifier.
+- Compare `list_condition` with the actual ClinVar evidence. The record
+  may concern another condition or transcript. Each gene counts a distinct
+  eligible allele once. A shared record with multiple gene identities
+  cannot support a gene-specific conclusion by itself. Distinct reported
+  GeneIDs cannot establish a pair by matching the same gene label.
+- For HFE the screen requires the exact p.C282Y allele on the source build.
+  A site identifier alone is insufficient. TTN stop gains and frameshifts
+  are leads. Splice and start changes alone cannot establish truncation.
+- For a call in `findings`, `screen_copy_fit` describes only the copy
+  requirement. `copy_requirement_met` does not establish reportability.
+  Other values are `two_variants_in_gene_phase_unknown`,
+  `single_copy_below_requirement` and
+  `copy_requirement_unresolved_for_ploidy`. A non-diploid call can
+  establish presence while leaving a two-copy requirement unresolved.
+- Inspect `unresolved_matches` for uncertain calls. Inspect
+  `unassigned_matches` separately for records with uncertain eligibility,
+  including their reason, genes, classification and sample evidence.
+  Two records can concern the same change. A separately eligible record
+  can still support the allele while an ambiguous assertion stays visible.
+  The withheld totals count only alleles without independent support.
+  `withheld_clinvar_variant_count` and `withheld_reasons` describe leads
+  outside each gene's assessed and unassessed totals. Several reasons can
+  apply to one allele. `screen_eligibility_unresolved` means no eligible
+  allele remains in that gene while these leads need review.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
   assessed from a confident direct match or sufficient evidence across the
-  full reference span. A gap, overlapping variant or no-call blocks reference
-  inference. Defaults require depth ≥10 and genotype quality ≥20 where
+  full reference span. A gap, overlapping variant, incompatible reference
+  base, incompatible array probe or no-call blocks reference inference.
+  Defaults require depth ≥10 and genotype quality ≥20 where
   applicable. `limited_reference_block_depth` means otherwise qualifying
   reference blocks have a minimum of 8–9. This is an unassessed subset.
   The minimum does not measure depth at each target. Other reasons distinguish
@@ -5075,22 +4891,31 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   an array reads only its own positions, and a variant-sites-only callset
   records no reference calls, so most listed variants are not assessed.
 - "None observed" is true only for the assessed variants of that gene. Report
-  the assessed and not-assessed counts with it.
+  the assessed, unassessed and withheld counts with it.
 - `not_covered_by_screen` names what the screen does not look at at all.
 
 ## Answering
 
 Present candidates as a short list of rows worth a closer look, each with the
-evidence that put it there and what is missing. Say "carrier" for a single
-copy in a recessive gene. Never describe two variants in one gene as affecting
-both copies unless phase is established outside Genomi. A row with a ClinVar
-pathogenic assertion, and any secondary finding, needs confirmation by a
-clinical-grade test before anyone acts on it; say so, and say it more firmly
-when `call_confidence` is not `confident`.
+evidence that put it there and what is missing. State what the call establishes
+and whether pathogenicity and inheritance are supported separately.
+Never describe two variants in one
+gene as affecting both copies unless phase is established outside Genomi.
+Any ClinVar pathogenic assertion or secondary finding needs confirmation by
+a clinical-grade test before anyone acts on it. Emphasize this when
+`call_confidence` is not `confident`.
 
 When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted
 variants.
+
+## Continuing an existing review
+
+Use one approved `agi_id` or one `agi_path` to choose a profile. Preserve
+the returned `agi_id` and quality thresholds when requesting additional
+candidates or following up on a coverage gap. Supply each `required_params`
+input separately. Reuse the original store if `db` is required. Only add a
+local read pair when the user has approved that pair for this profile.
 
 ## Tools
 
@@ -5098,7 +4923,7 @@ variants.
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Not for**: Common-variant markers (`health_markers.scan_markers`), polygenic scores, medication response, the full ClinVar inventory including benign and drug-response rows (`clinvar.scan_candidates`), or naming a diagnosis.
 
@@ -5110,7 +4935,7 @@ variants.
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
-**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 
@@ -5411,9 +5236,12 @@ and the `params` it was called with in this chat.
 ```
 
 Genomi matches the link to a call of an evidence-producing operation that
-returned evidence in this chat, for the genome this chat may read or for no
-genome, and writes the link's `input_digest` and `output_digest` itself. A
-link whose `params` match no such call is refused with
+returned evidence in this chat, either from the currently approved genome
+revision or from public sources. It writes the link's `input_digest` and
+`output_digest` itself. After a revision changes, run a private operation
+again before citing its result in a new entry. For repeated calls with
+identical parameters, the newest eligible result determines whether the
+link is public or private. A link whose `params` match no such call is refused with
 `evidence_link_call_not_completed_in_this_session`. Call the operation, then
 link it. A call that was blocked, or whose `finding_state` is `not_assessed`,
 returned no evidence to link.
@@ -5447,6 +5275,19 @@ recorded as `supported`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
+An upgrade that only reorganizes records preserves their standing. When an
+upgrade corrects sample measurements, earlier findings and notes with
+private evidence need review. Citations carry that review forward. Independent
+reports and plans remain usable. The original decisions and links stay in
+the journal. Each private result retains the revision it read, including a
+result added to a note later. A note can belong to the active revision and
+still show `private_evidence_from_different_snapshot` for a later attachment.
+An older result with no record of the revision it read carries
+`private_evidence_snapshot_unverified` in either journal. A current entry
+alone cannot verify that result. Check `review_reasons` before relying on it.
+For new decisions, run the call
+again and write a new finding if the prior result came from a different
+revision or an older journal lacks the revision for that result.
 
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
@@ -5461,7 +5302,9 @@ the other computer are kept as pointers, returned with `host_supplied` and
 `recorded_on_another_computer` in `linked_payload`. A carried `supported`
 entry is listed for review with
 `supported_on_evidence_not_recorded_on_this_computer` until a call completed
-on this computer is linked to it.
+on this computer is linked to it. When replacing an index on the original
+computer, Genomi retains its local receipt if the returning reference,
+entry and recorded result match. Other computers' calls remain pointers.
 
 When the person's own source file changes and is parsed again, or an index is
 extended with more of their files, `genomi.parse_source` reports

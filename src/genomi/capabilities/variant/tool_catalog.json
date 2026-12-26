@@ -222,6 +222,15 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Gather evidence for this one approved genome, even after changing the active selection."
+          },
+          "include_active_genome_index": {
+            "type": "boolean",
+            "description": "False uses public evidence only and excludes agi_id and matches. True requires approval. Omit to use an approved genome when available."
+          },
           "db": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -258,6 +267,8 @@
         "allele_context"
       ],
       "context_optional": [
+        "agi_id",
+        "include_active_genome_index",
         "db",
         "matches",
         "genome_build"
@@ -278,6 +289,15 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Gather evidence for this one approved genome, even after changing the active selection."
+          },
+          "include_active_genome_index": {
+            "type": "boolean",
+            "description": "False uses public evidence only and excludes agi_id and matches. True requires approval. Omit to use an approved genome when available."
+          },
           "db": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -305,6 +325,8 @@
         "gene_context"
       ],
       "context_optional": [
+        "agi_id",
+        "include_active_genome_index",
         "db",
         "matches",
         "genome_build"

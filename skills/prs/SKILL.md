@@ -7,6 +7,8 @@ description: >
 tools:
   - prs.search_scores
   - prs.fetch_score_metadata
+  - prs.import_scoring_file
+  - prs.import_reference_genotypes
   - prs.list_imported_scores
   - prs.check_score_overlap
   - prs.calculate_score
@@ -31,7 +33,7 @@ published scoring file to their genome.
   risk, treatment recommendation, or clinical category.
 - A z-score or percentile comes only from
   `score_result.reference_distribution` with `status` `completed`. It places
-  the score among 1000 Genomes reference samples scored on the same variants,
+  the score among 1000 Genomes reference samples scored on the same terms,
   adjusted for genetic ancestry by principal components. It is a position in
   that reference distribution, not a probability of disease.
 - Reference genotypes are fetched from the public 1000 Genomes 30x panel for
@@ -46,15 +48,16 @@ published scoring file to their genome.
    already supplies a PGS ID, use that ID directly.
 2. Use `prs.fetch_score_metadata` when the source publication, build, variant
    count, scoring-file URLs, licensing, or cohort/evaluation context matters.
-3. Use `prs.calculate_score` with the chosen `pgs_id` and the user's genome
-   source to get the raw weighted score, overlap QC, and the reference
-   distribution.
+3. Use `prs.calculate_score` with the approved genome and either the installed
+   `pgs_id` or a specific imported `score_dir` to get the raw weighted score,
+   overlap QC and reference distribution.
 4. When `reference_distribution.status` is `requires_reference_genotypes`,
-   surface `ask_user`; after approval call `prs.import_reference_genotypes`
-   with the same `pgs_id`, then calculate again. The import can run for
-   minutes; an `in_progress` result is polled with
-   `genomi.check_background_job`, and a repeated call resumes rather than
-   restarts.
+   surface `ask_user`. After approval, use the `prs.import_reference_genotypes`
+   action for that public score. Supply the original folder whenever
+   `required_params` lists `score_dir`, including on retries. Poll an
+   `in_progress` job with `genomi.check_background_job`. Once the import
+   succeeds, use `recalculate_after_install` on the original calculation to
+   keep the approved genome, sample build and comparison settings.
 5. Use `prs.check_score_overlap` when you only need readiness and QC without a
    calculated score.
 6. Use `prs.list_imported_scores` when the user asks what scores are already
@@ -65,23 +68,51 @@ published scoring file to their genome.
 ## Auditing an imported score
 
 Use `prs.check_score_overlap` to inspect the evidence before interpreting
-a score. Compare `sample_qc.overlap_fraction` with
-`sample_qc.absolute_weight_coverage.fraction`. The latter counts the
-absolute coefficients of matched terms, including measured zero dosages,
-divided by the total absolute coefficient weight. A few missing high-weight
-terms can matter even when most sites match. Neither fraction measures
-predictive accuracy.
+a score. Each additive coefficient row is a score term. The variant counts
+in `sample_qc`, the minimum `min_score_variants` and the overlap thresholds
+count terms. Several terms can share a position, including weights for
+different alleles. `evidence_envelope.observations.distinct_matched_position_count`
+counts matched chromosome and position pairs in the sample build after any
+liftover. Neither count establishes how many independent signals are present.
 
+Compare `sample_qc.overlap_fraction` (matched terms divided by all scoring-file
+rows) with `sample_qc.absolute_weight_coverage.fraction` (the fraction of
+total absolute coefficient weight covered by matched terms). Both include
+measured zero dosages. A few missing high-weight terms can matter even
+when most rows match. Neither fraction measures predictive accuracy.
+
+- When `sample_qc.calculation_allowed` is true, the `prs.calculate_score`
+  action applies to the full score regardless of the page or selection.
+  To check a result, follow its `prs.check_score_overlap` action. Each
+  direction supplies the approved index ID, sample build and term settings
+  in `params`. If `required_params` lists `score_dir`, supply the same local
+  directory used in the original request. A new call uses the current
+  approved index and score file. Recheck both if either was replaced.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use
   `term_status="matched"` and `order_by="absolute_contribution"`.
   Read the signed contribution, effect allele, dosage and match method
   together. Magnitude describes this calculation only.
-- `score_terms` follows scoring-file order by default. Use its
-  `next_offset` as `offset` with the same selection to continue. File row
-  numbers distinguish repeated positions. Missing and excluded rows give
-  reasons. A missing genotype has unknown dosage.
+- `score_terms` follows scoring-file order by default. File row numbers
+  distinguish repeated positions. Missing and excluded rows give reasons.
+  A missing genotype has unknown dosage.
+- To continue, pass `score_terms.next_cursor` as `cursor` in the same session
+  with the same genome, score, selection and QC settings. Omit `offset`.
+  You may change `limit`. Only `continuity="verified_cursor"` checks the
+  previous page's evidence. Using `next_offset` as `offset` gives unbound
+  random access. If a cursor fails, restart without either parameter.
+- For a complete local review, set `output` to a new file in an existing
+  folder chosen by the user. Start at the default position (zero), without
+  a cursor. The JSON file contains sensitive, unencrypted personal data.
+  Keep it private. It contains the entire selection in the requested order,
+  including selected missing and excluded terms. Check `sample_qc` for
+  unaccounted scoring-file rows and `agi_state` for provisional results.
+  The response still shows one page. Verify the file against
+  `score_terms_export.sha256` and check `row_count` before analysis.
+  Existing files stay unchanged. The file identifies the approved genome
+  snapshot and the ordered imported score rows. Changing the score's
+  weights changes `imported_rows_sha256` even if its name stays the same.
 
 For a calculated score, `score_result.unresolved_contribution_bounds`
 gives the minimum and maximum **additional** raw contribution under
@@ -98,9 +129,10 @@ depends on. Report these with the number, not after it:
 - `adjustment.reference_sample_count` and `adjustment.method`: how many
   reference samples, and that the score's mean and variance were regressed on
   ancestry principal components.
-- `compared_variants`: how many of the score's variants were compared, as a
-  count, a fraction of the score's variants, and a fraction of its total
-  absolute weight. The percentile describes that subset of the score.
+- Read `compared_variants` for the number of score terms compared, their
+  fraction of all terms and their fraction of total absolute weight. The
+  percentile describes that subset of the score. `min_compared_variants`
+  sets a separate minimum for comparison.
 - `development_population_distance`: how far the person sits from the
   reference groups that stand for the score's development samples.
   `relative_distance` is in units of the typical distance of those groups' own
@@ -139,14 +171,15 @@ independence, ancestry of the allele-frequency source).
 
 When an Active Genome Index is scored or its overlap changes the result, report
 the score ID/source, genome build, overlap status, matched/missing/excluded
-variant counts, and whether a reference-distribution percentile was returned.
+term counts, distinct matched positions and whether a reference-distribution
+percentile was returned.
 Do not add a routine Active Genome Index status line for public score metadata
 lookups.
 
 Use careful language:
 
-- "The raw weighted score was calculated from N matched score variants."
-- "Among N 1000 Genomes reference samples scored on the same M variants (F% of
+- "The raw weighted score used N matched terms across M distinct positions."
+- "Among N 1000 Genomes reference samples scored on the same M terms (F% of
   the score), your ancestry-adjusted score is at about the Pth percentile."
 - "This score was developed in <development ancestry> samples; your genome
   sits <relative_distance> times the typical distance from that group, so the
@@ -206,13 +239,13 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Example prompts**: Calculate PGS000001 for my Active Genome Index. Apply this local scoring file to my GRCh38 genome.
 
-**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`; they come with the reference sample count, compared-variant fraction, and distance from the score's development population. Every other status is a raw score with a typed reason. Do not phrase any of it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
+**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`. They come with the reference sample count, fraction of score terms compared, and distance from the score's development population. Other reference statuses give a raw score with a typed reason. Insufficient score overlap blocks the raw score. Keep the interpretation within the boundaries above.
 
 ### prs.check_score_overlap
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (path); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
@@ -234,9 +267,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 ### prs.import_reference_genotypes
 
-**Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
+**Use when**: The user approves fetching reference genotypes for a public score. Select the installed score by ID or supply its imported folder. If both are supplied, the ID must match the folder.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
+**Params**: `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38). Input constraint: provide at least one of these requirement groups: pgs_id; score_dir.
 
 **Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
 
@@ -248,7 +281,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
-**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Not for**: Reading Active Genome Index; import is public/local score materialization only. Interpreting the score as risk; use prs.calculate_score and preserve its limitations.
 

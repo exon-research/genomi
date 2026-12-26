@@ -53,7 +53,7 @@ class SecondaryFindingSpanTests(RareVariantTestCase):
         self.assertEqual(gene["assessed_variant_count"], 1)
         finding, = result["findings"]
         self.assertEqual(finding["genotype"]["zygosity"], "heterozygous")
-        self.assertEqual(finding["acmg_reporting_fit"], "meets_reporting_rule")
+        self.assertEqual(finding["screen_copy_fit"], "copy_requirement_met")
 
     def test_interior_evidence_limits_an_otherwise_complete_interval(self) -> None:
         self._targets((100, LONG_REF, "A"))

@@ -21,6 +21,26 @@ def is_passing_call(site_filter: Any, sample: dict[str, Any] | None) -> bool:
     return is_passing_filter(site_filter) and _passing_sample(sample)
 
 
+def call_sort_key(
+    record: dict[str, Any], *, min_depth: int | None = None, min_genotype_quality: int | None = None,
+) -> tuple:
+    """Prefer an intact passing row that satisfies both requested floors.
+
+    A stable order keeps the sample label, allele vector and measurements
+    together across the index and its evidence exports.
+    """
+    depth = int(record["depth"]) if record.get("depth") is not None else -1
+    quality = int(record["genotype_quality"]) if record.get("genotype_quality") is not None else -1
+    return (
+        not is_passing_call(record.get("filter"), record.get("sample")),
+        (min_depth is not None and depth < min_depth)
+        or (min_genotype_quality is not None and quality < min_genotype_quality),
+        -depth, -quality, int(record.get("sample_index") or 0), int(record.get("pos") or 0),
+        str(record.get("ref") or ""), tuple(record.get("alts") or ()),
+        str(record.get("genotype") or ""), str(record.get("id") or ""),
+    )
+
+
 def _passing_sample(sample: dict[str, Any] | None) -> bool:
     return is_passing_filter((sample or {}).get("FT") or ".")
 

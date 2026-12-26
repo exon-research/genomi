@@ -11,7 +11,7 @@ from ...active_genome_index._agi_readiness import active_genome_index_readiness
 from ...active_genome_index.alignment import paired_fastq_r2_name
 from ...active_genome_index.identity import source_content_sha256
 from ...active_genome_index.source_intake.originals import hold_originals
-from ...active_genome_index.revisions import verify_immutable_agi_revision
+from ...active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
 from ..paths import expand_user_path, genomi_data_root
 from ..private_storage import ensure_private_directory, read_private_json
 from .agi_access import active_accessible_agi_record
@@ -147,7 +147,7 @@ def _selected(snapshot, home):
     return (*_inputs(run, home), agi_path, revision["agi_artifact_sha256"], signature(agi_path))
 
 
-def _updates(registry, replacements, home):
+def _updates(registry, replacements, home, agi_reader):
     manifests = {}
     moved = {digest for digest, _ in replacements.values()}
     for run in registry["agis"].values():
@@ -168,6 +168,14 @@ def _updates(registry, replacements, home):
         if not moved.intersection(run.get("agi_member_digests", [])):
             continue
         doc = _manifest(run, home)
+        if run["agi_snapshot_id"] == agi_reader.verified_snapshot_id:
+            # Recheck the exact document we will publish, while holding the
+            # authority lock. Do not open other profiles' indexes for a move.
+            from ...active_genome_index.source_intake.multi_plan import verify_registered_manifest
+            try:
+                verify_registered_manifest(doc, run["agi_id"], agi_reader.agi_member_sources())
+            except (KeyError, ValueError, TypeError):
+                raise MoveError("manifest_changed") from None
         for member, digest in _entries(doc):
             replacement = replacements.get(Path(member["path"]))
             if replacement and digest == replacement[0]:
@@ -223,14 +231,15 @@ def move_originals(snapshot: str, sources: list[str]) -> dict:
         raise MoveError("read_pair_required")
     # Hash large inputs without holding the registry lock. Recheck the
     # selected revision, consent, membership and file identities at commit.
-    verify_immutable_agi_revision(agi_path, expected_artifact_sha256=artifact_digest, expected_snapshot_id=snapshot)
+    agi_reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE,
+                             expected_artifact_sha256=artifact_digest, expected_snapshot_id=snapshot)
     moves = [_preflight(path, inputs[path], home) for path in sorted(paths)]
     replacements = {Path(m["src"]): (inputs[Path(m["src"])], m["dst"]) for m in moves}
     with hold_originals(paths), context_authority_lock():
         if _selected(snapshot, home) != selected:
             raise MoveError("selection_changed")
         registry = load_registry()
-        manifests = _updates(registry, replacements, home)
+        manifests = _updates(registry, replacements, home, agi_reader)
         relocate(moves, manifests, registry)
     return {"status": "completed", "agi_snapshot_id": snapshot,
             "moved_count": len(moves), "originals_location": "genomi_library"}

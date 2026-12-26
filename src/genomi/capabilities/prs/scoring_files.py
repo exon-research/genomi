@@ -59,6 +59,11 @@ def import_scoring_file(
     elif source_url:
         source_choice = _explicit_url_source_choice(source_url, requested_build)
     elif clean_pgs_id:
+        if not pgs_catalog.is_catalog_id(clean_pgs_id):
+            return {
+                "status": "invalid_params",
+                "message": "Supply a scoring_file for a local score or use a public PGS Catalog identifier.",
+            }
         try:
             rest_metadata = pgs_catalog.fetch_rest_metadata(clean_pgs_id)
         except pgs_catalog.SourceUnavailable as exc:
@@ -199,10 +204,7 @@ def import_scoring_file(
         "score_cache": _cache_summary(out_dir, manifest),
         "source_urls": source_context.source_urls(),
         "limitations": source_context.limitations(),
-        "next_actions": [
-            {"action": "check_score_overlap", "operation": "prs.check_score_overlap", "score_dir": str(out_dir)},
-            {"action": "calculate_score", "operation": "prs.calculate_score", "score_dir": str(out_dir)},
-        ],
+        "next_actions": [{"action": "select_approved_genome_to_check_score_overlap"}],
     }
 
 
@@ -274,6 +276,8 @@ def validate_score_cache(
         return {"valid": False, "reason": "missing_or_invalid_manifest"}
     manifest_pgs_id = pgs_catalog.normalize_pgs_id(manifest.get("pgs_id"))
     clean_expected_id = pgs_catalog.normalize_pgs_id(expected_pgs_id)
+    if not isinstance(manifest.get("pgs_id"), str) or not manifest_pgs_id:
+        return {"valid": False, "reason": "invalid_pgs_id", "manifest": manifest}
     if clean_expected_id and manifest_pgs_id != clean_expected_id:
         return {
             "valid": False,
@@ -465,10 +469,19 @@ def resolve_score_cache(
                 "validation": {key: value for key, value in validation.items() if key != "manifest"},
             }
             return result
-        return _requires_score_import(pgs_id=pgs_id, genome_build=genome_build, score_dir=directory)
+        return _requires_score_import(
+            pgs_id=pgs_id, genome_build=genome_build, score_dir=directory, requires_score_dir=bool(score_dir)
+        )
     manifest = validation["manifest"]
+    # Only use the ID again when it would select this exact imported score.
+    # A caller's separate folder may have different sites or weights.
+    requires_score_dir = False
+    if score_dir:
+        by_id = resolve_score_cache(pgs_id=manifest["pgs_id"], genome_build=normalized_build)
+        requires_score_dir = by_id["status"] != "installed" or Path(by_id["score_dir"]).resolve() != directory.resolve()
     return {
         "status": "installed",
+        "requires_score_dir": requires_score_dir,
         "score_dir": str(directory),
         "manifest": manifest,
         "variants_db": str(variants_db_path(directory)),
@@ -712,12 +725,15 @@ def _requires_score_import(
     pgs_id: str | None,
     genome_build: str,
     score_dir: Path | None = None,
+    requires_score_dir: bool = False,
 ) -> JsonObject:
     status = score_cache_status(pgs_id=pgs_id, genome_build=genome_build, score_dir=score_dir)
     normalized_build = str(status["genome_build"])
     score_id = str(status["library"]) if status.get("library") != "local_prs_score_cache" else str(pgs_id or "").strip()
+    # A catalog import cannot repair a caller-owned directory or a custom ID.
+    catalog_import = not requires_score_dir and pgs_catalog.is_catalog_id(score_id)
     missing_request = library_manager.prs_scoring_file_missing_request(
-        score_id=score_id or None,
+        score_id=score_id if catalog_import else None,
         genome_build=normalized_build,
         score_dir=score_dir,
         validation=status.get("validation") if isinstance(status.get("validation"), dict) else None,
@@ -725,7 +741,7 @@ def _requires_score_import(
     status = missing_request["missing_library"]
     command = str(status.get("install_command") or "")
     next_actions: list[JsonObject] = []
-    if score_id:
+    if catalog_import:
         next_actions.append(
             {
                 "action": "import_scoring_file",
@@ -735,6 +751,8 @@ def _requires_score_import(
                 "install_command": command,
             }
         )
+    elif requires_score_dir:
+        next_actions.append({"action": "provide_valid_score_dir"})
     else:
         next_actions.append({"action": "choose_pgs_id_or_supply_score_dir"})
     result: JsonObject = {
@@ -743,13 +761,6 @@ def _requires_score_import(
         "genome_build": normalized_build,
         "score_dir": str(score_dir) if score_dir else None,
         "message": "Import the public or local scoring file before checking overlap or calculating a PRS.",
-        "import_commands": [
-            {
-                "operation": "prs.import_scoring_file",
-                "params": {"pgs_id": score_id or "<PGS_ID>", "genome_build": normalized_build},
-                **({"command": command} if command else {}),
-            }
-        ],
         "missing_library": status,
         "score_cache_status": status,
         "how_it_helps": status["helps"],
@@ -757,7 +768,12 @@ def _requires_score_import(
         "limitations": source_context.limitations(),
         "next_actions": next_actions,
     }
-    if score_id:
+    if catalog_import:
+        result["import_commands"] = [{
+            "operation": "prs.import_scoring_file",
+            "params": {"pgs_id": score_id, "genome_build": normalized_build},
+            "command": command,
+        }]
         result["ask_user"] = missing_request["ask_user"]
     return result
 
@@ -874,7 +890,7 @@ def _already_imported(
         "pgs_id": manifest.get("pgs_id"),
         "genome_build": manifest.get("genome_build"),
         "score_cache": _cache_summary(score_dir, manifest),
-        "next_actions": [{"action": "calculate_score", "operation": "prs.calculate_score", "pgs_id": manifest.get("pgs_id")}],
+        "next_actions": [{"action": "select_approved_genome_to_check_score_overlap"}],
     }
     if requested_genome_build:
         result["requested_genome_build"] = requested_genome_build

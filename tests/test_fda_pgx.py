@@ -127,7 +127,7 @@ class FdaPgxTests(unittest.TestCase):
 
     def test_call_operation_uses_fda_pgx_lookup(self) -> None:
         with patch(
-            "genomi.operations.fda_pgx.lookup_fda_pgx",
+            "genomi.capabilities.pharmacogenomics.fda_pgx.lookup_fda_pgx",
             return_value={"status": "completed", "rows": []},
         ) as lookup:
             result = call_operation(

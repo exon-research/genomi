@@ -140,7 +140,8 @@
             "pattern": "^PGS[0-9]{6}$"
           },
           "genome_build": {
-            "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
+            "type": "string",
+            "default": "GRCh38"
           },
           "scoring_file": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -170,8 +171,7 @@
       "context_optional": [
         "pgs_id",
         "scoring_file",
-        "scoring_url",
-        "genome_build"
+        "scoring_url"
       ],
       "privacy_scope": "public_or_user_supplied_score_file",
       "operation_scope": "write",
@@ -189,19 +189,27 @@
     "prs.import_reference_genotypes": {
       "capability": "polygenic-score",
       "namespace": "prs",
-      "description": "Fetch 1000 Genomes reference-sample genotypes at one imported score's variants into a per-score cache, so the score can be placed in a reference distribution.",
+      "description": "Fetch 1000 Genomes reference genotypes for a public score selected by installed ID or imported score directory.",
       "input_schema": {
         "type": "object",
         "properties": {
           "pgs_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "score_dir": {
+            "$ref": "#/schema_fragments/properties/local_path",
+            "pattern": "\\S"
           },
           "genome_build": {
-            "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
+            "type": "string",
+            "default": "GRCh38"
           }
         },
-        "required": [
-          "pgs_id"
+        "required": [],
+        "anyOf": [
+          {"required": ["pgs_id"]},
+          {"required": ["score_dir"]}
         ],
         "additionalProperties": false
       },
@@ -209,15 +217,14 @@
       "area": "polygenic_score",
       "requires": [
         "imported_scoring_file",
+        "pgs_id_or_score_dir",
         "score_within_reference_retrieval_limit"
       ],
       "produces": [
         "local_reference_genotype_cache",
         "reference_panel_variant_accounting"
       ],
-      "context_optional": [
-        "genome_build"
-      ],
+      "context_optional": [],
       "privacy_scope": "public_score_variants_only",
       "operation_scope": "write",
       "mutating": true,
@@ -283,6 +290,9 @@
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
+          "output": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
           "term_status": {
             "type": "string",
             "enum": [
@@ -304,10 +314,15 @@
             "default": "score_file",
             "description": "Magnitudes descending. Contribution order requires matched terms."
           },
+          "cursor": {
+            "type": "string",
+            "description": "Continue with score_terms.next_cursor and the same selection. Omit offset."
+          },
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "default": 0
+            "default": 0,
+            "description": "Random access without checking earlier evidence."
           },
           "limit": {
             "type": "integer",
@@ -328,6 +343,7 @@
       "produces": [
         "prs_variant_overlap",
         "score_terms",
+        "score_terms_export",
         "sample_qc",
         "score_readiness",
         "evidence_envelope"

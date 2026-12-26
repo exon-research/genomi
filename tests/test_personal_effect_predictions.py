@@ -306,49 +306,17 @@ class PersonalEffectPredictionTests(GenomiRuntimeTestCase):
         self.assertEqual(unready["status"], "not_materialized")
         self.assertEqual(unready["reason"], "clinvar_matches_required_for_clinvar_filter")
 
-        # Write local ClinVar matches file with one VUS on chr1:1000 and one Pathogenic on chr17:10500.
-        matches_file = self.work_dir / CLINVAR_MATCHES_NAME
-        matches_file.write_text(
-            "\n".join(
-                [
-                    json.dumps(
-                        {
-                            "clinvar": {
-                                "clinvar_id": "1001",
-                                "chrom": "chr1",
-                                "pos": 1000,
-                                "ref": "A",
-                                "alt": "G",
-                                "clinical_significance": "Uncertain_significance",
-                                "review_status": "criteria_provided,_single_submitter",
-                                "conditions": "Test_condition",
-                                "gene_info": "GENE1:1",
-                                "info": {},
-                            }
-                        }
-                    ),
-                    json.dumps(
-                        {
-                            "clinvar": {
-                                "clinvar_id": "1002",
-                                "chrom": "chr17",
-                                "pos": 10500,
-                                "ref": "G",
-                                "alt": "A",
-                                "clinical_significance": "Pathogenic",
-                                "review_status": "reviewed_by_expert_panel",
-                                "conditions": "Test_syndrome",
-                                "gene_info": "TESTGENE:2",
-                                "info": {},
-                            }
-                        }
-                    ),
-                ]
+        # Publish through the same release and snapshot binding used for real queries.
+        target = self.genomi_home / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(target, "wt", encoding="utf-8") as handle:
+            handle.write(
+                "##fileformat=VCFv4.2\n##fileDate=20260901\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "1\t1000\t1001\tA\tG\t.\t.\tALLELEID=1001;CLNSIG=Uncertain_significance;GENEINFO=GENE1:1\n"
+                "17\t10500\t1002\tG\tA\t.\t.\tALLELEID=1002;CLNSIG=Pathogenic;GENEINFO=TESTGENE:2\n"
             )
-            + "\n",
-            encoding="utf-8",
-        )
-
+        call_operation("clinvar.match_variants", {})
         unclassified = call_operation(QUERY_OP, {"min_phred": 20.0, "clinvar_filter": "unclassified_only"})
         self.assertEqual(
             [(v["chrom"], v["pos"]) for v in unclassified["variants"]],
@@ -358,6 +326,32 @@ class PersonalEffectPredictionTests(GenomiRuntimeTestCase):
         vus = call_operation(QUERY_OP, {"min_phred": 20.0, "clinvar_filter": "vus_or_conflicting"})
         self.assertEqual([(v["chrom"], v["pos"]) for v in vus["variants"]], [("chr1", 1000)])
         self.assertEqual(vus["variants"][0]["clinvar"]["clinvar_id"], "1001")
+
+        matches = self.work_dir / CLINVAR_MATCHES_NAME
+        matches.write_text("", encoding="utf-8")
+        blocked = call_operation(QUERY_OP, {"clinvar_filter": "unclassified_only"})
+        self.assertEqual(blocked["reason"], "clinvar_matches_required_for_clinvar_filter")
+
+    def test_prediction_filter_retains_distinct_classifications_of_one_allele(self) -> None:
+        self.install_avi(_AVI_V1_ROWS, version="avi-v1")
+        call_operation(MATCH_OP, {})
+        target = self.genomi_home / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(target, "wt", encoding="utf-8") as handle:
+            handle.write(
+                "##fileformat=VCFv4.2\n##fileDate=20260901\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "1\t1000\t1001\tA\tG\t.\t.\tALLELEID=1001;CLNSIG=Uncertain_significance\n"
+                "1\t1000\t1002\tA\tG\t.\t.\tALLELEID=1002;CLNSIG=Benign\n"
+            )
+        call_operation("clinvar.match_variants", {})
+        result = call_operation(QUERY_OP, {"clinvar_filter": "vus_or_conflicting"})
+        self.assertEqual(result["returned_variant_count"], 1)
+        records = result["variants"][0]["clinvar"]["records"]
+        self.assertCountEqual(
+            [(row["clinvar_id"], row["clinical_significance"]) for row in records],
+            [("1001", "Uncertain_significance"), ("1002", "Benign")],
+        )
 
     def test_pagination_and_cursor_validation(self) -> None:
         self.install_avi(_AVI_V1_ROWS, version="avi-2026.09")
@@ -766,6 +760,36 @@ class PersonalEffectPredictionTests(GenomiRuntimeTestCase):
         self.assertIn("personal_effect_prediction", gathered)
         self.assertEqual(gathered["personal_effect_prediction"]["phred"], 26.5)
         self.assertEqual(gathered["personal_effect_prediction"]["model"], "alphagenome_avi")
+
+    def test_prediction_evidence_and_followups_stay_with_the_requesting_profile(self) -> None:
+        from genomi.evidence import init_evidence_db
+
+        self.install_avi(_AVI_V1_ROWS, version="avi-v1")
+        call_operation(MATCH_OP, {})
+        init_evidence_db(Path(self.agi["evidence_db"]))
+        gather = "variant.gather_allele_context"
+        allele = {"chrom": "chr1", "pos": 1000, "ref": "A", "alt": "G"}
+        public = call_operation(gather, {**allele, "include_active_genome_index": False})
+        self.assertEqual(public["private_sample_context"]["genotype_support"]["count"], 0)
+        self.assertIsNone(public.get("personal_effect_prediction"))
+        recorded = call_operation(RECORD_OP, {"source": "alphagenome_avi"})
+        followup = recorded["evidence_envelope"]["next_actions"][0]
+        self.assertEqual(followup["params"]["finding_snapshot_id"], recorded["finding_snapshot"]["finding_snapshot_id"])
+
+        other = self.tmp_path / "second.vcf"
+        other.write_text(_SAMPLE_VCF.replace("SAMPLE1", "SAMPLE2").replace("0/1:35:99", "1/1:49:99"))
+        call_operation("genomi.parse_source", {"source": str(other)})
+        call_operation(MATCH_OP, {})
+        selected = runtime_context.active_agi_record()
+        self.assertNotEqual(self.agi["agi_id"], selected["agi_id"])
+        init_evidence_db(Path(selected["evidence_db"]))
+        for profile, depth in ((selected, 49), (self.agi, 35)):
+            result = call_operation(gather, {**allele, "agi_id": profile["agi_id"]})
+            self.assertEqual(result["personal_effect_prediction"]["observation"]["depth"], depth)
+        compared = call_operation(followup["operation"], followup["params"])
+        self.assertEqual(compared["comparison_state"], "library_unchanged_since_snapshot")
+        materialize = compared["evidence_envelope"]["next_actions"][0]
+        self.assertEqual(materialize["params"]["agi_id"], self.agi["agi_id"])
 
     def test_background_job_progress_reporting_during_matching(self) -> None:
         from genomi.runtime import background_jobs

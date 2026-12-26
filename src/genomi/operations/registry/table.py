@@ -15,171 +15,18 @@ from ...active_genome_index.active_genome_index import (
 )
 from ...active_genome_index.coordinate_build import AgiBuildMismatch
 from ...active_genome_index.reader import CappedCallset, MultipleSamples
-from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, single_snapshot_batch
+from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, check_snapshot, single_snapshot_batch
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
-from ...capabilities.research import intent_research
 from ...runtime.context.agi_access import AgiApprovalRequired
-from ...runtime.context.session_calls import record_completed_call
+from ...runtime.context.session_calls import approved_call_scope, record_completed_call
 from ...runtime.research_parameters import InvalidResearchParameter, research_parameters
 from ...runtime.job_context import requires_single_snapshot
 from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS, JOURNAL_LINKABLE_OPERATIONS
 from .discovery import capability_index, focused_skill_context, select_operations, unknown_operation_error
-from .coerce import _int, _list_str, _str, _with_defaults_applied
+from .coerce import _with_defaults_applied
 from . import session_gates
 from .errors import JsonObject, OperationError
 from .model import Operation
-from .handlers_agi_lifecycle import (
-    _genomi_approve_agi_access,
-    _genomi_assign_user_genome,
-    _genomi_clear_default_user,
-    _genomi_clear_selection,
-    _genomi_describe_context,
-    _genomi_list_agis,
-    _genomi_move_originals,
-    _genomi_remove_agi,
-    _genomi_rename_user,
-    _genomi_list_privacy_activity,
-    _genomi_revoke_agi_access,
-    _genomi_select_user,
-    _genomi_set_default_user,
-)
-from .handlers_intake import _genomi_parse_source
-from .handlers_preservation import (
-    _agi_reanalyze,
-    _agi_inspect_reads,
-    _agi_archive_originals,
-    _agi_extract_originals,
-    _agi_verify_integrity,
-    _agi_collect_archive,
-)
-from .handlers_portable import (
-    _agi_export_backup,
-    _agi_verify_backup,
-    _agi_restore_backup,
-    _agi_prepare_transfer,
-    _agi_export_transfer,
-    _agi_restore_transfer,
-)
-from .handlers_admin import (
-    _agi_migrate,
-    _genomi_install,
-    _genomi_invoke,
-    _genomi_search_indexes,
-    _genomi_set_response_profile,
-    _resources_libraries,
-    _resources_list,
-    _runtime_check_background_job,
-)
-from .handlers_evidence_updates import (
-    _evidence_updates_compare_finding_snapshot,
-    _evidence_updates_record_finding_snapshot,
-)
-from .handlers_health_markers import (
-    _health_markers_relate_measurements,
-    _health_markers_review_genome,
-    _health_markers_scan_markers,
-    _health_markers_list_domains,
-)
-from .handlers_rare_variants import (
-    _rare_variants_list_secondary_findings_genes,
-    _rare_variants_screen_secondary_findings,
-    _rare_variants_triage_candidates,
-)
-from .handlers_ancestry_prs import (
-    _ancestry_build_source_context,
-    _ancestry_check_sample_overlap,
-    _ancestry_estimate_population_context,
-    _ancestry_list_reference_panels,
-    _ancestry_project_pca,
-    _nutrigenomics_build_source_context,
-    _nutrigenomics_list_domains,
-    _nutrigenomics_retrieve_domain_markers,
-    _nutrigenomics_retrieve_variant_records,
-    _prs_build_source_context,
-    _prs_calculate_score,
-    _prs_check_score_overlap,
-    _prs_fetch_score_metadata,
-    _prs_import_reference_genotypes,
-    _prs_import_scoring_file,
-    _prs_list_imported_scores,
-    _prs_search_scores,
-)
-from .handlers_clinvar import _clinvar_match, _clinvar_scan
-from .handlers_research import (
-    _evidence_packet,
-    _evidence_record_research,
-    _evidence_query_research,
-    _evidence_search_research,
-    _fetch_source_records,
-    _inspect_publications,
-)
-from .handlers_evidence_phenotype import (
-    _cell_type_retrieve_canonical_markers,
-    _disease_compare_phenotype_evidence,
-    _disease_retrieve_clinical_drug_targets,
-    _drug_compare_target_evidence,
-    _evidence_gather_allele,
-    _evidence_gather_gene,
-    _gene_retrieve_primary_disease_associations,
-    _gwas_compare_trait_gene_evidence,
-    _pathway_retrieve_member_genes,
-    _phenotype_compare_gene_hpo_evidence,
-    _phenotype_normalize,
-    _population_fetch,
-    _region_retrieve_feature_annotation,
-    _risk_investigate,
-    _trait_retrieve_gene_records,
-)
-from .handlers_pgx import (
-    _clinpgx_lookup,
-    _fda_pgx_lookup,
-    _pgx_gene_requirements,
-    _pgx_lookup,
-    _pgx_medication_review,
-    _pgx_outside_call_prepare,
-    _pgx_outside_call_validate,
-    _pgx_pharmcat,
-    _pgx_pharmcat_import,
-    _pgx_pharmcat_preflight,
-    _pgx_pharmcat_status,
-)
-from .handlers_screen_journal import (
-    _journal_append_entry,
-    _journal_export_memory_artifact,
-    _journal_search_entries,
-    _journal_summarize_notebook,
-    _screen_answer_gene,
-    _screen_import_table_evidence_records,
-    _screen_query_geo,
-    _screen_retrieve_experiment_records,
-)
-from .handlers_sequence import (
-    _sequence_analyze,
-    _sequence_check_primers,
-    _sequence_find_orfs,
-    _sequence_kozak_context,
-    _sequence_match_reference_records,
-    _sequence_restriction_sites,
-    _sequence_translate,
-    _sequence_run_experiment_design_model,
-    _sequence_run_substitution_model,
-    _sequence_verify_protein_substitution,
-)
-from .handlers_vcf_variant import (
-    _agi_callability,
-    _agi_build_reference_pass,
-    _agi_genotype_support,
-    _agi_qc,
-    _agi_summary,
-    _variant_fetch_effect_predictions,
-    _variant_fetch_rsid_coordinates,
-    _variant_lookup,
-)
-from .handlers_variant_gene import _variant_find_gene_variants
-from .handlers_variant_predictions import (
-    _variant_materialize_effect_predictions,
-    _variant_query_effect_predictions,
-)
 
 
 _AGI_REFERENCE = "reference"
@@ -187,137 +34,131 @@ _AGI_VARIANT = "variant"
 
 
 OPERATIONS: list[Operation] = [
-    Operation('genomi.check_background_job', _runtime_check_background_job),
-    Operation('genomi.install', _genomi_install),
-    Operation('genomi.describe_context', _genomi_describe_context),
-    Operation('genomi.invoke', _genomi_invoke),
-    Operation('genomi.check_libraries', _resources_libraries),
-    Operation('genomi.list_resources', _resources_list),
-    Operation('genomi.search_indexes', _genomi_search_indexes),
-    Operation('active_genome_index.approve_access', _genomi_approve_agi_access),
-    Operation('active_genome_index.revoke_access', _genomi_revoke_agi_access),
-    Operation('active_genome_index.list', _genomi_list_agis),
-    Operation('active_genome_index.list_privacy_activity', _genomi_list_privacy_activity),
-    Operation('active_genome_index.migrate', _agi_migrate),
-    Operation('active_genome_index.archive_originals', _agi_archive_originals),
-    Operation('active_genome_index.extract_originals', _agi_extract_originals),
-    Operation('active_genome_index.verify_integrity', _agi_verify_integrity),
-    Operation('active_genome_index.collect_archive', _agi_collect_archive),
-    Operation('active_genome_index.export_backup', _agi_export_backup),
-    Operation('active_genome_index.verify_backup', _agi_verify_backup),
-    Operation('active_genome_index.restore_backup', _agi_restore_backup),
-    Operation('active_genome_index.prepare_transfer', _agi_prepare_transfer),
-    Operation('active_genome_index.export_transfer', _agi_export_transfer),
-    Operation('active_genome_index.restore_transfer', _agi_restore_transfer),
-    Operation('active_genome_index.inspect_reads', _agi_inspect_reads),
-    Operation('active_genome_index.reanalyze', _agi_reanalyze),
-    Operation('active_genome_index.move_originals', _genomi_move_originals),
-    Operation('active_genome_index.remove', _genomi_remove_agi),
-    Operation('active_genome_index.select_user', _genomi_select_user),
-    Operation('active_genome_index.rename_user', _genomi_rename_user),
-    Operation('active_genome_index.assign_user_genome', _genomi_assign_user_genome),
-    Operation('active_genome_index.set_default_user', _genomi_set_default_user),
-    Operation('genomi.set_response_profile', _genomi_set_response_profile),
-    Operation('active_genome_index.clear_default_user', _genomi_clear_default_user),
-    Operation('active_genome_index.clear_selection', _genomi_clear_selection),
-    Operation('genomi.parse_source', _genomi_parse_source),
-    Operation('active_genome_index.build_reference_pass', _agi_build_reference_pass),
-    Operation('active_genome_index.summarize', _agi_summary),
-    Operation('active_genome_index.classify_callset_qc', _agi_qc, agi_need=_AGI_REFERENCE),
-    Operation('active_genome_index.classify_genotype_support', _agi_genotype_support, agi_need=_AGI_REFERENCE),
-    Operation('active_genome_index.classify_region_callability', _agi_callability, agi_need=_AGI_REFERENCE),
-    Operation('variant.resolve', _variant_lookup),
-    Operation('variant.fetch_rsid_coordinates', _variant_fetch_rsid_coordinates),
-    Operation('variant.fetch_effect_predictions', _variant_fetch_effect_predictions),
-    Operation('variant.match_effect_predictions', _variant_materialize_effect_predictions, agi_need=_AGI_VARIANT),
-    Operation('variant.query_effect_predictions', _variant_query_effect_predictions, agi_need=_AGI_VARIANT),
-    Operation('variant.find_gene_variants', _variant_find_gene_variants, agi_need=_AGI_VARIANT),
-    Operation('clinvar.match_variants', _clinvar_match, agi_need=_AGI_VARIANT),
-    Operation('clinvar.scan_candidates', _clinvar_scan, agi_need=_AGI_VARIANT),
-    Operation('ancestry.list_reference_panels', _ancestry_list_reference_panels),
-    Operation('ancestry.check_sample_overlap', _ancestry_check_sample_overlap, agi_need=_AGI_REFERENCE),
-    Operation('ancestry.project_pca', _ancestry_project_pca, agi_need=_AGI_REFERENCE),
-    Operation('ancestry.estimate_population_context', _ancestry_estimate_population_context, agi_need=_AGI_REFERENCE),
-    Operation('ancestry.build_source_context', _ancestry_build_source_context),
-    Operation('prs.search_scores', _prs_search_scores),
-    Operation('prs.fetch_score_metadata', _prs_fetch_score_metadata),
-    Operation('prs.import_scoring_file', _prs_import_scoring_file),
-    Operation('prs.import_reference_genotypes', _prs_import_reference_genotypes),
-    Operation('prs.list_imported_scores', _prs_list_imported_scores),
-    Operation('prs.check_score_overlap', _prs_check_score_overlap, agi_need=_AGI_REFERENCE),
-    Operation('prs.calculate_score', _prs_calculate_score, agi_need=_AGI_REFERENCE),
-    Operation('prs.build_source_context', _prs_build_source_context),
-    Operation('health_markers.list_domains', _health_markers_list_domains),
-    Operation('health_markers.review_genome', _health_markers_review_genome, agi_need=_AGI_REFERENCE),
-    Operation('health_markers.scan_markers', _health_markers_scan_markers, agi_need=_AGI_REFERENCE),
-    Operation('evidence_updates.record_finding_snapshot', _evidence_updates_record_finding_snapshot, agi_need=_AGI_VARIANT),
-    Operation('evidence_updates.compare_finding_snapshot', _evidence_updates_compare_finding_snapshot, agi_need=_AGI_VARIANT),
-    Operation('health_markers.relate_measurements', _health_markers_relate_measurements, agi_need=_AGI_REFERENCE),
-    Operation('rare_variants.triage_candidates', _rare_variants_triage_candidates, agi_need=_AGI_VARIANT),
-    Operation('rare_variants.screen_secondary_findings', _rare_variants_screen_secondary_findings, agi_need=_AGI_REFERENCE),
-    Operation('rare_variants.list_secondary_findings_genes', _rare_variants_list_secondary_findings_genes),
-    Operation('nutrigenomics.list_domains', _nutrigenomics_list_domains),
-    Operation('nutrigenomics.build_source_context', _nutrigenomics_build_source_context),
-    Operation('nutrigenomics.retrieve_domain_markers', _nutrigenomics_retrieve_domain_markers),
-    Operation('nutrigenomics.retrieve_variant_records', _nutrigenomics_retrieve_variant_records),
-    Operation('gnomad.fetch_population_frequency', _population_fetch),
-    Operation('research.list_sources', lambda p: intent_research.source_catalog(target_type=p.get("target_type"), source_id=p.get("source_id"))),
-    Operation('research.build_target_packet', _evidence_packet),
-    Operation('variant.gather_allele_context', _evidence_gather_allele),
-    Operation('variant.gather_gene_context', _evidence_gather_gene),
-    Operation('phenotype.plan_risk_investigation', _risk_investigate),
-    Operation('phenotype.normalize_terms', _phenotype_normalize),
-    Operation('pathway.retrieve_members', _pathway_retrieve_member_genes),
-    Operation('cell_type.retrieve_markers', _cell_type_retrieve_canonical_markers),
-    Operation('region.retrieve_features', _region_retrieve_feature_annotation),
-    Operation('phenotype.retrieve_gene_disease_associations', _gene_retrieve_primary_disease_associations),
-    Operation('phenotype.compare_disease_evidence', _disease_compare_phenotype_evidence),
-    Operation('phenotype.compare_gene_hpo_evidence', _phenotype_compare_gene_hpo_evidence),
-    Operation('phenotype.compare_drug_target_evidence', _drug_compare_target_evidence),
-    Operation('phenotype.retrieve_disease_drug_targets', _disease_retrieve_clinical_drug_targets),
-    Operation('phenotype.retrieve_trait_gene_records', _trait_retrieve_gene_records),
-    Operation('sequence.analyze', _sequence_analyze),
-    Operation('sequence.match_reference', _sequence_match_reference_records),
-    Operation('sequence.translate', _sequence_translate),
-    Operation('sequence.find_orfs', _sequence_find_orfs),
-    Operation('sequence.find_restriction_sites', _sequence_restriction_sites),
-    Operation('sequence.classify_kozak', _sequence_kozak_context),
-    Operation('sequence.check_primers', _sequence_check_primers),
-    Operation('sequence.verify_protein_substitution', _sequence_verify_protein_substitution),
-    Operation('sequence.run_substitution_model', _sequence_run_substitution_model),
-    Operation('sequence.run_experiment_design_model', _sequence_run_experiment_design_model),
-    Operation('research.inspect_publications', _inspect_publications),
-    Operation('research.fetch_source_records', _fetch_source_records),
-    Operation('research.record', _evidence_record_research),
-    Operation('research.query', _evidence_query_research),
-    Operation('research.search', _evidence_search_research),
-    Operation('journal.append_entry', _journal_append_entry),
-    Operation('journal.search_entries', _journal_search_entries),
-    Operation('journal.summarize', _journal_summarize_notebook),
-    Operation('journal.export_memory', _journal_export_memory_artifact),
-    Operation('pharmacogenomics.describe_gene_requirements', _pgx_gene_requirements),
-    Operation('pharmacogenomics.review_medication', _pgx_medication_review),
-    Operation('pharmacogenomics.preflight_pharmcat', _pgx_pharmcat_preflight, agi_need=_AGI_REFERENCE),
-    Operation('pharmacogenomics.validate_outside_call_tsv', _pgx_outside_call_validate),
-    Operation('pharmacogenomics.import_pharmcat_artifacts', _pgx_pharmcat_import),
-    Operation('pharmacogenomics.prepare_outside_call_tsv', _pgx_outside_call_prepare),
-    Operation('pharmacogenomics.run_pharmcat', _pgx_pharmcat),
-    Operation('pharmacogenomics.check_pharmcat', _pgx_pharmcat_status),
-    Operation('pharmacogenomics.fetch_clinpgx', _clinpgx_lookup),
-    Operation('pharmacogenomics.fetch_fda_labels', _fda_pgx_lookup),
-    Operation('pharmacogenomics.fetch_pgxdb', _pgx_lookup),
-    Operation('gwas.compare_variant_associations', lambda p: intent_research.compare_gwas_variant_context(
-            _str(p, "phenotype"),
-            _list_str(p, "variants"),
-            association_limit=_int(p, "association_limit", 200),
-            api_url=p.get("api_url"),
-            semantic_context=p.get("semantic_context"),
-        )),
-    Operation('gwas.compare_gene_associations', _gwas_compare_trait_gene_evidence),
-    Operation('functional_genomics.retrieve_perturbation_records', _screen_retrieve_experiment_records),
-    Operation('functional_genomics.query_geo', _screen_query_geo),
-    Operation('functional_genomics.import_perturbation_table', _screen_import_table_evidence_records),
-    Operation('functional_genomics.compare_gene_perturbation', _screen_answer_gene),
+    Operation('genomi.check_background_job', 'handlers_admin._runtime_check_background_job'),
+    Operation('genomi.install', 'handlers_admin._genomi_install'),
+    Operation('genomi.describe_context', 'handlers_agi_lifecycle._genomi_describe_context'),
+    Operation('genomi.invoke', 'handlers_admin._genomi_invoke'),
+    Operation('genomi.check_libraries', 'handlers_admin._resources_libraries'),
+    Operation('genomi.list_resources', 'handlers_admin._resources_list'),
+    Operation('genomi.search_indexes', 'handlers_admin._genomi_search_indexes'),
+    Operation('active_genome_index.approve_access', 'handlers_agi_lifecycle._genomi_approve_agi_access'),
+    Operation('active_genome_index.revoke_access', 'handlers_agi_lifecycle._genomi_revoke_agi_access'),
+    Operation('active_genome_index.list', 'handlers_agi_lifecycle._genomi_list_agis'),
+    Operation('active_genome_index.list_privacy_activity', 'handlers_agi_lifecycle._genomi_list_privacy_activity'),
+    Operation('active_genome_index.migrate', 'handlers_admin._agi_migrate'),
+    Operation('active_genome_index.archive_originals', 'handlers_preservation._agi_archive_originals'),
+    Operation('active_genome_index.extract_originals', 'handlers_preservation._agi_extract_originals'),
+    Operation('active_genome_index.verify_integrity', 'handlers_preservation._agi_verify_integrity'),
+    Operation('active_genome_index.collect_archive', 'handlers_preservation._agi_collect_archive'),
+    Operation('active_genome_index.export_backup', 'handlers_portable._agi_export_backup'),
+    Operation('active_genome_index.verify_backup', 'handlers_portable._agi_verify_backup'),
+    Operation('active_genome_index.restore_backup', 'handlers_portable._agi_restore_backup'),
+    Operation('active_genome_index.prepare_transfer', 'handlers_portable._agi_prepare_transfer'),
+    Operation('active_genome_index.export_transfer', 'handlers_portable._agi_export_transfer'),
+    Operation('active_genome_index.restore_transfer', 'handlers_portable._agi_restore_transfer'),
+    Operation('active_genome_index.inspect_reads', 'handlers_preservation._agi_inspect_reads'),
+    Operation('active_genome_index.reanalyze', 'handlers_preservation._agi_reanalyze'),
+    Operation('active_genome_index.move_originals', 'handlers_agi_lifecycle._genomi_move_originals'),
+    Operation('active_genome_index.remove', 'handlers_agi_lifecycle._genomi_remove_agi'),
+    Operation('active_genome_index.select_user', 'handlers_agi_lifecycle._genomi_select_user'),
+    Operation('active_genome_index.rename_user', 'handlers_agi_lifecycle._genomi_rename_user'),
+    Operation('active_genome_index.assign_user_genome', 'handlers_agi_lifecycle._genomi_assign_user_genome'),
+    Operation('active_genome_index.set_default_user', 'handlers_agi_lifecycle._genomi_set_default_user'),
+    Operation('genomi.set_response_profile', 'handlers_admin._genomi_set_response_profile'),
+    Operation('active_genome_index.clear_default_user', 'handlers_agi_lifecycle._genomi_clear_default_user'),
+    Operation('active_genome_index.clear_selection', 'handlers_agi_lifecycle._genomi_clear_selection'),
+    Operation('genomi.parse_source', 'handlers_intake._genomi_parse_source'),
+    Operation('active_genome_index.build_reference_pass', 'handlers_vcf_variant._agi_build_reference_pass'),
+    Operation('active_genome_index.summarize', 'handlers_vcf_variant._agi_summary'),
+    Operation('active_genome_index.classify_callset_qc', 'handlers_vcf_variant._agi_qc', agi_need=_AGI_REFERENCE),
+    Operation('active_genome_index.classify_genotype_support', 'handlers_vcf_variant._agi_genotype_support', agi_need=_AGI_REFERENCE),
+    Operation('active_genome_index.classify_region_callability', 'handlers_vcf_variant._agi_callability', agi_need=_AGI_REFERENCE),
+    Operation('variant.resolve', 'handlers_vcf_variant._variant_lookup'),
+    Operation('variant.fetch_rsid_coordinates', 'handlers_vcf_variant._variant_fetch_rsid_coordinates'),
+    Operation('variant.fetch_effect_predictions', 'handlers_vcf_variant._variant_fetch_effect_predictions'),
+    Operation('variant.match_effect_predictions', 'handlers_variant_predictions._variant_materialize_effect_predictions', agi_need=_AGI_VARIANT),
+    Operation('variant.query_effect_predictions', 'handlers_variant_predictions._variant_query_effect_predictions', agi_need=_AGI_VARIANT),
+    Operation('variant.find_gene_variants', 'handlers_variant_gene._variant_find_gene_variants', agi_need=_AGI_VARIANT),
+    Operation('clinvar.match_variants', 'handlers_clinvar._clinvar_match', agi_need=_AGI_VARIANT),
+    Operation('clinvar.scan_candidates', 'handlers_clinvar._clinvar_scan', agi_need=_AGI_VARIANT),
+    Operation('ancestry.list_reference_panels', 'handlers_ancestry_prs._ancestry_list_reference_panels'),
+    Operation('ancestry.check_sample_overlap', 'handlers_ancestry_prs._ancestry_check_sample_overlap', agi_need=_AGI_REFERENCE),
+    Operation('ancestry.project_pca', 'handlers_ancestry_prs._ancestry_project_pca', agi_need=_AGI_REFERENCE),
+    Operation('ancestry.estimate_population_context', 'handlers_ancestry_prs._ancestry_estimate_population_context', agi_need=_AGI_REFERENCE),
+    Operation('ancestry.build_source_context', 'handlers_ancestry_prs._ancestry_build_source_context'),
+    Operation('prs.search_scores', 'handlers_ancestry_prs._prs_search_scores'),
+    Operation('prs.fetch_score_metadata', 'handlers_ancestry_prs._prs_fetch_score_metadata'),
+    Operation('prs.import_scoring_file', 'handlers_ancestry_prs._prs_import_scoring_file'),
+    Operation('prs.import_reference_genotypes', 'handlers_ancestry_prs._prs_import_reference_genotypes'),
+    Operation('prs.list_imported_scores', 'handlers_ancestry_prs._prs_list_imported_scores'),
+    Operation('prs.check_score_overlap', 'handlers_ancestry_prs._prs_check_score_overlap', agi_need=_AGI_REFERENCE),
+    Operation('prs.calculate_score', 'handlers_ancestry_prs._prs_calculate_score', agi_need=_AGI_REFERENCE),
+    Operation('prs.build_source_context', 'handlers_ancestry_prs._prs_build_source_context'),
+    Operation('health_markers.list_domains', 'handlers_health_markers._health_markers_list_domains'),
+    Operation('health_markers.review_genome', 'handlers_health_markers._health_markers_review_genome', agi_need=_AGI_REFERENCE),
+    Operation('health_markers.scan_markers', 'handlers_health_markers._health_markers_scan_markers', agi_need=_AGI_REFERENCE),
+    Operation('evidence_updates.record_finding_snapshot', 'handlers_evidence_updates._evidence_updates_record_finding_snapshot', agi_need=_AGI_VARIANT),
+    Operation('evidence_updates.compare_finding_snapshot', 'handlers_evidence_updates._evidence_updates_compare_finding_snapshot', agi_need=_AGI_VARIANT),
+    Operation('health_markers.relate_measurements', 'handlers_health_markers._health_markers_relate_measurements', agi_need=_AGI_REFERENCE),
+    Operation('rare_variants.triage_candidates', 'handlers_rare_variants._rare_variants_triage_candidates', agi_need=_AGI_VARIANT),
+    Operation('rare_variants.screen_secondary_findings', 'handlers_rare_variants._rare_variants_screen_secondary_findings', agi_need=_AGI_REFERENCE),
+    Operation('rare_variants.list_secondary_findings_genes', 'handlers_rare_variants._rare_variants_list_secondary_findings_genes'),
+    Operation('nutrigenomics.list_domains', 'handlers_ancestry_prs._nutrigenomics_list_domains'),
+    Operation('nutrigenomics.build_source_context', 'handlers_ancestry_prs._nutrigenomics_build_source_context'),
+    Operation('nutrigenomics.retrieve_domain_markers', 'handlers_ancestry_prs._nutrigenomics_retrieve_domain_markers'),
+    Operation('nutrigenomics.retrieve_variant_records', 'handlers_ancestry_prs._nutrigenomics_retrieve_variant_records'),
+    Operation('gnomad.fetch_population_frequency', 'handlers_evidence_phenotype._population_fetch'),
+    Operation('research.list_sources', 'handlers_research._research_list_sources'),
+    Operation('research.build_target_packet', 'handlers_research._evidence_packet'),
+    Operation('variant.gather_allele_context', 'handlers_evidence_phenotype._evidence_gather_allele', agi_need=_AGI_REFERENCE),
+    Operation('variant.gather_gene_context', 'handlers_evidence_phenotype._evidence_gather_gene', agi_need=_AGI_VARIANT),
+    Operation('phenotype.plan_risk_investigation', 'handlers_evidence_phenotype._risk_investigate'),
+    Operation('phenotype.normalize_terms', 'handlers_evidence_phenotype._phenotype_normalize'),
+    Operation('pathway.retrieve_members', 'handlers_evidence_phenotype._pathway_retrieve_member_genes'),
+    Operation('cell_type.retrieve_markers', 'handlers_evidence_phenotype._cell_type_retrieve_canonical_markers'),
+    Operation('region.retrieve_features', 'handlers_evidence_phenotype._region_retrieve_feature_annotation'),
+    Operation('phenotype.retrieve_gene_disease_associations', 'handlers_evidence_phenotype._gene_retrieve_primary_disease_associations'),
+    Operation('phenotype.compare_disease_evidence', 'handlers_evidence_phenotype._disease_compare_phenotype_evidence'),
+    Operation('phenotype.compare_gene_hpo_evidence', 'handlers_evidence_phenotype._phenotype_compare_gene_hpo_evidence'),
+    Operation('phenotype.compare_drug_target_evidence', 'handlers_evidence_phenotype._drug_compare_target_evidence'),
+    Operation('phenotype.retrieve_disease_drug_targets', 'handlers_evidence_phenotype._disease_retrieve_clinical_drug_targets'),
+    Operation('phenotype.retrieve_trait_gene_records', 'handlers_evidence_phenotype._trait_retrieve_gene_records'),
+    Operation('sequence.analyze', 'handlers_sequence._sequence_analyze'),
+    Operation('sequence.match_reference', 'handlers_sequence._sequence_match_reference_records'),
+    Operation('sequence.translate', 'handlers_sequence._sequence_translate'),
+    Operation('sequence.find_orfs', 'handlers_sequence._sequence_find_orfs'),
+    Operation('sequence.find_restriction_sites', 'handlers_sequence._sequence_restriction_sites'),
+    Operation('sequence.classify_kozak', 'handlers_sequence._sequence_kozak_context'),
+    Operation('sequence.check_primers', 'handlers_sequence._sequence_check_primers'),
+    Operation('sequence.verify_protein_substitution', 'handlers_sequence._sequence_verify_protein_substitution'),
+    Operation('sequence.run_substitution_model', 'handlers_sequence._sequence_run_substitution_model'),
+    Operation('sequence.run_experiment_design_model', 'handlers_sequence._sequence_run_experiment_design_model'),
+    Operation('research.inspect_publications', 'handlers_research._inspect_publications'),
+    Operation('research.fetch_source_records', 'handlers_research._fetch_source_records'),
+    Operation('research.record', 'handlers_research._evidence_record_research'),
+    Operation('research.query', 'handlers_research._evidence_query_research'),
+    Operation('research.search', 'handlers_research._evidence_search_research'),
+    Operation('journal.append_entry', 'handlers_screen_journal._journal_append_entry'),
+    Operation('journal.search_entries', 'handlers_screen_journal._journal_search_entries'),
+    Operation('journal.summarize', 'handlers_screen_journal._journal_summarize_notebook'),
+    Operation('journal.export_memory', 'handlers_screen_journal._journal_export_memory_artifact'),
+    Operation('pharmacogenomics.describe_gene_requirements', 'handlers_pgx._pgx_gene_requirements'),
+    Operation('pharmacogenomics.review_medication', 'handlers_pgx._pgx_medication_review'),
+    Operation('pharmacogenomics.preflight_pharmcat', 'handlers_pgx._pgx_pharmcat_preflight', agi_need=_AGI_REFERENCE),
+    Operation('pharmacogenomics.validate_outside_call_tsv', 'handlers_pgx._pgx_outside_call_validate'),
+    Operation('pharmacogenomics.import_pharmcat_artifacts', 'handlers_pgx._pgx_pharmcat_import'),
+    Operation('pharmacogenomics.prepare_outside_call_tsv', 'handlers_pgx._pgx_outside_call_prepare'),
+    Operation('pharmacogenomics.run_pharmcat', 'handlers_pgx._pgx_pharmcat'),
+    Operation('pharmacogenomics.check_pharmcat', 'handlers_pgx._pgx_pharmcat_status'),
+    Operation('pharmacogenomics.fetch_clinpgx', 'handlers_pgx._clinpgx_lookup'),
+    Operation('pharmacogenomics.fetch_fda_labels', 'handlers_pgx._fda_pgx_lookup'),
+    Operation('pharmacogenomics.fetch_pgxdb', 'handlers_pgx._pgx_lookup'),
+    Operation('gwas.compare_variant_associations', 'handlers_evidence_phenotype._gwas_compare_variant_context'),
+    Operation('gwas.compare_gene_associations', 'handlers_evidence_phenotype._gwas_compare_trait_gene_evidence'),
+    Operation('functional_genomics.retrieve_perturbation_records', 'handlers_screen_journal._screen_retrieve_experiment_records'),
+    Operation('functional_genomics.query_geo', 'handlers_screen_journal._screen_query_geo'),
+    Operation('functional_genomics.import_perturbation_table', 'handlers_screen_journal._screen_import_table_evidence_records'),
+    Operation('functional_genomics.compare_gene_perturbation', 'handlers_screen_journal._screen_answer_gene'),
 ]
 
 _OPERATION_BY_NAME = {operation.name: operation for operation in OPERATIONS}
@@ -375,6 +216,7 @@ def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: objec
         operation is None
         or operation.agi_need != _AGI_REFERENCE
         or not isinstance(result, dict)
+        or (name == "variant.gather_allele_context" and not result.get("agi_snapshot_id"))
         or result.get("coverage_state") == "out_of_scope_for_input"
         or "reference_pending" in result
     ):
@@ -410,15 +252,19 @@ def _read_the_genome(operation: Operation, result: object) -> bool:
     return any(access.startswith(("active_genome_index", "local_private")) for access in operation.data_access)
 
 
-def _approved_agi_id() -> str | None:
-    """The genome this chat may read, which a completed call is recorded against."""
-    from ...runtime.context.agi_access import active_accessible_agi_record
-
-    try:
-        approved = active_accessible_agi_record()
-    except Exception:  # noqa: BLE001 - the record of a call never changes its outcome
-        return None
-    return str(approved["agi_id"]) if approved and approved.get("agi_id") else None
+def _record_evidence(operation: Operation, params: JsonObject, result: object, *, withheld: bool) -> None:
+    """A missing or changed private pin must never produce a public receipt."""
+    agi = None
+    if not withheld and _read_the_genome(operation, result):
+        try:
+            agi = approved_call_scope()
+            if (agi is None or params.get("agi_id") not in (None, agi.agi_id)
+                    or params.get("include_known_active_genome_indexes")):
+                return
+            check_snapshot(agi.agi_snapshot_id)
+        except Exception:  # noqa: BLE001 - a receipt must not change the operation's outcome
+            return
+    record_completed_call(operation.name, params, result, agi=agi)
 
 
 def call_operation(name: str, params: JsonObject | None = None) -> JsonObject:
@@ -449,10 +295,7 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
             if withheld_for and isinstance(result, dict):
                 result = dict(result, genome_not_read={"reason": "outside_approved_read_targets", "read_targets": withheld_for})
             if name in JOURNAL_LINKABLE_OPERATIONS:
-                record_completed_call(
-                    name, safe_params, result,
-                    agi_id=_approved_agi_id() if not withheld_for and _read_the_genome(operation, result) else None,
-                )
+                _record_evidence(operation, safe_params, result, withheld=bool(withheld_for))
     except InvalidResearchParameter as exc:
         raise OperationError('invalid_params', str(exc)) from exc
     except OperationError:

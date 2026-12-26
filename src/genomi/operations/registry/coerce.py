@@ -5,7 +5,6 @@ from pathlib import Path
 from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.read_scope import bind_snapshot
 from ...runtime.job_context import require_job_revision
-from ...active_genome_index.source_intake.published import finish_publication
 from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
@@ -180,6 +179,8 @@ def _remember_source_result(
     set_default_user: bool = False,
     archive_seal=None,
 ) -> JsonObject:
+    from ...active_genome_index.source_intake.published import finish_publication
+
     try:
         active = runtime_context.set_active_agi_from_source(
             agi_intake_source_path,
@@ -279,36 +280,73 @@ def defaults_applied_for_call(operation_name: str, params: JsonObject | None = N
 
 
 def _pgx_include_active(params: JsonObject) -> bool:
-    return bool(params.get("db") or params.get("agi_path") or (
+    if "include_active_genome_index" in params:
+        return _bool(params, "include_active_genome_index", False)
+    return bool(params.get("agi_path") or params.get("agi_id") or (
         runtime_context.agi_access_approved() and runtime_context.active_agi_record() is not None
     ))
 
 
 def _standalone_research_db(params: JsonObject) -> bool:
     """An explicitly supplied standalone store has no session genome build."""
+    return bool(params.get("db")) and not approved_research_owner(params)
+
+
+def approved_research_owner(params: JsonObject) -> str | None:
+    """Derive ownership from an approved record. A caller-supplied path is not an owner."""
+    from .agi_access import resolve_agi_record
+
     db = _optional_path(params, "db")
     if db is None:
-        return False
-    active = runtime_context.active_accessible_agi_record() or {}
-    registered = _optional_path(active, "evidence_db")
-    return registered is None or db.resolve() != registered.resolve()
+        return None
+    record = resolve_agi_record(params, require_approved=True) or {}
+    registered = _optional_path(record, "evidence_db")
+    return record.get("agi_id") if registered and registered.resolve() == db.resolve() else None
+
+
+def _approved_research_db(params: JsonObject) -> bool:
+    return bool(approved_research_owner(params))
+
+
+def _risk_include_active(params: JsonObject) -> bool:
+    return _bool(params, "include_active_genome_index", False) or params.get("matches") not in (None, "")
 
 
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
+    if operation_name == "gnomad.fetch_population_frequency" and parameter == "dataset":
+        from ...evidence.gnomad_dataset import population_dataset
+
+        return population_dataset(_str(params, "genome_build", "GRCh38"))
+    if operation_name == "prs.check_score_overlap" and parameter == "offset" and "cursor" in params:
+        return _SKIP_DEFAULT
+    if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":
+        if params.get("include_active_genome_index") is False:
+            return "GRCh38"
+        if not any(params.get(key) for key in ("matches", "agi_id", "include_active_genome_index")) and _standalone_research_db(params):
+            return "GRCh38"
     if operation_name == "research.query" and parameter == "genome_build":
-        if params.get("scope") != "private" or _standalone_research_db(params):
+        if params.get("scope") == "shared" or (
+            not params.get("scope") and not _approved_research_db(params)
+        ) or _standalone_research_db(params):
+            return "GRCh38"
+    if operation_name == "research.build_target_packet" and parameter == "genome_build":
+        if not _approved_research_db(params):
             return "GRCh38"
     if operation_name == "variant.resolve" and parameter == "include_active_genome_index":
         named_agi = params.get("agi_id")
         return runtime_context.agi_access_approved() and not bool(named_agi)
-    if operation_name == "phenotype.plan_risk_investigation" and parameter == "include_active_genome_index":
-        return params.get("matches") not in (None, "")
+    if operation_name == "phenotype.plan_risk_investigation":
+        if parameter == "include_active_genome_index":
+            return _risk_include_active(params)
+        if parameter == "genome_build" and not _risk_include_active(params):
+            return "GRCh38"
     if operation_name == "pharmacogenomics.review_medication" and parameter == "include_active_genome_index":
         return _pgx_include_active(params)
     if operation_name == "pharmacogenomics.review_medication" and parameter == "genome_build":
-        if not any(params.get(key) for key in ("db", "matches", "agi_path", "include_known_active_genome_indexes")):
-            if not params.get("include_active_genome_index", _pgx_include_active(params)):
-                return "GRCh38"
+        if not _pgx_include_active(params) and (
+            "include_active_genome_index" in params or not params.get("include_known_active_genome_indexes")
+        ):
+            return "GRCh38"
     if operation_name == "journal.append_entry":
         if parameter == "scope":
             from ...capabilities.journal import journal

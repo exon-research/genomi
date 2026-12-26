@@ -6,24 +6,31 @@ readings taken against different releases can be compared record by record.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
-from ...evidence.store.candidate_scoring import _candidate_evidence_groups
-from ...evidence.store.constants import CONFLICTING_CLINSIG
-from ...evidence.store.helpers import _gene_symbols, _iter_jsonl
+from ...active_genome_index.array_genotypes import SUPPORTED_ARRAY_BASES
+from ...active_genome_index.observations import (
+    called_indices,
+    format_observed_genotype,
+    is_non_ref_placeholder,
+    normalize_allele,
+    observed_alleles_from_vcf_genotype,
+)
+from ...clinvar_match_model import MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+from ...evidence.store.candidate_calls import resolve_sample_calls, sample_identifiers
+from ...evidence.store.candidate_records import _candidate_evidence_groups
+from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
 from ...runtime.libraries import manager as library_manager
 from ..variant.variant_lookup.parsing import _clean_chrom
 from . import static_annotation
 from .static_annotation.cache import library_name_for_clinvar
 
 JsonObject = dict[str, Any]
-
-# ClinVar renamed this term in 2024; both labels state the same classification.
-_RENAMED_SIGNIFICANCE = {"Conflicting_interpretations_of_pathogenicity": CONFLICTING_CLINSIG}
 
 
 def release_date(value: str | None) -> date | None:
@@ -81,6 +88,7 @@ def read_carried_classifications(
     if not release.get("record_count") or release.get("max_records") is not None:
         return unavailable("incomplete_clinvar_release")
     classifications: dict[str, JsonObject] = {}
+    observations: dict[str, list[JsonObject]] = {}
     count = 0
     for match in _iter_jsonl(Path(str(materialized["output"]))):
         count += 1
@@ -90,8 +98,15 @@ def read_carried_classifications(
         key, record = _variation_key(clinvar), _classification(match)
         if classifications.setdefault(key, record) != record:
             return unavailable("ambiguous_variation_identity")
+        observations.setdefault(key, []).append({
+            "sample_variant": match["sample_variant"], "match_provenance": match["match_provenance"],
+        })
     if count != materialized["stats"]["written_records"]:
         return unavailable("incomplete_match_records")
+    # Verify the release identity independently of source row ordering, aliases
+    # and GT indices. A contradictory sample call qualifies just its own finding.
+    for key, record in classifications.items():
+        record.update(_sample_reading(observations.pop(key)))
     reading: JsonObject = {
         "status": "completed",
         "library": library,
@@ -101,17 +116,6 @@ def read_carried_classifications(
     if installed.get("retrieved_at_utc"):
         reading["library_retrieved_at"] = installed["retrieved_at_utc"]
     return reading
-
-
-def canonical_significance(clinical_significance: str | None) -> str:
-    """A ClinVar significance label that compares equal across releases that spell it differently."""
-
-    components = sorted(
-        _RENAMED_SIGNIFICANCE.get(component.strip(), component.strip())
-        for component in str(clinical_significance or "").split("|")
-        if component.strip()
-    )
-    return "|".join(components)
 
 
 def evidence_groups(clinical_significance: str | None) -> list[str]:
@@ -126,6 +130,91 @@ def _variation_key(clinvar: JsonObject) -> str:
     return f"{clinvar.get('chrom')}-{clinvar.get('pos')}-{clinvar.get('ref')}-{clinvar.get('alt')}"
 
 
+def unmapped_carried_indices(record: JsonObject) -> list[int]:
+    """Complete GT for a carried allele whose original ALT vector was not saved."""
+    target = record.get("alt")
+    if (
+        record.get("genotype_alts") or record.get("observed_genotypes")
+        or record.get("sample_call_state") not in (None, "concordant")
+        or not target or target == "." or "," in target or is_non_ref_placeholder(target)
+        or record.get("match_basis") == MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+    ):
+        return []
+    return called_indices(record.get("genotype") or "", None)
+
+
+def _letter_genotype(gt: str, *, array: bool) -> str | None:
+    """Normalize stored allele calls without treating an unresolved GT index as a base."""
+    if array and gt.isalpha():
+        if len(gt) > 2:
+            return None
+        gt = "/".join(gt)
+    copies = gt.lstrip("/|").replace("|", "/").split("/")
+    if any(base in {"", "."} or base.isdecimal() or is_non_ref_placeholder(base) for base in copies):
+        return None
+    if array and any(base.upper() not in SUPPORTED_ARRAY_BASES for base in copies):
+        return None
+    if "|" in gt:
+        return re.sub(r"[^|/]+", lambda match: normalize_allele(match.group()), gt)
+    return "/".join(sorted(map(normalize_allele, copies)))
+
+
+def observed_genotypes(record: JsonObject) -> list[str]:
+    """Return measured alleles in comparable form, or abstain on incomplete calls."""
+    if record.get("sample_call_state") not in (None, "concordant"):
+        return []
+    array = record.get("match_basis") == MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+    if stored := record.get("observed_genotypes"):
+        # Each concordant observation may have come from a different ALT vector.
+        # Numeric indices cannot be decoded using just the displayed call's key.
+        observations = set()
+        for gt in stored:
+            if not (letters := _letter_genotype(gt, array=array)):
+                return []
+            observations.add(letters)
+        return sorted(observations)
+    gt = record.get("genotype")
+    if not gt:
+        return []
+    if array or gt[0].isalpha():
+        letters = _letter_genotype(gt, array=True)
+        return [letters] if letters else []
+    alts = ",".join(record.get("genotype_alts") or []) or record.get("alt")
+    copies = observed_alleles_from_vcf_genotype(record.get("ref"), alts, gt)
+    if not copies and (indices := unmapped_carried_indices(record)):
+        # A single distinct non-reference index has to be the carried ALT.
+        # This identifies its copies and phase without filling in other ALTs.
+        if len(set(indices) - {0}) == 1 and record.get("ref") not in (None, "", "."):
+            copies = [normalize_allele(record["alt" if i else "ref"]) for i in indices]
+    if not copies:
+        return []
+    return [format_observed_genotype(gt, copies) if "|" in gt else "/".join(sorted(copies))]
+
+
+def _sample_reading(matches: list[JsonObject]) -> JsonObject:
+    sample, provenance = resolve_sample_calls(matches)
+    result: JsonObject = {"match_basis": provenance["primary_match_basis"], **sample_identifiers(sample)}
+    if sample.get("genotype"):
+        result["genotype"] = sample["genotype"]
+    if provenance.get("sample_call_state") == "concordant":
+        # Preserve the complete set of observed calls for history. A stricter
+        # quality floor may select a different row to display for this allele.
+        observations = {
+            gt for call in provenance["sample_calls"]
+            for gt in observed_genotypes({
+                "genotype": call.get("genotype"), "ref": sample.get("ref"),
+                "alt": call.get("agi_record_alt") or call.get("source_record_alt") or sample.get("alt"),
+            })
+        }
+        if observations:
+            result["observed_genotypes"] = sorted(observations)
+    if state := provenance.get("sample_call_state"):
+        result["sample_call_state"] = state
+    if "locus_issues" in provenance:
+        result["locus_issues"] = provenance["locus_issues"]
+    return result
+
+
 def _classification(match: JsonObject) -> JsonObject:
     sample = match["sample_variant"]
     clinvar = match["clinvar"]
@@ -134,17 +223,20 @@ def _classification(match: JsonObject) -> JsonObject:
     classification = {
         "clinvar_id": clinvar.get("clinvar_id"),
         "allele_id": clinvar.get("allele_id"),
-        "match_basis": (match.get("match_provenance") or {}).get("match_basis"),
         # Source formats name chromosomes "1" or "chr1"; one genome position reads the same from either.
         "chrom": _clean_chrom(sample.get("chrom")),
         "pos": sample.get("pos"),
         "ref": allele.get("ref"),
         "alt": allele.get("alt"),
-        "rsid": sample.get("id"),
-        "genotype": sample.get("genotype"),
         "genes": sorted(_gene_symbols(clinvar.get("gene_info") or "")),
         "conditions": clinvar.get("conditions"),
         "clinical_significance": clinvar.get("clinical_significance"),
         "review_status": clinvar.get("review_status"),
     }
-    return {key: value for key, value in classification.items() if value not in (None, "", [])}
+    result = {key: value for key, value in classification.items() if value not in (None, "", [])}
+    # Keep an explicit null when the release supplied no identifiers. Snapshots
+    # from versions predating identifier capture have no such key.
+    if "condition_identifiers" in clinvar:
+        value = clinvar["condition_identifiers"]
+        result["condition_identifiers"] = None if value in ("", ".") else value
+    return result

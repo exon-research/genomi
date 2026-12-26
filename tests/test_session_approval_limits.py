@@ -226,7 +226,7 @@ def lookups(monkeypatch):
 
     frequency = table.get_operation("gnomad.fetch_population_frequency")
     monkeypatch.setitem(
-        table._OPERATION_BY_NAME, frequency.name, dataclasses.replace(frequency, handler=lookup)
+        table._OPERATION_BY_NAME, frequency.name, dataclasses.replace(frequency, implementation=lookup)
     )
     return sent
 
@@ -321,7 +321,7 @@ def test_under_read_targets_an_operation_that_declares_no_genome_read_still_gets
 
     pathway = table.get_operation("pathway.retrieve_members")
     monkeypatch.setitem(
-        table._OPERATION_BY_NAME, pathway.name, dataclasses.replace(pathway, handler=reads_the_genome_undeclared)
+        table._OPERATION_BY_NAME, pathway.name, dataclasses.replace(pathway, implementation=reads_the_genome_undeclared)
     )
     request = {"pathway_id_or_name": "R-HSA-70635"}
     assert call_operation("pathway.retrieve_members", request)["genome_approved"] is True
@@ -490,7 +490,7 @@ def test_the_person_can_list_what_they_approved_and_which_lookups_ran_without_th
         def unavailable(params):
             raise OperationError("source_unavailable", "gnomAD did not answer.")
 
-        patch.setitem(table._OPERATION_BY_NAME, operation.name, dataclasses.replace(operation, handler=unavailable))
+        patch.setitem(table._OPERATION_BY_NAME, operation.name, dataclasses.replace(operation, implementation=unavailable))
         assert refused("gnomad.fetch_population_frequency", request).code == "source_unavailable"
     assert listed(limit=2) == [
         {"kind": "public_lookup_failed", "operation": operation.name, "outcome": "source_unavailable", "in_this_chat": True},

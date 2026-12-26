@@ -31,6 +31,35 @@ from tests.support.capabilities.external_layers import (
 
 
 class ExternalClinvarContextTests(EvidenceImportTestBase):
+    def test_gene_lookup_observes_the_same_identity_before_and_after_index_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "genes.vcf"
+            db = Path(tmp) / "genes.sqlite"
+            source.write_text(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "1\t100\t1\tA\tG\t.\t.\tGENEINFO=LOC:ALPHA:555|SECOND:32;CLNSIG=Pathogenic\n"
+                "1\t101\t2\tC\tT\t.\t.\tGENEINFO=LOC:102;CLNSIG=Likely_pathogenic\n"
+            )
+            import_clinvar_vcf(source, db, source_version="fixture")
+
+            def observed(gene: str) -> list[int]:
+                summary = fetch_gene_evidence(gene, db)["clinvar_gene"]
+                return [row["pos"] for row in summary["compact_records"]]
+
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+            self.assertEqual(build_clinvar_gene_index(db)["gene_links"], 3)
+            with connect_sqlite(db) as connection:
+                connection.execute("update clinvar_variant_genes set gene_symbol='LOC' where gene_symbol='LOC:ALPHA'")
+                connection.execute("update metadata set value='{}' where key='clinvar_gene_index'")
+                connection.commit()
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(build_clinvar_gene_index(db)["status"], "completed")
+            self.assertEqual(build_clinvar_gene_index(db)["status"], "cached")
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+
     def test_clinvar_match_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"
@@ -103,6 +132,14 @@ class ExternalClinvarContextTests(EvidenceImportTestBase):
             self.assertTrue(Path(summary["output"]).exists())
             cached_summary = summarize_clinvar_matches(output, Path(tmp) / "summary.json")
             self.assertEqual(cached_summary["status"], "cached")
+            # Old summaries can preserve obsolete gene labels even when input bytes match.
+            manifest = Path(summary["manifest_path"])
+            meta = json.loads(manifest.read_text())
+            meta.pop("rule_set_version", None)
+            manifest.write_text(json.dumps(meta))
+            regenerated = summarize_clinvar_matches(output, Path(tmp) / "summary.json")
+            self.assertNotEqual(regenerated["status"], "cached")
+            self.assertEqual(regenerated["total_clinvar_match_records"], 2)
 
             annotations = build_clinvar_annotation_index(output, Path(tmp) / "annotations.json")
             self.assertEqual(annotations["summary"]["total_match_records"], 2)
@@ -325,6 +362,13 @@ class ExternalClinvarContextTests(EvidenceImportTestBase):
             create_active_genome_index(vcf, index)
             reader = open_reader(index, need=ActiveGenomeIndexNeed.VARIANT, genome_build="GRCh38")
             annotations = build_clinvar_rsid_annotation_index(reader, db, tmp_path / "rsid-annotations.json")
+            manifest = Path(annotations["manifest_path"])
+            previous = json.loads(manifest.read_text())
+            previous["rule_set_version"] = "clinvar-rsid-annotation-v2"
+            manifest.write_text(json.dumps(previous))
+            revised = build_clinvar_rsid_annotation_index(reader, db, tmp_path / "rsid-annotations.json")
+            self.assertNotEqual(revised["status"], "cached")
+            self.assertEqual(revised["annotations"], annotations["annotations"])
 
         self.assertEqual(rsid_index["rsid_links"], 1)
         self.assertEqual(annotations["summary"]["matched_rsids"], 1)

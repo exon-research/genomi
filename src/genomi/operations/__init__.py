@@ -1,17 +1,30 @@
-from __future__ import annotations
+"""The operation catalog, disclosure API and invocation entry point."""
 
-import sys
-import types
-
-from . import registry as _registry
-
-
-class _OperationsModule(types.ModuleType):
-    def __setattr__(self, name: str, value: object) -> None:
-        setattr(_registry, name, value)
-        super().__setattr__(name, value)
-
-
-sys.modules[__name__].__class__ = _OperationsModule
-__all__ = [name for name in dir(_registry) if not name.startswith("__")]
-globals().update({name: getattr(_registry, name) for name in __all__})
+from .catalog import TOOL_CATALOG_FILENAME, load_tool_catalog
+from .registry import (
+    CAPABILITY_ENTRY_OPERATION_NAMES,
+    CAPABILITY_ENTRY_OPERATIONS,
+    CAPABILITY_METADATA,
+    CAPABILITY_ORDER,
+    DIRECT_CAPABILITIES,
+    EVIDENCE_PRODUCING_OPERATIONS,
+    JOURNAL_ENTRY_TYPES,
+    LOCAL_SOURCE_DEPENDENCIES,
+    NAMESPACE_ORDER,
+    OPERATIONS,
+    TOOL_CATALOG,
+    TOOL_CATALOG_OPERATIONS,
+    WRITE_OPERATIONS,
+    JsonObject,
+    Operation,
+    OperationError,
+    OperationHandler,
+    all_operations,
+    call_operation,
+    defaults_applied_for_call,
+    get_operation,
+    list_operations,
+    load_params,
+    operation_discovery_payload,
+    require_params_in_input_schema,
+)

@@ -5,11 +5,14 @@ from __future__ import annotations
 APPEND_ONLY_TABLES = {
     "journal_evidence_links": ("link_id",),
     "journal_link_genomes": ("link_id",),
+    "journal_transferred_calls": ("link_id",),
+    "journal_session_link_snapshots": ("link_id",),
     "journal_parallel_revisions": ("entry_id",),
     "journal_amendments": ("amendment_id",),
     "journal_entry_citations": ("entry_id", "cited_entry_id"),
     "journal_entry_genome_snapshots": ("entry_id",),
     "journal_genome_snapshot_copies": ("agi_snapshot_id",),
+    "journal_corrected_measurements": ("agi_snapshot_id",),
     "journal_entry_keys": ("notebook_id", "deduplication_key"),
 }
 
@@ -28,6 +31,15 @@ ENTRY_CONTENT_COLUMNS = (
 )
 
 STANDING_SCHEMA = """
+create table if not exists journal_transferred_calls (
+  link_id text primary key references journal_evidence_links(link_id)
+) without rowid;
+
+create table if not exists journal_session_link_snapshots (
+  link_id text primary key references journal_link_genomes(link_id),
+  agi_snapshot_id text not null
+) without rowid;
+
 create table if not exists journal_entry_citations (
   entry_id text not null references journal_entries(entry_id),
   cited_entry_id text not null references journal_entries(entry_id),
@@ -44,6 +56,10 @@ create table if not exists journal_entry_genome_snapshots (
 create table if not exists journal_genome_snapshot_copies (
   agi_snapshot_id text primary key,
   copied_from_agi_snapshot_id text not null
+) without rowid;
+
+create table if not exists journal_corrected_measurements (
+  agi_snapshot_id text primary key references journal_genome_snapshot_copies(agi_snapshot_id)
 ) without rowid;
 
 create table if not exists journal_entry_keys (

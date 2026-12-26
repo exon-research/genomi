@@ -10,7 +10,7 @@ from typing import Any
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ..variant.effect_prediction import personal_store
 from ..variant.effect_prediction.models import ALPHAGENOME_AVI, ALPHAGENOME_AVI_LIBRARY
-from .sample_support import attach_current_support_for_rows
+from .sample_support import attach_current_support_for_rows, call_thresholds
 
 JsonObject = dict[str, Any]
 
@@ -193,6 +193,7 @@ def prediction_page_position(
         snapshot_id,
         agi_snapshot_id,
         limit,
+        sorted(call_thresholds().items()),
         reading["library"],
         reading["library_version"],
         reading.get("source_fingerprint"),

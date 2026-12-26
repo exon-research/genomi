@@ -10,7 +10,13 @@ from .agi_access import agi_access_approved
 from .agi_originals import original_digests
 from .agi_registry import _register_agi_revision, require_registered_agi_revision
 from .normalize import AGI_ACCESS_KEY, JsonObject, _normalize_agi_record, _now
-from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
+from .storage import (
+    agi_revision_unpublished,
+    context_authority_lock,
+    load_context,
+    load_registry,
+    save_context_and_registry,
+)
 
 
 def _target(agi_snapshot_id, context, registry):
@@ -31,7 +37,8 @@ def _target(agi_snapshot_id, context, registry):
     pinned = require_registered_agi_revision(run)
     for key in ("agi_artifact_sha256", "agi_build_revision", "agi_snapshot_created_at",
                 "source_content_sha256", "agi_schema_version", "genome_build",
-                "agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256"):
+                "agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256",
+                "agi_origin_measurements_changed"):
         if run.get(key) != pinned.get(key):
             raise MigrationBlocked("agi_revision_pin_mismatch")
     digests = set(original_digests(run))
@@ -77,7 +84,7 @@ def migrate_agi(agi_snapshot_id: str) -> JsonObject:
             if staged is None:
                 return {"status": "completed", "migration": "already_current", "agi_snapshot_id": agi_snapshot_id}
             publish, counts = staged
-            with publish() as revision:
+            with publish(unpublished=agi_revision_unpublished) as revision:
                 updated = _normalize_agi_record({
                     **run, **revision,
                     "genome_build": run.get("genome_build") or revision["genome_build"],
@@ -85,9 +92,15 @@ def migrate_agi(agi_snapshot_id: str) -> JsonObject:
                     "updated_at": _now(),
                 })
                 _register_agi_revision(registry, updated)
-            registry["agis"][run["agi_id"]] = updated
-            context["agis"][run["agi_id"]] = updated
-            save_context_and_registry(context, registry)
+                # The relation must survive a crash between the registry and session writes.
+                # It describes this revision only. A later build cannot inherit it.
+                registry["agi_revisions"][updated["agi_snapshot_id"]]["agi_migration"] = {
+                    "previous_agi_snapshot_id": agi_snapshot_id,
+                    "revised_measurements": counts.get("revised_measurements", 0),
+                }
+                registry["agis"][run["agi_id"]] = updated
+                context["agis"][run["agi_id"]] = updated
+                save_context_and_registry(context, registry)
             return {
                 "status": "completed", "migration": "migrated",
                 "previous_agi_snapshot_id": agi_snapshot_id,

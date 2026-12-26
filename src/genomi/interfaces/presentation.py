@@ -29,7 +29,6 @@ MAX_LIST_ITEMS = 25
 MAX_SCALAR_LIST_ITEMS = 200
 # Depth of a list held directly by the result (1) or by one of its top-level objects (2).
 _RECORD_LIST_DEPTH = 2
-CLINVAR_SCAN_TABLE_ROWS = 72
 _EMBEDDED_LOCAL_PATH_RE = re.compile(
     r"(?P<prefix>^|[\s=([{'\"`])"
     r"(?P<path>\$GENOMI_HOME/[^\s,;)'\"`]+|~/[^\s,;)'\"`]+|/(?=[^/\s,;)'\"`]+/)[^\s,;)'\"`]+)"
@@ -178,7 +177,7 @@ def _present_pgx_medication_review(result: JsonObject) -> JsonObject:
         ),
         "public_evidence": _compact_public_evidence(public_evidence),
         "sample_evidence": _compact_sample_evidence(sample_evidence),
-        "medication_review_matrix": _compact_pgx_matrix(result.get("medication_review_matrix")),
+        "medication_review_matrix": _compact_pgx_matrix(result.get("medication_review_matrix"), result.get("evidence_matrix")),
         "answer_support": _compact_answer_support(answer_support),
         "unanswered_answer_components": result.get("unanswered_answer_components") or [],
     })
@@ -331,10 +330,10 @@ def _fields_beyond_matrix_row(entry: JsonObject, rows: dict[str, JsonObject]) ->
 def _present_clinvar_scan(result: JsonObject) -> JsonObject:
     if "candidates_by_evidence_group" not in result:
         return _present_generic("clinvar.scan_candidates", result)
-    payload = _select(result, ("evidence_envelope", "defaults_applied", "selection", "rule_set_version", "next_actions"))
+    payload = _select(result, ("evidence_envelope", "defaults_applied", "rule_set_version"))
     if "clinvar_compaction" in result:
         payload["clinvar_compaction"] = result["clinvar_compaction"]
-    payload.update(inventory_table(result, row_budget=CLINVAR_SCAN_TABLE_ROWS))
+    payload.update(inventory_table(result))
     # The groups have already been bounded, including single-group deep dives.
     groups = payload.pop("candidates_by_evidence_group")
     presented = _present_generic("clinvar.scan_candidates", payload)
@@ -523,10 +522,21 @@ _PGX_MATRIX_ROW_FIELDS = (
 )
 
 
-def _compact_pgx_matrix(value: object) -> JsonObject | None:
+def _compact_pgx_matrix(value: object, evidence_matrix: object) -> JsonObject | None:
     if not isinstance(value, dict):
         return None
     rows = [row for row in value.get("rows") or [] if isinstance(row, dict)]
+    # Stored records are already bounded by the review limit. Keep one citation
+    # per referenced ID, without copying local artifacts or capture metadata.
+    stored_ids = {key for row in rows for key in row.get("stored_research_evidence_ids") or []}
+    sources = {}
+    for item in _select(evidence_matrix, ("items",)).get("items") or []:
+        if not isinstance(item, dict) or item.get("evidence_id") not in stored_ids:
+            continue
+        citation = _select(item.get("source"), ("title", "url", "type", "store"))
+        sources[item["evidence_id"]] = _compact_shallow_scalar_dict(
+            {key: text for key, text in citation.items() if isinstance(text, str)}
+        )
     return _drop_none(
         {
             "policy_id": value.get("policy_id"),
@@ -539,7 +549,8 @@ def _compact_pgx_matrix(value: object) -> JsonObject | None:
             # What a personal reading of any row still requires; the review sets it
             # once for all rows.
             "clinical_boundary": next((row["clinical_boundary"] for row in rows if row.get("clinical_boundary")), None),
-            "rows": [_stated_fields(_select(row, _PGX_MATRIX_ROW_FIELDS)) for row in rows],
+            "stored_research_sources": sources or None,
+            "rows": [_compact_generic_value(_stated_fields(_select(row, _PGX_MATRIX_ROW_FIELDS))) for row in rows],
         }
     )
 
@@ -875,6 +886,14 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
                 compact[str(key)] = item
                 continue
             if _omit_key(str(key)) or _is_local_path_value(item):
+                continue
+            # Gene records and their annotation conflicts are source evidence.
+            # Preserve each complete set while applying the usual path redaction.
+            if (key == "reported_genes" and "clinvar_id" in value) or (
+                key in {"matches", "conflicting_annotations", "matched_hpo_ids"}
+                and value.get("source") == "HPO gene annotations"
+            ):
+                compact[str(key)] = _compact_generic_value(item)
                 continue
             compact[str(key)] = _compact_generic_value(item, depth=depth + 1)
         return compact

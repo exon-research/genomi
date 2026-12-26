@@ -15,7 +15,7 @@ from typing import Any
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
 from ...runtime.sqlite_support import connect_readonly_sqlite, connect_sqlite
-from .constants import CLINVAR_RSID_INDEX_RULE_SET_VERSION
+from .constants import CLINVAR_GENE_INDEX_RULE_SET_VERSION, CLINVAR_RSID_INDEX_RULE_SET_VERSION
 from .helpers import (
     _clinvar_rsids,
     _gene_symbols,
@@ -165,7 +165,7 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
             "clinvar_source_header": header,
             "clinvar_max_records": None,
             "clinvar_imported_at": imported_at,
-            "clinvar_gene_index": indexed,
+            "clinvar_gene_index": {**indexed, "rule_set_version": CLINVAR_GENE_INDEX_RULE_SET_VERSION},
             "clinvar_rsid_index": {**indexed, "rule_set_version": CLINVAR_RSID_INDEX_RULE_SET_VERSION},
             "clinvar_counts": {
                 "records": scanned, "alleles": alleles, "gene_links": genes, "rsid_links": rsids,
@@ -183,6 +183,12 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
 
 def index_metadata(db: sqlite3.Connection, schema: str) -> dict[str, Any]:
     return {key: json.loads(value) for key, value in db.execute(f"select key, value from {schema}.metadata")}
+
+
+def current_gene_index(metadata: dict[str, Any]) -> bool:
+    """An older public release remains readable even when its derived links need rebuilding."""
+    links = metadata.get("clinvar_gene_index")
+    return isinstance(links, dict) and links.get("rule_set_version") == CLINVAR_GENE_INDEX_RULE_SET_VERSION
 
 
 def validate_index(metadata: dict[str, Any], build: str, digest: str) -> bool:

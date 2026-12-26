@@ -13,8 +13,10 @@ from ....active_genome_index.observations import observed_alleles_from_record
 from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
 from ....evidence.store.clinvar_release import installed_release, stored_release
-from ....runtime.context.agi_access import open_approved_agi_revision
+from ....evidence.store.research_scope import latest_findings
+from ....runtime.context.agi_access import open_approved_agi_revision, session_read_targets
 from ....runtime.libraries import manager as library_manager
+from ...health_markers.actions import public_marker_actions
 from ..effect_evidence import effect_evidence_actions
 from .parsing import _chrom_aliases, _dedupe_records
 from .queries import (
@@ -129,7 +131,7 @@ def _public_context(
             population_frequencies,
             ("evidence_store", "chrom", "pos", "ref", "alt", "source", "population"),
         ),
-        "reviewed_research": _dedupe_records(reviewed_research, ("evidence_store", "finding_id")),
+        "reviewed_research": latest_findings(reviewed_research, scope_key="research_scope"),
     }
 
 
@@ -316,7 +318,7 @@ def _target_inventory(
         "allele_targets": allele_targets,
         "genotype_support_loci": genotype_support_loci,
         "has_sample_matches": bool(sample_context.get("matches")),
-        "has_genotype_support": bool(support_rows),
+        "has_genotype_support": any(_has_observation(row) for row in support_rows),
         "has_population_frequency": bool(frequency_rows),
         "has_reviewed_research": bool(research_rows),
     }
@@ -361,10 +363,19 @@ def _unanswered_component(
     }
 
 
+def _has_observation(row: JsonObject) -> bool:
+    """A failed lookup is a support assessment, not an observed genotype."""
+    if row.get("support_status") == "no_call":
+        return False
+    if row.get("support_status") == "unknown":
+        return (row.get("sample_observation") or {}).get("alt_allele_count") is not None
+    return bool(row.get("support_status"))
+
+
 def _has_any_context_evidence(*, sample_context: JsonObject, public_context: JsonObject, support_context: JsonObject) -> bool:
     return bool(
         sample_context.get("matches")
-        or support_context.get("genotype_support")
+        or any(_has_observation(row) for row in support_context.get("genotype_support") or [])
         or public_context.get("clinvar_by_rsid")
         or public_context.get("clinvar_by_allele")
         or public_context.get("clinvar_by_locus")
@@ -449,8 +460,30 @@ def _build_variant_envelope(
         "support_record_count": len((support_context or {}).get("genotype_support") or []) if isinstance(support_context, dict) else 0,
         "unanswered_count": len(unanswered_components),
     }
-    personal_context = _env._personal_context(uses_personal_dna=bool(query_scope.get("include_active_genome_index")))
-    coverage = _env._coverage(consulted_sources=["active_genome_index", "shared_evidence_db"])
+    # Named and multi-profile reads can both exclude the active selection.
+    # Even a search with no matching rows has consulted the approved index.
+    indexes = sample_context["searched_active_genome_indexes"]
+    searched = any(entry.get("query_available") for entry in indexes)
+    # A domain scan can read additional sites. A target-limited approval
+    # or a comparison across profiles only supports the public catalog.
+    marker_agi_id = None
+    if (
+        searched and len(indexes) == 1
+        and not query_scope["include_known_active_genome_indexes"]
+        and not session_read_targets()
+    ):
+        marker_agi_id = indexes[0].get("agi_id")
+    personal_context = _env._personal_context(uses_personal_dna=searched)
+    consulted = ["active_genome_index"] if searched else []
+    for store in public_context["evidence_stores"]:
+        label = store["label"]
+        if label == "shared_db":
+            label = "shared_evidence_db"
+        elif label.startswith("agi:"):
+            label = "agi_evidence_db"
+        if label not in consulted:
+            consulted.append(label)
+    coverage = _env._coverage(consulted_sources=consulted)
     next_actions = [
         {
             "action": "fetch_rsid_coordinates",
@@ -464,6 +497,7 @@ def _build_variant_envelope(
     for target in targets:
         for allele in _alleles_to_explain(target, sample_context):
             for action in effect_evidence_actions(
+                agi_id=marker_agi_id,
                 rsid=target.get("rsid"),
                 genome_build=query_scope["genome_build"],
                 chrom=target.get("chrom"),
@@ -480,8 +514,8 @@ def _build_variant_envelope(
     sample_rows = sample_context.get("matches") or []
     unresolved = [
         row for row in support_rows
-        if row.get("support_status") == "no_call"
-        or (row.get("site_observation") or {}).get("site_status") == "conflicting_genotypes"
+        if not _has_observation(row)
+        and (row.get("site_observation") or {}).get("site_status") != "reference_mismatch"
     ]
     unusable_sample = bool(sample_rows) and all(
         row.get("record_kind") in {RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL} for row in sample_rows
@@ -498,6 +532,7 @@ def _build_variant_envelope(
                 operation="variant.resolve", reason="genotype_support_insufficient",
                 query_scope=query_scope, personal_context=personal_context,
                 coverage=coverage, observations=observations, guidance=guidance,
+                next_actions=public_marker_actions(next_actions),
             )
     mismatches = sum((row.get("site_observation") or {}).get("site_status") == "reference_mismatch"
                      for row in support_rows)
@@ -510,6 +545,7 @@ def _build_variant_envelope(
                 query_scope=query_scope, personal_context=personal_context,
                 coverage=coverage, observations=observations,
                 guidance=guidance,
+                next_actions=public_marker_actions(next_actions),
             )
     if not targets:
         return _env.not_assessed(

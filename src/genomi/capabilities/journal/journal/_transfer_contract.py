@@ -15,7 +15,7 @@ from ._constants import (
     JsonObject,
 )
 from ._links import LINK_WORDED_FIELDS, OPERATION_NAME, SOURCE_URL
-from ._origin import CALL_DIGEST_FIELDS, identifies_genomi_result
+from ._origin import CALL_DIGEST_FIELDS, identifies_genomi_result, is_genomi_operation
 from ._values import text_values, written_text
 
 _RECORD_ID = re.compile(r"(entry|link|amendment)_[0-9a-f]{32}")
@@ -99,12 +99,24 @@ def validate_records(records: object) -> None:
         check(snapshot_id(entry["agi_snapshot_id"]))
         check(isinstance(entry["evidence_links"], list) and isinstance(entry["amendments"], list))
         for link in entry["evidence_links"]:
-            check(isinstance(link, dict) and set(link) == {"link_id", "operation", *LINK_TEXT_FIELDS, "linked_payload", "created_at"})
+            check(isinstance(link, dict))
+            fields = {"link_id", "operation", *LINK_TEXT_FIELDS, "linked_payload", "created_at"}
+            if "agi_snapshot_id" in link:
+                check(link.get("private_evidence") is True and snapshot_id(link["agi_snapshot_id"]))
+                fields.add("agi_snapshot_id")
+            flags = set(link) - fields
+            check(fields <= set(link) and flags <= {"private_evidence", "transferred_call"})
+            check(all(link[flag] is True for flag in flags))
             check(record_id(link["link_id"], "link") and timestamp(link["created_at"]))
             check(isinstance(link["operation"], str) and bool(OPERATION_NAME.fullmatch(link["operation"])))
             check(link["source_url"] is None or bool(SOURCE_URL.fullmatch(link["source_url"])))
             check(all(link[field] is None or bool(_SHA256.fullmatch(link[field])) for field in CALL_DIGEST_FIELDS))
             check(all(optional_text(link[field]) for field in LINK_TEXT_FIELDS) and isinstance(link["linked_payload"], dict))
+            if link.get("transferred_call"):
+                receipt = link["linked_payload"].get("recorded_on_another_computer")
+                check(is_genomi_operation(link["operation"]) and all(link[key] is None for key in CALL_DIGEST_FIELDS))
+                check(isinstance(receipt, dict) and set(receipt) == set(CALL_DIGEST_FIELDS))
+                check(all(isinstance(value, str) and _SHA256.fullmatch(value) for value in receipt.values()))
         for amendment in entry["amendments"]:
             check(isinstance(amendment, dict)
                   and set(amendment) == {"amendment_id", "amendment_type", "content", "rationale", "created_at"})
@@ -122,7 +134,9 @@ def validate_records(records: object) -> None:
     check(acyclic({entry["entry_id"]: entry["cited_entry_ids"] for entry in entries}))
     _hold_to_the_write_contract(entries)
     for copy in copies:
-        check(isinstance(copy, dict) and set(copy) == {"agi_snapshot_id", "copied_from_agi_snapshot_id"})
+        check(isinstance(copy, dict))
+        keys = {"agi_snapshot_id", "copied_from_agi_snapshot_id"}
+        check(set(copy) == keys or (set(copy) == keys | {"measurements_changed"} and copy["measurements_changed"] is True))
         check(snapshot_id(copy["agi_snapshot_id"]) and snapshot_id(copy["copied_from_agi_snapshot_id"]))
         check(copy["agi_snapshot_id"] != copy["copied_from_agi_snapshot_id"])
     check(len({copy["agi_snapshot_id"] for copy in copies}) == len(copies))
@@ -144,7 +158,10 @@ def _hold_to_the_write_contract(entries: list[JsonObject]) -> None:
         for cited in entry["cited_entry_ids"]:
             citing.setdefault(cited, []).append(entry["entry_id"])
     # An entry that named a Genomi call where it was written was read there as resting on that call.
-    rests = {entry["entry_id"] for entry in entries if any(identifies_genomi_result(link) for link in entry["evidence_links"])}
+    rests = {
+        entry["entry_id"] for entry in entries
+        if any(identifies_genomi_result(link) or link.get("transferred_call") for link in entry["evidence_links"])
+    }
     reached = list(rests)
     while reached:
         for entry_id in citing.get(reached.pop(), []):

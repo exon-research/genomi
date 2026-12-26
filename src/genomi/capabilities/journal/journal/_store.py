@@ -19,7 +19,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._standing import snapshots_with_current_content
+from ._snapshots import JournalSnapshots, current_snapshots, session_snapshots
 from ._standing_schema import STANDING_SCHEMA
 from ._values import _digest, _new_id, _now, _row_dict, _validate_scope
 
@@ -171,8 +171,8 @@ def _init_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-def _ensure_notebook(connection: sqlite3.Connection, scope: str) -> JsonObject:
-    scope_id = _scope_id(scope)
+def _ensure_notebook(connection: sqlite3.Connection, scope: str, *, agi_id: str | None = None) -> JsonObject:
+    scope_id = agi_id if scope == "genome" and agi_id else _scope_id(scope)
     existing = connection.execute(
         "select * from notebooks where scope = ? and scope_id = ?",
         (scope, scope_id),
@@ -219,11 +219,16 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
     return None
 
 
-def _current_agi_snapshot_ids(connection: sqlite3.Connection, scope: str) -> frozenset[str]:
-    """Read once per journal: the approved genome's snapshot and those it was copied from."""
-    if scope != "genome":
-        return frozenset()
-    return snapshots_with_current_content(connection, str(_approved_genome()["agi_snapshot_id"]))
+def _current_agi_snapshots(connection: sqlite3.Connection, scope: str) -> JournalSnapshots:
+    """Read the approved genome's revision relationships once per notebook."""
+    if scope == "genome":
+        return current_snapshots(connection, _approved_genome())
+    if scope == "session":
+        from ._links import _include_private_evidence
+
+        approved = runtime_context.active_accessible_agi_record() if _include_private_evidence() else None
+        return session_snapshots(connection, _scope_id(scope), approved)
+    return JournalSnapshots()
 
 
 def _notebook_for_entry(connection: sqlite3.Connection, entry_id: str) -> JsonObject:

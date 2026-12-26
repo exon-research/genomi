@@ -11,22 +11,22 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from ....runtime import context as runtime_context
 from ....runtime.private_storage import PRIVATE_FILE_MODE
 from ._constants import (
     JOURNAL_DB_NAME,
     JournalError,
     JsonObject,
 )
-from ._origin import CALL_DIGEST_FIELDS
-from ._standing import record_genome_snapshot, record_snapshot_copy
+from ._snapshots import record_genome_snapshot, record_snapshot_copy, snapshot_copies
 from ._transfer_contract import LINK_TEXT_FIELDS as _LINK_TEXT_FIELDS
 from ._transfer_contract import validate_records as _validate
+from ._transfer_links import localize_links
 from ._store import (
     _approved_genome,
     _connect,
     _ensure_notebook,
     _init_schema,
-    journal_db_path,
 )
 from ._values import (
     _json_dumps,
@@ -40,7 +40,7 @@ def write_genome_records(destination: Path, *, agi_snapshot_id: str) -> JsonObje
     genome = _approved_genome()
     if genome.get("agi_snapshot_id") != agi_snapshot_id:
         raise JournalError("approved_active_snapshot_required", "The journal of the approved genome snapshot is required.")
-    entries, copies = _genome_records(journal_db_path("genome"), str(genome["agi_id"]))
+    entries, copies = _genome_records(Path(genome["project_dir"]) / JOURNAL_DB_NAME, str(genome["agi_id"]))
     if entries:
         records = {"agi_snapshot_id": agi_snapshot_id, "entries": entries, "copied_snapshots": copies}
         payload = json.dumps(records, sort_keys=True).encode("utf-8")
@@ -52,13 +52,15 @@ def write_genome_records(destination: Path, *, agi_snapshot_id: str) -> JsonObje
     return {"journal_entry_count": len(entries)}
 
 
-def read_genome_records(path: Path | None, *, copied_from_agi_snapshot_id: str) -> Callable[[], JsonObject]:
+def read_genome_records(
+    path: Path | None, *, copied_from_agi_snapshot_id: str, replaced: tuple[Path, str] | None = None,
+) -> Callable[[tuple[str, str]], JsonObject]:
     """Check carried records now. The returned call merges them into the approved genome's journal.
 
     The records must belong to the snapshot the incoming index was copied from.
     """
     if path is None:
-        return lambda: {"journal_entry_count": 0, "journal_entries_added": 0}
+        return lambda _destination: {"journal_entry_count": 0, "journal_entries_added": 0}
     try:
         records = json.loads(path.read_bytes())
     except (ValueError, OSError) as exc:
@@ -66,10 +68,18 @@ def read_genome_records(path: Path | None, *, copied_from_agi_snapshot_id: str) 
     _validate(records)
     if records["agi_snapshot_id"] != copied_from_agi_snapshot_id:
         raise JournalError("transfer_journal_mismatch", "The carried journal belongs to another genome snapshot.")
-    return lambda: _merge(records, completed_here=False)
+
+    def keep(destination: tuple[str, str]) -> JsonObject:
+        prior = _genome_records(replaced[0] / JOURNAL_DB_NAME, replaced[1])[0] if replaced else []
+        localize_links(records["entries"], prior)
+        return _merge(records, destination=destination)
+
+    return keep
 
 
-def carry_replaced_genome_records(replaced_project_dir: Path, replaced_agi_id: str) -> JsonObject:
+def carry_replaced_genome_records(
+    replaced_project_dir: Path, replaced_agi_id: str, *, destination: tuple[str, str],
+) -> JsonObject:
     """Bring the journal of the index this one replaced into the approved genome's journal.
 
     Entries keep the snapshot they were written against, so those about records
@@ -78,24 +88,13 @@ def carry_replaced_genome_records(replaced_project_dir: Path, replaced_agi_id: s
     entries, copies = _genome_records(Path(replaced_project_dir) / JOURNAL_DB_NAME, replaced_agi_id)
     if not entries:
         return {"journal_entries_kept_from_replaced_index": 0}
-    merged = _merge({"entries": entries, "copied_snapshots": copies}, completed_here=True)
+    merged = _merge({"entries": entries, "copied_snapshots": copies}, destination=destination)
     return {"journal_entries_kept_from_replaced_index": merged["journal_entries_added"]}
 
 
 def genome_journal_entry_count(project_dir: Path, agi_id: str) -> int:
     """How many journal entries an index's project holds about that genome."""
     return len(_genome_records(Path(project_dir) / JOURNAL_DB_NAME, agi_id)[0])
-
-
-def keep_entries_current_after_migration(
-    project_dir: Path, agi_snapshot_id: str, previous_agi_snapshot_id: str
-) -> None:
-    """A migrated index holds the same genome records under a new snapshot id."""
-    path = Path(project_dir) / JOURNAL_DB_NAME
-    if path.exists():
-        with _connect(path) as connection:
-            _init_schema(connection)
-            record_snapshot_copy(connection, agi_snapshot_id, previous_agi_snapshot_id)
 
 
 def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[JsonObject]]:
@@ -112,9 +111,7 @@ def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[Jso
             """,
             (agi_id,),
         ).fetchall()]
-        copies = [dict(row) for row in connection.execute(
-            "select agi_snapshot_id, copied_from_agi_snapshot_id from journal_genome_snapshot_copies order by agi_snapshot_id"
-        )]
+        copies = snapshot_copies(connection, agi_id)
     return entries, copies
 
 
@@ -147,13 +144,24 @@ def _entry_record(connection, row) -> JsonObject:
         "evidence_links": [
             {
                 "link_id": link["link_id"],
+                **({"private_evidence": True} if link["private_evidence"] else {}),
+                **({"agi_snapshot_id": link["agi_snapshot_id"]} if link["agi_snapshot_id"] else {}),
+                **({"transferred_call": True} if link["transferred_call"] else {}),
                 "operation": link["operation"],
                 **{field: link[field] for field in _LINK_TEXT_FIELDS},
                 "linked_payload": _json_loads(link["linked_payload_json"], {}),
                 "created_at": link["created_at"],
             }
             for link in connection.execute(
-                "select * from journal_evidence_links where entry_id = ? order by rowid", (entry_id,)
+                """
+                select l.*, s.agi_snapshot_id, g.agi_id is not null as private_evidence,
+                       t.link_id is not null as transferred_call
+                from journal_evidence_links l
+                left join journal_link_genomes g using (link_id)
+                left join journal_transferred_calls t using (link_id)
+                left join journal_session_link_snapshots s using (link_id)
+                where l.entry_id = ? order by l.rowid
+                """, (entry_id,)
             ).fetchall()
         ],
         "amendments": [
@@ -171,17 +179,28 @@ def _entry_record(connection, row) -> JsonObject:
     }
 
 
-def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
+def _transfer_target(destination: tuple[str, str]) -> JsonObject:
+    """Resolve the approved publication independently of the session's current selection."""
+    agi_id, snapshot = destination
+    with runtime_context.context_authority_lock():
+        genome = runtime_context.load_registry()["agis"].get(agi_id)
+        if (genome and genome.get("agi_snapshot_id") == snapshot and genome.get("project_dir")
+                and runtime_context.agi_access_approved(agi_id)):
+            return genome
+    raise JournalError("approved_active_snapshot_required", "The restored genome snapshot needs approval.")
+
+
+def _merge(records: JsonObject, *, destination: tuple[str, str]) -> JsonObject:
     """Add the records the approved genome's journal lacks. What it already holds stays as it is.
 
     A link another computer recorded is kept as its pointer: the calls behind it were not completed here.
     """
-    genome = _approved_genome()
+    genome = _transfer_target(destination)
     added = 0
-    with _connect(journal_db_path("genome")) as connection:
+    with _connect(Path(genome["project_dir"]) / JOURNAL_DB_NAME) as connection:
         _init_schema(connection)
         connection.execute("begin immediate")
-        notebook_id = _ensure_notebook(connection, "genome")["notebook_id"]
+        notebook_id = _ensure_notebook(connection, "genome", agi_id=str(genome["agi_id"]))["notebook_id"]
 
         def lacks(table: str, **key: str) -> bool:
             where = " and ".join(f"{column} = ?" for column in key)
@@ -189,9 +208,15 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
 
         # This index is a copy of the snapshot it came from. That fact is the receiver's own.
         if genome.get("agi_origin_snapshot_id"):
-            record_snapshot_copy(connection, str(genome["agi_snapshot_id"]), str(genome["agi_origin_snapshot_id"]))
+            record_snapshot_copy(
+                connection, str(genome["agi_snapshot_id"]), str(genome["agi_origin_snapshot_id"]),
+                measurements_changed=bool(genome.get("agi_origin_measurements_changed")),
+            )
         for copy in records["copied_snapshots"]:
-            record_snapshot_copy(connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"])
+            record_snapshot_copy(
+                connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"],
+                measurements_changed=copy.get("measurements_changed", False),
+            )
         for entry in records["entries"]:
             entry_id = entry["entry_id"]
             if lacks("journal_entries", entry_id=entry_id):
@@ -223,18 +248,27 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
                         """,
                         (
                             link["link_id"], entry_id, link["operation"],
-                            *((completed_here or field not in CALL_DIGEST_FIELDS) and link[field] or None for field in _LINK_TEXT_FIELDS),
-                            _json_dumps({
-                                **link["linked_payload"],
-                                **(
-                                    {}
-                                    if completed_here or not any(link[field] for field in CALL_DIGEST_FIELDS)
-                                    else {"recorded_on_another_computer": {field: link[field] for field in CALL_DIGEST_FIELDS}}
-                                ),
-                            }),
+                            *(link[field] for field in _LINK_TEXT_FIELDS),
+                            _json_dumps(link["linked_payload"]),
                             link["created_at"],
                         ),
                     )
+                    # Only an imported receipt can supply the historical basis for the
+                    # original wording. Its digests never become a local completed call.
+                    if link.get("transferred_call"):
+                        connection.execute(
+                            "insert into journal_transferred_calls(link_id) values (?)", (link["link_id"],)
+                        )
+                    if link.get("private_evidence"):
+                        connection.execute(
+                            "insert into journal_link_genomes(link_id, agi_id) values (?, ?)",
+                            (link["link_id"], str(genome["agi_id"])),
+                        )
+                        if link.get("agi_snapshot_id"):
+                            connection.execute(
+                                "insert into journal_session_link_snapshots(link_id, agi_snapshot_id) values (?, ?)",
+                                (link["link_id"], link["agi_snapshot_id"]),
+                            )
             for amendment in entry["amendments"]:
                 if lacks("journal_amendments", amendment_id=amendment["amendment_id"]):
                     connection.execute(
@@ -280,4 +314,7 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
                     """,
                     (notebook_id, key["deduplication_key"], entry_id, key["request_sha256"]),
                 )
+        # Recheck after waiting for or working on the journal, before committing.
+        if _transfer_target(destination)["project_dir"] != genome["project_dir"]:
+            raise JournalError("approved_active_snapshot_required", "The restored journal location changed.")
     return {"journal_entry_count": len(records["entries"]), "journal_entries_added": added}

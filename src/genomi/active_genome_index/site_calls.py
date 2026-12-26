@@ -15,7 +15,9 @@ from functools import lru_cache
 from typing import Any
 
 from ..coordinates import chromosome_aliases
+from .anchor_calls import AnchorCall, phase_set, reconcile_calls
 from .event_masks import EventMasks
+from .observations import normalize_allele
 from .intervals import covering_sql, panel_span_join
 from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
 from .reference_coverage import LIMITED_REFERENCE, reference_issue
@@ -105,10 +107,13 @@ def classify_site_calls(
 
     A covering deletion or discordant observed alleles block assessment.
     Genotypes must satisfy the requested quality floors. Arrays report
-    direct genotypes without sequencing metrics.
+    direct genotypes without sequencing metrics. An explicit reference
+    anchor supplies its REF for allele checks. A block's interior does not
+    inherit the base at its start.
     """
 
-    calls: dict[int, str] = {}
+    calls: dict[tuple[int, int], sqlite3.Row] = {}
+    duplicates: dict[tuple[int, int], list[AnchorCall]] = {}
     conflicts: set[int] = set()
     best: dict[int, JsonObject] = {}
     spanning_variants: set[int] = set()
@@ -130,7 +135,10 @@ def classify_site_calls(
             blocks = block_policy(connection)
             for query in (
                 f"""
-                select s.site_index, 0 as interior, {_COLUMNS}
+                select s.site_index, 0 as interior, r.ref as anchor_ref, r.sample_index,
+                    case when instr(r.format, 'PS') then r.format end as phase_format,
+                    case when instr(r.format, 'PS') then r.sample end as phase_sample,
+                    {_COLUMNS}
                 from _agi_site_call_sites s
                 cross join records r on r.chrom = s.chrom and r.pos = s.pos
                 """,
@@ -148,17 +156,27 @@ def classify_site_calls(
                         row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
                         min_block_depth=min_block_depth,
                     )
+                    if not row["interior"] and row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
+                        candidate["anchor_ref"] = row["anchor_ref"]
                     state = candidate["state"]
-                    if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
-                        alleles = row["observed_alleles"]
-                        previous = calls.setdefault(site_index, alleles)
-                        if previous != alleles and sorted(json.loads(previous)) != sorted(json.loads(alleles)):
-                            conflicts.add(site_index)
+                    # Passing GTs can contradict each other even if one lacks
+                    # DP or GQ. A weak row never upgrades the site's quality.
+                    if (not row["interior"] and row["observed_alleles"]
+                            and state != SITE_NO_CALL and candidate.get("issue") != "filtered"):
+                        key = site_index, row["sample_index"]
+                        previous = calls.setdefault(key, row)
+                        if previous is not row:
+                            if key not in duplicates:
+                                duplicates[key] = [_anchor_call(previous)]
+                            duplicates[key].append(_anchor_call(row))
                     current = best.get(site_index)
                     if current is None or _priority(candidate) < _priority(current):
                         best[site_index] = candidate
         finally:
             connection.execute("drop table if exists _agi_site_call_sites")
+    for (index, _sample), group in duplicates.items():
+        if reconcile_calls(group) is None:
+            conflicts.add(index)
     # A spanning deletion cannot produce an interior call or support
     # reference inference from an overlapping block.
     for index in spanning_variants:
@@ -179,6 +197,15 @@ def classify_site_calls(
                 call = {"state": reason}
         results.append(call)
     return results
+
+
+def _anchor_call(row: sqlite3.Row) -> AnchorCall:
+    bases = tuple(json.loads(row["observed_alleles"]))
+    if row["record_kind"] == RECORD_KIND_ARRAY_CALL:
+        return AnchorCall(bases, None, (), None)
+    sample = parse_sample(row["phase_format"], row["phase_sample"])
+    alts = tuple(normalize_allele(alt) for alt in (row["alt"] or ".").split(","))
+    return AnchorCall(bases, normalize_allele(row["anchor_ref"]), alts, phase_set(row["genotype"], sample))
 
 
 def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from genomi.operations.registry.table import _approved_agi_id, _read_the_genome, get_operation
-from genomi.runtime.context.session_calls import record_completed_call
+from genomi.operations.registry.table import _read_the_genome, get_operation
+from genomi.runtime.context.session_calls import approved_call_scope, record_completed_call
 
 
 def ran(operation: str, evidence_id: str | None = None, **params) -> dict:
@@ -14,5 +14,5 @@ def ran(operation: str, evidence_id: str | None = None, **params) -> dict:
         read = _read_the_genome(get_operation(operation), result)
     except Exception:  # noqa: BLE001 - a name no operation has reads no genome
         read = False
-    record_completed_call(operation, params, result, agi_id=_approved_agi_id() if read else None)
+    record_completed_call(operation, params, result, agi=approved_call_scope() if read else None)
     return {"operation": operation, "params": params, **({"evidence_id": evidence_id} if evidence_id else {})}

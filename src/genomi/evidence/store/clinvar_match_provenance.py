@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterable
-from typing import Any
-
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any
 
 from ...clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE as MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
@@ -15,6 +15,10 @@ from ...clinvar_match_model import (
     MATCH_BASIS_VALUES as MATCH_BASIS_VALUES,
     evidence_scope_for_match_basis as _evidence_scope_for_match_basis,
 )
+from .helpers import _json_object, _string_value
+
+if TYPE_CHECKING:
+    from ...active_genome_index.genotype_resolver import LocusResolver
 
 
 def build_clinvar_match_payload(
@@ -103,9 +107,19 @@ def build_clinvar_match_payload(
     if liftover is not None:
         provenance["liftover"] = liftover
 
+    clinical_record = dict(clinvar)
+    if "clinvar_info_json" in clinical_record:
+        # These annotations belong to this source record. Neither coordinates
+        # nor the nullable variation and allele IDs uniquely identify it.
+        info = _json_object(clinical_record.pop("clinvar_info_json"))
+        clinical_record["info"] = {key: info[key] for key in ("MC", "RS", "CLNSIGCONF", "SVTYPE", "CN") if key in info}
+        identifiers = info.get("CLNDISDB")
+        if isinstance(identifiers, list):
+            identifiers = ",".join(str(value) for value in identifiers)
+        clinical_record["condition_identifiers"] = _string_value(identifiers)
     return {
         "sample_variant": sample,
-        "clinvar": dict(clinvar),
+        "clinvar": clinical_record,
         "match_provenance": provenance,
     }
 
@@ -121,10 +135,22 @@ def _write_clinvar_match_rows(
     handle: Any,
     rows: Iterable[sqlite3.Row],
     *,
+    panel: LocusResolver,
     sample_build: str | None = None,
     cache_build: str | None = None,
     default_source_format: str | None = None,
 ) -> dict[str, int]:
+    # A reference call, spanning deletion or other conflicting observation
+    # can be absent from the allele join. Ask the index before presenting
+    # the matched row as the sample genotype. Never infer dosage from quality.
+    @lru_cache(maxsize=128)
+    def locus_issue(chrom: str, pos: int, ref: str, alt: str) -> str | None:
+        support = panel.resolve_locus_genotype(chrom, pos, ref, alt)
+        observation = support["sample_observation"]
+        if observation.get("alt_allele_count"):
+            return None
+        return observation.get("site_status") or "unresolved_sample_call"
+
     matched_batch_ids: set[str] = set()
     written_records = 0
     clinvar_fields = (
@@ -138,6 +164,7 @@ def _write_clinvar_match_rows(
         "clinical_significance",
         "review_status",
         "conditions",
+        "clinvar_info_json",
         "gene_info",
         "hgvs",
         "source_path",
@@ -213,6 +240,9 @@ def _write_clinvar_match_rows(
             inferred_clinvar_allele=inferred_clinvar_allele,
             liftover=liftover,
         )
+        allele = candidate_allele_from_match(payload, sample_variant)
+        if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"]):
+            payload["match_provenance"]["locus_issue"] = issue
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
         written_records += 1
 

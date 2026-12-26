@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...runtime.parameters.evidence import EXPANSION_WEIGHT
 from ...runtime import context as runtime_context
-from ...runtime import host_response, host_skills, resources, skill_assets
+from ...runtime import host_response, host_skills, skill_assets
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import registry as library_registry
 from ...runtime.libraries.manager import inventory as library_inventory
@@ -18,7 +18,6 @@ from ...runtime.paths import genomi_data_root
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
 from ...retrieval import semantic as retrieval_semantic
-from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
 from .coerce import (
     _bool,
     _int,
@@ -203,6 +202,8 @@ def _refresh_public_retrieval_indexes() -> tuple[list[JsonObject], list[JsonObje
     Active Genome Index private metadata is excluded — that index is per-session
     and gets refreshed on demand inside the search path with explicit approval.
     """
+    from ...capabilities.prs import pgs_catalog as prs_pgs_catalog
+
     refreshed: list[JsonObject] = []
     errors: list[JsonObject] = []
     try:
@@ -487,23 +488,7 @@ def _agi_migrate(params: JsonObject) -> JsonObject:
     snapshot = params.get("agi_snapshot_id")
     if not isinstance(snapshot, str) or not snapshot.strip():
         raise OperationError("invalid_params", "agi_snapshot_id is required")
-    result = migrate_agi(snapshot)
-    if result.get("migration") == "migrated":
-        from ...capabilities.journal import journal
-
-        project_dir = next(
-            (
-                record.get("project_dir")
-                for record in runtime_context.load_context()["agis"].values()
-                if record.get("agi_snapshot_id") == result["agi_snapshot_id"]
-            ),
-            None,
-        )
-        if project_dir:
-            journal.keep_entries_current_after_migration(
-                Path(project_dir), result["agi_snapshot_id"], result["previous_agi_snapshot_id"]
-            )
-    return result
+    return migrate_agi(snapshot)
 
 
 def _migrate_stale_genomes() -> JsonObject:
@@ -545,6 +530,8 @@ def _genomi_invoke(params: JsonObject) -> JsonObject:
 
 def _resources_list(params: JsonObject) -> JsonObject:
     if "tools" not in params:
+        from ...runtime import resources
+
         return resources.list_resources()
 
     from .discovery import capability_index, match_operations

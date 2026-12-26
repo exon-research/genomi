@@ -37,7 +37,7 @@ def _plan(agi, state, target_version):
     # the process which launched the update.
     if target_version > SCHEMA_VERSION:
         return version < target_version
-    if target_version != 12 or version not in MIGRATABLE_SCHEMA_VERSIONS:
+    if target_version != SCHEMA_VERSION or version not in MIGRATABLE_SCHEMA_VERSIONS:
         raise MigrationBlocked("unsupported_agi_schema")
     if (meta.get("active_genome_index_complete") is not True
             or meta.get("active_genome_index_build_status") != "completed"
@@ -52,7 +52,7 @@ def _plan(agi, state, target_version):
     from .read_capture import TABLES
     from . import genome_tracks
     optional = TABLES | genome_tracks.TABLES
-    if version == 12:
+    if version >= 12:
         required.add("info_blocks")
     if version in (9, 10):
         optional.add("spans")  # Fully derived from records.
@@ -62,7 +62,7 @@ def _plan(agi, state, target_version):
         optional.update(_OPTIONAL_GROUP_TABLES | {"agi_depth", "agi_depth_blocks"})
     if required - tables:
         raise MigrationBlocked("missing_agi_evidence_tables", reimport=True)
-    if tables - required - optional or (grouped and version != 12):
+    if tables - required - optional or (grouped and version < 12):
         raise MigrationBlocked("unsupported_agi_tables")
     if (not state["stats"] or state["missing_metadata"]
             or not agi.execute("select 1 from source_header_lines limit 1").fetchone()):
@@ -102,11 +102,15 @@ def _verified_identity(agi_run, agi_path):
     return identity
 
 
-def _write_revision(agi, agi_path, state, staged):
+def _write_revision(agi, agi_path, state, staged, *, portable=False):
     meta = state["metadata"]
     identity = mint_agi_snapshot_identity(
         source_content_sha256=meta["source_content_sha256"], genome_build=meta["genome_build"],
         schema_version=SCHEMA_VERSION,
+        # A verified package already binds the original pin, members and header.
+        # Keep those build inputs stable on retries. The schema changes the ID.
+        build_revision=meta["agi_build_revision"] if portable else None,
+        created_at=meta["agi_snapshot_created_at"] if portable else None,
     )
     tables = {name for kind, name in state["objects"] if kind == "table"}
     with closing(sqlite3.connect(staged.as_uri(), uri=True)) as target:
@@ -124,6 +128,17 @@ def _write_revision(agi, agi_path, state, staged):
                 or target.execute("pragma quick_check").fetchone()[0] != "ok"):
             raise MigrationBlocked("agi_migration_verification_failed")
     return identity, counts
+
+
+def upgrade_portable_snapshot(agi, path, state, staged):
+    """Convert a separately validated portable payload without touching the registry."""
+    if not _plan(agi, state, SCHEMA_VERSION):
+        raise MigrationBlocked("unsupported_agi_schema")
+    before = _check_artifact(path)
+    _, counts = _write_revision(agi, path, state, staged, portable=True)
+    if before != _check_artifact(path):
+        raise MigrationBlocked("agi_revision_changed")
+    return counts.get("revised_measurements", 0)
 
 
 @contextmanager
@@ -161,7 +176,7 @@ def staged_agi_migration(agi_run):
             digest = compute_agi_artifact_sha256(staged)
 
             @contextmanager
-            def publish():
+            def publish(*, unpublished):
                 if _check_artifact(agi_path) != before:
                     raise MigrationBlocked("agi_revision_changed")
                 revision = publish_staged_group(staged, build, updated["agi_snapshot_id"])
@@ -171,9 +186,9 @@ def staged_agi_migration(agi_run):
                         "agi_artifact_sha256": digest, "agi_schema_version": updated["schema_version"],
                     }
                 except BaseException:
-                    # The registry transaction has not started yet. Remove only
-                    # the new link still owned by this private stage.
-                    if revision.exists() and revision.samefile(staged):
+                    # A recoverable registration may already depend on this link.
+                    # Roll back only our own stage before durable intent.
+                    if revision.exists() and revision.samefile(staged) and unpublished(updated["agi_snapshot_id"]):
                         revision.unlink()
                     raise
 

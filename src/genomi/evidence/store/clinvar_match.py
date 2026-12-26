@@ -17,6 +17,7 @@ from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
 from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
+from .constants import CLINVAR_MATCH_RULE_SET_VERSION
 from .helpers import (
     _is_passing_filter,
     _iter_vcf_record_groups,
@@ -51,7 +52,7 @@ def match_clinvar_variants(
     cache_genome_build: str | None = None,
     pass_only: bool = True,
     max_records: int | None = None,
-    max_evidence_per_allele: int = 20,
+    max_evidence_per_allele: int | None = None,
     progress_every: int | None = None,
     progress: Any = None,
     force: bool = False,
@@ -82,6 +83,7 @@ def match_clinvar_variants(
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar",
+        "rule_set_version": CLINVAR_MATCH_RULE_SET_VERSION,
         "input_vcf": file_metadata(vcf_path),
         "sample_input_id": source_content_sha256(vcf_path),
         "evidence_db": str(evidence_db),
@@ -183,6 +185,7 @@ def match_clinvar_variants(
                     alt=alt,
                     genome_build=cache_build,
                     limit=max_evidence_per_allele,
+                    include_info=True,
                 )
                 if not rows:
                     continue
@@ -269,7 +272,7 @@ def match_clinvar_variants_from_active_genome_index(
     cache_genome_build: str | None = None,
     pass_only: bool = True,
     max_records: int | None = None,
-    max_evidence_per_allele: int = 20,
+    max_evidence_per_allele: int | None = None,
     batch_size: int = 25_000,
     force: bool = False,
 ) -> dict[str, Any]:
@@ -296,6 +299,7 @@ def match_clinvar_variants_from_active_genome_index(
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
+        "rule_set_version": CLINVAR_MATCH_RULE_SET_VERSION,
         "input_active_genome_index": file_metadata(agi_path),
         "sample_input_id": reader.readiness["agi_snapshot_id"],
         "evidence_db": str(evidence_db),
@@ -411,7 +415,7 @@ def _write_clinvar_active_genome_index_direct_matches(
     pass_only: bool,
     max_records: int | None,
     genome_build: str,
-    max_evidence_per_allele: int,
+    max_evidence_per_allele: int | None,
     source_format: str | None,
     cross_build: bool = False,
     sample_build: str | None = None,
@@ -445,39 +449,42 @@ def _write_clinvar_active_genome_index_direct_matches(
         selection_params: tuple[Any, ...] = ()
     else:
         selection_params = (max_records,) if max_records is not None else ()
+    params = (*selection_params, *([genome_build] * len(source_selects)))
+    # Materialization normally needs every matching record. Rank within
+    # each observed allele only when the caller requested a sample.
+    order = "imported_at desc, clinvar_id, allele_id, chrom, ref, alt, clinvar_info_json"
+    selection = f"select * from clinvar_joined order by batch_id, {order}"
+    if max_evidence_per_allele is not None:
+        params = (*params, max_evidence_per_allele)
+        selection = f"""
+        select * from (
+            select
+                row_number() over (partition by batch_id order by {order}) as evidence_rank,
+                *
+            from clinvar_joined
+        )
+        where evidence_rank <= ?
+        order by batch_id, evidence_rank
+        """
     rows = connection.execute(
         f"""
         {reader.clinvar_match_records_cte_sql(pass_only=pass_only, max_records=max_records, cross_build=cross_build)},
         clinvar_joined as (
             {joined_sql}
-        ),
-        ranked as (
-            select
-                row_number() over (
-                    partition by batch_id
-                    order by imported_at desc, clinvar_id, allele_id
-                ) as evidence_rank,
-                *
-            from clinvar_joined
         )
-        select *
-        from ranked
-        where evidence_rank <= ?
-        order by batch_id, evidence_rank
+        {selection}
         """,
-        (
-            *selection_params,
-            *([genome_build] * len(source_selects)),
-            max_evidence_per_allele,
-        ),
+        params,
     )
-    return _write_clinvar_match_rows(
-        handle,
-        rows,
-        sample_build=sample_build,
-        cache_build=genome_build if cross_build else None,
-        default_source_format=source_format,
-    )
+    with reader.locus_genotypes() as panel:
+        return _write_clinvar_match_rows(
+            handle,
+            rows,
+            panel=panel,
+            sample_build=sample_build,
+            cache_build=genome_build if cross_build else None,
+            default_source_format=source_format,
+        )
 
 
 def _clinvar_table_chrom_style(connection: sqlite3.Connection, genome_build: str) -> str:
@@ -599,6 +606,7 @@ def _clinvar_index_direct_select_sql(
                 cv.clinical_significance as clinical_significance,
                 cv.review_status as review_status,
                 cv.conditions as conditions,
+                cv.raw_info_json as clinvar_info_json,
                 cv.gene_info as gene_info,
                 cv.hgvs as hgvs,
                 cv.source_path as source_path,

@@ -1,7 +1,7 @@
 """The calls Genomi completed in this chat.
 
 Each call that returned evidence is kept as two digests: one of the operation,
-its parameters and the genome it read, one of the result. Nothing of the call
+its parameters and the immutable genome revision it read, one of the result. Nothing of the call
 itself is kept. The journal reads this to tell a result Genomi produced in
 this chat from one a host only names.
 """
@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 from ..private_storage import open_private_binary_append
 from .storage import context_authority_lock, context_path
@@ -28,10 +29,25 @@ def _sha256(value: object) -> str:
     ).hexdigest()
 
 
-def call_sha256(operation: str, params: object, agi_id: str | None = None) -> str:
-    """One digest for an operation, its parameters and the genome it read. A parameter given as null is not given."""
+class AgiCallScope(NamedTuple):
+    agi_id: str
+    agi_snapshot_id: str
+
+
+def approved_call_scope() -> AgiCallScope | None:
+    """A private result belongs to one immutable revision of an approved genome."""
+    from .agi_access import active_accessible_agi_record
+
+    approved = active_accessible_agi_record()
+    if not approved or not approved.get("agi_id") or not approved.get("agi_snapshot_id"):
+        return None
+    return AgiCallScope(str(approved["agi_id"]), str(approved["agi_snapshot_id"]))
+
+
+def call_sha256(operation: str, params: object, agi: AgiCallScope | None = None) -> str:
+    """A parameter given as null is not given. Public receipts have no genome fields."""
     given = {key: value for key, value in params.items() if value is not None} if isinstance(params, dict) else {}
-    return _sha256({"operation": operation, "params": given, **({"agi_id": agi_id} if agi_id else {})})
+    return _sha256({"operation": operation, "params": given, **(agi._asdict() if agi else {})})
 
 
 def _path(root: str | Path | None) -> Path:
@@ -51,13 +67,13 @@ def returned_evidence(result: object) -> bool:
 
 
 def record_completed_call(
-    operation: str, params: object, result: object, *, agi_id: str | None, root: str | Path | None = None
+    operation: str, params: object, result: object, *, agi: AgiCallScope | None, root: str | Path | None = None
 ) -> None:
     """Keep the digests of a call that returned evidence. A call's outcome never depends on this record."""
     try:
         if not returned_evidence(result):
             return
-        line = f"{call_sha256(operation, params, agi_id)} {_sha256(result)}\n".encode("ascii")
+        line = f"{call_sha256(operation, params, agi)} {_sha256(result)}\n".encode("ascii")
         path = _path(root)
         with context_authority_lock(root):
             with open_private_binary_append(path) as handle:
@@ -74,17 +90,28 @@ def record_completed_call(
         return
 
 
-def completed_call_result_sha256(
-    operation: str, params: object, *, agi_id: str | None, root: str | Path | None = None
-) -> str | None:
-    """The digest of the latest result this chat got for this operation, these parameters and this genome, if it ran."""
+class CompletedCall(NamedTuple):
+    agi: AgiCallScope | None
+    input_digest: str
+    output_digest: str
+
+
+def latest_completed_call(
+    operation: str, params: object, *, root: str | Path | None = None
+) -> CompletedCall | None:
+    """Use chronological order when the same query has both public and genome results."""
     try:
-        wanted = call_sha256(operation, params, agi_id).encode("ascii")
+        approved = approved_call_scope()
+        wanted = {call_sha256(operation, params, scope).encode("ascii"): scope
+                  for scope in ((approved, None) if approved else (None,))}
         lines = _path(root).read_bytes().splitlines()
     except (OSError, TypeError, ValueError, RecursionError):
         return None
     for line in reversed(lines):
         recorded = line.split()
-        if len(recorded) == 2 and recorded[0] == wanted and len(recorded[1]) == 64:
-            return recorded[1].decode("ascii", "replace")
+        if len(recorded) != 2 or recorded[0] not in wanted:
+            continue
+        query, result = recorded
+        if len(result) == 64 and all(c in b"0123456789abcdef" for c in result):
+            return CompletedCall(wanted[query], query.decode("ascii"), result.decode("ascii"))
     return None

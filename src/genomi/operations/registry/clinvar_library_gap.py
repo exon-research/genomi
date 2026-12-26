@@ -9,15 +9,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...capabilities.clinvar.actions import refresh_matches_action
 from ...evidence import envelope as _env
+from ...evidence.store.clinvar_files import match_release
+from ...runtime.context.agi_access import session_read_targets
 from ...evidence.store.clinvar_release import clinvar_library_for_build, installed_release, stored_release
-from ...runtime.external import file_metadata, read_manifest
+from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...runtime.libraries import manager as library_manager
-from .agi_access import resolve_agi_record
 from .errors import JsonObject
 
 
-def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
+def with_clinvar_library_state(
+    result: JsonObject, *, operation: str, genome_build: str,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
+) -> JsonObject:
     """State a missing ClinVar library on a result that gathers stored ClinVar context.
 
     A result holding evidence from its other sources keeps that evidence and
@@ -26,20 +31,47 @@ def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_bui
 
     sources = result.get("sources") or {}
     imported_build = str(sources.get("clinvar_genome_build") or "")
-    if sources.get("clinvar_source") and clinvar_library_for_build(imported_build) == clinvar_library_for_build(
+    imported = sources.get("clinvar_source") and clinvar_library_for_build(imported_build) == clinvar_library_for_build(
         genome_build
-    ):
-        return result
-    library = missing_clinvar_library(genome_build)
-    if library is None:
-        return result
-    envelope = _env.derive_default_envelope(operation, result)
-    if envelope.get("finding_state") == "evidence_present":
-        result["evidence_envelope"] = envelope
-        return note_missing_clinvar_library(result, library)
-    return blocked_by_missing_clinvar_library(
-        result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
     )
+    library = None if imported else missing_clinvar_library(genome_build)
+    result["evidence_envelope"] = _gather_envelope(operation, result, imported=bool(imported))
+    if library:
+        if result["evidence_envelope"]["finding_state"] == "evidence_present":
+            note_missing_clinvar_library(result, library)
+        else:
+            blocked_by_missing_clinvar_library(
+                result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
+            )
+    if not sample_scope.public_only:
+        result["agi_snapshot_id"] = sample_scope.agi_snapshot_id
+        result["evidence_envelope"]["personal_context"] = _env._personal_context(
+            uses_personal_dna=True, source="active_genome_index",
+        )
+    return result
+
+
+def _gather_envelope(operation: str, result: JsonObject, *, imported: bool) -> JsonObject:
+    """Account for allele evidence nested by source, as for the gene-level result."""
+    curated = (result.get("curated_evidence") or {}).get("clinvar")
+    if not curated:
+        return _env.derive_default_envelope(operation, result)
+    # Project just the relevant sources into the common count reader.
+    # A database-wide QC result alone cannot establish an allele observation.
+    sample = result.get("private_sample_context") or {}
+    sources = {k: sample[k] for k in ("genotype_support", "region_callability") if k in sample}
+    envelope = _env.derive_default_envelope(operation, {**result, "clinvar": curated, **sources})
+    if imported:
+        if envelope["finding_state"] == "not_assessed":
+            envelope = _env.empty_consulted_scope(
+                operation=operation, query_scope=result["query"], observations={"clinvar.count": 0},
+            )
+        envelope["coverage"]["consulted_sources"].append("clinvar")
+    latest = (sample.get("genotype_support") or {}).get("latest")
+    if latest and latest.get("support_status") != "supported":
+        envelope["observations"]["support_status"] = latest.get("support_status")
+        envelope["guidance"].append("genotype_support_insufficient:withhold_personal_allele_claim")
+    return envelope
 
 
 def missing_clinvar_library(genome_build: str) -> JsonObject | None:
@@ -83,8 +115,10 @@ def note_missing_clinvar_library(result: JsonObject, library: JsonObject) -> Jso
     return result
 
 
-def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
-    """Keep a prior match file or evidence database from standing in for an installed release."""
+def stale_context(
+    resolved: JsonObject, *, operation: str, sample_scope: SampleEvidenceScope,
+) -> JsonObject | None:
+    """Require matches from the verified snapshot and the installed ClinVar release."""
     build = str(resolved.get("genome_build") or "GRCh38")
     installed = installed_release(build)
     digest = library_manager.installed_clinvar_digest(build)
@@ -97,22 +131,13 @@ def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
             versions.add(release.version)
             incomplete = release.stale(installed, digest)
     if matches and matches.is_file():
-        manifest = read_manifest(f"{matches}.genomi-manifest.json")
-        agi_record = resolve_agi_record(resolved, require_approved=True) or {}
-        if manifest:
-            evidence = manifest.get("clinvar_evidence") or {}
-            versions.add(evidence.get("source_version"))
-            if digest and evidence.get("source_sha256") and evidence.get("genome_build") == build:
-                incomplete |= evidence["source_sha256"] != digest
-            incomplete |= manifest.get("output_metadata") != file_metadata(matches)
-            if agi_path := agi_record.get("agi_path"):
-                incomplete |= manifest.get("input_active_genome_index") != file_metadata(agi_path)
-        elif agi_record:
-            incomplete = True
+        current, version = match_release(matches, sample_scope, build, installed=installed, digest=digest)
+        incomplete = incomplete or not current
+        versions.add(version)
     stale = sorted(v for v in versions if v and installed and v != installed)
     if not stale and not incomplete:
         return None
-    personal = bool(matches)
+    personal = not sample_scope.public_only
     return {
         "status": "materialization_incomplete",
         "evidence_envelope": _env.not_assessed(
@@ -122,6 +147,11 @@ def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
             personal_context=_env._personal_context(uses_personal_dna=personal, source="active_genome_index" if personal else None),
             observations={"installed_release": installed, "stale_releases": stale, "incomplete_matches": incomplete},
             guidance=["stale_clinvar_evidence:refresh_before_reporting_classifications"],
-            next_actions=[{"action": "refresh_genome_matches", "operation": "clinvar.match_variants"}] if personal else [],
+            next_actions=(
+                [refresh_matches_action(
+                    agi_id=sample_scope.agi_id, genome_build=build, requires_db=not sample_scope.approved_store,
+                )]
+                if personal and sample_scope.agi_id and not session_read_targets() else []
+            ),
         ),
     }

@@ -12,6 +12,7 @@ from ._agi_schema import (
 from .agi_info import InfoReader, pack_info
 from .depth_storage import _unpack, store_depth
 from .source_intake import multi_records
+from .sample_fields import allele_cardinality, sample_metrics
 from .vcf import alt_is_reference_only
 
 
@@ -180,6 +181,32 @@ def _depth_tracks(agi, target, tables):
     return count
 
 
+def _restore_sample_metrics(agi, target, tables):
+    """Recompute derived fields only on the verified copy of an older snapshot.
+
+    Read retained FORMAT columns from the immutable original. Never unpack INFO
+    or reopen a source file. Streaming keeps both memory and writes bounded.
+    """
+    def changes(table):
+        for rowid, fmt, sample, alt, dp, gq in agi.execute(
+            f"""select rowid,format,sample,alt,depth,genotype_quality from {table}
+                where format is not null and sample is not null
+                and record_kind not in ('array_call','array_no_call')"""
+        ):
+            try:
+                _, depth, quality = sample_metrics(fmt, sample, allele_count=allele_cardinality(alt))
+            except ValueError as error:
+                raise MigrationBlocked("invalid_agi_sample_format", reimport=True) from error
+            if (dp, gq) != (depth, quality):
+                yield depth, quality, rowid
+
+    before = target.total_changes
+    for table in ("records", "agi_supplement"):
+        if table in tables:
+            target.executemany(f"update {table} set depth=?,genotype_quality=? where rowid=?", changes(table))
+    return target.total_changes - before
+
+
 def transfer_evidence(agi, target, agi_path, tables, version):
     """Copy retained tables with the current writer and check every transferred row."""
     _reset_schema(target)
@@ -189,7 +216,7 @@ def transfer_evidence(agi, target, agi_path, tables, version):
     target.execute("attach database ? as prior", (agi_path.as_uri() + "?mode=ro&immutable=1",))
     for name in ("metadata", "stats", "source_header_lines"):
         _copy_table(agi, target, name)
-    if version == 12:
+    if version >= 12:
         _copy_table(agi, target, "info_blocks")
         count = _copy_table(agi, target, "records")
         _validate_info(target, "records")
@@ -218,5 +245,10 @@ def transfer_evidence(agi, target, agi_path, tables, version):
         _validate_info(target, "agi_supplement")
         tracks = _depth_tracks(agi, target, tables)
         multi_records.create_indexes(target)
+    verified = {"records": count, "depth_runs": tracks}
+    if version < 13:
+        revised = _restore_sample_metrics(agi, target, tables)
+        if revised:
+            verified["revised_measurements"] = revised
     _create_query_indexes(target)
-    return {"records": count, "depth_runs": tracks}
+    return verified

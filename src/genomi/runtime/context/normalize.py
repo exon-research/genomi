@@ -33,6 +33,7 @@ AGI_RECORD_FIELDS = frozenset(
         "agi_archive_sha256",
         "agi_parent_snapshot_id",
         "agi_origin_snapshot_id",
+        "agi_origin_measurements_changed",
         "agi_schema_version",
         "sample_slug",
         "status",
@@ -66,6 +67,7 @@ AGI_RECORD_FIELDS = frozenset(
 )
 AGI_REVISION_RECORD_FIELDS = frozenset(
     {
+        "agi_migration",
         "agi_id",
         "agi_snapshot_id",
         "agi_build_revision",
@@ -73,6 +75,7 @@ AGI_REVISION_RECORD_FIELDS = frozenset(
         "agi_archive_sha256",
         "agi_parent_snapshot_id",
         "agi_origin_snapshot_id",
+        "agi_origin_measurements_changed",
         "agi_schema_version",
         "source_content_sha256",
         "genome_build",

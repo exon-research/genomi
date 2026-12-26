@@ -40,7 +40,7 @@ def refusal(**fields) -> str:
 
 def returning(monkeypatch, name: str, result: dict) -> None:
     operation = table.get_operation(name)
-    monkeypatch.setitem(table._OPERATION_BY_NAME, name, dataclasses.replace(operation, handler=lambda params: dict(result)))
+    monkeypatch.setitem(table._OPERATION_BY_NAME, name, dataclasses.replace(operation, implementation=lambda params: dict(result)))
 
 
 RS42 = {"operation": "variant.resolve", "params": {"rsid": "rs42"}}
@@ -153,3 +153,120 @@ def test_a_long_chain_of_notes_is_written_and_read_in_time_proportional_to_its_l
     last = call_operation("journal.search_entries", {"scope": "genome", "limit": 1, "text": "Reading 59"})["entries"][0]
     assert last["review_reasons"] == ["cited_entry_corrected"]
     assert time.monotonic() - started < 20
+
+
+def test_repack_preserves_prior_notes_but_fresh_claims_require_a_new_private_call(chat, tmp_path):
+    from tests.support.active_genome_index.migration_fixtures import registered_snapshot
+    from tests.support.journal_links import ran
+
+    first = registered_snapshot(tmp_path, version=12)
+    link = ran("variant.resolve", rsid="rs20")
+    original = write(content="rs20 was read.", evidence_links=[link], decision_status="supported")["entry"]
+    public = ran("gwas.compare_variant_associations", phenotype="LDL cholesterol", variants=["rs7412"])
+    revision = call_operation("active_genome_index.migrate", {"agi_snapshot_id": first["agi_snapshot_id"]})
+    assert revision["migration"] == "migrated"
+    assert refusal(evidence_links=[link]) == "evidence_link_call_not_completed_in_this_session"
+    assert write(evidence_links=[public])["entry"]["evidence_links"][0]["genome_not_read"] is True
+    call_operation(link["operation"], link["params"])
+    current = write(content="rs20 was read again.", evidence_links=[link], decision_status="supported")["entry"]
+    assert current["genome_snapshot"]["agi_snapshot_id"] == revision["agi_snapshot_id"]
+    assert original["evidence_links"][0]["input_digest"] != current["evidence_links"][0]["input_digest"]
+
+
+def test_failure_to_verify_a_private_pin_does_not_create_a_public_receipt(chat):
+    parse("alice.vcf", "Alice")
+
+    def unavailable():
+        raise OSError("registry unavailable")
+
+    with chat.context() as patch:
+        patch.setattr(table, "approved_call_scope", unavailable)
+        assert call_operation("variant.resolve", RS42["params"])
+    assert refusal(evidence_links=[RS42]) == "evidence_link_call_not_completed_in_this_session"
+
+
+def test_most_recent_eligible_identity_wins_when_a_call_switches_between_public_and_private(chat):
+    parse("alice.vcf", "Alice")
+    call_operation("variant.resolve", RS42["params"])
+    private = write(evidence_links=[RS42])["entry"]["evidence_links"][0]
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True, "read_targets": {"rsids": ["rs7"]}})
+    response = call_operation("variant.resolve", RS42["params"])
+    assert response["genome_not_read"]["reason"] == "outside_approved_read_targets"
+    project = {"scope": "project", "entry_type": "observation", "content": "Public record.", "evidence_links": [RS42]}
+    public = call_operation("journal.append_entry", project)["entry"]["evidence_links"][0]
+    assert public["genome_not_read"] is True
+    assert public["input_digest"] != private["input_digest"]
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True})
+    call_operation("variant.resolve", RS42["params"])
+    assert write(evidence_links=[RS42])["entry"]["evidence_links"][0]["input_digest"] == private["input_digest"]
+    with pytest.raises(OperationError) as error:
+        call_operation("journal.append_entry", project)
+    assert error.value.code == "private_evidence_not_allowed"
+
+
+def test_a_later_attachment_keeps_its_revision_when_a_file_is_reverted(chat):
+    first = parse("version.vcf", "Owner")
+    note = write(content="Check the original reading.")["entry"]
+    summary = write(entry_type="summary", content="Review the reading.", cited_entry_ids=[note["entry_id"]])["entry"]
+    assert parse("version.vcf", "Owner", rs42="1/1") != first
+    call_operation(RS42["operation"], RS42["params"])
+    amended = call_operation("journal.append_entry", {"entry_id": note["entry_id"], "evidence_links": [RS42]})["entry"]
+    assert amended["review_reasons"] == ["recorded_against_earlier_genome_snapshot"]
+
+    assert parse("version.vcf", "Owner") == first
+    entries = {e["entry_id"]: e for e in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+    original = entries[note["entry_id"]]
+    assert original["genome_snapshot"]["is_current"]
+    assert original["review_reasons"] == ["private_evidence_from_different_snapshot"]
+    assert "cited_entry_private_evidence_from_different_snapshot" in entries[summary["entry_id"]]["review_reasons"]
+    for target in (note, summary):
+        assert refusal(entry_type="decision", decision_status="supported", cited_entry_ids=[target["entry_id"]]) == (
+            "supported_claim_without_genomi_evidence_or_citation"
+        )
+
+    call_operation(RS42["operation"], RS42["params"])
+    replacement = write(content="Checked the new delivery.", supersedes_entry_id=note["entry_id"],
+                        decision_status="supported", evidence_links=[RS42])["entry"]
+    assert write(entry_type="decision", decision_status="supported",
+                 cited_entry_ids=[replacement["entry_id"]])["entry"]["decision_status"] == "supported"
+
+
+def test_an_entry_pin_cannot_verify_its_unversioned_private_call(chat):
+    from genomi.capabilities.journal.journal import _links
+    from tests.support.journal_links import ran
+
+    parse("case.vcf", "Owner")
+    call_operation(RS42["operation"], RS42["params"])
+    completed = _links._completed_call
+
+    def without_revision(*args):
+        receipt = completed(*args)
+        receipt.pop("read_agi_snapshot_id")
+        return receipt
+
+    with chat.context() as previous:
+        previous.setattr(_links, "_completed_call", without_revision)
+        finding = write(evidence_links=[RS42], decision_status="supported")["entry"]
+        brief = write(entry_type="summary", content="Review the first call.",
+                      cited_entry_ids=[finding["entry_id"]])["entry"]
+    report = write(entry_type="patient_report", content="I received a file.")["entry"]
+    reviewed = ran("gwas.compare_variant_associations", phenotype="LDL cholesterol", variants=["rs7412"])
+    public = write(content="The public data were reviewed.", evidence_links=[reviewed])["entry"]
+    items = {e["entry_id"]: e for e in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+    original = items[finding["entry_id"]]
+    assert original["genome_snapshot"]["is_current"]
+    assert original["decision_status"] == "supported"
+    assert original["evidence_links"] == finding["evidence_links"]
+    assert original["review_reasons"] == ["private_evidence_snapshot_unverified"]
+    assert items[brief["entry_id"]]["review_reasons"] == ["cited_entry_private_evidence_snapshot_unverified"]
+    assert all("review_reasons" not in items[e["entry_id"]] for e in (report, public))
+    for prior in (finding, brief):
+        assert refusal(entry_type="decision", decision_status="supported", cited_entry_ids=[prior["entry_id"]]) == (
+            "supported_claim_without_genomi_evidence_or_citation"
+        )
+
+    call_operation(RS42["operation"], RS42["params"])
+    checked = write(content="Checked again.", evidence_links=[RS42])["entry"]
+    assert "review_reasons" not in checked
+    assert write(entry_type="decision", decision_status="supported",
+                 cited_entry_ids=[checked["entry_id"]])["entry"]["decision_status"] == "supported"

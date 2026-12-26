@@ -59,10 +59,23 @@ def _assert_rsid_coordinate_fetch(
         )
     seen_operations.add("variant.fetch_rsid_coordinates")
     testcase.assertEqual(result["status"], "completed", result)
+    action = result["evidence_envelope"]["next_actions"][0]
     testcase.assertEqual(
-        result["evidence_envelope"]["next_actions"][0]["params"],
-        {"chrom": allele_locus.chrom, "pos": allele_locus.pos},
+        action,
+        {
+            "action": "resolve_public_coordinate",
+            "operation": "variant.resolve",
+            "params": {
+                "chrom": allele_locus.chrom,
+                "pos": allele_locus.pos,
+                "genome_build": "GRCh38",
+                "include_active_genome_index": False,
+            },
+        },
     )
+    public = call_operation(action["operation"], action["params"])
+    testcase.assertEqual(public["query"]["genome_build"], "GRCh38")
+    testcase.assertEqual(public["sample_context"]["searched_active_genome_indexes"], [])
 
 
 def _assert_effect_prediction_fetch(
@@ -229,7 +242,7 @@ def _assert_functional_genomics_fetchers(
     testcase.assertEqual(records["coverage_state"], "data_returned", records)
 
     with mock.patch(
-        "genomi.operations.registry.geo.query_geo_datasets",
+        "genomi.capabilities.functional_genomics.geo.query_geo_datasets",
         return_value={
             "status": "geo_metadata_found",
             "coverage_state": "metadata_only",

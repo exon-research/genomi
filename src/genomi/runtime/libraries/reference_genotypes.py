@@ -10,6 +10,8 @@ finished window as it arrives, so an interrupted run resumes where it stopped.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import sqlite3
 import time
 import urllib.error
@@ -69,11 +71,28 @@ class VariantRequest:
     other_allele: str | None
 
 
-def cache_dir(score_id: str, genome_build: str, *, root: str | Path | None = None) -> Path:
+def cache_dir(
+    score_id: str,
+    genome_build: str,
+    *,
+    variants_digest: str | None = None,
+    requires_score_dir: bool = False,
+    root: str | Path | None = None,
+) -> Path:
     spec = registry.get(CACHE_LIBRARY)
     if spec.kind is not Kind.PARAMETERIZED:
         raise ValueError(f"{CACHE_LIBRARY} must be a parameterized library")
-    return prs_reference_genotypes_dir(PANEL_ID, score_id, genome_build, root=root)
+    default = prs_reference_genotypes_dir(PANEL_ID, score_id, genome_build, root=root)
+    if variants_digest is None:
+        return default
+    if not re.fullmatch(r"[a-f0-9]{64}", variants_digest):
+        raise ValueError("Expected the digest of the score variant rows.")
+    # An independent copy can reuse the default panel (including partial work)
+    # for identical sites. Keep all other copies separate, even if imported first.
+    alternate = default / variants_digest
+    if alternate.is_dir() or (requires_score_dir and _read_manifest(default).get("variants_digest") != variants_digest):
+        return alternate
+    return default
 
 
 def panel_summary() -> JsonObject:
@@ -103,27 +122,32 @@ def status(
     score_id: str,
     genome_build: str,
     variants_digest: str | None = None,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> JsonObject:
     """Cache state for one score in the shape the envelope and callers read."""
 
     spec = registry.get(CACHE_LIBRARY)
-    directory = cache_dir(score_id, genome_build, root=root)
+    directory = cache_dir(
+        score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
+    )
     manifest = _read_manifest(directory)
     state = _cache_state(directory, manifest, variants_digest)
+    subject = f"the supplied copy of score {score_id}" if requires_score_dir else f"score {score_id}"
     payload: JsonObject = {
         "library": f"{spec.id}:{score_id}",
         "template_library": spec.id,
-        "title": f"1000 Genomes reference genotypes for score {score_id}",
+        "title": f"1000 Genomes reference genotypes for {subject}",
         "kind": spec.kind.value,
         "installed": state == "installed",
         "status": state,
         "genome_build": genome_build,
         "install_libraries": [spec.id],
-        "install_command": _import_command(score_id, genome_build),
         "helps": spec.helps,
     }
-    if manifest:
+    if not requires_score_dir:
+        payload["install_command"] = _import_command(score_id, genome_build)
+    if manifest and state != "stale":
         payload["progress"] = {
             "requested_variant_count": manifest.get("requested_variant_count"),
             "stored_variant_count": _stored_variant_count(directory),
@@ -136,9 +160,13 @@ def missing_request(
     score_id: str,
     genome_build: str,
     variants_digest: str | None = None,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> JsonObject:
-    status_payload = status(score_id=score_id, genome_build=genome_build, variants_digest=variants_digest, root=root)
+    status_payload = status(
+        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest,
+        requires_score_dir=requires_score_dir, root=root,
+    )
     return {
         "missing_library": status_payload,
         "ask_user": {
@@ -146,14 +174,16 @@ def missing_request(
                 f"{status_payload['title']} are not in the local cache. Fetch them from the public "
                 "1000 Genomes panel now, so this score can be given a z-score and percentile?"
             ),
-            "install_command": status_payload["install_command"],
+            **({"install_command": status_payload["install_command"]} if not requires_score_dir else {}),
             "decline_effect": "The score stays a raw weighted sum with no percentile; that is not evidence of low or high risk.",
         },
     }
 
 
-def manifest(score_id: str, genome_build: str, *, root: str | Path | None = None) -> JsonObject:
-    return _read_manifest(cache_dir(score_id, genome_build, root=root))
+def manifest(
+    score_id: str, genome_build: str, *, variants_digest: str | None = None, root: str | Path | None = None,
+) -> JsonObject:
+    return _read_manifest(cache_dir(score_id, genome_build, variants_digest=variants_digest, root=root))
 
 
 def materialize(
@@ -162,6 +192,7 @@ def materialize(
     genome_build: str,
     requests: Iterable[VariantRequest],
     variants_digest: str,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> JsonObject:
     """Fetch and store panel genotypes for every request not already stored.
@@ -171,9 +202,11 @@ def materialize(
     """
 
     request_list = list(requests)
-    directory = cache_dir(score_id, genome_build, root=root)
+    directory = cache_dir(
+        score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
+    )
     existing = _read_manifest(directory)
-    if existing and existing.get("variants_digest") != variants_digest:
+    if directory.is_dir() and existing.get("variants_digest") != variants_digest:
         _remove_cache(directory)
         existing = {}
     if existing.get("complete") and _cache_state(directory, existing, variants_digest) == "installed":
@@ -220,13 +253,16 @@ def load_dosages(
     score_id: str,
     genome_build: str,
     variant_indexes: Iterable[int],
+    variants_digest: str | None = None,
     root: str | Path | None = None,
 ) -> JsonObject:
     """Sample ids and the effect-allele dosage row of each requested variant found in the panel."""
 
     import numpy as np
 
-    directory = cache_dir(score_id, genome_build, root=root)
+    directory = cache_dir(score_id, genome_build, variants_digest=variants_digest, root=root)
+    if _cache_state(directory, _read_manifest(directory), variants_digest) != "installed":
+        raise ValueError("Reference genotypes for the requested score variants are unavailable.")
     wanted = sorted({int(index) for index in variant_indexes})
     with connect_sqlite(directory / GENOTYPES_DB_NAME) as connection:
         samples = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
@@ -506,5 +542,5 @@ def _bare_chrom(chrom: str | None) -> str:
 
 def _import_command(score_id: str, genome_build: str) -> str:
     params = {"pgs_id": score_id, "genome_build": genome_build}
-    return f"genomi call prs.import_reference_genotypes --params '{json.dumps(params, separators=(',', ':'))}'"
+    return f"genomi call prs.import_reference_genotypes --params {shlex.quote(json.dumps(params, separators=(',', ':')))}"
 

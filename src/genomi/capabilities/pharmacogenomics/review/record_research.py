@@ -52,7 +52,8 @@ def _record_research_payload_role(payload: JsonObject) -> str:
     }:
         return "medication_source_evidence"
     if finding_type.startswith("pharmcat_sample") or source_type in {"sample_pharmacogenomic_call", "sample_pharmacogenomic_recommendation"}:
-        return "sample_pgx_evidence"
+        # A shared example has no sample owner, even in an approved local store.
+        return "context_only" if payload.get("store") == "shared" else "sample_pgx_evidence"
     return "context_only"
 
 

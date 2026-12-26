@@ -192,6 +192,34 @@ def test_alignment_and_read_pair_relocation(tmp_path):
     assert reference.exists() and bam.exists()
 
 
+@pytest.mark.skipif(not all(shutil.which(t) for t in ("samtools", "bcftools")), reason="alignment tools")
+def test_read_panel_identity_survives_reordering_and_binds_the_selection_method(tmp_path):
+    reference, bam, _ = alignments(tmp_path)
+    files = group(*delivery(), {"path": str(bam)})
+    publish(files, reference_fasta=str(reference))
+    manifest = Path(context.active_agi_record()["agi_intake_source_path"])
+    data = json.loads(manifest.read_text())
+    panel = data["read_panel"]
+    assert panel["selection"] == "record_specific_alleles"
+    expected = load_multi_source(manifest)
+    data["read_panel"] = dict(reversed(list(panel.items())))
+    manifest.write_text(json.dumps(data))
+    assert load_multi_source(manifest) == expected
+
+    data["read_panel"]["selection"] = "different_method"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="manifest_identity_changed"):
+        load_multi_source(manifest)
+    with pytest.raises(OperationError) as error:
+        move(bam)
+    assert error.value.details["reason"] == "manifest_changed"
+    assert bam.exists() and json.loads(manifest.read_text()) == data
+    data["read_panel"] = {**panel, "unregistered_method": "future"}
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="invalid_read_panel_key"):
+        load_multi_source(manifest)
+
+
 def _export_cases():
     from tests.support.active_genome_index.contract_fixtures import ActiveGenomeIndexContractFixtureMixin
     return ActiveGenomeIndexContractFixtureMixin()._source_cases()
@@ -274,6 +302,36 @@ def test_sequencing_originals(tmp_path, kind):
     placed = Path(context.active_agi_record()["agi_intake_source_path"])
     assert placed.stat().st_ino == inode
     assert publish(str(placed), force=True, **options)["status"] == "completed"
+
+
+def test_move_checks_the_selected_manifest_at_commit_even_when_other_files_are_offline(monkeypatch):
+    from genomi.runtime.context import agi_originals
+
+    files = delivery()
+    publish(group(*files))
+    chosen, offline = [Path(m["path"]) for m in files[:2]]
+    backup = offline.rename(offline.with_suffix(".offline"))
+    manifest = Path(context.active_agi_record()["agi_intake_source_path"])
+    registered = manifest.read_bytes()
+    verify = agi_originals.source_content_sha256
+
+    def modified_during_check(path):
+        digest = verify(path)
+        doc = json.loads(registered)
+        doc["reference_digest"] = "f" * 64
+        manifest.write_text(json.dumps(doc))
+        return digest
+
+    with monkeypatch.context() as temporary:
+        temporary.setattr(agi_originals, "source_content_sha256", modified_during_check)
+        with pytest.raises(OperationError) as error:
+            move(chosen)
+        assert error.value.details["reason"] == "manifest_changed"
+    assert chosen.exists() and backup.exists()
+    manifest.write_bytes(registered)
+    assert move(chosen)["moved_count"] == 1
+    backup.rename(offline)
+    assert offline in originals() and not chosen.exists()
 
 
 def test_same_original_shared_across_groups_moves_once():

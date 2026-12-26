@@ -556,6 +556,12 @@ class RelateMeasurementsTests(GenomiRuntimeTestCase):
                 {
                     "action": "relate_user_supplied_measurements",
                     "operation": "health_markers.relate_measurements",
+                    "params": {
+                        "agi_id": scan["evidence_envelope"]["query_scope"]["agi_id"],
+                        "min_depth": 10,
+                        "min_genotype_quality": 20,
+                    },
+                    "missing_inputs": ["measurements"],
                     "analytes": ["serum_ferritin", "transferrin_saturation", "ldl_cholesterol"],
                 }
             ],

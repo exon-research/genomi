@@ -87,10 +87,19 @@ def supported_build_payload() -> list[JsonObject]:
     ]
 
 
+def _overlap_settings() -> JsonObject:
+    return {p.name: p.value() for p in thresholds.GROUPS["ancestry_overlap"]}
+
+
+def overlap_params(agi_id: str, genome_build: str) -> JsonObject:
+    """Inputs shared by sample overlap, projection and reference placement."""
+    return {"agi_id": agi_id, "genome_build": genome_build, **_overlap_settings()}
+
+
 def overlap_thresholds() -> JsonObject:
     return {
         "graded_by": "fraction of loaded panel covered by usable sample dosages",
-        **{p.name: p.value() for p in thresholds.GROUPS["ancestry_overlap"]},
+        **_overlap_settings(),
         "absolute_marker_floor": None,
     }
 

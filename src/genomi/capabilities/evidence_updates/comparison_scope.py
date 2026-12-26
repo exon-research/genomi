@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from ..clinvar.carried_classifications import release_date
+from .conditions import changed_conditions
 
 JsonObject = dict[str, Any]
 
@@ -38,9 +39,9 @@ def comparison_gap(
             and a["allele_id"] != b["allele_id"]
         ):
             return "variation_identity_mismatch"
-        if now == then and any(
-            a.get(k) != b.get(k)
-            for k in ("clinical_significance", "review_status", "conditions", "genes")
+        if now == then and (
+            changed_conditions(a, b)
+            or any(a.get(k) != b.get(k) for k in ("clinical_significance", "review_status", "genes"))
         ):
             return "release_content_mismatch"
     if (
@@ -59,6 +60,7 @@ def page_position(
     agi_snapshot_id: str | None,
     reading: JsonObject,
     limit: int,
+    thresholds: dict[str, int],
 ) -> tuple[int, str]:
     """Bind a continuation to the baseline, sample, page width and actual current evidence."""
     digest = hashlib.sha256()
@@ -66,6 +68,7 @@ def page_position(
         snapshot_id,
         agi_snapshot_id,
         limit,
+        sorted(thresholds.items()),
         reading["library"],
         reading["library_version"],
     ):
@@ -81,7 +84,7 @@ def page_position(
         token, _, position = cursor.partition(".")
         if token != prefix or not position.isdecimal() or int(position) < 1:
             raise ValueError(
-                "Invalid change cursor for this snapshot, sample, release or page size."
+                "Invalid change cursor for this snapshot, sample, release, quality thresholds or page size."
             )
         offset = int(position)
         if offset % limit:

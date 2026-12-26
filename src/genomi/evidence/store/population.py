@@ -1,23 +1,23 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
-
+from ...runtime.liftover import normalize_build
+from ..gnomad_dataset import GNOMAD_API, canonical_allele, checked_variant, population_dataset
 from .allele_evidence import read_allele_evidence
+from .gnomad_cache import GnomadLookup
 from .constants import (
     DEFAULT_POPULATION_LABEL,
     GNOMAD_API_URL,
     GNOMAD_VARIANT_QUERY,
 )
 from .helpers import (
-    _gnomad_metadata_key,
     _gnomad_source_label,
-    _gnomad_source_labels,
     _iter_vcf_records,
     _optional_float_info,
     _optional_float_value,
@@ -183,7 +183,7 @@ def query_population_frequency(
     population: str | None = None,
     limit: int = 20,
 ) -> dict[str, Any]:
-    allele = (chrom, pos, ref, alt)
+    allele = (chrom, pos, ref.upper(), alt.upper())
     evidence = read_allele_evidence(
         Path(evidence_db), [allele], genome_build=genome_build,
         population_source=source, population=population, population_limit=limit,
@@ -312,60 +312,33 @@ def fetch_gnomad_variant(
     ref: str,
     alt: str,
     *,
-    dataset: str = "gnomad_r4",
+    dataset: str | None = None,
     genome_build: str = "GRCh38",
     api_url: str = GNOMAD_API_URL,
     force: bool = False,
 ) -> dict[str, Any]:
+    genome_build = normalize_build(genome_build)
+    dataset = population_dataset(genome_build, dataset)
     evidence_db = Path(evidence_db)
-    variant_id = f"{chrom}-{pos}-{ref}-{alt}"
-    metadata_key = _gnomad_metadata_key(dataset, genome_build, variant_id)
-    source_labels = _gnomad_source_labels(dataset)
-    cached_inserted_rows: int | None = None
-
-    with connect_evidence(evidence_db, attach_shared=False) as connection:
-        _ensure_schema(connection)
-        metadata = _read_metadata(connection)
-        existing_rows = _count_population_rows_for_sources(
-            connection,
-            chrom,
-            pos,
-            ref,
-            alt,
-            genome_build,
-            source_labels,
-        )
-        if not force and metadata.get(metadata_key) is not None:
-            cached_inserted_rows = existing_rows
-            cached_found = metadata.get(metadata_key, {}).get("found")
-        elif not force and existing_rows:
-            raise RuntimeError(
-                "evidence DB already contains gnomAD rows for this variant/dataset without matching cache metadata; "
-                "use --force to rebuild"
-            )
-        if force:
-            _delete_population_rows_for_sources(connection, chrom, pos, ref, alt, genome_build, source_labels)
-            connection.execute("delete from main.metadata where key = ?", (metadata_key,))
-            connection.commit()
-    if cached_inserted_rows is not None:
-        return {
-            "status": "cached",
-            "evidence_db": str(evidence_db),
-            "variant_id": variant_id,
-            "dataset": dataset,
-            "genome_build": genome_build,
-            "inserted_rows": cached_inserted_rows,
-            "found": cached_found,
-            "population_frequency": query_population_frequency(
-                evidence_db,
-                chrom,
-                pos,
-                ref,
-                alt,
-                genome_build=genome_build,
-                limit=500,
-            ),
-        }
+    lookup = GnomadLookup(canonical_allele(chrom, pos, ref, alt), genome_build, dataset, api_url)
+    variant_id = lookup.variant_id
+    details = {
+        "evidence_db": str(evidence_db),
+        "variant_id": variant_id,
+        "dataset": dataset,
+        "genome_build": genome_build,
+    }
+    if not force:
+        with connect_evidence(evidence_db, attach_shared=False) as connection:
+            _ensure_schema(connection)
+            if not connection.in_transaction:
+                connection.execute("begin")
+            cached = lookup.cached(connection)
+            if cached is not None:
+                return {
+                    **details, "status": "cached", "inserted_rows": cached["count"],
+                    "found": bool(cached["count"]), "population_frequency": cached,
+                }
 
     # Resolve through the package so test patches of
     # `genomi.evidence._post_graphql` (forwarded onto the store package) apply.
@@ -381,10 +354,7 @@ def fetch_gnomad_variant(
             },
         },
     )
-    if response.get("errors"):
-        raise RuntimeError(f"gnomAD API returned errors: {response['errors']}")
-
-    variant = (response.get("data") or {}).get("variant")
+    variant = checked_variant(response, lookup.allele)
     imported_at = utc_now()
     batch = _gnomad_population_batch(
         variant,
@@ -399,35 +369,25 @@ def fetch_gnomad_variant(
         "genome_build": genome_build,
         "variant_id": variant_id,
         "fetched_at_utc": imported_at,
+        "validated_response": True,
         "found": variant is not None,
         "inserted_rows": len(batch),
     }
 
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
-        _delete_population_rows_for_sources(connection, chrom, pos, ref, alt, genome_build, source_labels)
+        lookup.clear(connection)
         if batch:
             _insert_population_batch(connection, batch)
-        _upsert_metadata(connection, metadata_key, metadata_payload)
+        result = lookup.read(connection)
+        if result["count"] != len(batch):
+            raise RuntimeError("gnomAD API response could not be stored consistently.")
+        _upsert_metadata(connection, lookup.key, {**metadata_payload, "records_digest": lookup.digest(result)})
         connection.commit()
 
     return {
-        "status": "completed",
-        "evidence_db": str(evidence_db),
-        "variant_id": variant_id,
-        "dataset": dataset,
-        "genome_build": genome_build,
-        "inserted_rows": len(batch),
-        "found": variant is not None,
-        "population_frequency": query_population_frequency(
-            evidence_db,
-            chrom,
-            pos,
-            ref,
-            alt,
-            genome_build=genome_build,
-            limit=500,
-        ),
+        **details, "status": "completed", "inserted_rows": len(batch),
+        "found": variant is not None, "population_frequency": result,
     }
 
 
@@ -507,7 +467,7 @@ def _gnomad_population_row(
         _optional_int_value(data.get("homozygote_count")),
         json.dumps(
             {
-                "api": "gnomad_browser_graphql",
+                "api": GNOMAD_API,
                 "dataset": dataset,
                 "variant_id": variant.get("variant_id"),
                 "rsids": variant.get("rsids") or [],
@@ -518,47 +478,4 @@ def _gnomad_population_row(
         ),
         api_url,
         imported_at,
-    )
-
-
-def _count_population_rows_for_sources(
-    connection: sqlite3.Connection,
-    chrom: str,
-    pos: int,
-    ref: str,
-    alt: str,
-    genome_build: str,
-    sources: tuple[str, ...],
-) -> int:
-    placeholders = ", ".join("?" for _ in sources)
-    return int(
-        connection.execute(
-            f"""
-            select count(*) as records
-            from population_frequencies
-            where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
-              and source in ({placeholders})
-            """,
-            (chrom, pos, ref, alt, genome_build, *sources),
-        ).fetchone()["records"]
-    )
-
-
-def _delete_population_rows_for_sources(
-    connection: sqlite3.Connection,
-    chrom: str,
-    pos: int,
-    ref: str,
-    alt: str,
-    genome_build: str,
-    sources: tuple[str, ...],
-) -> None:
-    placeholders = ", ".join("?" for _ in sources)
-    connection.execute(
-        f"""
-        delete from main.population_frequencies
-        where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
-          and source in ({placeholders})
-        """,
-        (chrom, pos, ref, alt, genome_build, *sources),
     )

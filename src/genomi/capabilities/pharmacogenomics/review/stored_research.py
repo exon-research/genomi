@@ -1,17 +1,28 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
+from ....evidence.store.research_scope import latest_findings
 from ...research import intent_research
 from ._common import JsonObject, _compact_selected_fields, _dedupe, _normalize_gene
+from .record_research import _record_research_payload_role
+
+
+def _review_priority(record: JsonObject) -> int:
+    return int(_record_research_payload_role(record) != "context_only")
+
+
+def _finding_priority(scope: str, finding_type: str | None, source_type: str | None) -> int:
+    return _review_priority({"store": scope, "finding": {"type": finding_type}, "source": {"type": source_type}})
 
 
 def _stored_research_context(
     *,
     db: str | Path | None,
     shared_db: str | Path | None,
+    research_agi_id: str | None = None,
+    public_only: bool = False,
     drug: str | None,
     gene: str | None,
     genes: list[str] | None,
@@ -35,7 +46,9 @@ def _stored_research_context(
     records: list[JsonObject] = []
     queries: list[JsonObject] = []
     warnings: list[JsonObject] = []
-    per_query_limit = max(1, min(limit, 10))
+    # Fetch one extra authorized row so an exact fit can be distinguished
+    # from an incomplete review. Each query orders useful records first.
+    capacity = max(1, min(limit, 25))
     for store in stores:
         for target in targets:
             query = {"store": store["scope"], **target}
@@ -47,19 +60,36 @@ def _stored_research_context(
                     gene=target.get("gene"),
                     topic=target.get("topic"),
                     genome_build=target.get("genome_build") or genome_build,
-                    limit=per_query_limit,
+                    limit=capacity + 1,
+                    priority=_finding_priority,
+                    research_agi_id=research_agi_id if store["scope"] == "private" else None,
+                    scope="shared" if public_only or store["scope"] == "shared" else None,
                 )
             except (OSError, ValueError, sqlite3.Error) as exc:
                 warnings.append({"store": store["scope"], "target": target, "message": str(exc)})
                 continue
             queries.append({**query, "count": int(result.get("count") or 0)})
-            for record in result.get("records") or []:
-                compact = _compact_stored_research_record(record, store=store["scope"])
-                if compact:
-                    records.append(compact)
-    records = _dedupe_stored_research(records)[: max(1, min(limit, 25))]
+            records.extend(result.get("records") or [])
+    records = [
+        compact
+        for record in latest_findings(records)
+        if (compact := _compact_stored_research_record(record))
+    ]
+    # A later store or target can contribute evidence after an earlier one
+    # returned only examples. Keep those examples when the review has room.
+    records.sort(key=_review_priority, reverse=True)
+    # A copy of a public note in both stores is still one record.
+    limited = len(records) > capacity
+    records = records[:capacity]
+    if warnings:
+        status = "query_failed" if not queries else "partial_query_failure"
+    elif limited:
+        status = "limit_reached"
+    else:
+        status = "completed" if records else "no_stored_pgx_research"
     return {
-        "status": "completed" if records else "no_stored_pgx_research",
+        "status": status,
+        **({"limited": True} if limited else {}),
         "query_count": len(queries),
         "record_count": len(records),
         "queries": queries,
@@ -102,7 +132,7 @@ def _stored_research_targets(*, drug: str | None, gene: str | None, genes: list[
     return targets
 
 
-def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonObject:
+def _compact_stored_research_record(record: JsonObject) -> JsonObject:
     finding = record.get("finding") if isinstance(record.get("finding"), dict) else {}
     source = record.get("source") if isinstance(record.get("source"), dict) else {}
     target = record.get("target") if isinstance(record.get("target"), dict) else {}
@@ -110,7 +140,7 @@ def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonOb
     if not text:
         return {}
     return {
-        "store": store,
+        "store": record["scope"],
         "target": _compact_selected_fields(target, ("type", "drug", "gene", "topic", "genome_build")),
         "source": _compact_selected_fields(
             source,
@@ -120,23 +150,3 @@ def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonOb
         "captured_by": record.get("captured_by"),
         "captured_at": record.get("captured_at"),
     }
-
-
-def _dedupe_stored_research(records: list[JsonObject]) -> list[JsonObject]:
-    seen = set()
-    deduped = []
-    for record in records:
-        key = json.dumps(
-            {
-                "store": record.get("store"),
-                "target": record.get("target"),
-                "source": record.get("source"),
-                "finding": record.get("finding"),
-            },
-            sort_keys=True,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(record)
-    return deduped

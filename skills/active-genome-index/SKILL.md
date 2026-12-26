@@ -116,7 +116,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Example prompts**: Does this exact allele have enough support in my Active Genome Index?
 
@@ -126,7 +126,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Example prompts**: Can this region support saying a variant was absent?
 
@@ -136,7 +136,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 ### active_genome_index.summarize
 
@@ -244,6 +244,16 @@ Verify the supplied local AGI backup and compute its SHA-256 digest without sele
 
 Supply the saved SHA-256 to check the intended backup. Computing a fresh digest alone cannot establish origin. Verification uses private temporary storage.
 
+When verification returns `upgraded_from_schema_version`, it checked the
+original package and rebuilt its index in temporary storage. The package
+`sha256` still identifies the original file. `backup_agi_snapshot_id` and
+`backup_agi_artifact_sha256` describe the enclosed index. `agi_snapshot_id`
+and `agi_artifact_sha256` identify the current revision that restoration
+will register. The same upgrade applies when receiving an encrypted transfer.
+A positive `revised_measurements` means that one or more retained calls had a
+depth or quality correction. Recheck dependent observations before reuse.
+Keep the original backup even if a conversion fails.
+
 ### active_genome_index.restore_backup
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.
@@ -266,6 +276,8 @@ On the sending computer, confirm the selected snapshot, local .agi.age path and 
 
 When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
 
+Check that the export completed and reports a digest for each file you send. A failed second write triggers an attempt to roll back the first. After interruption, keep the last verified pair and export to a new path if either digest differs.
+
 Give the user each ciphertext SHA-256 separately. Only transfer the encrypted files through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
 ### active_genome_index.restore_transfer
@@ -275,6 +287,8 @@ Confirm the encrypted file, the sender's SHA-256 obtained independently of the f
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string); `evidence` (path); `evidence_sha256` (string).
 
 To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
+
+Journal entries follow the restored index even if the session selects another profile during import. Check the returned `agi_id` and `agi_snapshot_id` before continuing. A journal warning means the index was restored but some entries may still be on the sender or in the earlier index. Confirm approval and follow the recovery instruction in the warning.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 

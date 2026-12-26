@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...evidence import envelope as env
-from ..clinvar.inventory import inventory_table
+from ..clinvar.inventory import PAGE_GUIDANCE, inventory_table
 from . import genotyping
 
 JsonObject = dict[str, Any]
@@ -40,14 +40,14 @@ def genome_review(
         guidance.append("clinvar_source_unavailable:limit_interpretation_to_consulted_markers")
     else:
         consulted.append("clinvar")
-        clinvar = inventory_table(scan, row_budget=18)
+        clinvar = inventory_table(scan)
         if conflicts:
             for group in clinvar["candidates_by_evidence_group"]:
                 group["candidates"] = [_reconcile_call(row, conflicts) for row in group["candidates"]]
         observations["clinvar_candidate_count"] = clinvar["summary"]["selected_candidate_variants"]
-        if any(group["emitted"] < group["selected"] for group in clinvar["candidates_by_evidence_group"]):
-            guidance.append("candidate_table_truncated:report_displayed_and_total_counts")
-            actions.append({"action": "inspect_candidate_groups", "operation": "clinvar.scan_candidates"})
+        if clinvar["summary"]["group_rows"]["remaining"]:
+            guidance.append(PAGE_GUIDANCE)
+            actions.extend(scan["evidence_envelope"]["next_actions"])
         if observations["clinvar_candidate_count"]:
             guidance.append("clinvar_matches:verify_genotype_support_and_inheritance_before_interpretation")
     fields = {

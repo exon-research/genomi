@@ -7,7 +7,7 @@ from pathlib import Path
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.variant import effect_prediction
 from ...runtime.paths import CLINVAR_MATCHES_NAME, EVIDENCE_DB_NAME
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import approved_agi_record, open_agi
 from .coerce import _bool, _float, _int, _optional_int, _optional_str, _str
 from .errors import JsonObject, OperationError
 
@@ -30,7 +30,7 @@ def _variant_materialize_effect_predictions(params: JsonObject) -> JsonObject:
     )
     reader.ensure_ready()
     agi_work_dir = _require_agi_work_dir(
-        params,
+        approved_agi_record(params, reader),
         action="materializing personal variant effect predictions",
     )
     genome_build = _optional_str(params, "genome_build")
@@ -113,8 +113,9 @@ def _variant_query_effect_predictions(params: JsonObject) -> JsonObject:
         params=params,
     )
     reader.ensure_ready()
-    agi_record, agi_work_dir = _require_agi_record_and_work_dir(
-        params,
+    agi_record = approved_agi_record(params, reader)
+    agi_work_dir = _require_agi_work_dir(
+        agi_record,
         action="querying materialized personal variant effect predictions",
     )
     matches_candidate = Path(str(agi_record["matches"])) if agi_record.get("matches") else agi_work_dir / CLINVAR_MATCHES_NAME
@@ -155,19 +156,14 @@ def _variant_query_effect_predictions(params: JsonObject) -> JsonObject:
         raise OperationError("invalid_params", str(exc)) from exc
 
 
-def _require_agi_record_and_work_dir(params: JsonObject, *, action: str) -> tuple[JsonObject, Path]:
-    agi_record = resolve_agi_record(params, require_approved=True) or {}
+def _require_agi_work_dir(agi_record: JsonObject, *, action: str) -> Path:
     work_dir = agi_record.get("work_dir")
     if not work_dir:
         raise OperationError(
             "missing_context",
             f"The selected Active Genome Index has no work directory; re-run genomi.parse_source before {action}.",
         )
-    return agi_record, Path(str(work_dir))
-
-
-def _require_agi_work_dir(params: JsonObject, *, action: str) -> Path:
-    return _require_agi_record_and_work_dir(params, action=action)[1]
+    return Path(str(work_dir))
 
 
 def _optional_string_list(params: JsonObject, key: str, *, max_items: int) -> list[str] | None:

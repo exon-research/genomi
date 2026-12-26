@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from .allele_depths import depth_vector
-from .observations import called_indices, is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
+from .observations import is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
 from .record_kinds import RECORD_KIND_VARIANT_CALL
+from .sample_fields import allele_cardinality, parse_sample, sample_metrics
 
 VCF_COLUMNS = [
     "#CHROM",
@@ -106,7 +106,7 @@ class VcfRecord:
         return self.sample_end(end if end is not None else self.pos + max(len(self.ref), 1) - 1)
 
     def sample_end(self, fallback: int) -> int:
-        """VCF 4.5 §5.5 gives a sample's reference LEN precedence over INFO/END."""
+        """VCF 4.5 `5.5 gives a sample's reference LEN precedence over INFO/END."""
         if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
             return fallback
         length = parse_sample(self.format, self.sample).get("LEN")
@@ -129,8 +129,7 @@ class VcfRecord:
 
     @property
     def metrics(self) -> tuple[str | None, int | None, int | None]:
-        count = 1 if self.alt in ("", ".") else 2 + self.alt.count(",")
-        return sample_metrics(self.format, self.sample, self.info, allele_count=count)
+        return sample_metrics(self.format, self.sample, allele_count=allele_cardinality(self.alt))
 
     @property
     def depth(self) -> int | None:
@@ -294,59 +293,6 @@ def _unique_gene_values(values: list[str]) -> list[str]:
         seen.add(key)
         output.append(value)
     return output
-
-
-def parse_sample(format_field: str, sample_field: str) -> dict[str, str]:
-    if not format_field or not sample_field:
-        return {}
-    keys = format_field.split(":")
-    values = sample_field.split(":")
-    return {key: values[i] if i < len(values) else "" for i, key in enumerate(keys)}
-
-
-def sample_metrics(
-    format_field: str,
-    sample_field: str,
-    info_field: str | dict[str, str | bool] | None = None,
-    *,
-    allele_count: int | None = None,
-) -> tuple[str | None, int | None, int | None]:
-    if not format_field or not sample_field:
-        return None, None, None
-    genotype = depth = genotype_quality = None
-    allele_depths = phred_likelihoods = minimum_depth = None
-    keys = format_field.split(":")
-    values = sample_field.split(":")
-    for index, key in enumerate(keys):
-        if index >= len(values):
-            break
-        value = values[index]
-        if key == "GT":
-            genotype = value
-        elif key == "DP":
-            depth = _optional_int(value)
-        elif key == "MIN_DP":
-            minimum_depth = _optional_int(value)
-        elif key == "GQ":
-            genotype_quality = _optional_int(value)
-        elif key == "AD":
-            allele_depths = value
-        elif key == "PL":
-            phred_likelihoods = value
-    if depth is None:
-        depth = _depth_from_allele_depths(allele_depths, allele_count)
-    # GATK MIN_DP is the minimum at any position within the block. For
-    # reference calls, never substitute INFO/DP (depth across samples).
-    if genotype and not genotype.strip("0/|"):
-        if minimum_depth is not None:
-            depth = minimum_depth if depth is None else min(depth, minimum_depth)
-        elif "MIN_DP" in keys:
-            depth = None
-    elif depth is None:
-        depth = _depth_from_info(info_field)
-    if genotype_quality is None:
-        genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
-    return genotype, depth, genotype_quality
 
 
 def read_header(path: str | Path) -> VcfHeader:
@@ -684,52 +630,6 @@ def _optional_int(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
-
-
-def _depth_from_allele_depths(value: str | None, expected: int | None) -> int | None:
-    depths = depth_vector(value, expected)
-    return sum(depths) if depths is not None else None
-
-
-def _depth_from_info(value: str | dict[str, str | bool] | None) -> int | None:
-    if value in (None, "", "."):
-        return None
-    info = parse_info(value) if isinstance(value, str) else value
-    if not isinstance(info, dict):
-        return None
-    depth = _optional_int(str(info.get("DP") or ""))
-    if depth is not None:
-        return depth
-    dp4 = info.get("DP4")
-    if not isinstance(dp4, str):
-        return None
-    return _depth_from_allele_depths(dp4, 4)
-
-
-def _genotype_quality_from_likelihoods(
-    genotype: str | None, value: str | None, allele_count: int | None
-) -> int | None:
-    if not value or value == ".":
-        return None
-    alleles = called_indices(genotype or "", None)
-    if not alleles or (allele_count is not None and max(alleles) >= allele_count):
-        return None
-    if len(alleles) == 1:
-        called = alleles[0]
-        expected = allele_count
-    elif len(alleles) == 2:
-        first, second = sorted(alleles)
-        called = second * (second + 1) // 2 + first
-        expected = None if allele_count is None else allele_count * (allele_count + 1) // 2
-    else:
-        return None
-    likelihoods = value.split(",")
-    if (expected is not None and len(likelihoods) != expected) or len(likelihoods) < 2 or called >= len(likelihoods):
-        return None
-    if any(not token.isascii() or not token.isdecimal() or len(token) > 10 for token in likelihoods):
-        return None
-    next_best = min(int(token) for i, token in enumerate(likelihoods) if i != called)
-    return max(0, next_best - int(likelihoods[called]))
 
 
 def alt_is_reference_only(alt: str) -> bool:

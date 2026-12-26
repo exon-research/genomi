@@ -48,11 +48,20 @@ or pharmacogene sample evidence.
 
 1. Use `pharmacogenomics.review_medication` for ordinary medication questions.
    It combines ClinPGx, FDA PGx tables, PGxDB, stored reviewed research, and
-   optional selected sample evidence in one bounded review.
+   optional selected sample evidence in one bounded review. Set
+   `include_active_genome_index=false` for a public review, including
+   when passing a database path. Personal notes require the approved
+   profile and its registered evidence store.
 2. Inspect `evidence_envelope`, `medication_review_matrix`,
    `evidence_matrix`, `target_inventory`, `answer_support`, and
    `unanswered_answer_components` before answering. Treat each
    `medication_review_matrix.rows[]` entry as the review unit.
+   Check `public_evidence.source_availability.stored_research_status`.
+   A `limit_reached` review has further records. A query failure can also
+   leave records unread. With `stored_research_incomplete`, no public
+   source was returned and its availability remains unresolved. Try a
+   public-only review, increase `limit` up to 25 or check the store as
+   appropriate. A private observation cannot substitute for a source.
 3. If the answer needs source review beyond returned public records, use
    `research.list_sources`, review the selected public target, then store the
    finding with `research.record`.

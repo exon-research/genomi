@@ -26,17 +26,10 @@ from ....capabilities.analytical_grounding.analytical_grounding.library import (
     default_gencode_gtf_path,
 )
 from ....capabilities.rare_variants import gene_constraint
-from ....capabilities.rare_variants.observed_variants import (
-    CONFLICTING,
-    CONFLICTING_WITH_PATHOGENIC,
-    UNCERTAIN,
-    classification as clinvar_classification_class,
-    clinvar_reported_frequencies,
-)
 from ....evidence import envelope as _env
 from ....runtime.libraries import manager as library_manager
 from ....runtime.parameters.observations import DEPTH, GQ
-from . import local_context, personal_store
+from . import local_context, personal_clinvar, personal_store
 from .models import (
     ALPHAGENOME_AVI,
     ALPHAGENOME_AVI_LIBRARY,
@@ -252,7 +245,7 @@ def query_effect_predictions(
         consulted_sources.append(encode_library)
 
     # 4. Optional offline ClinVar & local population frequency cross-reference.
-    clinvar_index, clinvar_state = _load_local_clinvar_index(clinvar_matches_path)
+    clinvar_index, clinvar_state = personal_clinvar.load_index(reader, clinvar_matches_path, genome_build)
     if clinvar_state == "attached":
         consulted_sources.append("local_clinvar_matches")
     elif clinvar_filter != "any":
@@ -549,7 +542,7 @@ def _execute_store_query(
         allele_key = (chrom, pos, ref, alt)
 
         cv = clinvar_index.get(allele_key)
-        if not _passes_clinvar_filter(cv, clinvar_filter):
+        if not personal_clinvar.passes_filter(cv, clinvar_filter):
             continue
 
         if max_population_frequency is not None:
@@ -717,58 +710,6 @@ def _installed_gencode_or_none(genome_build: str) -> Path | None:
         return None
     gtf = default_gencode_gtf_path(genome_build)
     return gtf if gtf is not None and gtf.is_file() else None
-
-
-def _load_local_clinvar_index(
-    matches_path: Path | None,
-) -> tuple[dict[tuple[str, int, str, str], JsonObject], str]:
-    if matches_path is None or not matches_path.is_file():
-        return {}, "not_materialized"
-    index: dict[tuple[str, int, str, str], JsonObject] = {}
-    try:
-        with matches_path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                text = line.strip()
-                if not text:
-                    continue
-                payload = json.loads(text)
-                cv = payload.get("clinvar") or {}
-                canonical = canonical_nuclear_chrom(str(cv.get("chrom") or ""))
-                if not canonical:
-                    continue
-                pos = int(cv["pos"])
-                ref = str(cv["ref"]).upper()
-                alt = str(cv["alt"]).upper()
-                info = cv.get("info") or {}
-                sig = cv.get("clinical_significance")
-                index[(canonical, pos, ref, alt)] = {
-                    "clinvar_id": cv.get("clinvar_id"),
-                    "clinical_significance": sig,
-                    "classification_class": clinvar_classification_class(sig, info),
-                    "review_status": cv.get("review_status"),
-                    "conditions": cv.get("conditions"),
-                    "genes": cv.get("gene_info"),
-                    "reported_frequencies": clinvar_reported_frequencies(info),
-                }
-    except (OSError, ValueError, KeyError, json.JSONDecodeError):
-        return {}, "unreadable"
-    return index, "attached"
-
-
-def _passes_clinvar_filter(cv: JsonObject | None, clinvar_filter: str) -> bool:
-    if clinvar_filter == "any":
-        return True
-    if clinvar_filter == "unclassified_only":
-        return cv is None
-    if clinvar_filter == "matched_only":
-        return cv is not None
-    if clinvar_filter == "vus_or_conflicting":
-        return cv is not None and cv.get("classification_class") in {
-            UNCERTAIN,
-            CONFLICTING,
-            CONFLICTING_WITH_PATHOGENIC,
-        }
-    return True
 
 
 def _parse_region(region: str) -> tuple[str, int, int]:

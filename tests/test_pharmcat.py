@@ -787,7 +787,7 @@ class PharmCATIntegrationTests(unittest.TestCase):
             ]
 
             with patch(
-                "genomi.operations.pharmcat.run_pharmcat",
+                "genomi.capabilities.pharmacogenomics.pharmcat.run_pharmcat",
                 return_value={"status": "planned"},
             ) as runner:
                 result = call_operation("pharmacogenomics.run_pharmcat", {"dry_run": True})

@@ -13,6 +13,7 @@ from ....active_genome_index.export import export_variants
 from ....active_genome_index.genotype_qc import assess_sample_qc
 from ....active_genome_index.normalize import normalize_vcf
 from ....active_genome_index.source_intake import parse_source as parse_genome_source
+from ....evidence.gnomad_dataset import population_dataset
 from ....evidence import (
     build_clinvar_annotation_index,
     build_clinvar_rsid_annotation_index,
@@ -525,6 +526,7 @@ def scan_static_candidates(
     genome_build: str = "GRCh38",
     evidence_groups: list[str] | None = None,
     expected_agi_snapshot_id: str | None = None,
+    complete_group_rows: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     from ._helpers import _evidence_from_matches
@@ -539,6 +541,7 @@ def scan_static_candidates(
             genome_build=genome_build,
             evidence_groups=evidence_groups,
             expected_agi_snapshot_id=expected_agi_snapshot_id,
+            complete_group_rows=complete_group_rows,
             force=force,
         ),
         "research",
@@ -555,11 +558,12 @@ def fetch_static_population(
     *,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
-    dataset: str = "gnomad_r4",
+    dataset: str | None = None,
     genome_build: str = "GRCh38",
     api_url: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
+    dataset = population_dataset(genome_build, dataset)
     run_db = Path(evidence_db)
     public_write_db = (
         _shared_static_write_db(run_db, shared_evidence_db=shared_evidence_db) if sync_shared else run_db

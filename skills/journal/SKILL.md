@@ -100,9 +100,12 @@ and the `params` it was called with in this chat.
 ```
 
 Genomi matches the link to a call of an evidence-producing operation that
-returned evidence in this chat, for the genome this chat may read or for no
-genome, and writes the link's `input_digest` and `output_digest` itself. A
-link whose `params` match no such call is refused with
+returned evidence in this chat, either from the currently approved genome
+revision or from public sources. It writes the link's `input_digest` and
+`output_digest` itself. After a revision changes, run a private operation
+again before citing its result in a new entry. For repeated calls with
+identical parameters, the newest eligible result determines whether the
+link is public or private. A link whose `params` match no such call is refused with
 `evidence_link_call_not_completed_in_this_session`. Call the operation, then
 link it. A call that was blocked, or whose `finding_state` is `not_assessed`,
 returned no evidence to link.
@@ -136,6 +139,19 @@ recorded as `supported`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
+An upgrade that only reorganizes records preserves their standing. When an
+upgrade corrects sample measurements, earlier findings and notes with
+private evidence need review. Citations carry that review forward. Independent
+reports and plans remain usable. The original decisions and links stay in
+the journal. Each private result retains the revision it read, including a
+result added to a note later. A note can belong to the active revision and
+still show `private_evidence_from_different_snapshot` for a later attachment.
+An older result with no record of the revision it read carries
+`private_evidence_snapshot_unverified` in either journal. A current entry
+alone cannot verify that result. Check `review_reasons` before relying on it.
+For new decisions, run the call
+again and write a new finding if the prior result came from a different
+revision or an older journal lacks the revision for that result.
 
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
@@ -150,7 +166,9 @@ the other computer are kept as pointers, returned with `host_supplied` and
 `recorded_on_another_computer` in `linked_payload`. A carried `supported`
 entry is listed for review with
 `supported_on_evidence_not_recorded_on_this_computer` until a call completed
-on this computer is linked to it.
+on this computer is linked to it. When replacing an index on the original
+computer, Genomi retains its local receipt if the returning reference,
+entry and recorded result match. Other computers' calls remain pointers.
 
 When the person's own source file changes and is parsed again, or an index is
 extended with more of their files, `genomi.parse_source` reports

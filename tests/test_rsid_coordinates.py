@@ -1,4 +1,4 @@
-"""An rsID resolves to build-specific coordinates the selected genome can be read at."""
+"""An rsID resolves to build-specific public placements."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _snv_record(build: str, pos: int) -> dict:
 
 
 class RsidCoordinateTests(GenomiRuntimeTestCase):
-    def test_single_base_substitution_returns_one_read_by_position(self) -> None:
+    def test_single_base_substitution_returns_one_public_lookup_by_position(self) -> None:
         with _ensembl(_snv_record("GRCh37", 114758349)) as fetch:
             result = call_operation("variant.fetch_rsid_coordinates", {"rsid": "rs7903146", "genome_build": "GRCh37"})
 
@@ -77,13 +77,16 @@ class RsidCoordinateTests(GenomiRuntimeTestCase):
             envelope["next_actions"],
             [
                 {
-                    "action": "read_genome_at_coordinate",
+                    "action": "resolve_public_coordinate",
                     "operation": "variant.resolve",
-                    "params": {"chrom": "10", "pos": 114758349},
+                    "params": {
+                        "chrom": "10", "pos": 114758349,
+                        "genome_build": "GRCh37", "include_active_genome_index": False,
+                    },
                 },
                 {
                     "action": "read_curated_marker_effect",
-                    "operation": "health_markers.scan_markers",
+                    "operation": "health_markers.list_domains",
                     "params": {"domain_ids": ["type_2_diabetes_tcf7l2"]},
                 },
             ],
@@ -112,9 +115,12 @@ class RsidCoordinateTests(GenomiRuntimeTestCase):
             result["evidence_envelope"]["next_actions"],
             [
                 {
-                    "action": "read_genome_at_coordinate",
+                    "action": "resolve_public_coordinate",
                     "operation": "variant.resolve",
-                    "params": {"region": "3:46373453-46373484"},
+                    "params": {
+                        "region": "3:46373453-46373484",
+                        "genome_build": "GRCh38", "include_active_genome_index": False,
+                    },
                 },
                 {
                     "action": "compare_trait_associations",

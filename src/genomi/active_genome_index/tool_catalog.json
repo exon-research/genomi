@@ -130,6 +130,10 @@
           "db": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -157,6 +161,7 @@
       ],
       "context_optional": [
         "db",
+        "agi_id",
         "agi_path",
         "genome_build"
       ],
@@ -178,6 +183,10 @@
         "properties": {
           "db": {
             "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
           },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -222,6 +231,7 @@
       ],
       "context_optional": [
         "db",
+        "agi_id",
         "agi_path",
         "reference_fasta",
         "genome_build"
@@ -247,6 +257,10 @@
           },
           "db": {
             "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
           },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
@@ -291,6 +305,7 @@
       ],
       "context_optional": [
         "db",
+        "agi_id",
         "agi_path",
         "genome_build"
       ],

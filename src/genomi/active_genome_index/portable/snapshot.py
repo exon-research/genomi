@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 
 from .._agi_readiness import _active_genome_index_readiness_from_connection
 from .._agi_schema import (
+    SCHEMA_VERSION,
     _create_query_indexes,
     _insert_source_header_lines,
     _reset_schema,
@@ -113,7 +114,8 @@ def _schema(db: sqlite3.Connection) -> list[tuple]:
     )]
 
 
-def inspect_snapshot(path: Path) -> dict:
+@contextmanager
+def checked_snapshot(path: Path, *, allow_upgrade: bool = False):
     """Check the exact schema before reading any records from an external DB."""
     uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
     with closing(sqlite3.connect(uri, uri=True)) as db:
@@ -126,9 +128,20 @@ def inspect_snapshot(path: Path) -> dict:
             _index(local, tables)
             require(_schema(db) == _schema(local), "unsupported_backup_schema")
         state = _active_genome_index_readiness_from_connection(db)
-        require(state["complete"], "complete_snapshot_required")
         metadata = state["metadata"]
+        # Only the preceding portable format shares the exact current DDL.
+        # A migration candidate is never made available as a queryable index.
+        version = metadata.get("schema_version")
+        upgrade = (allow_upgrade and SCHEMA_VERSION == 13 and version == 12
+                   and state["reason"] == "active_genome_index_needs_migration"
+                   and not state["missing_objects"] and not state["missing_metadata"])
+        require(type(version) is int and (state["complete"] or upgrade), "complete_snapshot_required")
         header = read_header_from_active_genome_index(db)
         validate_metadata(metadata, header, multi="agi_members" in tables)
         verify_evidence(db, metadata["agi_member_digests"])
-        return metadata
+        yield db, state
+
+
+def inspect_snapshot(path: Path) -> dict:
+    with checked_snapshot(path) as (_, state):
+        return state["metadata"]

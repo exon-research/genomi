@@ -20,6 +20,7 @@ from ...retrieval import semantic as retrieval_semantic
 from ...runtime.paths import shared_evidence_db_path
 from .agi_access import open_agi
 from .coerce import (
+    approved_research_owner,
     _bool,
     _pgx_include_active,
     _int,
@@ -97,25 +98,21 @@ def _fda_pgx_lookup(params: JsonObject) -> JsonObject:
 
 
 def _pgx_medication_review(params: JsonObject) -> JsonObject:
-    include_active_supplied = "include_active_genome_index" in params
-    include_active_requested = (
-        _bool(params, "include_active_genome_index", False)
-        if include_active_supplied
-        else _pgx_include_active(params)
+    include_active_requested = _pgx_include_active(params)
+    include_known = (
+        _bool(params, "include_known_active_genome_indexes", False)
+        and params.get("include_active_genome_index") is not False
     )
-    personal_context_requested = (
-        any(params.get(key) for key in ("agi_path", "db", "matches"))
-        or include_active_requested
-        or _bool(params, "include_known_active_genome_indexes", False)
-    )
+    personal_context_requested = include_active_requested or include_known
+    research_agi_id = None
     ancestry_context_provider: Callable[[], JsonObject] | None = None
     if personal_context_requested:
         # Auth-gate the personal context centrally (raises approval_required for
         # a selected-but-unapproved AGI). The medication review reads the AGI
         # only indirectly via variant_lookup, so need=NONE is enough here.
-        reader = open_agi(need=ActiveGenomeIndexNeed.NONE, action="reading parsed Active Genome Index artifacts", params=params)
+        open_agi(need=ActiveGenomeIndexNeed.NONE, action="reading parsed Active Genome Index artifacts", params=params)
         resolved = _with_context(params, db=True, shared_db=True, genome_build=True, allow_shared_db_without_vcf=False)
-        resolved.setdefault("agi_path", str(reader.agi_path))
+        research_agi_id = approved_research_owner(resolved)
         ancestry_context_provider = _pgx_ancestry_context_provider(
             params=params,
             genome_build=_str(resolved, "genome_build", "GRCh38"),
@@ -142,11 +139,13 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         db=resolved.get("db"),
         shared_db=resolved.get("shared_db"),
-        include_active_genome_index=_bool(resolved, "include_active_genome_index", bool(resolved.get("db") or resolved.get("agi_path"))),
-        include_known_active_genome_indexes=_bool(resolved, "include_known_active_genome_indexes", False),
+        research_agi_id=research_agi_id,
+        public_research_only=not research_agi_id,
+        include_active_genome_index=personal_context_requested,
+        include_known_active_genome_indexes=include_known,
         include_stored_research=_bool(resolved, "include_stored_research", True),
         include_record_research_payloads=_bool(resolved, "include_record_research_payloads", False),
-        has_active_genome_index_context=bool(resolved.get("agi_path")),
+        has_active_genome_index_context=personal_context_requested,
         limit=_int(resolved, "limit", 10),
         clinpgx_api_url=resolved.get("clinpgx_api_url"),
         pgxdb_api_url=resolved.get("pgxdb_api_url"),

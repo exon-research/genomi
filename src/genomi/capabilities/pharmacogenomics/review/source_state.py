@@ -42,7 +42,10 @@ def _source_availability(
     ]
     unavailable = [source for source in sources if source["availability"] == "unavailable"]
     warnings = [source for source in sources if source["warning_count"]]
-    if unavailable and not live_public_evidence_count and not stored_source_evidence_count:
+    incomplete = bool(stored_research.get("limited") or stored_research.get("warnings"))
+    if incomplete and not live_public_evidence_count and not stored_source_evidence_count:
+        status = "stored_research_incomplete"
+    elif unavailable and not live_public_evidence_count and not stored_source_evidence_count:
         status = "source_unavailable_no_evidence"
     elif unavailable:
         status = "partial_source_unavailable"
@@ -57,6 +60,8 @@ def _source_availability(
         "live_public_evidence_count": live_public_evidence_count,
         "stored_source_evidence_count": stored_source_evidence_count,
         "stored_research_status": stored_research.get("status"),
+        **({"stored_research_limit_reached": True} if stored_research.get("limited") else {}),
+        **({"stored_research_query_failed": True} if stored_research.get("warnings") else {}),
         "sources": sources,
         "unavailable_source_count": len(unavailable),
         "warning_source_count": len(warnings),
@@ -89,6 +94,8 @@ def _source_availability_item(*, source_id: str, result: JsonObject, evidence_co
 def _medication_review_status(*, source_evidence_count: int, source_availability: JsonObject) -> str:
     if source_evidence_count:
         return "completed"
+    if source_availability.get("status") == "stored_research_incomplete":
+        return "stored_research_incomplete"
     if source_availability.get("status") == "source_unavailable_no_evidence":
         return "source_unavailable"
     return "no_public_pgx_evidence"
@@ -182,6 +189,7 @@ def _component_has_evidence(state: str) -> bool:
 
 def _evidence_components(
     *,
+    source_availability: JsonObject,
     selected_drug: str | None,
     atc_code: str | None,
     drugbank_id: str | None,
@@ -232,6 +240,8 @@ def _evidence_components(
         source_classes.append("pharmcat_sample_pgx_matrix_evidence")
     target_selection_state = "present" if target_ready else "missing"
     public_state = "present" if source_evidence_count else "absent"
+    if source_availability.get("status") in {"stored_research_incomplete", "source_unavailable_no_evidence"}:
+        public_state = "unresolved"
     if not sample_context_requested:
         sample_target_state = "not_requested"
     else:

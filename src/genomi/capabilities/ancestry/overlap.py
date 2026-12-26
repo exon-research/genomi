@@ -14,6 +14,7 @@ JsonObject = dict[str, Any]
 def check_sample_overlap(
     agi_reader: ActiveGenomeIndexReader,
     *,
+    agi_id: str,
     genome_build: str = "GRCh38",
     panel_root: str | Path | None = None,
 ) -> JsonObject:
@@ -33,7 +34,7 @@ def check_sample_overlap(
         "reference_panel": _reference_panel_summary(panel),
         "sample_qc": sample_qc,
         "limitations": source_context.limitations(),
-        "next_actions": _overlap_next_actions(sample_qc),
+        "next_actions": _overlap_next_actions(agi_id, sample_qc),
     }
     result["evidence_envelope"] = _overlap_envelope("ancestry.check_sample_overlap", result)
     return result
@@ -276,7 +277,7 @@ def _record_basis(record: JsonObject) -> str | None:
     return None
 
 
-def _overlap_next_actions(sample_qc: JsonObject) -> list[JsonObject]:
+def _overlap_next_actions(agi_id: str, sample_qc: JsonObject) -> list[JsonObject]:
     status = str(sample_qc.get("overlap_status") or "")
     if status == "panel_not_installed":
         return [
@@ -291,7 +292,11 @@ def _overlap_next_actions(sample_qc: JsonObject) -> list[JsonObject]:
         return [{"action": "parse_source", "operation": "genomi.parse_source"}]
     if not sample_qc.get("projection_allowed"):
         return [{"action": "use_higher_overlap_index", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note")}]
-    return [{"action": "project_pca", "operation": "ancestry.project_pca"}]
+    return [{
+        "action": "project_pca",
+        "operation": "ancestry.project_pca",
+        "params": policy.overlap_params(agi_id, sample_qc["genome_build"]),
+    }]
 
 
 def _reference_panel_summary(panel: JsonObject) -> JsonObject:

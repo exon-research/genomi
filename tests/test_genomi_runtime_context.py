@@ -42,7 +42,7 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
 
     def test_gwas_compare_variants_is_direct_tool_not_runtime_plan(self) -> None:
         with mock.patch(
-            "genomi.operations.intent_research.compare_gwas_variant_context",
+            "genomi.capabilities.research.intent_research.compare_gwas_variant_context",
             return_value={
                 "query": {"phenotype": "erythritol", "variants": ["rs2000999", "rs6687813"]},
                 "rankings": [],
@@ -59,7 +59,7 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
 
     def test_screen_compare_gene_is_direct_tool_not_runtime_plan(self) -> None:
         with mock.patch(
-            "genomi.operations.intent_research.compare_screen_gene_context",
+            "genomi.capabilities.research.intent_research.compare_screen_gene_context",
             return_value={
                 "query": {"context": "A549 resistance screen", "genes": ["EGFR", "MYC"]},
                 "candidate_matrix": [],

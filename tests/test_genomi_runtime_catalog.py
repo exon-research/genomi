@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from inspect import signature
 from importlib import resources as importlib_resources
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
@@ -49,6 +50,13 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
         # dispatcher; focused capability tools are loaded at the point of need.
         listed = {tool["name"] for tool in list_operations()}
         self.assertEqual(listed, DEFAULT_TASK_ENTRY_TOOLS)
+
+    def test_registered_handlers_accept_a_parameter_object(self) -> None:
+        for operation in OPERATIONS:
+            with self.subTest(name=operation.name):
+                handler = operation.handler
+                self.assertTrue(callable(handler))
+                signature(handler).bind({})
 
     def test_package_surface_exposes_current_public_imports(self) -> None:
         catalog_base = importlib_resources.files("genomi.operations").joinpath("catalog_base.json")

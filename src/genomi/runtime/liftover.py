@@ -68,6 +68,14 @@ def chain_file_path(
     return liftover_resources_dir(root) / filename
 
 
+def build_spellings(value: str) -> tuple[str, ...]:
+    """Equivalent stored build labels. Preserve unknown local assemblies exactly."""
+    canonical = _BUILD_ALIASES.get((value or "").strip().lower())
+    if canonical is None:
+        return (value,)
+    return tuple(dict.fromkeys((canonical, value, *(key for key, name in _BUILD_ALIASES.items() if name == canonical))))
+
+
 def normalize_build(value: str) -> str:
     key = (value or "").strip().lower()
     try:

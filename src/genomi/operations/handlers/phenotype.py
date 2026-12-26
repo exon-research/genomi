@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import (
+from ..registry.handlers_evidence_phenotype import (
     _disease_compare_phenotype_evidence,
     _disease_retrieve_clinical_drug_targets,
     _drug_compare_target_evidence,

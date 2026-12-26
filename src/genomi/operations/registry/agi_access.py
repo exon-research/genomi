@@ -168,6 +168,8 @@ def open_agi(
     """
     params = params or {}
     explicit_path = params.get("agi_path")
+    if explicit_path and params.get("agi_id"):
+        raise OperationError("invalid_params", "Choose one Active Genome Index by agi_id or agi_path.")
     if explicit_path not in (None, "") and not agi_id and not params.get("agi_id"):
         run = _registered_run_for_agi_path(explicit_path)
         if not isinstance(run, dict) or not runtime_context.agi_access_approved(run):
@@ -231,6 +233,25 @@ def open_agi(
         need=need,
         genome_build=_clean_build(run.get("genome_build")),
     )
+
+
+def approved_agi_record(params: JsonObject, agi_reader: ActiveGenomeIndexReader) -> JsonObject:
+    """Bind profile identifiers and auxiliary stores to the revision just opened."""
+    run = resolve_agi_record(params, require_approved=True)
+    if not run:
+        raise _approval_error("following up on personal evidence")
+    snapshot = agi_reader.verified_snapshot_id or agi_reader.readiness.get("agi_snapshot_id")
+    if not snapshot or run.get("agi_snapshot_id") != snapshot:
+        raise OperationError("invalid_params", "The genome changed. Start a new review.")
+    return run
+
+
+def evidence_store_target(params: JsonObject, reader: ActiveGenomeIndexReader) -> tuple[str, bool]:
+    """Identify the profile and whether a follow-up needs a caller-owned store."""
+    record = approved_agi_record(params, reader)
+    registered = record.get("evidence_db")
+    custom_db = params.get("db") and (not registered or _resolved_path(params["db"]) != _resolved_path(registered))
+    return record["agi_id"], bool(custom_db)
 
 
 def require_artifact_access(params: JsonObject) -> None:

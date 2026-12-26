@@ -6,10 +6,12 @@ from collections import Counter
 from typing import Any
 
 from ...active_genome_index.array_genotypes import called_genotype_tokens
+from .candidate_records import low_penetrance, review_state
 from .candidate_scoring import _candidate_query_allele
 from .constants import DEFAULT_CANDIDATE_EVIDENCE_GROUPS, POPULATION_TAGS
 
 JsonObject = dict[str, Any]
+GroupMember = tuple[JsonObject, JsonObject]
 
 CANDIDATE_REVIEW_GROUP_POLICY_ID = "clinvar_candidate_review_groups_v1"
 ALL_CLINVAR_REVIEW_EVIDENCE_GROUPS = tuple(DEFAULT_CANDIDATE_EVIDENCE_GROUPS)
@@ -36,12 +38,13 @@ _QUALITY_TAGS = {
 
 
 def build_candidate_review_groups(candidates: list[JsonObject]) -> JsonObject:
-    grouped: dict[tuple[str, str | None, str | None], list[JsonObject]] = {}
+    grouped: dict[tuple[str, str | None, str | None], list[GroupMember]] = {}
     for candidate in candidates:
-        for group_type in _review_group_types(candidate):
-            for gene in _candidate_genes(candidate):
-                for condition in _candidate_conditions(candidate):
-                    grouped.setdefault((group_type, gene, condition), []).append(candidate)
+        for record in candidate["clinvar"]["records"]:
+            condition = str(record["conditions"] or "").strip() or None
+            for group_type in _review_group_types(candidate, record):
+                for gene in record["genes"] or [None]:
+                    grouped.setdefault((group_type, gene, condition), []).append((candidate, record))
 
     groups = [
         _build_group(group_type, gene, condition, group_candidates)
@@ -60,48 +63,64 @@ def _build_group(
     group_type: str,
     gene: str | None,
     condition: str | None,
-    candidates: list[JsonObject],
+    members: list[GroupMember],
 ) -> JsonObject:
-    candidate_ids = sorted({candidate_id(candidate) for candidate in candidates})
+    # Several source records can refer to one observation in this group.
+    # Count the observation once and each distinct assertion once.
+    candidates = {candidate_id(candidate): candidate for candidate, _ in members}
     clinical_significance_counts: Counter[str] = Counter()
     review_status_counts: Counter[str] = Counter()
     evidence_groups: set[str] = set()
     zygosity_counts: Counter[str] = Counter()
     match_basis_counts: Counter[str] = Counter()
     population_flags: set[str] = set()
-    for candidate in candidates:
-        clinvar = candidate.get("clinvar") if isinstance(candidate.get("clinvar"), dict) else {}
-        clinical_significance_counts.update(_counter_items(clinvar.get("clinical_significance_counts")))
-        review_status_counts.update(_counter_items(clinvar.get("review_status_counts")))
-        evidence_groups.update(str(item) for item in candidate.get("evidence_groups") or [] if item)
+    for candidate, record in members:
+        clinical_significance_counts[record["clinical_significance"] or "missing"] += 1
+        review_status_counts[record["review_status"] or "missing"] += 1
+        evidence_groups.update(record["evidence_groups"])
+        match_basis_counts.update(dict(record["match_basis_counts"]))
+        flags = set(candidate["tags"]) & (POPULATION_TAGS | _QUALITY_TAGS)
+        if not {"clinvar_p_lp", "clinvar_conflicting"}.intersection(record["evidence_groups"]):
+            flags.discard("population_frequency_context_needed")
+        population_flags.update(flags)
+    for candidate in candidates.values():
         zygosity_counts[_zygosity(candidate)] += 1
-        provenance = candidate.get("match_provenance") if isinstance(candidate.get("match_provenance"), dict) else {}
-        match_basis_counts.update(_counter_items(provenance.get("match_basis_counts") or clinvar.get("match_basis_counts")))
-        population_flags.update(str(tag) for tag in candidate.get("tags") or [] if tag in POPULATION_TAGS or tag in _QUALITY_TAGS)
     group = {
         "group_type": group_type,
         "gene": gene,
         "condition": condition,
-        "candidate_ids": candidate_ids,
+        "candidate_ids": sorted(candidates),
+        "clinvar_ids": sorted({record["clinvar_id"] for _, record in members if record["clinvar_id"]}),
         "clinical_significance_counts": _counter_list(clinical_significance_counts),
         "review_status_counts": _counter_list(review_status_counts),
         "evidence_groups": sorted(evidence_groups),
         "zygosity_counts": _counter_list(zygosity_counts),
         "match_basis_counts": _counter_list(match_basis_counts),
         "population_flags": sorted(population_flags),
-        "interpretation_gates": _interpretation_gates(group_type, candidates),
+        "interpretation_gates": _interpretation_gates(group_type, list(candidates.values()), review_status_counts),
     }
+    if len(members) > 1:
+        group["clinvar_records"] = [
+            {
+                "candidate_id": candidate_id(candidate),
+                "clinvar_id": record["clinvar_id"],
+                "clinical_significance": record["clinical_significance"],
+                "review_status": record["review_status"],
+                "condition_identifiers": record["condition_identifiers"],
+            }
+            for candidate, record in members
+        ]
     group["group_id"] = _group_id(group)
     return group
 
 
-def _review_group_types(candidate: JsonObject) -> list[str]:
-    evidence_groups = set(candidate.get("evidence_groups") or [])
+def _review_group_types(candidate: JsonObject, record: JsonObject) -> list[str]:
+    evidence_groups = set(record["evidence_groups"])
     buckets = set(candidate.get("buckets") or [])
     tags = set(candidate.get("tags") or [])
     group_types: list[str] = []
     if "clinvar_p_lp" in evidence_groups:
-        if buckets & {"heterozygous_p_lp_context_needed", "low_penetrance_or_carrier_context"}:
+        if "heterozygous_p_lp_context_needed" in buckets or low_penetrance(record):
             group_types.append("carrier_relevance")
         else:
             group_types.append("observed_condition")
@@ -123,15 +142,17 @@ def _review_group_types(candidate: JsonObject) -> list[str]:
     return _ordered_group_types(group_types)
 
 
-def _interpretation_gates(group_type: str, candidates: list[JsonObject]) -> JsonObject:
-    zygosity_states = {_zygosity(candidate) for candidate in candidates}
+def _interpretation_gates(
+    group_type: str, candidates: list[JsonObject], review_status_counts: Counter[str],
+) -> JsonObject:
+    zygosity_states = {"missing" if _zygosity(candidate) == "unknown" else "observed" for candidate in candidates}
     genotype_states = {_genotype_support_state(candidate) for candidate in candidates}
     population_states = {_population_state(candidate) for candidate in candidates}
-    review_states = {_source_review_state(candidate) for candidate in candidates}
+    review_states = {review_state(status) for status in review_status_counts}
     return {
         "inheritance": _gate("needed", group_type in {"carrier_relevance", "observed_condition", "uncertain_or_conflicting"}),
         "phase": _gate("needed", group_type in {"carrier_relevance", "observed_condition"}),
-        "zygosity": _gate("observed" if zygosity_states - {"unknown"} else "missing", True),
+        "zygosity": _gate(_combined_state(zygosity_states), True),
         "genotype_support": _gate(_combined_state(genotype_states), True),
         "population_frequency": _gate(_combined_state(population_states), group_type != "drug_response"),
         "source_review": _gate(_combined_state(review_states), True),
@@ -163,17 +184,6 @@ def candidate_id(candidate: JsonObject) -> str:
         ref=variant.get("ref"),
         alt=variant.get("alt"),
     )
-
-
-def _candidate_genes(candidate: JsonObject) -> list[str | None]:
-    genes = [str(item).strip().upper() for item in candidate.get("genes") or [] if str(item).strip()]
-    return sorted(set(genes)) or [None]
-
-
-def _candidate_conditions(candidate: JsonObject) -> list[str | None]:
-    clinvar = candidate.get("clinvar") if isinstance(candidate.get("clinvar"), dict) else {}
-    values = [str(item).strip() for item in clinvar.get("conditions") or [] if str(item).strip()]
-    return sorted(set(values)) or [None]
 
 
 def _zygosity(candidate: JsonObject) -> str:
@@ -210,32 +220,6 @@ def _population_state(candidate: JsonObject) -> str:
     if state in {"present", "missing", "not_checked"}:
         return state
     return "missing"
-
-
-def _source_review_state(candidate: JsonObject) -> str:
-    tags = set(candidate.get("tags") or [])
-    if "higher_review_status" in tags:
-        return "high"
-    if "review_status_conflicting" in tags:
-        return "conflicting"
-    if "low_review_status" in tags:
-        return "low"
-    return "missing"
-
-
-def _counter_items(value: Any) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    if not isinstance(value, list):
-        return counts
-    for item in value:
-        if isinstance(item, (list, tuple)) and len(item) >= 2:
-            key = str(item[0])
-            try:
-                count = int(item[1])
-            except (TypeError, ValueError):
-                count = 1
-            counts[key] = counts.get(key, 0) + count
-    return counts
 
 
 def _counter_list(counter: Counter[str]) -> list[list[Any]]:

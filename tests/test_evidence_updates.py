@@ -167,7 +167,8 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(envelope["coverage"]["libraries"], [{"library": "clinvar-grch38", "state": "installed"}])
         self.assertEqual(
             envelope["next_actions"],
-            [{"action": "record_finding_snapshot", "operation": RECORD, "params": {"source": "clinvar"}}],
+            [{"action": "record_finding_snapshot", "operation": RECORD,
+              "params": {"source": "clinvar", "agi_id": runtime_context.active_agi_record()["agi_id"]}}],
         )
 
     def test_compare_before_any_snapshot_is_its_own_state(self) -> None:
@@ -259,18 +260,32 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
 
         self.assertEqual(latest["comparison_state"], "library_unchanged_since_snapshot")
         self.assertEqual([snapshot["finding_snapshot_id"] for snapshot in latest["other_finding_snapshots"]], [older_id])
-        self.assertIn(
-            {
-                "action": "compare_finding_snapshot",
-                "operation": COMPARE,
-                "params": {"source": "clinvar", "finding_snapshot_id": older_id},
-            },
-            latest["evidence_envelope"]["next_actions"],
-        )
-        against_older = call_operation(COMPARE, {"finding_snapshot_id": older_id})
+        comparison, = (a for a in latest["evidence_envelope"]["next_actions"] if a["operation"] == COMPARE)
+        self.assertEqual(comparison["params"]["finding_snapshot_id"], older_id)
+        self.assertEqual(comparison["params"]["agi_id"], runtime_context.active_agi_record()["agi_id"])
+        against_older = call_operation(comparison["operation"], comparison["params"])
         self.assertEqual(against_older["comparison_state"], "changes_found")
         self.assertEqual(against_older["earlier_snapshot"]["library_version"], "2026-01-05")
         self.assertEqual(against_older["current_reading"]["library_version"], "2026-02-02")
+
+    def test_previous_release_skips_other_date_spelling_across_index_revisions(self) -> None:
+        january = call_operation(RECORD, {})["finding_snapshot"]
+        self.install_later_release()
+        call_operation(RECORD, {})
+        self.install_clinvar_release(
+            LATER_RELEASE.read_text(encoding="utf-8").replace("2026-02-02", "20260202"),
+            retrieved_at=LATER_RETRIEVED_AT,
+        )
+        self.assertEqual(call_operation(RECORD, {})["snapshot_state"], "snapshot_already_recorded")
+        call_operation("genomi.parse_source", {"source": str(GENOME), "force": True})
+        call_operation(RECORD, {})
+
+        latest = call_operation(COMPARE, {})
+        comparison, = (a for a in latest["evidence_envelope"]["next_actions"] if a["operation"] == COMPARE)
+        self.assertEqual(comparison["params"]["finding_snapshot_id"], january["finding_snapshot_id"])
+        older = call_operation(COMPARE, comparison["params"])
+        self.assertEqual(older["comparison_state"], "changes_found")
+        self.assertTrue(older["active_genome_index_changed_since_snapshot"])
 
     def test_change_lists_stop_at_limit_and_counts_stay_complete(self) -> None:
         call_operation(RECORD, {})
@@ -403,6 +418,18 @@ class SnapshotScopeTests(EvidenceUpdateTestCase):
 
 
 class ClassificationComparisonTests(EvidenceUpdateTestCase):
+    def test_decreased_penetrance_changes_the_label_without_losing_pathogenic_evidence(self):
+        for label in ("Pathogenic", "Likely_pathogenic"):
+            original = {"clinvar_id": "1", "clinical_significance": label, "review_status": SINGLE_SUBMITTER}
+            qualified = {**original, "clinical_significance": label + ",_low_penetrance"}
+            result = clinvar_changes.compare_classifications({"1": original}, {"1": qualified}, limit=5)
+            self.assertEqual(result["change_counts"]["reclassified"], 1)
+            self.assertEqual(result["pathogenic_classification_change_count"], 0)
+            self.assertEqual(result["change_counts_by_evidence_group"]["reclassified"], [
+                {"from": "clinvar_p_lp", "to": "clinvar_p_lp", "count": 1}
+            ])
+            self.assertEqual(result["reclassified"][0]["to"]["clinical_significance"], qualified["clinical_significance"])
+
     def test_renamed_conflicting_term_is_the_same_classification(self) -> None:
         earlier = {
             "1": {

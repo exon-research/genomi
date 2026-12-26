@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..health_markers.actions import marker_effect_action
 from ..health_markers.catalog import marker_domains_at
 
 JsonObject = dict[str, Any]
@@ -23,23 +24,19 @@ def effect_evidence_actions(
     ref: str | None = None,
     alt: str | None = None,
     clinvar_record_found: bool | None = None,
+    agi_id: str | None = None,
 ) -> list[JsonObject]:
-    """The curated marker screen for a curated marker; otherwise GWAS
-    associations for an rsID, and computational predictions for a variant
-    ClinVar was consulted for and holds no record of.
+    """Cited marker evidence, with a scan only for a single approved genome.
+
+    Other rsIDs can use GWAS associations. Variants with no record after
+    consulting ClinVar can use computational predictions.
 
     ``clinvar_record_found`` is None when the caller did not consult ClinVar.
     """
 
     domains = marker_domains_at(rsid=rsid, genome_build=genome_build, chrom=chrom, pos=pos)
     if domains:
-        return [
-            {
-                "action": "read_curated_marker_effect",
-                "operation": "health_markers.scan_markers",
-                "params": {"domain_ids": domains},
-            }
-        ]
+        return [marker_effect_action(domains, agi_id=agi_id)]
     actions: list[JsonObject] = []
     if rsid is not None:
         actions.append(

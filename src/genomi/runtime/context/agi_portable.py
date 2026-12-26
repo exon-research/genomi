@@ -122,13 +122,13 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
 
 def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
                      companion: tuple[str, str] | None = None,
-                     read_companion: Callable[[Path | None, str], Callable[[], dict]] | None = None,
-                     keep_replaced: Callable[[Path, str], dict] | None = None,
+                     read_companion: Callable[[Path | None, str, tuple[Path, str] | None], Callable[[tuple[str, str]], dict]] | None = None,
+                     keep_replaced: Callable[[Path, str, tuple[str, str]], dict] | None = None,
                      evidence: tuple[str, str] | None = None) -> dict:
     """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
     the snapshot the index was copied from and returns what to run once the index is selected and approved,
     so a companion that is malformed or belongs to another index stops the restore before anything is kept.
-    ``keep_replaced`` receives the project folder and ID of a replaced index once the incoming one is selected."""
+    Both callbacks receive the published index and snapshot IDs so a later selection cannot redirect them."""
     from ...active_genome_index.portable import evidence_bundle, transfer
 
     target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
@@ -149,15 +149,16 @@ def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_sna
                 expected_origin_snapshot_id=verified.metadata["agi_origin_snapshot_id"],
                 staging=Path(staging),
             )
-        keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"]) if read_companion else None
-        replaced_project_dir = _project_dir(target.agi_id) if target else None
+        previous = (_project_dir(target.agi_id), target.agi_id) if target else None
+        keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"], previous) if read_companion else None
         restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
+        destination = (restored["agi_id"], restored["agi_snapshot_id"])
         if verified_evidence is not None:
             work_dir = _work_dir(restored["agi_id"])
             restored.update(evidence_bundle.restore_verified_evidence_bundle(verified_evidence, work_dir))
-        kept = keep_companion() if keep_companion else {}
-        if target and keep_replaced:
-            replaced = keep_replaced(replaced_project_dir, target.agi_id)
+        kept = keep_companion(destination) if keep_companion else {}
+        if previous and keep_replaced:
+            replaced = keep_replaced(*previous, destination)
             kept = {**kept, **replaced, "warnings": [*kept.get("warnings", []), *replaced.get("warnings", [])]}
         return {**restored, **{key: value for key, value in kept.items() if value != []}}
 
@@ -279,7 +280,12 @@ def _publish(verified: portable.Backup, nickname: str, home: Path, target: _Repl
             require(_replacement_target(nickname, target.agi_snapshot_id) == target, "replacement_target_changed")
             require(verified.metadata["agi_snapshot_id"] != target.agi_snapshot_id, "same_agi_snapshot")
         previously_registered = set(registry["agis"])
-        staged = DetachedSnapshot(verified.metadata, verified.agi_path, verified.contents.agi_artifact_sha256, "portable")
+        # Only a locally verified conversion can mark a correction. This flag is
+        # never accepted from a package or inferred from its origin ID.
+        metadata = dict(verified.metadata)
+        if verified.upgrade and verified.upgrade.revised_measurements:
+            metadata["agi_origin_measurements_changed"] = True
+        staged = DetachedSnapshot(metadata, verified.agi_path, verified.artifact_sha256, "portable")
         run = register_detached(registry, staged, home)
         agi_id = run["agi_id"]
         if target:

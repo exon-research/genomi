@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...coordinates import chromosome_aliases
+from .clinvar_index import current_gene_index
 from .connection import (
     _ensure_schema,
     _read_metadata,
@@ -17,6 +18,15 @@ from .helpers import (
     _has_strict_pathogenic_component,
     _json_object,
 )
+from .research_scope import research_filter
+from .sample_scope import SampleEvidenceScope, sample_filter
+
+
+def clinvar_sources(metadata: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: metadata.get(key)
+        for key in ("clinvar_source", "clinvar_source_version", "clinvar_genome_build")
+    }
 
 
 def query_clinvar(
@@ -28,16 +38,28 @@ def query_clinvar(
     *,
     genome_build: str = "GRCh38",
     limit: int = 20,
+    include_sources: bool = False,
 ) -> dict[str, Any]:
     with connect_evidence(evidence_db, clinvar_build=genome_build) as connection:
         _ensure_schema(connection)
+        if include_sources:
+            if not connection.in_transaction:
+                connection.execute("begin")
+            sources = clinvar_sources(_read_metadata(connection))
         rows = [
             dict(row)
             for row in _query_clinvar_exact_rows(
-                connection, chrom=chrom, pos=pos, ref=ref, alt=alt, genome_build=genome_build, limit=limit
+                connection, chrom=chrom, pos=pos, ref=ref, alt=alt, genome_build=genome_build,
+                limit=limit + 1 if include_sources and limit >= 0 else limit,
             )
         ]
+    details = {}
+    if include_sources:
+        details = {"sources": sources, "truncated": limit >= 0 and len(rows) > limit}
+        if details["truncated"]:
+            rows.pop()
     return {
+        **details,
         "query": {
             "source": "clinvar",
             "chrom": chrom,
@@ -56,22 +78,24 @@ def query_sample_qc(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "sample_qc")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         rows = [
             _sample_qc_row(row)
             for row in connection.execute(
-                """
+                f"""
                 select sample_id, agi_path, genome_build, input_type, has_reference_blocks,
                        has_depth, has_genotype_quality, absence_claims_allowed,
                        summary_json, evidence_boundaries_json, created_at
                 from sample_qc
-                where genome_build = ?
+                where genome_build = ?{clause}
                 order by created_at desc
                 limit ?
                 """,
-                (genome_build, limit),
+                (genome_build, *values, limit),
             )
         ]
     return {
@@ -94,24 +118,26 @@ def query_genotype_support(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "genotype_support")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
         placeholders = ", ".join("?" for _ in chrom_values)
         rows = [
-            _genotype_support_row(row)
+            _genotype_support_row(row, include_thresholds=True)
             for row in connection.execute(
                 f"""
                 select agi_path, chrom, pos, ref, alt, genome_build, support_status,
                        evidence_class, genotype, zygosity, depth, genotype_quality,
                        filter, raw_json, created_at
                 from genotype_support
-                where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
+                where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?{clause}
                 order by created_at desc, chrom, rowid
                 limit ?
                 """,
-                (*chrom_values, pos, ref, alt, genome_build, limit),
+                (*chrom_values, pos, ref, alt, genome_build, *values, limit),
             )
         ]
     return {
@@ -136,7 +162,9 @@ def query_region_callability_for_locus(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "region_callability")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
@@ -149,11 +177,11 @@ def query_region_callability_for_locus(
                        covered_fraction, can_support_negative_claim, evidence_class,
                        raw_json, created_at
                 from region_callability
-                where chrom in ({placeholders}) and start <= ? and end >= ? and genome_build = ?
-                order by can_support_negative_claim desc, (end - start) asc, created_at desc
+                where chrom in ({placeholders}) and start <= ? and end >= ? and genome_build = ?{clause}
+                order by created_at desc, rowid desc
                 limit ?
                 """,
-                (*chrom_values, pos, pos, genome_build, limit),
+                (*chrom_values, pos, pos, genome_build, *values, limit),
             )
         ]
     return {
@@ -177,25 +205,31 @@ def _query_clinvar_exact_rows(
     ref: str,
     alt: str,
     genome_build: str,
-    limit: int,
+    limit: int | None,
+    include_info: bool = False,
 ) -> list[sqlite3.Row]:
     chrom_values = chromosome_aliases(chrom)
     chrom_placeholders = ", ".join("?" for _chrom in chrom_values)
+    info = ", raw_info_json as clinvar_info_json" if include_info else ""
+    tiebreak = ", clinvar_info_json" if include_info else ""
     return connection.execute(
         f"""
         select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
                clinical_significance, review_status, conditions, gene_info,
-               hgvs, source_path, source_version, imported_at
+               hgvs, source_path, source_version, imported_at{info}
         from clinvar_variants
         where chrom in ({chrom_placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
-        order by imported_at desc
+        order by imported_at desc, clinvar_id, allele_id, chrom, ref, alt{tiebreak}
         limit ?
         """,
-        (*chrom_values, pos, ref, alt, genome_build, limit),
+        (*chrom_values, pos, ref, alt, genome_build, limit if limit is not None else -1),
     ).fetchall()
 
 
-def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
+def evidence_summary(
+    evidence_db: str | Path, *, sample_scope: SampleEvidenceScope | None = None,
+) -> dict[str, Any]:
+    """Count the evidence visible to one profile, or inventory the file for low-level callers."""
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
         metadata = _read_metadata(connection)
@@ -206,10 +240,22 @@ def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
             clinvar_count = connection.execute("select count(*) from clinvar_variants").fetchone()[0]
             gene_link_count = connection.execute("select count(*) from clinvar_variant_genes").fetchone()[0]
         population_count = connection.execute("select count(*) as records from population_frequencies").fetchone()["records"]
-        research_count = connection.execute("select count(*) as records from research_findings").fetchone()["records"]
-        sample_qc_count = connection.execute("select count(*) as records from sample_qc").fetchone()["records"]
-        genotype_support_count = connection.execute("select count(*) as records from genotype_support").fetchone()["records"]
-        callability_count = connection.execute("select count(*) as records from region_callability").fetchone()["records"]
+        research_clause, values = "1", []
+        if sample_scope is not None:
+            # The last writer of a shared file may be a different (even revoked) profile.
+            # Only surface public library metadata here. The caller has the current index.
+            metadata = {key: value for key, value in metadata.items() if key.startswith("clinvar_") or key == "workflow_model"}
+            filters = sample_scope.research_params
+            research_clause, values = research_filter(filters["scope"], filters.get("research_agi_id"))
+        research_count = connection.execute(
+            f"select count(*) from research_findings where {research_clause}", values,
+        ).fetchone()[0]
+        sample_counts = {}
+        for table in ("sample_qc", "genotype_support", "region_callability"):
+            condition, bindings = sample_filter(sample_scope, table)
+            sample_counts[table] = connection.execute(
+                f"select count(*) from {table} where 1{condition}", bindings,
+            ).fetchone()[0]
         population_sources = [
             dict(row)
             for row in connection.execute(
@@ -229,9 +275,7 @@ def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
             "clinvar_variant_genes": gene_link_count,
             "population_frequencies": population_count,
             "research_findings": research_count,
-            "sample_qc": sample_qc_count,
-            "genotype_support": genotype_support_count,
-            "region_callability": callability_count,
+            **sample_counts,
         },
         "population_sources": population_sources,
     }
@@ -255,7 +299,7 @@ def _sample_qc_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _genotype_support_row(row: sqlite3.Row) -> dict[str, Any]:
+def _genotype_support_row(row: sqlite3.Row, *, include_thresholds: bool = False) -> dict[str, Any]:
     raw = _json_object(row["raw_json"])
     accepted = raw.get("accepted_report_evidence_classes")
     if not isinstance(accepted, list):
@@ -272,6 +316,7 @@ def _genotype_support_row(row: sqlite3.Row) -> dict[str, Any]:
         "support_status": row["support_status"],
         "evidence_class": row["evidence_class"],
         "accepted_report_evidence_classes": accepted,
+        **({"quality_thresholds": raw["quality_thresholds"]} if include_thresholds and raw.get("quality_thresholds") else {}),
         "sample_observation": raw.get("sample_observation")
         or {
             "genotype": row["genotype"],
@@ -302,6 +347,7 @@ def _region_callability_row(row: sqlite3.Row) -> dict[str, Any]:
         "callability_status": row["callability_status"],
         "covered_fraction": row["covered_fraction"],
         "can_support_negative_or_reference_claim": bool(row["can_support_negative_claim"]),
+        "quality_thresholds": raw.get("quality_thresholds"),
         "evidence_class": row["evidence_class"],
         "accepted_report_evidence_classes": accepted,
         "evidence_boundaries": raw.get("evidence_boundaries"),
@@ -437,20 +483,25 @@ def _gene_query_parts(
     genome_build: str,
 ) -> tuple[str, str, tuple[str, ...], str]:
     indexed_links = connection.execute("select 1 from clinvar_variant_genes limit 1").fetchone()
-    if indexed_links:
+    if indexed_links and current_gene_index(_read_metadata(connection)):
         return (
             "clinvar_variant_genes cg join clinvar_variants cv on cv.rowid = cg.variant_rowid",
             "cg.gene_symbol = ? and cg.genome_build = ? and cv.genome_build = ?",
             (gene, genome_build, genome_build),
             "gene_index",
         )
+    # When links are absent or stale, narrow the scan in SQL but resolve
+    # the actual symbol with the same parser used to build the index.
+    connection.create_function(
+        "clinvar_has_gene", 2, lambda text, query: query in _gene_symbols(text or ""), deterministic=True
+    )
     return (
         "clinvar_variants cv",
         """
         cv.genome_build = ?
-        and cv.gene_info is not null
-        and (cv.gene_info like ? or cv.gene_info like ?)
+        and instr(upper(cv.gene_info), ?) > 0
+        and clinvar_has_gene(cv.gene_info, ?)
         """,
-        (genome_build, f"{gene}:%", f"%|{gene}:%"),
+        (genome_build, gene, gene),
         "gene_info_scan",
     )

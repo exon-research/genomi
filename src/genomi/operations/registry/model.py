@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Any
 
 from .catalog_meta import (
@@ -22,7 +23,7 @@ from .errors import JsonObject, OperationHandler
 @dataclass(frozen=True)
 class Operation:
     name: str
-    handler: OperationHandler
+    implementation: str | OperationHandler
     description: str | None = None
     input_schema: JsonObject | None = None
     skill: str | None = None
@@ -36,6 +37,19 @@ class Operation:
     external_io: tuple[str, ...] = ()
     data_access: tuple[str, ...] = ()
     agi_need: str | None = None
+
+    @property
+    def handler(self) -> OperationHandler:
+        """Resolve a registry-owned address only when the operation is used.
+
+        The table holds fixed sibling module names. Request data only selects
+        an existing entry and never supplies an import path. Python caches
+        loaded modules, and inspection gets the real callable.
+        """
+        if callable(self.implementation):
+            return self.implementation
+        module, name = self.implementation.split(".")
+        return getattr(import_module(f".{module}", __package__), name)
 
     def __post_init__(self) -> None:
         catalog = TOOL_CATALOG_OPERATIONS.get(self.name)

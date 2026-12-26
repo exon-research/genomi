@@ -1,4 +1,10 @@
-"""Contig aliases shared by genotype and evidence readers."""
+"""Coordinate and identifier conventions shared by genotype and evidence readers."""
+
+import re
+
+
+def is_rsid(value: str) -> bool:
+    return re.fullmatch(r"rs[1-9][0-9]*", value) is not None
 
 
 def chromosome_aliases(chrom: str) -> list[str]:

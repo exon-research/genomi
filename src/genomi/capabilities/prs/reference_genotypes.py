@@ -10,13 +10,14 @@ import. It reads public data only; no Active Genome Index is involved.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import Any
 
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import reference_genotypes as panel_genotypes
 from ...runtime.liftover import liftover_preflight
-from . import harmonize, score_builds, scoring_files
+from . import actions, harmonize, score_builds, scoring_files
 
 JsonObject = dict[str, Any]
 OPERATION = "prs.import_reference_genotypes"
@@ -25,10 +26,11 @@ OPERATION = "prs.import_reference_genotypes"
 def import_reference_genotypes(
     *,
     pgs_id: str | None = None,
+    score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
 ) -> JsonObject:
     normalized_build = score_builds.normalize_build(genome_build)
-    cache = scoring_files.resolve_score_cache(pgs_id=pgs_id, genome_build=normalized_build)
+    cache = scoring_files.resolve_score_cache(pgs_id=pgs_id, score_dir=score_dir, genome_build=normalized_build)
     if cache.get("status") != "installed":
         return dict(cache)
     score_manifest = cache["manifest"]
@@ -38,26 +40,24 @@ def import_reference_genotypes(
     if len(variants) > panel_genotypes.VARIANT_LIMIT:
         return _outside_retrieval_limit(score_id, score_build, len(variants))
     digest = variants_digest(variants)
-    state = library_manager.prs_reference_genotypes_status(
-        score_id=score_id, genome_build=score_build, variants_digest=digest
-    )
+    panel = {
+        "score_id": score_id, "genome_build": score_build, "variants_digest": digest,
+        "requires_score_dir": cache["requires_score_dir"],
+    }
+    state = library_manager.prs_reference_genotypes_status(**panel)
     if state["installed"]:
-        return _import_result("already_installed", score_id, score_build, panel_genotypes.manifest(score_id, score_build))
+        manifest = panel_genotypes.manifest(score_id, score_build, variants_digest=digest)
+        return _import_result("already_installed", score_id, score_build, manifest)
 
+    retry = actions.reference_import(score_id, score_build, requires_score_dir=cache["requires_score_dir"])
+    retry["action"] = "retry_import_reference_genotypes"
     requests_or_blocked = _panel_requests(variants, score_build=score_build, score_id=score_id)
     if isinstance(requests_or_blocked, dict):
-        return requests_or_blocked
+        return {**requests_or_blocked, "next_actions": [retry]}
     try:
-        manifest = library_manager.materialize_prs_reference_genotypes(
-            score_id=score_id,
-            genome_build=score_build,
-            requests=requests_or_blocked,
-            variants_digest=digest,
-        )
+        manifest = library_manager.materialize_prs_reference_genotypes(**panel, requests=requests_or_blocked)
     except panel_genotypes.PanelSourceUnavailable as exc:
-        progress = library_manager.prs_reference_genotypes_status(
-            score_id=score_id, genome_build=score_build, variants_digest=digest
-        ).get("progress")
+        progress = library_manager.prs_reference_genotypes_status(**panel).get("progress")
         return {
             "status": "source_unavailable",
             "pgs_id": score_id,
@@ -65,14 +65,7 @@ def import_reference_genotypes(
             "source_status": {"source": exc.source, "error": exc.message},
             "reference_panel": panel_genotypes.panel_summary(),
             "progress": progress,
-            "next_actions": [
-                {
-                    "action": "retry_import_reference_genotypes",
-                    "operation": OPERATION,
-                    "params": {"pgs_id": score_id, "genome_build": score_build},
-                    "resumes_from_stored_progress": True,
-                }
-            ],
+            "next_actions": [{**retry, "resumes_from_stored_progress": True}],
         }
     return _import_result("completed", score_id, score_build, manifest)
 
@@ -97,10 +90,9 @@ def variants_digest(variants: list[JsonObject]) -> str:
     return digest.hexdigest()
 
 
-def reference_summary(score_id: str, genome_build: str) -> JsonObject:
+def reference_summary(manifest: JsonObject) -> JsonObject:
     """Counts of one score's cached reference genotypes, without local paths."""
 
-    manifest = panel_genotypes.manifest(score_id, genome_build)
     return {
         **panel_genotypes.panel_summary(),
         "sample_count": manifest.get("sample_count"),
@@ -158,8 +150,8 @@ def _import_result(status: str, score_id: str, score_build: str, manifest: JsonO
         "coverage_state": "data_returned" if found else "in_scope_empty",
         "pgs_id": score_id,
         "genome_build": score_build,
-        "reference_genotypes": reference_summary(score_id, score_build),
-        "next_actions": [{"action": "calculate_score", "operation": "prs.calculate_score", "pgs_id": score_id}],
+        "reference_genotypes": reference_summary(manifest),
+        "next_actions": [{"action": "repeat_original_score_calculation"}],
     }
 
 

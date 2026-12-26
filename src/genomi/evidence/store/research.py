@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from ...runtime.parameters.evidence import EXPANSION_WEIGHT
@@ -11,6 +12,7 @@ from ...runtime.paths import shared_evidence_db_path
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import semantic as retrieval_semantic
 
+from .research_scope import assign_research_owner, research_filter
 from .constants import (
     RESEARCH_FINDING_TEXT_MAX_CHARS,
     RESEARCH_SCOPES,
@@ -26,9 +28,14 @@ from .connection import (
     connect_evidence,
 )
 
+# Optional ordering for a capability querying its own target. Only the scope
+# and finding/source types of matching rows are needed to establish priority.
+ResearchPriority = Callable[[str, str | None, str | None], int]
 
 
-def record_research_findings(evidence_db: str | Path, payload: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any]:
+def record_research_findings(
+    evidence_db: str | Path, payload: dict[str, Any] | list[dict[str, Any]], *, research_agi_id: str | None = None,
+) -> dict[str, Any]:
     """Persist reviewed source findings captured by the agent or an isolated subagent."""
     evidence_db = Path(evidence_db)
     findings = _research_findings_from_payload(payload)
@@ -36,7 +43,10 @@ def record_research_findings(evidence_db: str | Path, payload: dict[str, Any] | 
         raise ValueError("at least one research finding is required")
 
     captured_at = utc_now()
-    records = [_normalize_research_finding(finding, captured_at=captured_at) for finding in findings]
+    records = [
+        _normalize_research_finding(finding, captured_at=captured_at, research_agi_id=research_agi_id)
+        for finding in findings
+    ]
     if any(record["research_scope"] == "private" for record in records):
         if evidence_db.resolve() == shared_evidence_db_path().resolve():
             raise ValueError("Private findings require a private evidence DB.")
@@ -58,7 +68,7 @@ def record_research_findings(evidence_db: str | Path, payload: dict[str, Any] | 
         _insert_research_batch(connection, [_research_record_to_row(record) for record in records])
         connection.commit()
 
-    inserted = len([finding_id for finding_id in finding_ids if finding_id not in existing_ids])
+    inserted = len(set(finding_ids) - existing_ids)
     return {
         "status": "completed",
         "evidence_db": str(evidence_db),
@@ -66,7 +76,9 @@ def record_research_findings(evidence_db: str | Path, payload: dict[str, Any] | 
         "updated_findings": len(records) - inserted,
         "finding_text_max_chars": RESEARCH_FINDING_TEXT_MAX_CHARS,
         "findings": [_public_research_record(record) for record in records],
-        "evidence_options": _record_research_options(records),
+        "evidence_options": _record_research_options(
+            records, requires_db=evidence_db.resolve() != shared_evidence_db_path().resolve(),
+        ),
         "notes": [
             "Reviewed source findings were stored for later evidence gathering.",
             "finding.text is intended to be a short exact source excerpt.",
@@ -89,7 +101,9 @@ def query_research_findings(
     alt: str | None = None,
     genome_build: str = "GRCh38",
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 20,
+    priority: ResearchPriority | None = None,
 ) -> dict[str, Any]:
     target = _normalize_research_target(
         {
@@ -108,12 +122,16 @@ def query_research_findings(
     where = "target_type = ? and target_id = ?"
     params: list[Any] = [target["target_type"], target["target_id"]]
     normalized_scope = _research_read_scope(evidence_db, scope)
-    if normalized_scope is not None:
-        where += " and research_scope = ?"
-        params.append(normalized_scope)
+    constraint, bound = research_filter(normalized_scope, research_agi_id)
+    where += " and " + constraint
+    params.extend(bound)
     params.append(limit)
     with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
+        order_by = "source_accessed_at desc, captured_at desc, source_title"
+        if priority is not None:
+            connection.create_function("research_priority", 3, priority, deterministic=True)
+            order_by = "research_priority(research_scope, finding_type, source_type) desc, " + order_by
         rows = [
             _public_research_record(dict(row))
             for row in connection.execute(
@@ -125,7 +143,7 @@ def query_research_findings(
                        finding_type, captured_by, captured_at, raw_json
                 from research_findings
                 where {where}
-                order by source_accessed_at desc, captured_at desc, source_title
+                order by {order_by}
                 limit ?
                 """,
                 params,
@@ -163,6 +181,7 @@ def search_research_findings(
     *,
     target_type: str | None = None,
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 50,
     semantic_context: object = None,
 ) -> dict[str, Any]:
@@ -183,9 +202,9 @@ def search_research_findings(
         where_parts.append("target_type = ?")
         params.append(target_type)
     normalized_scope = _research_read_scope(evidence_db, scope)
-    if normalized_scope is not None:
-        where_parts.append("research_scope = ?")
-        params.append(normalized_scope)
+    constraint, bound = research_filter(normalized_scope, research_agi_id)
+    where_parts.append(constraint)
+    params.extend(bound)
     with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
         rows = [
@@ -252,12 +271,13 @@ def _research_retrieval_document(record: dict[str, Any]) -> retrieval_hybrid.Ret
         "metadata": " ".join(str(record.get(key) or "") for key in ("captured_by", "captured_at")),
     }
     return retrieval_hybrid.RetrievalDocument(
-        doc_id=str(record.get("finding_id") or _record_digest(record)),
+        # A linked shared citation and a private note can have the same local ID.
+        doc_id=json.dumps([record["scope"], record.get("finding_id") or _record_digest(record)]),
         fields=fields,
         payload=record,
         facets={
             "target_type": [str(target.get("type") or record.get("target_type") or "")],
-            "scope": [str(record.get("research_scope") or "")],
+            "scope": [record["scope"]],
         },
     )
 
@@ -284,14 +304,18 @@ def _research_semantic_usage(
     terms = retrieval_semantic.search_terms(semantic)
     for index, text in enumerate(terms, start=1):
         stream = f"semantic:host_term:{index}"
-        matched = [hit.doc_id for hit in hits if any(str(detail.get("stream") or "") == stream for detail in hit.streams)]
+        matched = [
+            {"finding_id": hit.payload["finding_id"], "scope": hit.payload["scope"]} for hit in hits
+            if any(str(detail.get("stream") or "") == stream for detail in hit.streams)
+        ]
         if matched:
             term_matches.append(
                 {
                     "text": text,
                     "status": "hit",
                     "match_type": "matched_stored_reviewed_research_fields",
-                    "matched_record_ids": matched[:5],
+                    "matched_record_ids": [r["finding_id"] for r in matched[:5]],
+                    "matched_records": matched[:5],
                 }
             )
         else:
@@ -320,7 +344,9 @@ def _research_findings_from_payload(payload: dict[str, Any] | list[dict[str, Any
     return findings
 
 
-def _normalize_research_finding(item: dict[str, Any], *, captured_at: str) -> dict[str, Any]:
+def _normalize_research_finding(
+    item: dict[str, Any], *, captured_at: str, research_agi_id: str | None = None,
+) -> dict[str, Any]:
     if not isinstance(item, dict):
         raise ValueError("each research finding must be an object")
     target = _normalize_research_target(item.get("target") or item)
@@ -354,6 +380,7 @@ def _normalize_research_finding(item: dict[str, Any], *, captured_at: str) -> di
         "captured_at": captured_at,
         "raw_json": json.dumps(item, sort_keys=True),
     }
+    assign_research_owner(normalized, research_agi_id)
     normalized["finding_id"] = item.get("finding_id") or _research_finding_id(normalized)
     return normalized
 
@@ -490,6 +517,8 @@ def _research_finding_id(record: dict[str, Any]) -> str:
         "source_url": record["source_url"],
         "finding_text": " ".join(record["finding_text"].split()),
     }
+    if record["research_scope"] == "private":
+        identity.update(scope="private", agi_id=record.get("research_agi_id"))
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
     return f"research:{digest[:24]}"
 
@@ -513,6 +542,7 @@ def _research_record_to_row(record: dict[str, Any]) -> tuple[Any, ...]:
         record["topic"],
         record["genome_build"],
         record["research_scope"],
+        record.get("research_agi_id"),
         record["source_title"],
         record["source_url"],
         record["source_type"],
@@ -598,70 +628,42 @@ def _public_research_source_extras(raw_json: object) -> dict[str, Any]:
     return extras
 
 
-def _record_research_options(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _record_research_options(
+    records: list[dict[str, Any]], *, requires_db: bool = False,
+) -> list[dict[str, Any]]:
     options: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
+    gathers = {"variant": "variant.gather_allele_context", "gene": "variant.gather_gene_context"}
     for record in records:
-        if record["target_type"] == "variant":
-            key = ("variant", record["chrom"], record["pos"], record["ref"], record["alt"], record["genome_build"])
-            if key in seen:
-                continue
-            seen.add(key)
-            options.append(
-                {
-                    "component": "variant_reviewed_source_context",
-                    "state": "stored_research_available",
-                    "available_operation": "variant.gather_allele_context",
-                    "target_type": "variant",
-                    "target": {
-                        "chrom": record["chrom"],
-                        "pos": record["pos"],
-                        "ref": record["ref"],
-                        "alt": record["alt"],
-                        "genome_build": record["genome_build"],
-                    },
-                    "evidence_context": evidence_context(
-                        "research",
-                        reason="Recorded variant research must be consumed by a refreshed gather-allele result.",
-                    ),
-                }
+        kind = record["target_type"]
+        owner = record.get("research_agi_id")
+        scope = record["research_scope"]
+        key = (kind, record["target_id"], record["genome_build"], scope, owner)
+        if key in seen:
+            continue
+        seen.add(key)
+        option = {
+            "component": f"{kind}_reviewed_source_context",
+            "state": "stored_research_available",
+            "target_type": kind,
+            "evidence_context": evidence_context(
+                "research", reason="Read the stored evidence in the same scope before interpretation.",
+            ),
+        }
+        if kind in gathers and (owner or scope == "shared"):
+            fields = ("gene",) if kind == "gene" else ("chrom", "pos", "ref", "alt")
+            selector = {"agi_id": owner} if owner else {"include_active_genome_index": False}
+            option.update(
+                available_operation=gathers[kind],
+                target={**{k: record[k] for k in fields}, "genome_build": record["genome_build"], **selector},
             )
-        elif record["target_type"] == "gene":
-            key = ("gene", record["gene"], record["genome_build"])
-            if key in seen:
-                continue
-            seen.add(key)
-            options.append(
-                {
-                    "component": "gene_reviewed_source_context",
-                    "state": "stored_research_available",
-                    "available_operation": "variant.gather_gene_context",
-                    "target_type": "gene",
-                    "target": {"gene": record["gene"], "genome_build": record["genome_build"]},
-                    "evidence_context": evidence_context(
-                        "research",
-                        reason="Recorded gene research must be consumed by refreshed gene or variant context before interpretation.",
-                    ),
-                }
-            )
-        elif record["target_type"] in {"drug", "condition", "topic"}:
-            key = (record["target_type"], record["target_id"])
-            if key in seen:
-                continue
-            seen.add(key)
-            options.append(
-                {
-                    "component": f"{record['target_type']}_reviewed_source_context",
-                    "state": "stored_research_available",
-                    "available_operation": "research.query",
-                    "target_type": record["target_type"],
-                    "target_id": record["target_id"],
-                    "evidence_context": evidence_context(
-                        "research",
-                        reason="Recorded topic/drug/condition research must be queried before attaching it to structured interpretation.",
-                    ),
-                }
-            )
+            if requires_db and not owner:
+                option["required_params"] = ["db"]
+        else:
+            option.update(available_operation="research.query", target_id=record["target_id"], scope=scope)
+            if requires_db:
+                option["required_params"] = ["db"]
+        options.append(option)
     return options
 
 
@@ -699,6 +701,8 @@ def _research_evidence_for_variant(
     *,
     genome_build: str,
     gene_symbols: list[str],
+    scope: str | None = None,
+    research_agi_id: str | None = None,
 ) -> dict[str, Any]:
     exact_variant = query_research_findings(
         evidence_db,
@@ -708,6 +712,8 @@ def _research_evidence_for_variant(
         ref=ref,
         alt=alt,
         genome_build=genome_build,
+        scope=scope,
+        research_agi_id=research_agi_id,
         limit=20,
     )
     genes = {
@@ -716,6 +722,8 @@ def _research_evidence_for_variant(
             "gene",
             gene=gene,
             genome_build=genome_build,
+            scope=scope,
+            research_agi_id=research_agi_id,
             limit=20,
         )
         for gene in gene_symbols

@@ -28,7 +28,7 @@ from ._links import (
 )
 from ._store import (
     _connect,
-    _current_agi_snapshot_ids,
+    _current_agi_snapshots,
     _init_schema,
     _notebook_entry_rows,
     _selected_scopes,
@@ -72,13 +72,13 @@ def search_entries(
             continue
         with _connect(path) as connection:
             _init_schema(connection)
-            current = _current_agi_snapshot_ids(connection, selected_scope)
+            current = _current_agi_snapshots(connection, selected_scope)
             for row in _notebook_entry_rows(connection, selected_scope):
                 entry = _hydrate_entry(
                     connection,
                     row["entry_id"],
                     include_private_evidence=_include_private_evidence(),
-                    current_agi_snapshot_ids=current,
+                    current_agi_snapshots=current,
                 )
                 if _entry_matches(
                     entry,

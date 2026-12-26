@@ -46,12 +46,14 @@ class ScoreMetadataUnavailable(RuntimeError):
         self.payload = payload
 
 
+def is_catalog_id(value: str) -> bool:
+    return re.fullmatch(r"PGS[0-9]{6}", value) is not None
+
+
 def normalize_pgs_id(value: str | None) -> str:
     text = str(value or "").strip().upper()
     if not text:
         return ""
-    if text.startswith("PGS") and len(text) == 9 and text[3:].isdigit():
-        return text
     if text.isdigit():
         return f"PGS{int(text):06d}"
     return text
@@ -63,8 +65,8 @@ def score_rest_url(pgs_id: str) -> str:
 
 def get_score_metadata(pgs_id: str) -> JsonObject:
     clean_id = normalize_pgs_id(pgs_id)
-    if not clean_id:
-        return _invalid_input("pgs_id is required")
+    if not is_catalog_id(clean_id):
+        return _invalid_input("Use a public PGS Catalog identifier to fetch metadata.")
     try:
         metadata = _fetch_json(score_rest_url(clean_id))
     except SourceUnavailable as exc:

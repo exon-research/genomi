@@ -31,8 +31,10 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 ## Contract
 
-- Both operations need the build-matched ClinVar library (`clinvar-grch38` or
-  `clinvar-grch37`). Without it they return `requires_library_install`.
+- Both operations prefer the ClinVar release for the genome's build
+  (`clinvar-grch38` or `clinvar-grch37`). Using the other build requires
+  installed liftover chains. Variant positions stay in the genome's build.
+  Without a compatible release the operations return `requires_library_install`.
 - The first run on a whole genome can outlast the interactive window and
   return `status="in_progress"`; poll `genomi.check_background_job`. Later
   runs reuse the stored match.
@@ -43,33 +45,80 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   record, because consequence and classification are read from ClinVar.
   `coverage.candidate_restriction` states this, and
   `coverage.variant_alleles_without_a_clinvar_record_not_assessed` counts what
-  was left out: novel and private variants are not triaged. For an array
-  source, only positions on the array were read.
-- A row is kept when no reported allele frequency reaches
-  `max_population_frequency` and it either changes the protein or carries a
-  ClinVar pathogenic assertion. `coverage.excluded_allele_counts` says what was
-  dropped and why. ClinVar pathogenic variants dropped only for being common
-  are listed in `pathogenic_assertions_above_frequency_threshold`.
+  was left out. Novel and private variants are outside the triage. Coverage
+  counts allele observations. Repeated matches can contribute to one
+  candidate. For an array, `array_genotypes_read` counts called probes
+  and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
+- For triage and the secondary findings screen, check the ClinVar entry
+  in `evidence_envelope.coverage.libraries`. When available, `source_sha256`
+  identifies the exact local file. Two files can share a release date.
+- Each allele contributes at most one candidate. A qualifying ClinVar record
+  must be non-benign and either change the protein or carry a pathogenic
+  assertion. The row uses the strongest qualifying classification, then review
+  status. Its reported genes, consequences and assertion come from that
+  same record.
+- `clinvar.reported_genes` pairs each selected record's `symbol` with its
+  `ncbi_gene_id` when available. Symbols retain their case and colons.
+  Within the release, labels with the same GeneID count as one gene.
+  For one distinct gene, `gene` displays a label from that record.
+  Symbol-only rows can group by an unambiguous name, separately from
+  rows with an ID. GenCC and gnomAD look up the displayed symbol.
+- With several distinct genes, `gene_assignment` is
+  `unresolved_multiple_clinvar_genes`. `overlapping_genes` maps each reported
+  symbol to its available GenCC inheritance modes, HPO matches and gnomAD
+  constraint metrics. A repeated symbol with conflicting IDs separates them
+  under `by_ncbi_gene_id`. These annotations describe each gene. ClinVar's
+  consequence terms apply to the record as a whole. Gene order does not link
+  a term to a gene. This also applies to common pathogenic assertions.
+- For a gnomAD API measurement, `rarity.max_allele_frequency` compares
+  the allele count divided by the allele number at full precision.
+  `rarity.frequencies` preserves the reported value, which may be rounded.
+  File-based estimates use the source frequency.
+- If any supported frequency for that exact allele reaches
+  `max_population_frequency`, the allele is excluded. This includes reports
+  on benign records and stored global population frequencies. Where several
+  records exist, `rarity.frequencies[].clinvar_ids` identifies which ones
+  supplied a value when IDs are available. A ClinVar frequency vector without
+  an ALT mapping supplies no allele-specific frequency.
+  `coverage.excluded_allele_counts` gives counts by reason. Common pathogenic
+  variants remain visible in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
-  - `variant`, `gene`, and `genotype` (`zygosity`, `call_confidence`).
+  - `variant` and `genotype`. Resolved genotypes include `ploidy`
+    and `alt_allele_count` from the call. A weak, incomplete or conflicting
+    call retains the reported genotype with its `issue` and unresolved
+    zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
-    `frequency_not_reported` when no installed source reports one. An
-    unreported frequency is not evidence of rarity; fetch it with
-    `gnomad.fetch_population_frequency` for the rows you care about, then run
-    the triage again.
+    `frequency_not_reported` when no installed source reports one.
+    `frequency_unresolved` preserves API estimates without adequate
+    counts. Rarity remains unknown in both cases. Where available, use the row's
+    `population_lookup` parameters for an approved
+    `gnomad.fetch_population_frequency` request. Supply the original
+    database if requested and repeat the triage. For mapped alleles,
+    check each stored frequency's assembly before comparing sources.
   - `consequence`: ClinVar's molecular consequence and its class
     (`loss_of_function`, `protein_altering`, `other`).
   - `clinvar`: classification, review status, and `review_stars` (0-4).
-  - `gene_constraint`: pLI, LOEUF, and missense Z when `gnomad-gene-constraint`
-    is installed.
+  - For a single reported gene, `gene_constraint` gives pLI, LOEUF and
+    missense Z when available. `phenotype_match` lists which supplied
+    `hpo_ids` the HPO annotations associate with that gene. Each entry in
+    `matches` identifies the source label and how it matched. A declared
+    NCBI or Entrez GeneID takes precedence when both sources report one.
+    Otherwise an unambiguous symbol can match. `conflicting_annotations`
+    records same-name disagreements separately. An empty `matched_hpo_ids`
+    means the gene had annotations but none of the supplied terms matched.
+    Missing annotations and conflicting IDs do not establish a phenotype
+    mismatch.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
-    `single_copy_carrier_of_recessive_gene` is carrier status.
-    `possible_compound_heterozygote_phase_unknown` means two different
-    candidate variants sit in one gene and nothing shows whether they are on
-    the same or opposite copies; `other_rows_in_gene` names the partner rows.
+    `single_copy_in_recessive_gene` describes the observed allele count.
+    Gene inheritance alone cannot establish carrier status.
+    `possible_compound_heterozygote_phase_unknown` requires distinct resolved
+    diploid heterozygotes each assigned to the same single gene.
+    `other_rows_in_gene` names up to 20 eligible partners.
+    `other_row_count` gives the total when there are more.
     `two_copies_homozygous` is two copies of the same variant.
-  - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
-    for the row's gene.
+    For a diploid heterozygote with several overlapping genes, the state is
+    `gene_assignment_unresolved`. This state, `non_diploid_call` and
+    `zygosity_unresolved` do not establish a pair or carrier status.
   - `predicted_effect`: a computational prediction when a local predictor is
     installed (such as `alphagenome-avi-grch38` on GRCh38);
     `coverage.predicted_effect` says whether one was consulted. Note that
@@ -77,8 +126,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     gnomAD v4.1 allele-frequency labels, so do not double-count those as
     independent confirmations.
 - `review_tier` groups rows by the kind of evidence they have, strongest
-  first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
-  is a reading order, not a probability.
+  first. `row_order` lists the tiers and the ordering keys inside a tier.
+  `rank` indicates reading order. Annotations in `overlapping_genes` do not
+  affect ranking or count toward `genes_with_more_than_one_candidate`.
+- To expand a limited list, run `list_remaining_candidates` from
+  `evidence_envelope.next_actions` in the same approved context. Its parameters
+  keep the original frequency cutoff, phenotype terms and quality thresholds.
 - `gencc`, `hpo`, and `gnomad-gene-constraint` are optional. When one is not
   installed, `coverage.libraries` marks it `missing` and the rows lack that
   field; the missing field says nothing about the gene.
@@ -87,20 +140,40 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 **Secondary-findings screen** (`rare_variants.screen_secondary_findings`)
 
-- The declared scope is the gene list in `secondary_findings_list` (version,
-  citation, DOI) and, within it, ClinVar pathogenic and likely pathogenic
-  variants under each gene's `reporting_rule`: one copy, two copies,
-  truncating variants only (TTN), or HFE p.C282Y in two copies.
-- `findings` lists the listed variants this genome carries, each with its
-  ClinVar evidence, genotype, and `acmg_reporting_fit`:
-  `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,
-  `single_copy_carrier_below_reporting_rule`, or `zygosity_unresolved`.
+- Read `secondary_findings_list` for the version and source. This is a
+  research screen for sequence variants with a pathogenic or likely
+  pathogenic ClinVar label. Retain any low-penetrance qualifier.
+- Compare `list_condition` with the actual ClinVar evidence. The record
+  may concern another condition or transcript. Each gene counts a distinct
+  eligible allele once. A shared record with multiple gene identities
+  cannot support a gene-specific conclusion by itself. Distinct reported
+  GeneIDs cannot establish a pair by matching the same gene label.
+- For HFE the screen requires the exact p.C282Y allele on the source build.
+  A site identifier alone is insufficient. TTN stop gains and frameshifts
+  are leads. Splice and start changes alone cannot establish truncation.
+- For a call in `findings`, `screen_copy_fit` describes only the copy
+  requirement. `copy_requirement_met` does not establish reportability.
+  Other values are `two_variants_in_gene_phase_unknown`,
+  `single_copy_below_requirement` and
+  `copy_requirement_unresolved_for_ploidy`. A non-diploid call can
+  establish presence while leaving a two-copy requirement unresolved.
+- Inspect `unresolved_matches` for uncertain calls. Inspect
+  `unassigned_matches` separately for records with uncertain eligibility,
+  including their reason, genes, classification and sample evidence.
+  Two records can concern the same change. A separately eligible record
+  can still support the allele while an ambiguous assertion stays visible.
+  The withheld totals count only alleles without independent support.
+  `withheld_clinvar_variant_count` and `withheld_reasons` describe leads
+  outside each gene's assessed and unassessed totals. Several reasons can
+  apply to one allele. `screen_eligibility_unresolved` means no eligible
+  allele remains in that gene while these leads need review.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
   assessed from a confident direct match or sufficient evidence across the
-  full reference span. A gap, overlapping variant or no-call blocks reference
-  inference. Defaults require depth ≥10 and genotype quality ≥20 where
+  full reference span. A gap, overlapping variant, incompatible reference
+  base, incompatible array probe or no-call blocks reference inference.
+  Defaults require depth ≥10 and genotype quality ≥20 where
   applicable. `limited_reference_block_depth` means otherwise qualifying
   reference blocks have a minimum of 8–9. This is an unassessed subset.
   The minimum does not measure depth at each target. Other reasons distinguish
@@ -109,22 +182,31 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   an array reads only its own positions, and a variant-sites-only callset
   records no reference calls, so most listed variants are not assessed.
 - "None observed" is true only for the assessed variants of that gene. Report
-  the assessed and not-assessed counts with it.
+  the assessed, unassessed and withheld counts with it.
 - `not_covered_by_screen` names what the screen does not look at at all.
 
 ## Answering
 
 Present candidates as a short list of rows worth a closer look, each with the
-evidence that put it there and what is missing. Say "carrier" for a single
-copy in a recessive gene. Never describe two variants in one gene as affecting
-both copies unless phase is established outside Genomi. A row with a ClinVar
-pathogenic assertion, and any secondary finding, needs confirmation by a
-clinical-grade test before anyone acts on it; say so, and say it more firmly
-when `call_confidence` is not `confident`.
+evidence that put it there and what is missing. State what the call establishes
+and whether pathogenicity and inheritance are supported separately.
+Never describe two variants in one
+gene as affecting both copies unless phase is established outside Genomi.
+Any ClinVar pathogenic assertion or secondary finding needs confirmation by
+a clinical-grade test before anyone acts on it. Emphasize this when
+`call_confidence` is not `confident`.
 
 When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted
 variants.
+
+## Continuing an existing review
+
+Use one approved `agi_id` or one `agi_path` to choose a profile. Preserve
+the returned `agi_id` and quality thresholds when requesting additional
+candidates or following up on a coverage gap. Supply each `required_params`
+input separately. Reuse the original store if `db` is required. Only add a
+local read pair when the user has approved that pair for this profile.
 
 ## Tools
 
@@ -132,7 +214,7 @@ variants.
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Not for**: Common-variant markers (`health_markers.scan_markers`), polygenic scores, medication response, the full ClinVar inventory including benign and drug-response rows (`clinvar.scan_candidates`), or naming a diagnosis.
 
@@ -144,7 +226,7 @@ variants.
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
-**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 

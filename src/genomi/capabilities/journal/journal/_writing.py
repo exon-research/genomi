@@ -22,6 +22,7 @@ from ._links import (
     _normalize_link,
 )
 from ._origin import identifies_genomi_result
+from ._snapshots import record_genome_snapshot
 from ._standing import (
     changes_from_superseded,
     cited_entry_terms,
@@ -30,13 +31,12 @@ from ._standing import (
     normalize_cited_entry_ids,
     record_citations,
     record_entry_key,
-    record_genome_snapshot,
     record_supersession,
 )
 from ._store import (
     _approved_genome,
     _connect,
-    _current_agi_snapshot_ids,
+    _current_agi_snapshots,
     _ensure_notebook,
     _init_schema,
     _locate_entry,
@@ -154,7 +154,7 @@ def append_entry(
         # One writer at a time decides whether this key or this notebook already exists.
         connection.execute("begin immediate")
         notebook = _ensure_notebook(connection, selected_scope)
-        current = _current_agi_snapshot_ids(connection, selected_scope)
+        current = _current_agi_snapshots(connection, selected_scope)
         recorded = entry_recorded_under_key(connection, notebook["notebook_id"], key, request_sha256) if key else None
         if recorded is not None:
             entry = _hydrate_entry(connection, recorded, include_private_evidence=_include_private_evidence())
@@ -166,7 +166,7 @@ def append_entry(
                 **(
                     {
                         "changes_from_superseded": changes_from_superseded(
-                            connection, recorded, entry["supersedes_entry_id"], current_agi_snapshot_ids=current
+                            connection, recorded, entry["supersedes_entry_id"], current_agi_snapshots=current
                         )
                     }
                     if "supersedes_entry_id" in entry
@@ -175,7 +175,9 @@ def append_entry(
                 "warnings": [],
                 "already_recorded": True,
             }
-        rests = any(identifies_genomi_result(link) for link in normalized_links) or rest_on_genomi_evidence(connection, cited)
+        rests = any(identifies_genomi_result(link) for link in normalized_links) or rest_on_genomi_evidence(
+            connection, cited, current=current
+        )
         if normalized_status == "supported" and not (rests and normalized_type in CLAIM_LIKE_ENTRY_TYPES):
             raise JournalError(
                 "supported_claim_without_genomi_evidence_or_citation",
@@ -223,12 +225,15 @@ def append_entry(
             _insert_link(connection, entry_id, link, now)
         record_citations(connection, entry_id, notebook["notebook_id"], cited)
         if selected_scope == "genome":
-            record_genome_snapshot(connection, entry_id, str(_approved_genome()["agi_snapshot_id"]))
+            # Record the snapshot behind the result even if selection changes after insertion.
+            snapshot = next((link["read_agi_snapshot_id"] for link in normalized_links
+                             if link.get("read_agi_snapshot_id")), None)
+            record_genome_snapshot(connection, entry_id, snapshot or str(_approved_genome()["agi_snapshot_id"]))
         changes: JsonObject | None = None
         if superseded_entry_id:
             record_supersession(connection, entry_id, notebook["notebook_id"], normalized_type, superseded_entry_id)
             changes = changes_from_superseded(
-                connection, entry_id, superseded_entry_id, current_agi_snapshot_ids=current
+                connection, entry_id, superseded_entry_id, current_agi_snapshots=current
             )
         if key:
             record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
@@ -281,7 +286,7 @@ def _append_to_existing_entry(
                 "observation" if amended["entry_type"] == "clinician_question" else amended["entry_type"],
                 [_optional_text(amendment_content), _optional_text(rationale), *_host_written_fields(None, None, None, evidence_links)],
                 rests_on_genomi_evidence=any(identifies_genomi_result(link) for link in evidence_links)
-                or rest_on_genomi_evidence(connection, [entry_id]),
+                or rest_on_genomi_evidence(connection, [entry_id], current=_current_agi_snapshots(connection, selected_scope)),
             )
         if has_amendment:
             amendment_id = _new_id("amendment")

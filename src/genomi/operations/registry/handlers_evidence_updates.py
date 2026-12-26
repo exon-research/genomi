@@ -6,7 +6,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, Ac
 from ...capabilities.evidence_updates import operations as evidence_update_operations
 from ...capabilities.evidence_updates import snapshot_store
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import approved_agi_record, open_agi
 from .coerce import _int, _optional_str, _path, _str, _with_context
 from .errors import JsonObject, OperationError
 
@@ -35,7 +35,7 @@ def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject
     if not 1 <= limit <= 100:
         raise OperationError("invalid_params", "limit must be between 1 and 100")
     reader, reading_inputs = _approved_genome_reading_inputs(
-        params, action="comparing Active Genome Index findings against a finding snapshot"
+        params, need=ActiveGenomeIndexNeed.REFERENCE, action="comparing Active Genome Index findings against a finding snapshot"
     )
     return evidence_update_operations.compare_finding_snapshot(
         reader,
@@ -47,16 +47,18 @@ def _evidence_updates_compare_finding_snapshot(params: JsonObject) -> JsonObject
     )
 
 
-def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple[ActiveGenomeIndexReader, JsonObject]:
+def _approved_genome_reading_inputs(
+    params: JsonObject, *, action: str, need: ActiveGenomeIndexNeed = ActiveGenomeIndexNeed.VARIANT,
+) -> tuple[ActiveGenomeIndexReader, JsonObject]:
     """The session-approved genome's reader and its own evidence store, match file, and snapshot store.
 
     Snapshots live in the genome's work directory, so they are reached only
     through an Active Genome Index this session has approved.
     """
 
-    reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action=action, params=params)
+    reader = open_agi(need=need, action=action, params=params)
     reader.ensure_ready()
-    agi_record = resolve_agi_record(params, require_approved=True) or {}
+    agi_record = approved_agi_record(params, reader)
     agi_work_dir = agi_record.get("work_dir")
     if not agi_work_dir:
         raise OperationError(
@@ -65,7 +67,7 @@ def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple
         )
     # ClinVar is read from this genome's own evidence store and the installed library only.
     resolved = _with_context(
-        {key: params[key] for key in ("agi_path", "agi_id") if params.get(key)},
+        {"agi_id": agi_record["agi_id"]},
         db=True,
         matches=True,
         genome_build=True,
@@ -74,6 +76,7 @@ def _approved_genome_reading_inputs(params: JsonObject, *, action: str) -> tuple
     return reader, {
         "store": snapshot_store.store_path(agi_work_dir),
         "agi_work_dir": Path(str(agi_work_dir)),
+        "agi_id": agi_record["agi_id"],
         "agi_snapshot_id": reader.verified_snapshot_id or agi_record.get("agi_snapshot_id"),
         "evidence_db": _path(resolved, "db"),
         "matches": Path(str(resolved.get("matches") or Path(str(agi_work_dir)) / CLINVAR_MATCHES_NAME)),

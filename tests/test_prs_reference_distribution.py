@@ -431,6 +431,26 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(result["next_actions"][0]["operation"], "ancestry.check_sample_overlap")
         self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
 
+    def test_placement_review_uses_the_original_genome_build_and_projection_floor(self) -> None:
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("incomplete.vcf", ancestry_marker_count=15)
+        settings = {"min_ancestry_overlap": 0.7, "moderate_ancestry_overlap": 0.75, "high_ancestry_overlap": 0.85}
+        score = self._calculate(**settings)
+        reference = score["score_result"]["reference_distribution"]
+        self.assertEqual(reference["ancestry_placement"]["status"], "insufficient_overlap")
+        self._use_person("complete.vcf")
+        review = score["evidence_envelope"]["next_actions"][0]
+        self.assertEqual(review["operation"], "ancestry.check_sample_overlap")
+        overlap = call_operation("genomi.invoke", {"tool": review["operation"], "params": review["params"]})
+        self.assertEqual(overlap["status"], "insufficient_overlap")
+        self.assertEqual(overlap["sample_qc"]["usable_marker_count"], 15)
+        self.assertEqual(overlap["sample_qc"]["genome_build"], "GRCh38")
+        for key, value in settings.items():
+            self.assertEqual(overlap["sample_qc"]["thresholds"][key], value)
+        self.assertEqual(overlap["next_actions"][0]["action"], "use_higher_overlap_index")
+        self.assertEqual(call_operation(review["operation"])["status"], "completed")
+
     def test_score_beyond_retrieval_limit_is_out_of_scope_for_a_percentile(self) -> None:
         self.world.install_ancestry_panel()
         self._use_person()

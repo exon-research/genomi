@@ -150,6 +150,7 @@ class SharedClinVarIndexTests(ClinVarStorageCase):
         ))
         self.assertEqual([r["pos"] for r in rows], [900, 900])
         info = clinvar_info_for_alleles(self.first, [("1", 100, "A", "G"), ("1", 900, "A", "G")], genome_build="GRCh38")
-        self.assertEqual([r["EXTRA"] for r in info.values()], ["Ω900"])
+        self.assertEqual([(r["clinvar_id"], r["info"]["EXTRA"]) for group in info.values() for r in group],
+                         [("900", "Ω900")])
         import_clinvar_vcf(self.install(start=1200), self.first, force=True)
         self.assertEqual(self.local_counts(self.first), (261, 0, 0))

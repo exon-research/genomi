@@ -701,13 +701,13 @@ class EffectEvidenceActionTests(GenomiRuntimeTestCase):
             effect_evidence_actions(chrom="1", pos=100, genome_build="GRCh38", clinvar_record_found=False), []
         )
 
-    def test_curated_marker_points_only_to_the_marker_screen(self) -> None:
+    def test_public_curated_marker_points_to_cited_domain_evidence(self) -> None:
         self.assertEqual(
             effect_evidence_actions(rsid="rs7903146", genome_build="GRCh38"),
             [
                 {
                     "action": "read_curated_marker_effect",
-                    "operation": "health_markers.scan_markers",
+                    "operation": "health_markers.list_domains",
                     "params": {"domain_ids": ["type_2_diabetes_tcf7l2"]},
                 }
             ],

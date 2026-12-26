@@ -37,6 +37,14 @@ def _include_private_evidence() -> bool:
 
 
 def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str) -> None:
+    if link.get("read_agi_snapshot_id"):
+        from ....runtime.context.session_calls import approved_call_scope
+
+        if (link["read_agi_id"], link["read_agi_snapshot_id"]) != approved_call_scope():
+            raise JournalError(
+                "active_genome_index_snapshot_changed",
+                "The approved genome revision changed while recording this result.",
+            )
     link_id = _new_id("link")
     connection.execute(
         """
@@ -64,6 +72,13 @@ def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject
         # Evidence about a genome is shown again only while that genome is the approved one.
         genome = link.get("read_agi_id") or (runtime_context.active_accessible_agi_record() or {}).get("agi_id")
         connection.execute("insert into journal_link_genomes(link_id, agi_id) values (?, ?)", (link_id, str(genome)))
+        # The call belongs to the session that ran it. In either notebook a
+        # later attachment may concern a different revision than the entry.
+        if link.get("read_agi_snapshot_id"):
+            connection.execute(
+                "insert into journal_session_link_snapshots(link_id, agi_snapshot_id) values (?, ?)",
+                (link_id, link["read_agi_snapshot_id"]),
+            )
 
 
 def _link_response(link: JsonObject, *, include_private_evidence: bool) -> JsonObject:
@@ -159,18 +174,16 @@ def _normalize_link(link: JsonObject) -> JsonObject:
 
 def _completed_call(operation: str, params: JsonObject) -> JsonObject:
     """The digests of the call this chat completed, for the genome it may read or for no genome."""
-    from ....runtime.context.session_calls import call_sha256, completed_call_result_sha256
+    from ....runtime.context.session_calls import latest_completed_call
 
-    approved = runtime_context.active_accessible_agi_record()
-    approved_agi_id = str(approved["agi_id"]) if approved and approved.get("agi_id") else None
-    for agi_id in dict.fromkeys((approved_agi_id, None)):
-        result_sha256 = completed_call_result_sha256(operation, params, agi_id=agi_id)
-        if result_sha256 is not None:
-            return _drop_none({
-                "input_digest": call_sha256(operation, params, agi_id),
-                "output_digest": result_sha256,
-                "read_agi_id": agi_id,
-            })
+    receipt = latest_completed_call(operation, params)
+    if receipt:
+        return _drop_none({
+            "input_digest": receipt.input_digest,
+            "output_digest": receipt.output_digest,
+            "read_agi_id": receipt.agi.agi_id if receipt.agi else None,
+            "read_agi_snapshot_id": receipt.agi.agi_snapshot_id if receipt.agi else None,
+        })
     raise JournalError(
         "evidence_link_call_not_completed_in_this_session",
         "No call of this operation with these params has returned evidence in this chat for the genome it may read.",

@@ -85,12 +85,13 @@ class RiskInvestigationTests(unittest.TestCase):
                 {
                     "action": "read_reported_variant_from_genome",
                     "operation": "variant.resolve",
-                    "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+                    "missing_inputs": ["agi_id", "rsid_or_exact_allele_of_the_reported_variant"],
                 },
                 {
                     "action": "find_genome_variants_in_named_genes",
                     "operation": "variant.find_gene_variants",
-                    "params": {"genes": ["BRCA2"]},
+                    "missing_inputs": ["agi_id"],
+                    "target": {"genes": ["BRCA2"]},
                 },
             ],
         )
@@ -111,7 +112,7 @@ class RiskInvestigationTests(unittest.TestCase):
                 {
                     "action": "read_reported_variant_from_genome",
                     "operation": "variant.resolve",
-                    "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+                    "missing_inputs": ["agi_id", "rsid_or_exact_allele_of_the_reported_variant"],
                 },
             ],
         )

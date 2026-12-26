@@ -101,31 +101,35 @@ def _agi_export_transfer(params: JsonObject) -> JsonObject:
     return result
 
 
-def _read_transfer_journal(path: Path | None, copied_from_agi_snapshot_id: str) -> Callable[[], JsonObject]:
+def _read_transfer_journal(
+    path: Path | None, copied_from_agi_snapshot_id: str, replaced: tuple[Path, str] | None,
+) -> Callable[[tuple[str, str]], JsonObject]:
     """Refuse a journal that is malformed or belongs to another index before the index is kept.
 
     Writing the checked records happens once the index is selected. If that write
     fails the index stays restored and the result says the journal did not arrive.
     """
     try:
-        keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id)
+        keep = journal.read_genome_records(path, copied_from_agi_snapshot_id=copied_from_agi_snapshot_id, replaced=replaced)
     except journal.JournalError as exc:
         if exc.details:
             raise OperationError(exc.code, exc.message, details=exc.details) from exc
         raise BackupError(exc.code) from exc
 
-    def keep_journal() -> JsonObject:
+    def keep_journal(destination: tuple[str, str]) -> JsonObject:
         try:
-            return keep()
+            return keep(destination)
         except (journal.JournalError, sqlite3.Error, OSError):
             return {"warnings": ["transfer_journal_not_restored:repeat_restore_with_the_same_files"]}
 
     return keep_journal
 
 
-def _keep_replaced_journal(replaced_project_dir: Path, replaced_agi_id: str) -> JsonObject:
+def _keep_replaced_journal(
+    replaced_project_dir: Path, replaced_agi_id: str, destination: tuple[str, str],
+) -> JsonObject:
     try:
-        return journal.carry_replaced_genome_records(replaced_project_dir, replaced_agi_id)
+        return journal.carry_replaced_genome_records(replaced_project_dir, replaced_agi_id, destination=destination)
     except (journal.JournalError, sqlite3.Error, OSError):
         return {"warnings": ["replaced_index_journal_not_kept:read_it_by_selecting_the_replaced_index"]}
 

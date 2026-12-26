@@ -10,6 +10,8 @@ from genomi.capabilities.rare_variants import acmg_secondary_findings as acmg
 from genomi.capabilities.rare_variants import predicted_effect
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
+from genomi.operations.registry.errors import OperationError
+from genomi.runtime import context
 from genomi.runtime.paths import genomi_data_root
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
@@ -26,12 +28,20 @@ ARRAY_HEADER = (
 )
 
 
+def _fixture_gene_id(gene: str) -> int:
+    # The old shared :1 paired unrelated BRCA1, CFTR and MUTYH calls and
+    # contradicted both HPO IDs. Keep the cross-file fixtures aligned and
+    # assign all other synthetic labels a stable, distinct placeholder.
+    fixture_ids = {"BRCA1": 672, "CFTR": 1080, "MUTYH": 3, "GENEX": 4, "GENEY": 5}
+    return fixture_ids.get(gene, int.from_bytes(gene.encode("ascii"), "big"))
+
+
 def _clinvar_row(
     chrom: str, pos: int, variation_id: int, ref: str, alt: str, significance: str, review: str, gene: str, consequence: str, extra: str = ""
 ) -> str:
     return (
         f"{chrom}\t{pos}\t{variation_id}\t{ref}\t{alt}\t.\t.\tALLELEID={variation_id};CLNSIG={significance};"
-        f"CLNREVSTAT={review};CLNDN=Fixture_condition;GENEINFO={gene}:1;MC={consequence}{extra}"
+        f"CLNREVSTAT={review};CLNDN=Fixture_condition;GENEINFO={gene}:{_fixture_gene_id(gene)};MC={consequence}{extra}"
     )
 
 
@@ -102,12 +112,12 @@ class RareVariantTestCase(GenomiRuntimeTestCase):
         os.chdir(self._work_tmp.name)
         self.addCleanup(os.chdir, previous)
 
-    def _install_clinvar(self) -> None:
+    def _install_clinvar(self, rows: list[str] | None = None) -> None:
         path = genomi_data_root() / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
         path.parent.mkdir(parents=True, exist_ok=True)
         header = ["##fileformat=VCFv4.2", "##fileDate=2026-01-01", "##source=ClinVar", "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"]
         with gzip.open(path, "wt", encoding="utf-8") as handle:
-            handle.write("\n".join(header + CLINVAR_ROWS) + "\n")
+            handle.write("\n".join(header + (CLINVAR_ROWS if rows is None else rows)) + "\n")
 
     def _install_gene_libraries(self) -> None:
         root = genomi_data_root() / "resources"
@@ -202,7 +212,7 @@ class RareVariantTriageTests(RareVariantTestCase):
         self.assertEqual(cftr["phase"], "unknown")
         self.assertEqual(cftr["other_rows_in_gene"], ["7-117587806-G-A"])
         # One copy in a recessive-only gene is carrier status.
-        self.assertEqual(rows["1-45331556-C-T"]["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+        self.assertEqual(rows["1-45331556-C-T"]["inheritance_fit"]["state"], "single_copy_in_recessive_gene")
         # Two copies of one variant.
         self.assertEqual(rows["2-500-A-G"]["inheritance_fit"]["state"], "two_copies_homozygous")
         self.assertEqual(rows["2-500-A-G"]["clinvar"]["classification"], "conflicting_with_pathogenic_submission")
@@ -279,10 +289,21 @@ class RareVariantTriageTests(RareVariantTestCase):
         observations = result["evidence_envelope"]["observations"]
         self.assertEqual(observations["candidate_count"], 7)
         self.assertEqual(observations["candidates_beyond_limit"], 5)
-        self.assertIn(
-            {"action": "list_remaining_candidates", "operation": "rare_variants.triage_candidates", "params": {"limit": 7}},
-            result["evidence_envelope"]["next_actions"],
-        )
+        action = next(item for item in result["evidence_envelope"]["next_actions"]
+                      if item["action"] == "list_remaining_candidates")
+        self.assertEqual(action["params"]["limit"], 7)
+        first = context.active_agi_record()
+        self.assertEqual(action["params"]["agi_id"], first["agi_id"])
+        self._parse("other.vcf", VCF_HEADER + "3\t999\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:99\n")
+        self.assertNotEqual(context.active_agi_record()["agi_id"], first["agi_id"])
+        self.assertEqual(self._triage()["candidates"], [])
+        expanded = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
+        self.assertEqual(expanded["candidates"][:2], result["candidates"])
+        self.assertEqual(len(expanded["candidates"]), 7)
+        context.revoke_agi_access(agi_id=first["agi_id"])
+        with self.assertRaises(OperationError) as exc:
+            self._triage(**action["params"])
+        self.assertEqual(exc.exception.code, "active_genome_index_approval_required")
 
     def test_connected_predictor_is_shown_on_the_row_and_orders_within_a_tier(self) -> None:
         self._install_clinvar()
@@ -400,6 +421,21 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         self.assertEqual(result["status"], "completed", result)
         return result
 
+    def test_read_review_requires_the_original_profile_and_user_supplied_inputs(self):
+        self._install_clinvar()
+        self._parse("sample.vcf", VARIANT_VCF)
+        profile = context.active_agi_record()
+        settings = {"min_depth": 22, "min_read_depth": 17, "min_block_depth": 12, "compare_thresholds": False}
+        op = "rare_variants.screen_secondary_findings"
+        for db in ({}, {"db": str(Path("custom.sqlite").resolve())}):
+            result = call_operation(op, {"agi_path": profile["agi_path"], **settings, **db})
+            action = next(a for a in result["evidence_envelope"]["next_actions"] if a["operation"] == op)
+            self.assertEqual(action["params"]["agi_id"], profile["agi_id"])
+            self.assertEqual({k: action["params"][k] for k in settings}, settings)
+            self.assertEqual(action["required_params"], ["fastq_pair", *db])
+            self.assertNotIn("db", action["params"])
+            self.assertNotIn("agi_path", action["params"])
+
     def test_gene_list_is_the_cited_version_with_one_rule_per_gene(self) -> None:
         result = call_operation("rare_variants.list_secondary_findings_genes", {})
 
@@ -423,7 +459,10 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
             ("conflict", "43045712 . C T . PASS . GT:DP:GQ 0/0:30:80", "1/1:30:80", "conflicting_calls_at_position"),
             ("overlap", "43045710 . ACCAA A . PASS . GT:DP:GQ 0/1:30:80", "0/1:30:80", "conflicting_calls_at_position"),
             ("depth", "", "1/1:0:1", "low_depth"),
-            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "missing_genotype_quality"),
+            ("unmeasured", "", "1/1:30:.", "missing_genotype_quality"),
+            # Two copies of T plus a competing G cannot fit a diploid call,
+            # even when the quality of the T call is missing.
+            ("other", "43045712 . C G . PASS . GT:DP:GQ 0/1:30:90", "1/1:30:.", "conflicting_calls_at_position"),
         ]
         for name, extra, sample, reason in cases:
             with self.subTest(name=name):
@@ -434,7 +473,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
                 unresolved, = result["unresolved_matches"]
                 self.assertEqual(unresolved["reason"], reason)
                 self.assertEqual(unresolved["genotype"]["call_confidence"], "unresolved")
-                self.assertNotIn("acmg_reporting_fit", unresolved)
+                self.assertNotIn("screen_copy_fit", unresolved)
                 gene = next(g for g in result["genes"] if g["gene"] == "BRCA1")
                 self.assertEqual(gene["assessed_variant_count"], 0)
                 self.assertEqual(gene["not_assessed_reasons"][reason], 1)
@@ -473,8 +512,8 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         self.assertEqual([finding["row_id"] for finding in result["findings"]], ["17-43045712-C-T"])
         finding = result["findings"][0]
         self.assertEqual(finding["gene"], "BRCA1")
-        self.assertEqual(finding["condition"], "Hereditary breast and/or ovarian cancer")
-        self.assertEqual(finding["acmg_reporting_fit"], "meets_reporting_rule")
+        self.assertEqual(finding["list_condition"], "Hereditary breast and/or ovarian cancer")
+        self.assertEqual(finding["screen_copy_fit"], "copy_requirement_met")
         self.assertEqual(finding["clinvar"]["review_stars"], 3)
         genes = {gene["gene"]: gene for gene in result["genes"]}
         self.assertEqual(len(genes), 84)
@@ -540,11 +579,11 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
 
         result = self._screen()
 
-        fits = {finding["gene"]: finding["acmg_reporting_fit"] for finding in result["findings"]}
+        fits = {finding["gene"]: finding["screen_copy_fit"] for finding in result["findings"]}
         # HFE p.C282Y in two copies meets its rule; one MUTYH copy is carrier status.
-        self.assertEqual(fits, {"HFE": "meets_reporting_rule", "MUTYH": "single_copy_carrier_below_reporting_rule"})
+        self.assertEqual(fits, {"HFE": "copy_requirement_met", "MUTYH": "single_copy_below_requirement"})
         genes = {gene["gene"]: gene for gene in result["genes"]}
-        self.assertEqual(genes["MUTYH"]["screen_state"], "carrier_variant_observed_below_reporting_rule")
+        self.assertEqual(genes["MUTYH"]["screen_state"], "single_copy_observed_below_requirement")
         self.assertEqual(genes["HFE"]["screen_state"], "listed_variant_observed")
         # BRCA1: one listed site is on the array and reads reference; the other has no probe.
         self.assertEqual(genes["BRCA1"]["screen_state"], "none_observed_some_listed_variants_not_assessed")
@@ -554,7 +593,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         self.assertEqual(genes["TTN"]["not_assessed_reasons"], {"no_call_at_position": 1})
         envelope = result["evidence_envelope"]
         self.assertEqual(envelope["coverage"]["genome_source_scope"], "array_positions")
-        self.assertEqual(envelope["observations"]["carrier_variants_below_reporting_rule"], 1)
+        self.assertEqual(envelope["observations"]["single_copy_variants_below_requirement"], 1)
         self.assertIn("unconfirmed_genotype:recommend_clinical_test_before_acting", envelope["guidance"])
 
     def test_missing_clinvar_library_blocks_with_an_install_request(self) -> None:
