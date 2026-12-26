@@ -217,7 +217,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
 
         clinvar_tools = list_operations(capability="clinvar")
         clinvar_names = {tool["name"] for tool in clinvar_tools}
-        self.assertEqual(clinvar_names, {"clinvar.scan_candidates", "clinvar.match_variants"})
+        self.assertEqual(clinvar_names, {"clinvar.scan_candidates", "clinvar.match_variants", "clinvar.query_matches"})
         self.assertTrue(all(tool["annotations"]["toolCapability"] == "clinvar" for tool in clinvar_tools))
 
         expanded_names = {tool["name"] for tool in all_operations()}
