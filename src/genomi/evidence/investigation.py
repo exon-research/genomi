@@ -41,6 +41,7 @@ def prepare_investigation_packet(
         alt=alt,
         genome_build=genome_build,
         scope=scope,
+        research_agi_id=agi_id,
         limit=limit,
     )
     source_catalog = evidence_source_catalog(target_type=target_type, source_id=source_id)

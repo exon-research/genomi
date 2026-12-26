@@ -286,19 +286,23 @@ def _pgx_include_active(params: JsonObject) -> bool:
 
 def _standalone_research_db(params: JsonObject) -> bool:
     """An explicitly supplied standalone store has no session genome build."""
-    db = _optional_path(params, "db")
-    if db is None:
-        return False
+    return bool(params.get("db")) and not approved_research_owner(params)
+
+
+def approved_research_owner(params: JsonObject) -> str | None:
+    """Derive ownership from an approved record. A caller-supplied path is not an owner."""
     from .agi_access import resolve_agi_record
 
-    selected = resolve_agi_record(params, require_approved=True) or {}
-    registered = _optional_path(selected, "evidence_db")
-    return registered is None or db.resolve() != registered.resolve()
+    db = _optional_path(params, "db")
+    if db is None:
+        return None
+    record = resolve_agi_record(params, require_approved=True) or {}
+    registered = _optional_path(record, "evidence_db")
+    return record.get("agi_id") if registered and registered.resolve() == db.resolve() else None
 
 
 def _approved_research_db(params: JsonObject) -> bool:
-    """Only the selected, approved genome's own store can supply personal context."""
-    return bool(params.get("db")) and not _standalone_research_db(params)
+    return bool(approved_research_owner(params))
 
 
 def _risk_include_active(params: JsonObject) -> bool:

@@ -172,6 +172,8 @@ def review_medication_interaction(
     include_active_genome_index: bool = False,
     include_known_active_genome_indexes: bool = False,
     include_stored_research: bool = True,
+    research_agi_id: str | None = None,
+    public_research_only: bool = False,
     include_record_research_payloads: bool = False,
     has_active_genome_index_context: bool = False,
     limit: int = 10,
@@ -250,6 +252,8 @@ def review_medication_interaction(
     star_genes = _follow_up_star_genes(selected_gene, clinpgx_result)
     stored_research = _stored_research_context(
         db=db,
+        research_agi_id=research_agi_id,
+        public_only=public_research_only,
         shared_db=shared_db,
         drug=selected_drug,
         gene=selected_gene,

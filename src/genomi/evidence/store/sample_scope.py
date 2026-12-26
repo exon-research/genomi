@@ -14,13 +14,20 @@ class SampleEvidenceScope:
     agi_path: Path | None = None
     agi_snapshot_id: str | None = None
     approved_store: bool = False
-    # For follow-up requests only. Stored evidence still has to match the exact revision.
+    # Profile-owned notes persist across revisions. Sample rows must also match the exact revision.
     agi_id: str | None = None
 
     @property
     def private_store(self) -> bool:
         """Access to a matches file is independent of the research database."""
         return self.approved_store and not self.public_only
+
+    @property
+    def research_params(self) -> dict[str, str | None]:
+        """Keep the same owner constraint for direct, gene, and ranked research reads."""
+        if self.private_store and self.agi_id:
+            return {"scope": None, "research_agi_id": self.agi_id}
+        return {"scope": "shared"}
 
     @property
     def public_only(self) -> bool:

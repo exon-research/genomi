@@ -194,7 +194,11 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
             """
         )
     if _attached_table_exists(connection, "research_findings") and _main_table_exists(connection, "research_findings"):
-        shared_columns = ", ".join(f"shared.{column}" for column in RESEARCH_FINDING_COLUMNS)
+        # A linked database only supplies shared citations. Never inherit a private owner.
+        shared_columns = ", ".join(
+            "null as research_agi_id" if column == "research_agi_id" else f"shared.{column}"
+            for column in RESEARCH_FINDING_COLUMNS
+        )
         local_columns = ", ".join(f"local.{column}" for column in RESEARCH_FINDING_COLUMNS)
         connection.execute("drop view if exists temp.research_findings")
         connection.execute(
@@ -209,7 +213,7 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
               and not exists (
                 select 1
                 from main.research_findings as local
-                where local.finding_id = shared.finding_id
+                where local.finding_id = shared.finding_id and local.research_scope = 'shared'
               )
             """
         )
@@ -390,6 +394,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             topic text,
             genome_build text,
             research_scope text not null default 'shared',
+            research_agi_id text,
             source_title text not null,
             source_url text not null,
             source_type text,
@@ -481,7 +486,8 @@ def _ensure_research_finding_columns(connection: sqlite3.Connection) -> None:
         str(row["name"])
         for row in connection.execute("pragma table_info(research_findings)")
     }
-    for column in ("drug", "condition", "topic"):
+    # Existing private notes have no verified owner. A path alone cannot establish one.
+    for column in ("drug", "condition", "topic", "research_agi_id"):
         if column not in existing:
             connection.execute(f"alter table research_findings add column {column} text")
     if "research_scope" not in existing:
@@ -585,15 +591,16 @@ def _insert_population_batch(connection: sqlite3.Connection, batch: list[tuple[A
 
 
 def _insert_research_batch(connection: sqlite3.Connection, batch: list[tuple[Any, ...]]) -> None:
-    connection.executemany(
+    written = connection.executemany(
         """
         insert into main.research_findings(
             finding_id, target_type, target_id, chrom, pos, ref, alt, gene,
-            drug, condition, topic, genome_build, research_scope, source_title, source_url, source_type, source_published_at,
+            drug, condition, topic, genome_build, research_scope, research_agi_id, source_title, source_url,
+            source_type, source_published_at,
             source_accessed_at, searched_query, finding_text, finding_summary,
             finding_type, captured_by, captured_at, raw_json
         )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         on conflict(finding_id) do update set
             target_type = excluded.target_type,
             target_id = excluded.target_id,
@@ -619,6 +626,10 @@ def _insert_research_batch(connection: sqlite3.Connection, batch: list[tuple[Any
             captured_by = excluded.captured_by,
             captured_at = excluded.captured_at,
             raw_json = excluded.raw_json
+        where research_findings.research_scope = excluded.research_scope
+          and research_findings.research_agi_id is excluded.research_agi_id
         """,
         batch,
     )
+    if written.rowcount != len(batch):
+        raise ValueError("The supplied finding identifier cannot be updated in this scope. Omit it for a new finding.")

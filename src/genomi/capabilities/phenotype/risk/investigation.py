@@ -91,7 +91,7 @@ def prepare_risk_investigation(
     stored_research = (
         _stored_research_context(
             evidence_db_path,
-            scope=None if research_scope.private_store else "shared",
+            scope=research_scope,
             genes=normalized_genes,
             condition=normalized_condition,
             topic=normalized_topic,

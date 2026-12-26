@@ -20,6 +20,7 @@ from ...retrieval import semantic as retrieval_semantic
 from ...runtime.paths import shared_evidence_db_path
 from .agi_access import open_agi
 from .coerce import (
+    approved_research_owner,
     _bool,
     _pgx_include_active,
     _int,
@@ -142,6 +143,8 @@ def _pgx_medication_review(params: JsonObject) -> JsonObject:
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         db=resolved.get("db"),
         shared_db=resolved.get("shared_db"),
+        research_agi_id=approved_research_owner(resolved) if personal_context_requested else None,
+        public_research_only=not include_active_requested,
         include_active_genome_index=_bool(resolved, "include_active_genome_index", bool(resolved.get("db") or resolved.get("agi_path"))),
         include_known_active_genome_indexes=_bool(resolved, "include_known_active_genome_indexes", False),
         include_stored_research=_bool(resolved, "include_stored_research", True),

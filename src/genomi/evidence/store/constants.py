@@ -216,6 +216,7 @@ RESEARCH_FINDING_COLUMNS = (
     "topic",
     "genome_build",
     "research_scope",
+    "research_agi_id",
     "source_title",
     "source_url",
     "source_type",

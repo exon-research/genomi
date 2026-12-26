@@ -44,7 +44,7 @@ from .review_groups import (
 def _stored_research_context(
     evidence_db: Path,
     *,
-    scope: str | None,
+    scope: SampleEvidenceScope,
     genes: list[str],
     condition: str | None,
     topic: str | None,
@@ -80,7 +80,7 @@ def _query_research(
     evidence_db: Path,
     target_type: str,
     *,
-    scope: str | None,
+    scope: SampleEvidenceScope,
     gene: str | None = None,
     condition: str | None = None,
     topic: str | None = None,
@@ -94,7 +94,7 @@ def _query_research(
             gene=gene,
             condition=condition,
             topic=topic,
-            scope=scope,
+            **scope.research_params,
             genome_build=genome_build,
             limit=limit,
         )
@@ -102,9 +102,9 @@ def _query_research(
         return {"status": "unavailable", "target_type": target_type, "count": 0, "records": [], "error": str(exc)}
 
 
-def _search_research(evidence_db: Path, query: str, *, scope: str | None, limit: int) -> dict[str, Any]:
+def _search_research(evidence_db: Path, query: str, *, scope: SampleEvidenceScope, limit: int) -> dict[str, Any]:
     try:
-        return search_research_findings(evidence_db, query, scope=scope, limit=limit)
+        return search_research_findings(evidence_db, query, **scope.research_params, limit=limit)
     except (OSError, ValueError, sqlite3.Error) as exc:
         return {"status": "unavailable", "query": {"search": query}, "count": 0, "records": [], "error": str(exc)}
 

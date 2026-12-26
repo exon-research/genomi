@@ -627,12 +627,13 @@ def record_reviewed_research(
     payload: dict[str, Any] | list[dict[str, Any]],
     *,
     scope: str = "shared",
+    research_agi_id: str | None = None,
     agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
 ) -> dict[str, Any]:
     scoped_payload = _apply_scope(payload, scope, agi_genome_build)
-    result = record_research_findings(evidence_db, scoped_payload)
+    result = record_research_findings(evidence_db, scoped_payload, research_agi_id=research_agi_id)
     result["workflow_area"] = WORKFLOW_AREA_ID
     result["scope"] = scope
     result["shared_sync"] = _sync_research_to_shared(
@@ -654,6 +655,7 @@ def record_reviewed_research_file(
     input_path: str | Path,
     *,
     scope: str = "shared",
+    research_agi_id: str | None = None,
     agi_genome_build: str | None = None,
     shared_evidence_db: str | Path | None = None,
     sync_shared: bool = True,
@@ -662,6 +664,7 @@ def record_reviewed_research_file(
         evidence_db,
         json.loads(Path(input_path).read_text(encoding="utf-8")),
         scope=scope,
+        research_agi_id=research_agi_id,
         agi_genome_build=agi_genome_build,
         shared_evidence_db=shared_evidence_db,
         sync_shared=sync_shared,
@@ -682,6 +685,7 @@ def query_reviewed_research(
     alt: str | None = None,
     genome_build: str = "GRCh38",
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 20,
 ) -> dict[str, Any]:
     payload = query_research_findings(
@@ -697,6 +701,7 @@ def query_reviewed_research(
         alt=alt,
         genome_build=genome_build,
         scope=scope,
+        research_agi_id=research_agi_id,
         limit=limit,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
@@ -713,6 +718,7 @@ def search_reviewed_research(
     *,
     target_type: str | None = None,
     scope: str | None = None,
+    research_agi_id: str | None = None,
     limit: int = 50,
     semantic_context: object = None,
 ) -> dict[str, Any]:
@@ -721,6 +727,7 @@ def search_reviewed_research(
         query,
         target_type=target_type,
         scope=scope,
+        research_agi_id=research_agi_id,
         limit=limit,
         semantic_context=semantic_context,
     )

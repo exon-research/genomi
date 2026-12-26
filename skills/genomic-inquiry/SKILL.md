@@ -29,6 +29,13 @@ untested areas and the evidence needed to resolve them.
 
 Choose follow-ups from the evidence already returned for this snapshot.
 
+Use `research.record` with `scope=private` for personal notes. In a registered
+store these notes follow the approved genome across revisions. Verify the
+current sample evidence separately. Two genomes can use the same database.
+A named profile omits older private notes that have no recorded owner. Keep
+such notes local and establish who they belong to before recording them again.
+Use `scope=shared` only for reusable findings.
+
 | Evidence needed | Focused skill and operation |
 | --- | --- |
 | One marker domain or dated labs | health-markers · `health_markers.scan_markers` or `health_markers.relate_measurements` |
@@ -87,4 +94,3 @@ Choose follow-ups from the evidence already returned for this snapshot.
 **Params**: `trait` (string, required); `min_trait_tokens` (integer [1, 100] = 2); `nearby_trait_limit` (integer [0, 10] = 5); `min_trait_target_depth` (integer [1, 500] = 100); `trait_query_limit` (integer [1, 8] = 8); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object); `minimum_clinical_stage` (string, one of APPROVAL | APPROVED | PREAPPROVAL | PHASE_4 | PHASE_3 | PHASE_2_3 | PHASE_2 | PHASE_1_2 | PHASE_1 | EARLY_PHASE_1 | IND | PRECLINICAL, default PHASE_2).
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
-

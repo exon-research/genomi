@@ -237,7 +237,7 @@ def _query_research_by_target_id(
                source_accessed_at, searched_query, finding_text, finding_summary, finding_type,
                captured_by, captured_at
         from research_findings
-        where target_type = ? and target_id = ?
+        where target_type = ? and target_id = ? and research_scope = 'shared'
         order by source_accessed_at desc, captured_at desc, source_title
         limit ?
     """

@@ -120,7 +120,7 @@ def gather_variant_evidence(
         alt,
         genome_build=genome_build,
         gene_symbols=gene_symbols,
-        scope="shared" if sample_scope and not sample_scope.private_store else None,
+        **(sample_scope.research_params if sample_scope else {}),
     )
     return {
         "action": {
@@ -236,7 +236,7 @@ def fetch_gene_evidence(
         "gene",
         gene=normalized_gene,
         genome_build=genome_build,
-        scope="shared" if sample_scope and not sample_scope.private_store else None,
+        **(sample_scope.research_params if sample_scope else {}),
         limit=clinvar_limit,
     )
 

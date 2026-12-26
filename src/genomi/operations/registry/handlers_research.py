@@ -6,7 +6,7 @@ from ...runtime import context as runtime_context
 from ...runtime.paths import shared_evidence_db_path
 from .agi_access import _approval_error, require_session_access, resolve_agi_record
 from .coerce import (
-    _approved_research_db, _bool, _int, _optional_path, _path, _require_context_value,
+    approved_research_owner, _approved_research_db, _bool, _int, _optional_path, _path, _require_context_value,
     _standalone_research_db, _str, _target_kwargs, _with_context,
 )
 from .errors import JsonObject, OperationError
@@ -92,6 +92,7 @@ def _evidence_record_research(params: JsonObject) -> JsonObject:
             _path(resolved, "db"),
             payload,
             scope=scope,
+            research_agi_id=approved_research_owner(resolved) if scope == "private" else None,
             agi_genome_build=resolved.get("genome_build"),
             shared_evidence_db=_optional_path(resolved, "shared_db"),
             sync_shared=_bool(resolved, "sync_shared", True),
@@ -101,6 +102,7 @@ def _evidence_record_research(params: JsonObject) -> JsonObject:
             _path(resolved, "db"),
             _path(resolved, "input"),
             scope=scope,
+            research_agi_id=approved_research_owner(resolved) if scope == "private" else None,
             agi_genome_build=resolved.get("genome_build"),
             shared_evidence_db=_optional_path(resolved, "shared_db"),
             sync_shared=_bool(resolved, "sync_shared", True),
@@ -115,6 +117,7 @@ def _evidence_query_research(params: JsonObject) -> JsonObject:
         _str(resolved, "target_type"),
         **_target_kwargs(resolved),
         scope=resolved.get("scope"),
+        research_agi_id=approved_research_owner(resolved),
         limit=_int(resolved, "limit", 20),
     )
 
@@ -126,6 +129,7 @@ def _evidence_search_research(params: JsonObject) -> JsonObject:
         _str(resolved, "query"),
         target_type=resolved.get("target_type"),
         scope=resolved.get("scope"),
+        research_agi_id=approved_research_owner(resolved),
         limit=_int(resolved, "limit", 50),
         semantic_context=resolved.get("semantic_context"),
     )

@@ -12,6 +12,8 @@ def _stored_research_context(
     *,
     db: str | Path | None,
     shared_db: str | Path | None,
+    research_agi_id: str | None = None,
+    public_only: bool = False,
     drug: str | None,
     gene: str | None,
     genes: list[str] | None,
@@ -48,6 +50,8 @@ def _stored_research_context(
                     topic=target.get("topic"),
                     genome_build=target.get("genome_build") or genome_build,
                     limit=per_query_limit,
+                    research_agi_id=research_agi_id if store["scope"] == "private" else None,
+                    scope="shared" if public_only or store["scope"] == "shared" else None,
                 )
             except (OSError, ValueError, sqlite3.Error) as exc:
                 warnings.append({"store": store["scope"], "target": target, "message": str(exc)})
