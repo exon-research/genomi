@@ -13,6 +13,7 @@ from ....active_genome_index.observations import observed_alleles_from_record
 from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
 from ....evidence.store.clinvar_release import installed_release, stored_release
+from ....evidence.store.research_scope import latest_findings
 from ....runtime.context.agi_access import open_approved_agi_revision, session_read_targets
 from ....runtime.libraries import manager as library_manager
 from ...health_markers.actions import public_marker_actions
@@ -130,7 +131,7 @@ def _public_context(
             population_frequencies,
             ("evidence_store", "chrom", "pos", "ref", "alt", "source", "population"),
         ),
-        "reviewed_research": _dedupe_records(reviewed_research, ("evidence_store", "finding_id")),
+        "reviewed_research": latest_findings(reviewed_research, scope_key="research_scope"),
     }
 
 

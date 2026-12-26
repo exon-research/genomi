@@ -296,7 +296,7 @@ def _research_semantic_usage(
     for index, text in enumerate(terms, start=1):
         stream = f"semantic:host_term:{index}"
         matched = [
-            hit.payload["finding_id"] for hit in hits
+            {"finding_id": hit.payload["finding_id"], "scope": hit.payload["scope"]} for hit in hits
             if any(str(detail.get("stream") or "") == stream for detail in hit.streams)
         ]
         if matched:
@@ -305,7 +305,8 @@ def _research_semantic_usage(
                     "text": text,
                     "status": "hit",
                     "match_type": "matched_stored_reviewed_research_fields",
-                    "matched_record_ids": matched[:5],
+                    "matched_record_ids": [r["finding_id"] for r in matched[:5]],
+                    "matched_records": matched[:5],
                 }
             )
         else:

@@ -18,3 +18,17 @@ def research_filter(scope: str | None, owner: str | None) -> tuple[str, list[str
 def assign_research_owner(record: dict[str, Any], agi_id: str | None) -> None:
     """Only the trusted caller supplies the owner. Preserve shared record identities."""
     record["research_agi_id"] = agi_id if record["research_scope"] == "private" else None
+
+
+def latest_findings(records: list[dict[str, Any]], *, scope_key: str = "scope") -> list[dict[str, Any]]:
+    """Combine already authorized records, with the same precedence as the linked SQL view.
+
+    Each list covers at most one private owner. Put the local store first to
+    keep the local citation in a tie. Preserve distinct private and public IDs.
+    """
+    selected: dict[tuple[str, str], dict[str, Any]] = {}
+    for record in records:
+        key = (record[scope_key], record["finding_id"])
+        if key not in selected or record["captured_at"] > selected[key]["captured_at"]:
+            selected[key] = record
+    return list(selected.values())

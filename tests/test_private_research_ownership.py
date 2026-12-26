@@ -137,6 +137,23 @@ class ResearchOwnerTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
             self.assertEqual({r["scope"] for r in result["records"]}, wanted)
             self.assertEqual([r["finding_id"] for r in result["records"]], ["a"] * len(wanted))
 
+        result = call_operation("research.search", {
+            "db": self.db, "query": "local", "semantic_context": {"host_expansions": ["fragment"]},
+        })
+        match = next(r for r in result["semantic_context"]["term_matches"] if r["text"] == "fragment")
+        self.assertEqual({(r["scope"], r["finding_id"]) for r in match["matched_records"]}, {("shared", "a"), ("private", "a")})
+
+    def test_resolving_a_corrected_public_citation_does_not_revive_the_superseded_copy(self):
+        first = self.parse_as(fx.GENOME, "First")
+        for extra, summary in (({"db": self.db}, "first version"), ({}, "corrected version")):
+            call_operation("research.record", {
+                **extra, "scope": "shared", "payload": note(summary, 1, target={"type": "variant", **LOCUS}),
+            })
+        for params in ({"agi_id": first}, {"include_active_genome_index": False, "db": self.db}):
+            answer = call_operation("variant.resolve", {**params, **LOCUS})
+            rows = answer["public_context"]["reviewed_research"]
+            self.assertEqual([r["finding_summary"] for r in rows], ["corrected version"])
+
     def test_newest_synced_correction_wins_in_either_store(self):
         self.parse_as(fx.GENOME, "First")
         for target, text in (({"db": self.db}, "earlier"), ({}, "amended"), ({"db": self.db, "sync_shared": False}, "newer")):
