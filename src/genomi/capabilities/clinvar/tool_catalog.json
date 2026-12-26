@@ -173,7 +173,7 @@
     "clinvar.query_matches": {
       "capability": "clinvar",
       "namespace": "clinvar",
-      "description": "Search a genome’s matched ClinVar source records by gene, condition, Variation ID or rsID, including unclassified and conflicting records.",
+      "description": "Search or export a genome’s matched ClinVar source records by gene, condition, Variation ID or rsID, including unclassified and conflicting records.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -245,6 +245,11 @@
             },
             "description": "Exact dbSNP identifiers reported by ClinVar."
           },
+          "output": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "New local JSONL file for all selected match records, one per line. Omit cursor."
+          },
           "include_trimmed_sample_alleles": {
             "type": "boolean",
             "default": false,
@@ -269,6 +274,7 @@
         "agi_snapshot_id",
         "clinvar_release",
         "match_records",
+        "match_records_export",
         "page",
         "clinvar_compaction"
       ],

@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
-
-from ...runtime import context as runtime_context
-from ...runtime.context.agi_access import session_read_targets
 from ...runtime.parameters.evidence import MIN_EVIDENCE_TIER
 from ...runtime.parameters.prs import SKIP_AMBIGUOUS
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
@@ -22,7 +18,7 @@ from ...capabilities.prs.term_export import TermExport, TermExportError
 from ...capabilities.prs.term_paging import InvalidTermCursor, validate_cursor
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
-from .agi_access import approved_agi_record, open_agi
+from .agi_access import approved_agi_record, approved_export, open_agi
 from .coerce import (
     _bool,
     _int,
@@ -282,19 +278,6 @@ def _prs_build_source_context(_: JsonObject) -> JsonObject:
     return prs_source_context.build_source_context()
 
 
-@contextmanager
-def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
-    """Only publish for the same approved, unrestricted revision used to compute the terms."""
-    from .session_gates import outside_read_targets
-
-    with runtime_context.context_authority_lock():
-        targets = session_read_targets()
-        if targets:
-            raise outside_read_targets(targets)
-        approved_agi_record(params, agi_reader)
-        yield
-
-
 def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("prs.check_score_overlap", params)
     output = _optional_path(params, "output")
@@ -320,7 +303,7 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
             order_by=order_by,
             offset=offset,
             cursor=cursor,
-            export=TermExport(output, _score_publication(params, agi_reader)) if output else None,
+            export=TermExport(output, approved_export(params, agi_reader)) if output else None,
             limit=_int(params, "limit", 10),
             pgs_id=_optional_str(params, "pgs_id"),
             score_dir=_optional_path(params, "score_dir"),

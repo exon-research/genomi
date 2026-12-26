@@ -13,7 +13,7 @@ import json
 import os
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
@@ -68,6 +68,24 @@ def ensure_private_directory(path: str | Path, *, private_root: str | Path | Non
         current = current / part
         _ensure_one_private_directory(current, create_parents=False, harden_existing=True)
     return target
+
+
+@contextmanager
+def new_private_export(target: Path, publication: AbstractContextManager[None]) -> Iterator[BinaryIO]:
+    """Stage an export locally. Only its final, no-clobber link holds the approval lock."""
+    refuse_symlink(target.parent)
+    if target.exists() or target.is_symlink():
+        raise FileExistsError("Choose a new export destination.")
+    with tempfile.TemporaryDirectory(dir=target.parent) as stage:
+        pending = Path(stage) / "data"
+        with pending.open("xb") as output:
+            os.fchmod(output.fileno(), PRIVATE_FILE_MODE)
+            yield output
+            output.flush()
+            os.fsync(output.fileno())
+        with publication:
+            os.link(pending, target)
+            _fsync_directory(target.parent)
 
 
 def atomic_write_private_json(

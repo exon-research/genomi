@@ -1,6 +1,7 @@
 """Source-level match evidence stays tied to one approved sample and public release."""
 
 import gzip
+import hashlib
 import json
 import os
 from unittest.mock import patch
@@ -60,6 +61,55 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                     f"2\t{pos}\trs{9000 + pos}\tA\tG\t60\t{status}\tHIDDEN=PRIVATE_INFO\tGT:DP:GQ:FT\t{genotype}:22:0:{ft}\n"
                 )
         self.tool("genomi.parse_source", source=str(vcf), genome_build="GRCh38")
+
+    def test_export_is_complete_unpaginated_and_uses_the_same_filtered_records(self):
+        path = self.genomi_home / "rows.jsonl"
+        page = self.tool(QUERY, genes=["DEMO"], output=str(path))
+        receipt = page["match_records_export"]
+        self.assertEqual(receipt, {
+            "row_count": 56,
+            "size_bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        })
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        expected = page["match_records"][:]
+        while page["page"]["remaining"]:
+            page = self.tool(QUERY, **advance(page))
+            expected.extend(page["match_records"])
+        self.assertEqual(rows, expected)
+        self.assertEqual([r["match_number"] for r in rows], [1, *range(3, 58)])
+        failed = self.tool(QUERY, output=str(path), error=True)
+        self.assertEqual(failed["error"], "row_export_failed")
+        self.assertEqual(receipt["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_empty_export_and_disallow_continuation(self):
+        path = self.genomi_home / "none.jsonl"
+        response = self.tool(QUERY, output=str(path), **advance(self.tool(QUERY)), error=True)
+        self.assertEqual(response["error"], "invalid_params")
+        self.assertFalse(path.exists())
+        result = self.tool(QUERY, genes=["NOWHERE"], output=str(path))
+        self.assertEqual(result["coverage_state"], "in_scope_empty")
+        self.assertEqual(result["match_records_export"]["row_count"], 0)
+        self.assertEqual(path.read_bytes(), b"")
+
+    def test_revocation_during_export_cancels_publication(self):
+        from genomi.operations import call_operation
+        from genomi.runtime.row_export import RowWriter
+
+        path = self.genomi_home / "interrupted.jsonl"
+        agi_id = context.active_accessible_agi_record()["agi_id"]
+        write = RowWriter.write
+
+        def revoke(writer, row):
+            write(writer, row)
+            if writer.count == 35:
+                call_operation("active_genome_index.revoke_access", {"agi_id": agi_id})
+
+        with patch.object(RowWriter, "write", revoke):
+            result = self.tool(QUERY, output=str(path), error=True)
+        self.assertEqual(result["error"], "active_genome_index_approval_required")
+        self.assertFalse(path.exists())
 
     def test_read_every_observation_including_unclassified_and_overlapping_sources(self):
         result = self.tool(QUERY)

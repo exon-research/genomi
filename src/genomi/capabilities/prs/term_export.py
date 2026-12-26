@@ -6,14 +6,12 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
-import tempfile
 from typing import Any, BinaryIO
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...runtime.parameters import prs as policy
-from ...runtime.private_storage import PRIVATE_FILE_MODE, _fsync_directory, refuse_symlink
+from ...runtime.private_storage import new_private_export
 from . import accounting, score_identity
 
 JsonObject = dict[str, Any]
@@ -32,19 +30,9 @@ class TermExport:
         self, agi_reader: ActiveGenomeIndexReader, collected: JsonObject, result: JsonObject,
     ) -> JsonObject:
         """Stage locally, recheck approval at publication and never replace an existing file."""
-        target = self.destination
         try:
-            refuse_symlink(target.parent)
-            with tempfile.TemporaryDirectory(dir=target.parent) as stage:
-                pending = Path(stage) / "review"
-                with pending.open("xb") as output:
-                    os.fchmod(output.fileno(), PRIVATE_FILE_MODE)
-                    receipt = _stream(output, agi_reader, collected, result)
-                    output.flush()
-                    os.fsync(output.fileno())
-                with self.publication:
-                    os.link(pending, target)
-                    _fsync_directory(target.parent)
+            with new_private_export(self.destination, self.publication) as output:
+                receipt = _stream(output, agi_reader, collected, result)
         except FileExistsError as exc:
             raise TermExportError("Choose a new path for the score review.") from exc
         except OSError as exc:

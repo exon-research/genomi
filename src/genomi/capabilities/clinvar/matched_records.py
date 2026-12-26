@@ -18,6 +18,7 @@ from ...evidence.store.clinvar_files import match_manifest, output_lock
 from ...evidence.store.clinvar_records import imported_clinvar_release, iter_clinvar_matches
 from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from ...evidence.store.helpers import _clinvar_rsids, _gene_symbols
+from ...runtime.row_export import RowWriter
 from .carried_classifications import variation_link
 from .static_annotation.cache import library_name_for_clinvar
 
@@ -158,6 +159,7 @@ def query_matches(
     agi_artifact_sha256: str | None,
     evidence_db: Path,
     custom_db: bool,
+    export: RowWriter | None = None,
 ) -> JsonObject:
     """Read a bounded page from the same verified match generation as its coverage."""
     source = materialized["clinvar_evidence"]
@@ -211,11 +213,18 @@ def query_matches(
                 trimmed += 1
             if not selection.accepts(match["clinvar"]):
                 continue
-            if offset <= total < offset + PAGE_ROWS:
-                rows.append(_row(match, count))
+            visible = offset <= total < offset + PAGE_ROWS
+            if visible or export is not None:
+                record = _row(match, count)
+                if visible:
+                    rows.append(record)
+                if export is not None:
+                    export.write(record)
             total += 1
         if count != stats["written_records"] or match_manifest(path) != manifest:
             raise ValueError("Incomplete ClinVar matches")
+    if export is not None and export.count != total:
+        raise ValueError("Incomplete match export")
     if cursor is not None and not rows:
         raise InvalidMatchCursor
     stop = offset + len(rows)
@@ -258,6 +267,7 @@ def query_matches(
         "agi_snapshot_id": agi_snapshot_id,
         "clinvar_release": release,
         "match_records": rows,
+        **({"match_records_export": export.receipt()} if export is not None else {}),
         "page": {"offset": offset, "emitted": len(rows), "total": total, "remaining": total - stop},
         "evidence_envelope": envelope,
         **(

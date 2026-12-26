@@ -26,6 +26,7 @@ metadata, so no handler has to remember to.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from ...active_genome_index.active_genome_index import (
@@ -244,6 +245,21 @@ def approved_agi_record(params: JsonObject, agi_reader: ActiveGenomeIndexReader)
     if not snapshot or run.get("agi_snapshot_id") != snapshot:
         raise OperationError("invalid_params", "The genome changed. Start a new review.")
     return run
+
+
+@contextmanager
+def approved_export(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
+    """Publish only while the same revision is approved for unrestricted reads."""
+    from ...runtime.context.agi_access import session_read_targets
+    from .session_gates import outside_read_targets
+
+    with runtime_context.context_authority_lock():
+        targets = session_read_targets()
+        if targets:
+            raise outside_read_targets(targets)
+        approved_agi_record(params, agi_reader)
+        agi_reader.ensure_ready()
+        yield
 
 
 def evidence_store_target(params: JsonObject, reader: ActiveGenomeIndexReader) -> tuple[str, bool]:

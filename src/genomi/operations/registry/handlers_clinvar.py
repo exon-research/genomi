@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
@@ -7,7 +8,8 @@ from ...capabilities.clinvar import matched_records, static_annotation
 from ...capabilities.clinvar.inventory import SCAN_ROWS, InvalidInventoryCursor, InventoryPage
 from ...runtime.context import context_scope
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import evidence_store_target, open_agi
+from ...runtime.row_export import RowExportError, row_export
+from .agi_access import approved_export, evidence_store_target, open_agi
 from .coerce import (
     _bool,
     _list_str,
@@ -143,6 +145,9 @@ def _materialize_clinvar_matches(
 
 def _clinvar_query_matches(params: JsonObject) -> JsonObject:
     operation = "clinvar.query_matches"
+    output = _optional_path(params, "output")
+    if output and "cursor" in params:
+        raise OperationError("invalid_params", "Export the entire match selection without a cursor.")
     try:
         selection = matched_records.Selection.from_params(params)
     except ValueError as exc:
@@ -156,12 +161,17 @@ def _clinvar_query_matches(params: JsonObject) -> JsonObject:
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     try:
-        return matched_records.query_matches(
-            materialized, selection, cursor=params.get("cursor"), session=context_scope(), agi_id=agi_id,
-            agi_snapshot_id=reader.verified_snapshot_id or reader.readiness["agi_snapshot_id"],
-            agi_artifact_sha256=reader.verified_artifact_sha256,
-            evidence_db=_path(resolved, "db"), custom_db=custom_db,
-        )
+        with row_export(output, approved_export(params, reader)) if output else nullcontext() as export:
+            return matched_records.query_matches(
+                materialized, selection, cursor=params.get("cursor"), session=context_scope(), agi_id=agi_id,
+                agi_snapshot_id=reader.verified_snapshot_id or reader.readiness["agi_snapshot_id"],
+                agi_artifact_sha256=reader.verified_artifact_sha256,
+                evidence_db=_path(resolved, "db"), custom_db=custom_db, export=export,
+            )
+    except OperationError:
+        raise
+    except RowExportError as exc:
+        raise OperationError("row_export_failed", str(exc)) from exc
     except matched_records.InvalidMatchCursor as exc:
         raise OperationError(
             "invalid_params", "Restart this ClinVar query with the approved genome, filters and current release.",
