@@ -97,3 +97,31 @@ def test_trailing_missing_sample_fields_can_be_omitted_but_extra_fields_have_no_
     assert sample_metrics("GT:DP:GQ", "1/1:12") == ("1/1", 12, None)
     with pytest.raises(ValueError, match="more values than FORMAT keys"):
         build(tmp_path, "1 42 . C T . PASS . GT:DP:GQ 1/1:92:84:1")
+
+
+@pytest.mark.parametrize("keys,values", [
+    ("GT::DP:GQ", "0/1:2:37:90"),
+    ("GT:DP:GQ:", "0/1:37:90:2"),
+    ("DP:GT:GQ", "37:0/1:90"),
+    ("GT:DP:2B:GQ", "0/1:37:2:90"),
+    ("GT:.:GQ", "0/1:37:90"),
+])
+def test_invalid_format_layout_cannot_authorize_a_call(tmp_path, keys, values):
+    with pytest.raises(ValueError, match="FORMAT"):
+        build(tmp_path, f"1 20 . C T . PASS . {keys} {values}")
+
+
+def test_vcf_integer_signs_apply_to_vector_and_scalar_fields(tmp_path):
+    agi = build(
+        tmp_path,
+        "1 52 . C T . PASS . GT:_tag.1:DP:GQ 0/1:any:+0:-00",
+        "1 53 . C T . PASS . GT:AD:PL 0/1:+15,000000000023:80,-0,+60",
+        "1 54 . C T . PASS . GT:AD:GQ 0/1:+16,-1:45",
+    )
+    for pos, expected in ((52, (0, 0)), (53, (38, 60)), (54, (None, 45))):
+        result = agi.resolve_locus_genotype("1", pos, "C", "T")
+        value = result["sample_observation"]
+        assert (value["depth"], value["genotype_quality"]) == expected
+    with agi.locus_genotypes() as panel:
+        depths = panel.resolve_locus_genotype("1", 53, "C", "T", include_allele_depths=True)["allele_depths"]
+    assert depths["AD"] == {"target": 23, "total": 38, "fraction": 23 / 38}

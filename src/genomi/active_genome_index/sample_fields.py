@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import re
 
-from .allele_depths import depth_vector
+from .allele_depths import depth_vector, measurement
 from .observations import called_indices
 
 
@@ -14,23 +15,17 @@ def format_keys(fmt: str) -> tuple[str, ...]:
     keys = tuple(fmt.split(":"))
     if len(keys) != len(set(keys)):
         raise ValueError("VCF FORMAT keys must be unique")
+    if fmt != "." and any(not re.fullmatch(r"[A-Za-z_][0-9A-Za-z_.]*", key) for key in keys):
+        raise ValueError("VCF FORMAT contains a missing or invalid key")
+    if "GT" in keys and keys[0] != "GT":
+        raise ValueError("VCF FORMAT must place GT first when present")
     return keys
-
-
-def _measurement(value: str) -> int | None:
-    """DP, MIN_DP and GQ are nonnegative signed 32-bit VCF integers."""
-    digits = value.removeprefix("+")
-    if not digits.isascii() or not digits.isdecimal():
-        return None
-    digits = digits.lstrip("0") or "0"
-    if len(digits) > 10:
-        return None
-    n = int(digits)
-    return n if n <= 2**31 - 1 else None
 
 
 def _sample_parts(fmt: str, sample: str) -> tuple[tuple[str, ...], list[str]]:
     keys = format_keys(fmt)
+    if fmt == "." and sample != ".":
+        raise ValueError("VCF sample has data without FORMAT keys")
     values = sample.split(":")
     # Trailing missing data may be omitted. Extra fields have no key.
     if len(values) > len(keys):
@@ -73,7 +68,7 @@ def sample_metrics(
         elif key == "DP":
             depth_field = value
         elif key == "MIN_DP":
-            minimum_depth = _measurement(value)
+            minimum_depth = measurement(value)
         elif key == "GQ":
             quality_field = value
         elif key == "AD":
@@ -84,7 +79,7 @@ def sample_metrics(
     # is ambiguous and cannot be silently replaced with stronger evidence.
     depth = (
         _depth_from_allele_depths(allele_depths, allele_count)
-        if depth_field in (None, "", ".") else _measurement(depth_field)
+        if depth_field in (None, "", ".") else measurement(depth_field)
     )
     # GATK MIN_DP is the minimum at any position within a reference block.
     if genotype and not genotype.strip("0/|"):
@@ -94,7 +89,7 @@ def sample_metrics(
             depth = None
     genotype_quality = (
         _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
-        if quality_field in (None, "", ".") else _measurement(quality_field)
+        if quality_field in (None, "", ".") else measurement(quality_field)
     )
     return genotype, depth, genotype_quality
 
