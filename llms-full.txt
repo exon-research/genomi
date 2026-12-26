@@ -1207,7 +1207,9 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
 - `{"tools":{"match":"overlap"}}` searches names, titles, descriptions, input
   fields, choices and sources. Try a format or source such as `BAM` or `CPIC`.
   All terms must match. You can also search for an exact output identifier.
-  Broad results list names and capabilities. Refine with another keyword.
+  If no tool matches literally, regular singular or plural forms in prose
+  can match. See `matching_word_forms`. Broad results list names and
+  capabilities. Refine with another keyword.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
   definition and focused skill for a known name. Read it before dispatch.
 - `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`

@@ -122,6 +122,12 @@ def _word_forms(tool: JsonObject, missing: set[str]) -> JsonObject | None:
     description = set(_PROSE_WORD.findall(tool["description"]))
     title = tool["title"].removeprefix("Using Genomi to ")
     words = description | set(_PROSE_WORD.findall(title))
+    # Tool prose can quote literal source names and allowed input values.
+    # Do not invent plural forms of those identifiers.
+    for schema in tool["inputSchema"].get("properties", {}).values():
+        for value in (schema.get("default"), schema.get("const"), *schema.get("enum", [])):
+            if isinstance(value, str):
+                words.discard(value.casefold())
     forms = {}
     for term in sorted(missing):
         plural = _regular_plural(term)

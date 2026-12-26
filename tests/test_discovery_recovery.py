@@ -312,7 +312,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         for query in (
             "allele frequencies no_such_field", "pathways mismatch", "frequencys",
             "max_population_frequencies", "nearest_reference_group", "gnomad.fetch_population_frequencies",
-            "gnomads", "gnomADs", "genomis", "CPICs", "rs429358s", "CYP2D6s", "PATHWAYS",
+            "gnomads", "gnomADs", "genomis", "clinvars", "patients profiles", "CPICs", "rs429358s", "CYP2D6s", "PATHWAYS",
         ):
             with self.subTest(query=query):
                 self.assertEqual(search(query), {})

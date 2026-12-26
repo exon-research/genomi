@@ -389,7 +389,7 @@
                 "type": "string",
                 "pattern": "\\S",
                 "maxLength": 160,
-                "description": "Match all terms, ignoring case, in tool names, titles, descriptions, capabilities, input fields, choices or sources. Output identifiers match exactly."
+                "description": "Match all terms, ignoring case, in tool names, titles, descriptions, capabilities, input fields, choices or sources. Output identifiers match exactly. Empty searches can recover regular singular or plural words from titles and descriptions."
               },
               "capability": {"type": "string", "enum": {"$ref": "#/capability_order"}},
               "namespace": {"type": "string", "enum": {"$ref": "#/namespace_order"}},
