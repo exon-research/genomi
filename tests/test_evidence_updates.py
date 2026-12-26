@@ -268,6 +268,25 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(against_older["earlier_snapshot"]["library_version"], "2026-01-05")
         self.assertEqual(against_older["current_reading"]["library_version"], "2026-02-02")
 
+    def test_previous_release_skips_other_date_spelling_across_index_revisions(self) -> None:
+        january = call_operation(RECORD, {})["finding_snapshot"]
+        self.install_later_release()
+        call_operation(RECORD, {})
+        self.install_clinvar_release(
+            LATER_RELEASE.read_text(encoding="utf-8").replace("2026-02-02", "20260202"),
+            retrieved_at=LATER_RETRIEVED_AT,
+        )
+        self.assertEqual(call_operation(RECORD, {})["snapshot_state"], "snapshot_already_recorded")
+        call_operation("genomi.parse_source", {"source": str(GENOME), "force": True})
+        call_operation(RECORD, {})
+
+        latest = call_operation(COMPARE, {})
+        comparison, = (a for a in latest["evidence_envelope"]["next_actions"] if a["operation"] == COMPARE)
+        self.assertEqual(comparison["params"]["finding_snapshot_id"], january["finding_snapshot_id"])
+        older = call_operation(COMPARE, comparison["params"])
+        self.assertEqual(older["comparison_state"], "changes_found")
+        self.assertTrue(older["active_genome_index_changed_since_snapshot"])
+
     def test_change_lists_stop_at_limit_and_counts_stay_complete(self) -> None:
         call_operation(RECORD, {})
         self.install_later_release()

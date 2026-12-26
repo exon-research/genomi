@@ -7,7 +7,7 @@ from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
-from ..clinvar.carried_classifications import read_carried_classifications, release_date
+from ..clinvar.carried_classifications import read_carried_classifications
 from . import actions, clinvar_changes, snapshot_store
 from .actions import COMPARE_OPERATION, RECORD_OPERATION
 from .comparison_scope import comparison_gap, page_position
@@ -404,11 +404,7 @@ def _select_snapshot(snapshots: list[JsonObject], finding_snapshot_id: str | Non
 
 
 def _same_reading(snapshot: JsonObject, reading: JsonObject, agi_snapshot_id: str | None) -> bool:
-    return (
-        snapshot["library"] == reading["library"]
-        and release_date(snapshot["library_version"]) == release_date(reading["library_version"])
-        and snapshot.get("agi_snapshot_id") == agi_snapshot_id
-    )
+    return actions.same_release(snapshot, reading) and snapshot.get("agi_snapshot_id") == agi_snapshot_id
 
 
 def _snapshot_facts(snapshot: JsonObject) -> JsonObject:

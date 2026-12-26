@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...runtime.libraries import manager as library_manager
+from ..clinvar.carried_classifications import release_date
 from .sample_support import call_thresholds
 
 JsonObject = dict[str, Any]
@@ -44,11 +45,17 @@ def compare(
     }
 
 
+def same_release(snapshot: JsonObject, reading: JsonObject) -> bool:
+    """Use the same release identity for deduplication and historical navigation."""
+    first, second = snapshot["library_version"], reading["library_version"]
+    return snapshot["library"] == reading["library"] and (release_date(first) or first) == (release_date(second) or second)
+
+
 def previous_release(
     agi_id: str, source: str, reading: JsonObject, snapshots: list[JsonObject], limit: int,
 ) -> list[JsonObject]:
     """Suggest the most recent reading of a different library release, when available."""
     for snapshot in snapshots:
-        if (snapshot["library"], snapshot["library_version"]) != (reading["library"], reading["library_version"]):
+        if not same_release(snapshot, reading):
             return [compare(agi_id, source, snapshot["finding_snapshot_id"], limit=limit)]
     return []
