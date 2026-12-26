@@ -200,9 +200,11 @@ def _restore_sample_metrics(agi, target, tables):
             if (dp, gq) != (depth, quality):
                 yield depth, quality, rowid
 
+    before = target.total_changes
     for table in ("records", "agi_supplement"):
         if table in tables:
             target.executemany(f"update {table} set depth=?,genotype_quality=? where rowid=?", changes(table))
+    return target.total_changes - before
 
 
 def transfer_evidence(agi, target, agi_path, tables, version):
@@ -243,7 +245,10 @@ def transfer_evidence(agi, target, agi_path, tables, version):
         _validate_info(target, "agi_supplement")
         tracks = _depth_tracks(agi, target, tables)
         multi_records.create_indexes(target)
+    verified = {"records": count, "depth_runs": tracks}
     if version < 13:
-        _restore_sample_metrics(agi, target, tables)
+        revised = _restore_sample_metrics(agi, target, tables)
+        if revised:
+            verified["revised_measurements"] = revised
     _create_query_indexes(target)
-    return {"records": count, "depth_runs": tracks}
+    return verified

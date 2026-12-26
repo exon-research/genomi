@@ -66,6 +66,7 @@ AGI_RECORD_FIELDS = frozenset(
 )
 AGI_REVISION_RECORD_FIELDS = frozenset(
     {
+        "agi_migration",
         "agi_id",
         "agi_snapshot_id",
         "agi_build_revision",

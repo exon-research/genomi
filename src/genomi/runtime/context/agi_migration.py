@@ -91,6 +91,12 @@ def migrate_agi(agi_snapshot_id: str) -> JsonObject:
                     "updated_at": _now(),
                 })
                 _register_agi_revision(registry, updated)
+                # The relation must survive a crash between the registry and session writes.
+                # It describes this revision only. A later build cannot inherit it.
+                registry["agi_revisions"][updated["agi_snapshot_id"]]["agi_migration"] = {
+                    "previous_agi_snapshot_id": agi_snapshot_id,
+                    "revised_measurements": counts.get("revised_measurements", 0),
+                }
                 registry["agis"][run["agi_id"]] = updated
                 context["agis"][run["agi_id"]] = updated
                 save_context_and_registry(context, registry)

@@ -14,6 +14,7 @@ import sqlite3
 from ._constants import CLAIM_LIKE_ENTRY_TYPES, JournalError, JsonObject
 from ._values import text_values
 from ._origin import identifies_genomi_result
+from ._snapshots import JournalSnapshots
 
 # Each table with the key that identifies one of its records.
 _STATUS_REASONS = {"unresolved": "unresolved", "unsupported": "unsupported"}
@@ -96,7 +97,7 @@ def changes_from_superseded(
     entry_id: str,
     superseded_entry_id: str,
     *,
-    current_agi_snapshot_ids: frozenset[str],
+    current_agi_snapshots: JournalSnapshots,
 ) -> JsonObject:
     """What a new version rests on that the version it replaces did not, and the reverse."""
     def cited(of_entry_id: str) -> set[str]:
@@ -117,7 +118,7 @@ def changes_from_superseded(
         "evidence_operations_added": sorted(operations_now - operations_before),
         "evidence_operations_removed": sorted(operations_before - operations_now),
         # Copies of one snapshot hold the same genome records.
-        "genome_snapshot_changed": len(snapshots) > 1 and not snapshots <= current_agi_snapshot_ids,
+        "genome_snapshot_changed": len(snapshots) > 1 and not snapshots <= current_agi_snapshots.same_measurements,
     }
 
 
@@ -217,55 +218,11 @@ def entry_recorded_under_key(
     return row["entry_id"]
 
 
-def record_genome_snapshot(connection: sqlite3.Connection, entry_id: str, agi_snapshot_id: str) -> None:
-    connection.execute(
-        "insert into journal_entry_genome_snapshots(entry_id, agi_snapshot_id) values (?, ?)",
-        (entry_id, agi_snapshot_id),
-    )
-
-
-def record_snapshot_copy(connection: sqlite3.Connection, agi_snapshot_id: str, copied_from_agi_snapshot_id: str) -> None:
-    """A copied genome index holds the same records as the snapshot it was copied from."""
-    known = connection.execute(
-        "select 1 from journal_genome_snapshot_copies where agi_snapshot_id = ?", (agi_snapshot_id,)
-    ).fetchone()
-    if known is None and agi_snapshot_id != copied_from_agi_snapshot_id:
-        connection.execute(
-            "insert into journal_genome_snapshot_copies(agi_snapshot_id, copied_from_agi_snapshot_id) values (?, ?)",
-            (agi_snapshot_id, copied_from_agi_snapshot_id),
-        )
-
-
-def snapshots_with_current_content(connection: sqlite3.Connection, agi_snapshot_id: str | None) -> frozenset[str]:
-    """The current genome snapshot and every snapshot holding the same records.
-
-    A copy holds what its origin holds, so two copies of one origin hold the same records too.
-    """
-    if not agi_snapshot_id:
-        return frozenset()
-    origin_of = {
-        row["agi_snapshot_id"]: row["copied_from_agi_snapshot_id"]
-        for row in connection.execute("select agi_snapshot_id, copied_from_agi_snapshot_id from journal_genome_snapshot_copies")
-    }
-
-    def first_origin(snapshot: str) -> str:
-        seen = {snapshot}
-        while snapshot in origin_of and origin_of[snapshot] not in seen:
-            snapshot = origin_of[snapshot]
-            seen.add(snapshot)
-        return snapshot
-
-    shared = first_origin(agi_snapshot_id)
-    return frozenset(
-        snapshot for snapshot in {agi_snapshot_id, *origin_of, *origin_of.values()} if first_origin(snapshot) == shared
-    )
-
-
 def entry_standing(
     connection: sqlite3.Connection,
     entry_id: str,
     *,
-    current_agi_snapshot_ids: frozenset[str],
+    current_agi_snapshots: JournalSnapshots,
 ) -> JsonObject:
     """Fields describing what this entry rests on, present only when they apply."""
     standing: JsonObject = {}
@@ -274,7 +231,7 @@ def entry_standing(
     if snapshot is not None:
         standing["genome_snapshot"] = {
             "agi_snapshot_id": snapshot,
-            "is_current": snapshot in current_agi_snapshot_ids,
+            "is_current": current_agi_snapshots.current(connection, entry_id, snapshot),
         }
 
     replaced = connection.execute("select entry_id from journal_entries where superseded_by = ?", (entry_id,)).fetchone()
@@ -286,7 +243,7 @@ def entry_standing(
 
     cited_entries: list[JsonObject] = []
     for row in _cited_rows(connection, entry_id):
-        cited_reasons = _review_reasons(connection, row["entry_id"], current_agi_snapshot_ids, as_cited=True)
+        cited_reasons = _review_reasons(connection, row["entry_id"], current_agi_snapshots, as_cited=True)
         cited_entries.append(
             {
                 "entry_id": row["entry_id"],
@@ -306,7 +263,7 @@ def entry_standing(
         standing["cited_entries"] = cited_entries
         standing["cited_evidence_operations"] = sorted(_cited_evidence_operations(connection, entry_id))
 
-    reasons = _review_reasons(connection, entry_id, current_agi_snapshot_ids, as_cited=False)
+    reasons = _review_reasons(connection, entry_id, current_agi_snapshots, as_cited=False)
     if reasons:
         standing["review_reasons"] = reasons
     return standing
@@ -315,7 +272,7 @@ def entry_standing(
 def _review_reasons(
     connection: sqlite3.Connection,
     entry_id: str,
-    current_agi_snapshot_ids: frozenset[str],
+    current_agi_snapshots: JournalSnapshots,
     *,
     as_cited: bool,
 ) -> list[str]:
@@ -325,7 +282,9 @@ def _review_reasons(
     """
     def own(of_entry_id: str, *, cited: bool) -> list[str]:
         snapshot = _snapshot_id(connection, of_entry_id)
-        stale = ["recorded_against_earlier_genome_snapshot"] if snapshot and snapshot not in current_agi_snapshot_ids else []
+        stale = []
+        if snapshot and not current_agi_snapshots.current(connection, of_entry_id, snapshot):
+            stale.append("recorded_against_earlier_genome_snapshot")
         reasons = _own_reasons(connection, of_entry_id)
         if not cited:
             return [*stale, *reasons]
@@ -437,4 +396,3 @@ def cited_entry_terms(connection: sqlite3.Connection, cited_entry_ids: list[str]
             terms.extend(text_values(json.loads(row["target_json"] or "{}")))
             terms.extend(text_values(json.loads(row["tags_json"] or "[]")))
     return terms
-

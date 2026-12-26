@@ -19,7 +19,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._standing import snapshots_with_current_content
+from ._snapshots import JournalSnapshots, current_snapshots
 from ._standing_schema import STANDING_SCHEMA
 from ._values import _digest, _new_id, _now, _row_dict, _validate_scope
 
@@ -219,11 +219,11 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
     return None
 
 
-def _current_agi_snapshot_ids(connection: sqlite3.Connection, scope: str) -> frozenset[str]:
-    """Read once per journal: the approved genome's snapshot and those it was copied from."""
+def _current_agi_snapshots(connection: sqlite3.Connection, scope: str) -> JournalSnapshots:
+    """Read the approved genome's revision relationships once per notebook."""
     if scope != "genome":
-        return frozenset()
-    return snapshots_with_current_content(connection, str(_approved_genome()["agi_snapshot_id"]))
+        return JournalSnapshots()
+    return current_snapshots(connection, _approved_genome())
 
 
 def _notebook_for_entry(connection: sqlite3.Connection, entry_id: str) -> JsonObject:

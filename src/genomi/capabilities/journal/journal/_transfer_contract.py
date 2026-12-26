@@ -99,7 +99,9 @@ def validate_records(records: object) -> None:
         check(snapshot_id(entry["agi_snapshot_id"]))
         check(isinstance(entry["evidence_links"], list) and isinstance(entry["amendments"], list))
         for link in entry["evidence_links"]:
-            check(isinstance(link, dict) and set(link) == {"link_id", "operation", *LINK_TEXT_FIELDS, "linked_payload", "created_at"})
+            check(isinstance(link, dict))
+            fields = {"link_id", "operation", *LINK_TEXT_FIELDS, "linked_payload", "created_at"}
+            check(set(link) == fields or (set(link) == fields | {"private_evidence"} and link["private_evidence"] is True))
             check(record_id(link["link_id"], "link") and timestamp(link["created_at"]))
             check(isinstance(link["operation"], str) and bool(OPERATION_NAME.fullmatch(link["operation"])))
             check(link["source_url"] is None or bool(SOURCE_URL.fullmatch(link["source_url"])))
@@ -122,7 +124,9 @@ def validate_records(records: object) -> None:
     check(acyclic({entry["entry_id"]: entry["cited_entry_ids"] for entry in entries}))
     _hold_to_the_write_contract(entries)
     for copy in copies:
-        check(isinstance(copy, dict) and set(copy) == {"agi_snapshot_id", "copied_from_agi_snapshot_id"})
+        check(isinstance(copy, dict))
+        keys = {"agi_snapshot_id", "copied_from_agi_snapshot_id"}
+        check(set(copy) == keys or (set(copy) == keys | {"measurements_changed"} and copy["measurements_changed"] is True))
         check(snapshot_id(copy["agi_snapshot_id"]) and snapshot_id(copy["copied_from_agi_snapshot_id"]))
         check(copy["agi_snapshot_id"] != copy["copied_from_agi_snapshot_id"])
     check(len({copy["agi_snapshot_id"] for copy in copies}) == len(copies))

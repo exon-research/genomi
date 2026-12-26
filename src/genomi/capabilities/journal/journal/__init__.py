@@ -30,7 +30,6 @@ from ._writing import append_entry
 from ._transfer import (
     carry_replaced_genome_records,
     genome_journal_entry_count,
-    keep_entries_current_after_migration,
     read_genome_records,
     write_genome_records,
 )
@@ -57,7 +56,6 @@ __all__ = [
     "journal_inventory",
     "carry_replaced_genome_records",
     "genome_journal_entry_count",
-    "keep_entries_current_after_migration",
     "read_genome_records",
     "scope_label",
     "search_entries",

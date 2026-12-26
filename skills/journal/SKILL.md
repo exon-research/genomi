@@ -100,8 +100,10 @@ and the `params` it was called with in this chat.
 ```
 
 Genomi matches the link to a call of an evidence-producing operation that
-returned evidence in this chat, for the genome this chat may read or for no
-genome, and writes the link's `input_digest` and `output_digest` itself. A
+returned evidence in this chat, either from the currently approved genome
+revision or from public sources. It writes the link's `input_digest` and
+`output_digest` itself. After a revision changes, run a private operation
+again before citing its result in a new entry. A
 link whose `params` match no such call is refused with
 `evidence_link_call_not_completed_in_this_session`. Call the operation, then
 link it. A call that was blocked, or whose `finding_state` is `not_assessed`,
@@ -136,6 +138,11 @@ recorded as `supported`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
+An upgrade that only reorganizes records preserves their standing. When an
+upgrade corrects sample measurements, earlier findings and notes with
+private evidence need review. Citations carry that review forward. Independent
+reports and plans remain usable. The original decisions and links stay in
+the journal. Check `review_reasons` before relying on an earlier decision.
 
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index

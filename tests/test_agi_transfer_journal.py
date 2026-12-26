@@ -319,3 +319,34 @@ def test_restore_keeps_nothing_when_the_journal_is_not_the_one_sealed_with_the_i
 
     received = _restore_with_journal(package, sent, "Muse owner")
     assert received["journal_entries_added"] == 3
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_transfer_preserves_a_migrations_effect_on_the_journal(device, tmp_path, corrected):
+    from tests.support.active_genome_index.migration_fixtures import registered_snapshot
+
+    def prepare_previous(db):
+        if corrected:
+            db.execute("update records set genotype_quality=99 where pos=20")
+
+    run = registered_snapshot(tmp_path, version=12, edit=prepare_previous)
+    report = _write("patient_report", "I received the kit on Tuesday.")
+    observation = _write("observation", "Heterozygous at rs20.", evidence_links=[ran("variant.resolve", rsid="rs20")])
+    linked_plan = _write("plan", "Check this record again.", evidence_links=[ran("variant.resolve", rsid="rs20")])
+    decision = _write("summary", "An earlier observation.", cited_entry_ids=[observation["entry_id"]])
+    result = call_operation("active_genome_index.migrate", {"agi_snapshot_id": run["agi_snapshot_id"]})
+    assert result["migration"] == "migrated"
+    device("remote")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    package = Path("migrated.agi.age")
+    sent = _export(context.active_agi_record(), recipient, package)
+    device("remote", "receive")
+    _restore_with_journal(package, sent, "Recipient")
+    records = {x["entry_id"]: x for x in _genome_entries()}
+    assert records[report["entry_id"]]["genome_snapshot"]["is_current"] is True
+    for item in (observation, linked_plan, decision):
+        restored = records[item["entry_id"]]
+        assert restored["genome_snapshot"] == {"agi_snapshot_id": run["agi_snapshot_id"], "is_current": not corrected}
+    if corrected:
+        assert "cited_entry_recorded_against_earlier_genome_snapshot" in records[decision["entry_id"]]["review_reasons"]

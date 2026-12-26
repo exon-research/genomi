@@ -472,23 +472,7 @@ def _agi_migrate(params: JsonObject) -> JsonObject:
     snapshot = params.get("agi_snapshot_id")
     if not isinstance(snapshot, str) or not snapshot.strip():
         raise OperationError("invalid_params", "agi_snapshot_id is required")
-    result = migrate_agi(snapshot)
-    if result.get("migration") == "migrated":
-        from ...capabilities.journal import journal
-
-        project_dir = next(
-            (
-                record.get("project_dir")
-                for record in runtime_context.load_context()["agis"].values()
-                if record.get("agi_snapshot_id") == result["agi_snapshot_id"]
-            ),
-            None,
-        )
-        if project_dir:
-            journal.keep_entries_current_after_migration(
-                Path(project_dir), result["agi_snapshot_id"], result["previous_agi_snapshot_id"]
-            )
-    return result
+    return migrate_agi(snapshot)
 
 
 def _migrate_stale_genomes() -> JsonObject:

@@ -1,0 +1,114 @@
+"""Separate continuity of the person's source material from continuity of its measurements."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+import sqlite3
+
+from ....runtime.context import load_registry
+from ._constants import CLAIM_LIKE_ENTRY_TYPES, JournalError, JsonObject
+
+
+def record_genome_snapshot(connection: sqlite3.Connection, entry_id: str, agi_snapshot_id: str) -> None:
+    connection.execute(
+        "insert into journal_entry_genome_snapshots(entry_id, agi_snapshot_id) values (?, ?)",
+        (entry_id, agi_snapshot_id),
+    )
+
+
+def record_snapshot_copy(
+    connection: sqlite3.Connection, agi_snapshot_id: str, copied_from_agi_snapshot_id: str,
+    *, measurements_changed: bool = False,
+) -> None:
+    """Keep prior copy and correction facts when a notebook returns from another machine."""
+    if agi_snapshot_id == copied_from_agi_snapshot_id:
+        return
+    known = connection.execute(
+        "select copied_from_agi_snapshot_id from journal_genome_snapshot_copies where agi_snapshot_id = ?",
+        (agi_snapshot_id,),
+    ).fetchone()
+    if known is None:
+        connection.execute(
+            "insert into journal_genome_snapshot_copies(agi_snapshot_id, copied_from_agi_snapshot_id) values (?, ?)",
+            (agi_snapshot_id, copied_from_agi_snapshot_id),
+        )
+    elif known[0] != copied_from_agi_snapshot_id:
+        raise JournalError("transfer_journal_mismatch", "The carried copy conflicts with the registered snapshot history.")
+    if measurements_changed and not connection.execute(
+        "select 1 from journal_corrected_measurements where agi_snapshot_id = ?", (agi_snapshot_id,)
+    ).fetchone():
+        connection.execute("insert into journal_corrected_measurements(agi_snapshot_id) values (?)", (agi_snapshot_id,))
+
+
+def snapshot_copies(connection: sqlite3.Connection, agi_id: str) -> list[JsonObject]:
+    """Read portable history and the migration facts committed with local revisions."""
+    origins = {
+        row[0]: (row[1], bool(row[2]))
+        for row in connection.execute(
+            """select c.agi_snapshot_id, c.copied_from_agi_snapshot_id, m.agi_snapshot_id is not null
+               from journal_genome_snapshot_copies c
+               left join journal_corrected_measurements m using (agi_snapshot_id)"""
+        )
+    }
+    revisions = load_registry()["agi_revisions"]
+    for snapshot, revision in revisions.items():
+        migration = revision.get("agi_migration")
+        if revision.get("agi_id") != agi_id or not isinstance(migration, dict):
+            continue
+        previous = migration.get("previous_agi_snapshot_id")
+        earlier = revisions.get(previous) if isinstance(previous, str) else None
+        if (not earlier or earlier.get("agi_id") != agi_id or previous == snapshot
+                or not revision.get("source_content_sha256")
+                or earlier.get("source_content_sha256") != revision["source_content_sha256"]):
+            continue
+        revised = migration.get("revised_measurements")
+        origins[snapshot] = (previous, type(revised) is not int or revised != 0)
+    return [
+        {"agi_snapshot_id": snapshot, "copied_from_agi_snapshot_id": earlier,
+         **({"measurements_changed": True} if changed else {})}
+        for snapshot, (earlier, changed) in sorted(origins.items())
+    ]
+
+
+@dataclass(frozen=True)
+class JournalSnapshots:
+    same_source: frozenset[str] = frozenset()
+    same_measurements: frozenset[str] = frozenset()
+
+    def current(self, connection: sqlite3.Connection, entry_id: str, snapshot: str) -> bool:
+        if snapshot in self.same_measurements:
+            return True
+        if snapshot not in self.same_source:
+            return False
+        # A finding can depend on a revised measure even if the author omitted
+        # the exact locus. Reports, plans and other notes can stand independently.
+        row = connection.execute(
+            """select entry_type, exists (
+                 select 1 from journal_evidence_links e join journal_link_genomes g using (link_id)
+                 where e.entry_id = j.entry_id
+               ) from journal_entries j where j.entry_id = ?""", (entry_id,)
+        ).fetchone()
+        return bool(row and row[0] not in CLAIM_LIKE_ENTRY_TYPES and not row[1])
+
+
+def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> JournalSnapshots:
+    """Two copies can share an origin. A correction breaks only the measurement path."""
+    edges = defaultdict(list)
+    for copy in snapshot_copies(connection, str(genome["agi_id"])):
+        a, b = copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"]
+        changed = bool(copy.get("measurements_changed"))
+        edges[a].append((b, changed))
+        edges[b].append((a, changed))
+
+    def related(*, same_measurements: bool) -> frozenset[str]:
+        found = set()
+        pending = [str(genome["agi_snapshot_id"])]
+        while pending:
+            snapshot = pending.pop()
+            if snapshot not in found:
+                found.add(snapshot)
+                pending.extend(parent for parent, changed in edges[snapshot] if not same_measurements or not changed)
+        return frozenset(found)
+
+    return JournalSnapshots(related(same_measurements=False), related(same_measurements=True))

@@ -10,6 +10,7 @@ APPEND_ONLY_TABLES = {
     "journal_entry_citations": ("entry_id", "cited_entry_id"),
     "journal_entry_genome_snapshots": ("entry_id",),
     "journal_genome_snapshot_copies": ("agi_snapshot_id",),
+    "journal_corrected_measurements": ("agi_snapshot_id",),
     "journal_entry_keys": ("notebook_id", "deduplication_key"),
 }
 
@@ -44,6 +45,10 @@ create table if not exists journal_entry_genome_snapshots (
 create table if not exists journal_genome_snapshot_copies (
   agi_snapshot_id text primary key,
   copied_from_agi_snapshot_id text not null
+) without rowid;
+
+create table if not exists journal_corrected_measurements (
+  agi_snapshot_id text primary key references journal_genome_snapshot_copies(agi_snapshot_id)
 ) without rowid;
 
 create table if not exists journal_entry_keys (

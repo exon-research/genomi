@@ -18,7 +18,7 @@ from ._constants import (
     JsonObject,
 )
 from ._origin import CALL_DIGEST_FIELDS
-from ._standing import record_genome_snapshot, record_snapshot_copy
+from ._snapshots import record_genome_snapshot, record_snapshot_copy, snapshot_copies
 from ._transfer_contract import LINK_TEXT_FIELDS as _LINK_TEXT_FIELDS
 from ._transfer_contract import validate_records as _validate
 from ._store import (
@@ -87,17 +87,6 @@ def genome_journal_entry_count(project_dir: Path, agi_id: str) -> int:
     return len(_genome_records(Path(project_dir) / JOURNAL_DB_NAME, agi_id)[0])
 
 
-def keep_entries_current_after_migration(
-    project_dir: Path, agi_snapshot_id: str, previous_agi_snapshot_id: str
-) -> None:
-    """A migrated index holds the same genome records under a new snapshot id."""
-    path = Path(project_dir) / JOURNAL_DB_NAME
-    if path.exists():
-        with _connect(path) as connection:
-            _init_schema(connection)
-            record_snapshot_copy(connection, agi_snapshot_id, previous_agi_snapshot_id)
-
-
 def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[JsonObject]]:
     if not path.exists():
         return [], []
@@ -112,9 +101,7 @@ def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[Jso
             """,
             (agi_id,),
         ).fetchall()]
-        copies = [dict(row) for row in connection.execute(
-            "select agi_snapshot_id, copied_from_agi_snapshot_id from journal_genome_snapshot_copies order by agi_snapshot_id"
-        )]
+        copies = snapshot_copies(connection, agi_id)
     return entries, copies
 
 
@@ -147,13 +134,17 @@ def _entry_record(connection, row) -> JsonObject:
         "evidence_links": [
             {
                 "link_id": link["link_id"],
+                **({"private_evidence": True} if link["private_evidence"] else {}),
                 "operation": link["operation"],
                 **{field: link[field] for field in _LINK_TEXT_FIELDS},
                 "linked_payload": _json_loads(link["linked_payload_json"], {}),
                 "created_at": link["created_at"],
             }
             for link in connection.execute(
-                "select * from journal_evidence_links where entry_id = ? order by rowid", (entry_id,)
+                """
+                select l.*, g.agi_id is not null as private_evidence from journal_evidence_links l
+                left join journal_link_genomes g using (link_id) where l.entry_id = ? order by l.rowid
+                """, (entry_id,)
             ).fetchall()
         ],
         "amendments": [
@@ -191,7 +182,10 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
         if genome.get("agi_origin_snapshot_id"):
             record_snapshot_copy(connection, str(genome["agi_snapshot_id"]), str(genome["agi_origin_snapshot_id"]))
         for copy in records["copied_snapshots"]:
-            record_snapshot_copy(connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"])
+            record_snapshot_copy(
+                connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"],
+                measurements_changed=copy.get("measurements_changed", False),
+            )
         for entry in records["entries"]:
             entry_id = entry["entry_id"]
             if lacks("journal_entries", entry_id=entry_id):
@@ -235,6 +229,11 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
                             link["created_at"],
                         ),
                     )
+                    if link.get("private_evidence"):
+                        connection.execute(
+                            "insert into journal_link_genomes(link_id, agi_id) values (?, ?)",
+                            (link["link_id"], str(genome["agi_id"])),
+                        )
             for amendment in entry["amendments"]:
                 if lacks("journal_amendments", amendment_id=amendment["amendment_id"]):
                     connection.execute(

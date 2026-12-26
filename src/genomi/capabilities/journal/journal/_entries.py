@@ -12,10 +12,11 @@ from ._constants import (
     JsonObject,
 )
 from ._links import _include_private_evidence, _link_response
+from ._snapshots import JournalSnapshots
 from ._standing import entry_standing
 from ._store import (
     _connect,
-    _current_agi_snapshot_ids,
+    _current_agi_snapshots,
     _init_schema,
     _notebook_entry_rows,
     _selected_scopes,
@@ -33,14 +34,14 @@ def _all_matching_entries(scope: str | None, *, include_private_evidence: bool |
             continue
         with _connect(path) as connection:
             _init_schema(connection)
-            current = _current_agi_snapshot_ids(connection, selected_scope)
+            current = _current_agi_snapshots(connection, selected_scope)
             for row in _notebook_entry_rows(connection, selected_scope):
                 entries.append(
                     _hydrate_entry(
                         connection,
                         row["entry_id"],
                         include_private_evidence=include_private,
-                        current_agi_snapshot_ids=current,
+                        current_agi_snapshots=current,
                     )
                 )
     entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
@@ -52,7 +53,7 @@ def _hydrate_entry(
     entry_id: str,
     *,
     include_private_evidence: bool,
-    current_agi_snapshot_ids: frozenset[str] | None = None,
+    current_agi_snapshots: JournalSnapshots | None = None,
 ) -> JsonObject:
     row = connection.execute(
         """
@@ -114,10 +115,10 @@ def _hydrate_entry(
         **entry_standing(
             connection,
             entry_id,
-            current_agi_snapshot_ids=(
-                _current_agi_snapshot_ids(connection, entry["scope"])
-                if current_agi_snapshot_ids is None
-                else current_agi_snapshot_ids
+            current_agi_snapshots=(
+                _current_agi_snapshots(connection, entry["scope"])
+                if current_agi_snapshots is None
+                else current_agi_snapshots
             ),
         ),
     }
