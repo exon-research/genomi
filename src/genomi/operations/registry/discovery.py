@@ -201,27 +201,29 @@ def focused_skill_context(
     capability_ids = sorted(
         {_operation_capability(operation) for operation in operations}
     )
+    paths: dict[str, str] = {}
+    if exact:
+        for operation in operations:
+            paths.setdefault(str(operation.skill), _operation_capability(operation))
+    else:
+        for capability_id in capability_ids:
+            for path in CAPABILITY_METADATA[capability_id]["skill_documents"]:
+                paths.setdefault(path, capability_id)
+
     documents: list[JsonObject] = []
-    definitions = {operation.name for operation in operations}
-    seen_paths: set[str] = set()
-    for capability_id in capability_ids:
-        metadata = CAPABILITY_METADATA.get(capability_id) or {}
-        paths = [operations[0].skill] if exact else metadata.get("skill_documents") or []
-        for relative_path in paths:
-            path = str(relative_path)
-            if path in seen_paths:
-                continue
-            seen_paths.add(path)
-            candidate = skill_assets.skill_document_path(path)
-            document: JsonObject = {
-                "capability": capability_id,
-                "path": path,
-                "status": "available" if candidate is not None else "unavailable",
-            }
-            if candidate is not None:
-                content = candidate.read_text(encoding="utf-8")
-                document["content"] = _operation_guidance(content, definitions, exact=exact)
-            documents.append(document)
+    for path, capability_id in paths.items():
+        candidate = skill_assets.skill_document_path(path)
+        document: JsonObject = {
+            "capability": capability_id,
+            "path": path,
+            "status": "available" if candidate is not None else "unavailable",
+        }
+        if candidate is not None:
+            content = candidate.read_text(encoding="utf-8")
+            # Some skills also mention tools owned by a different document.
+            definitions = {op.name for op in operations if not exact or op.skill == path}
+            document["content"] = _operation_guidance(content, definitions, exact=exact)
+        documents.append(document)
     return {
         "capabilities": capability_ids,
         "default_complete": all(_listed(capability) for capability in capability_ids),

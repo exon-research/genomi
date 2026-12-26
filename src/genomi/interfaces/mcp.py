@@ -115,6 +115,10 @@ def handle_request(
         return _result(request_id, {})
     if method == "tools/list":
         try:
+            if "operations" in params and (
+                params["operations"] is None or params.keys() - {"operations", "_meta", "cursor"}
+            ):
+                raise OperationError("invalid_params", "Supply operations as the only selector.")
             for key in ("operation", "namespace", "capability"):
                 if key in params and (not isinstance(params[key], str) or not params[key].strip()):
                     raise OperationError("invalid_params", f"{key} must be a nonempty string.")
@@ -122,6 +126,7 @@ def handle_request(
                 capability=params.get("capability"),
                 namespace=params.get("namespace"),
                 operation=params.get("operation"),
+                operations=params.get("operations"),
             ))
         except OperationError as exc:
             return _error(request_id, -32602, exc.message, data=exc.details)

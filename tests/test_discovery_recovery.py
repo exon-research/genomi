@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from unittest import mock
 
 from genomi.interfaces import mcp
 from genomi.operations import NAMESPACE_ORDER, OPERATIONS
-from genomi.runtime import background_jobs
+from genomi.runtime import background_jobs, skill_assets
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
@@ -116,6 +117,78 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         print("Named inspection bytes", named_bytes, "category bytes", category_bytes)
         self.assertLess(named_bytes, category_bytes)
         self.assertLess(exact_text_bytes, 0.8 * full_text_bytes)
+
+    def test_grouped_inspection_combines_only_requested_contracts_and_guidance(self):
+        def sections(document):
+            return re.split(r"(?=^#{2,3} )", document["content"], flags=re.MULTILINE)
+
+        registry = {op.name: op for op in OPERATIONS}
+        groups = [
+            ["ancestry.project_pca", "ancestry.check_sample_overlap", "ancestry.list_reference_panels"],
+            ["phenotype.normalize_terms", "phenotype.compare_drug_target_evidence"],
+            ["genomi.parse_source", "active_genome_index.query_records"],
+            ["research.list_sources", "gnomad.fetch_population_frequency", "journal.summarize"],
+            [op.name for op in OPERATIONS[:8]],
+        ]
+        for names in groups:
+            with self.subTest(names=names):
+                expected = {}
+                for name in names:
+                    single = _request("tools/list", operation=name)["result"]
+                    doc, = single["skill_context"]["documents"]
+                    expected.setdefault(doc["path"], set()).update(sections(doc))
+                with mock.patch.object(
+                    skill_assets, "skill_document_path", wraps=skill_assets.skill_document_path
+                ) as read:
+                    result = _request("tools/list", operations=names)["result"]
+                    self.assertCountEqual([call.args[0] for call in read.call_args_list], expected)
+                self.assertEqual(result["tools"], [registry[name].tool_definition() for name in names])
+                context = result["skill_context"]
+                capabilities = {tool["annotations"]["toolCapability"] for tool in result["tools"]}
+                self.assertEqual(context["capabilities"], sorted(capabilities))
+                self.assertCountEqual([doc["path"] for doc in context["documents"]], expected)
+                for doc in context["documents"]:
+                    self.assertEqual(doc["status"], "available")
+                    self.assertCountEqual(sections(doc), expected[doc["path"]])
+                with (
+                    mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+                    mock.patch.object(background_jobs, "start_operation_job") as worker,
+                    mock.patch("genomi.runtime.resources.list_resources") as inventory,
+                ):
+                    listed = _call("genomi.list_resources", {"tools": {"operations": names}}, failed=False)
+                    self.assertEqual(listed, {"toolset_disclosure": result})
+                    worker.assert_not_called()
+                    inventory.assert_not_called()
+
+    def test_grouped_inspection_rejects_the_entire_request_before_reading_skills(self):
+        valid = ["variant.resolve", "variant.fetch_rsid_coordinates"]
+        invalid = [
+            {"operations": names} for names in (
+                None, False, "variant.resolve", {}, [], valid[:1], valid * 2,
+                [op.name for op in OPERATIONS[:9]],
+                [valid[0], ""], [valid[0], " "], [valid[0], None], [valid[0], {}],
+                [valid[0], "variant"], [valid[0], "variant.*"], [valid[0], " " + valid[1]],
+            )
+        ]
+        for key, value in (
+            ("operation", valid[0]), ("capability", "variant-evidence"),
+            ("namespace", "variant"), ("match", "variant"), ("skill", "variant"),
+        ):
+            invalid.append({"operations": valid, key: value})
+        with mock.patch.object(skill_assets, "skill_document_path") as read:
+            for selectors in invalid:
+                with self.subTest(selectors=selectors):
+                    self.assertEqual(_request("tools/list", **selectors)["error"]["code"], -32602)
+                    error = _call("genomi.list_resources", {"tools": selectors})
+                    self.assertEqual(error["error"], "invalid_params")
+            unknown = {"operations": [*valid, "variant.unknown"]}
+            error = _request("tools/list", **unknown)["error"]
+            self.assertEqual(error["code"], -32602)
+            self.assertEqual(error["data"]["requested_operation"], "variant.unknown")
+            result = _call("genomi.list_resources", {"tools": unknown})
+            self.assertEqual(result["error"], "unknown_operation")
+            self.assertEqual(result["requested_operation"], "variant.unknown")
+            read.assert_not_called()
 
     def test_focused_help_keeps_authored_guidance_and_one_parameter_contract(self):
         from genomi.operations.registry.discovery import _operation_guidance

@@ -190,19 +190,28 @@ def operation_discovery_payload(
     namespace: str | None = None,
     *,
     operation: str | None = None,
+    operations: list[str] | None = None,
 ) -> JsonObject:
-    """Browse the directory, expand a category, or inspect one exact contract."""
-    if operation is not None:
+    """Browse the directory, expand a category, or inspect exact contracts."""
+    exact = operation is not None or operations is not None
+    if operations is not None:
+        from .validation import require_params_in_input_schema
+
+        if operation is not None or capability is not None or namespace is not None:
+            raise OperationError("invalid_params", "Supply operations as the only selector.")
+        require_params_in_input_schema("genomi.list_resources", {"tools": {"operations": operations}})
+        selected = [get_operation(name) for name in operations]
+    elif operation is not None:
         if not isinstance(operation, str) or not operation.strip() or capability is not None or namespace is not None:
             raise OperationError("invalid_params", "Supply one qualified operation alone.")
         selected = [get_operation(operation)]
     else:
         selected = select_operations(OPERATIONS, capability, namespace)
     tools = [op.tool_definition() for op in selected]
-    if operation is None and not capability and not namespace:
+    if not exact and not capability and not namespace:
         # Give streaming clients the selectors before the full direct contracts.
         return {"capability_index": capability_index(), "tools": tools}
-    return {"tools": tools, "skill_context": focused_skill_context(selected, exact=operation is not None)}
+    return {"tools": tools, "skill_context": focused_skill_context(selected, exact=exact)}
 
 
 def get_operation(name: str) -> Operation:

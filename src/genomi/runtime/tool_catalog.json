@@ -393,7 +393,15 @@
               },
               "capability": {"type": "string", "enum": {"$ref": "#/capability_order"}},
               "namespace": {"type": "string", "enum": {"$ref": "#/namespace_order"}},
-              "operation": {"type": "string", "pattern": "\\S"}
+              "operation": {"type": "string", "pattern": "\\S"},
+              "operations": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "maxLength": 128},
+                "description": "Inspect exact names in order, with shared guidance once."
+              }
             },
             "additionalProperties": false
           }

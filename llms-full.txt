@@ -1210,6 +1210,8 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
   Broad results list names and capabilities. Refine with another keyword.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
   definition and focused skill for a known name. Read it before dispatch.
+- `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`
+  inspects 2–8 distinct exact names in order and returns each skill once.
 - `{"tools":{}}` lists capabilities. Select one with `{"tools":{"capability":"ancestry"}}`
   for all definitions and guidance. MCP `tools/list` also supports exact selectors.
 
