@@ -37,7 +37,8 @@ def _target(agi_snapshot_id, context, registry):
     pinned = require_registered_agi_revision(run)
     for key in ("agi_artifact_sha256", "agi_build_revision", "agi_snapshot_created_at",
                 "source_content_sha256", "agi_schema_version", "genome_build",
-                "agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256"):
+                "agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256",
+                "agi_origin_measurements_changed"):
         if run.get(key) != pinned.get(key):
             raise MigrationBlocked("agi_revision_pin_mismatch")
     digests = set(original_digests(run))

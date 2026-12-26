@@ -244,6 +244,16 @@ Verify the supplied local AGI backup and compute its SHA-256 digest without sele
 
 Supply the saved SHA-256 to check the intended backup. Computing a fresh digest alone cannot establish origin. Verification uses private temporary storage.
 
+When verification returns `upgraded_from_schema_version`, it checked the
+original package and rebuilt its index in temporary storage. The package
+`sha256` still identifies the original file. `backup_agi_snapshot_id` and
+`backup_agi_artifact_sha256` describe the enclosed index. `agi_snapshot_id`
+and `agi_artifact_sha256` identify the current revision that restoration
+will register. The same upgrade applies when receiving an encrypted transfer.
+A positive `revised_measurements` means that one or more retained calls had a
+depth or quality correction. Recheck dependent observations before reuse.
+Keep the original backup even if a conversion fails.
+
 ### active_genome_index.restore_backup
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.

@@ -44,7 +44,7 @@ def _new_record(verified: DetachedSnapshot, home: Path, agi_id: str) -> dict:
         **agi_snapshot_identity_from_metadata(data),
         **{key: data[key] for key in (
             "agi_source_format", "agi_source_kind", "agi_source_provider",
-            "agi_origin_snapshot_id", "agi_parent_snapshot_id",
+            "agi_origin_snapshot_id", "agi_origin_measurements_changed", "agi_parent_snapshot_id",
             "agi_member_digests", "agi_mate_digest", "agi_archive_sha256",
         ) if key in data},
         "agi_id": agi_id,

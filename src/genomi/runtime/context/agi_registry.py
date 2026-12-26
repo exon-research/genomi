@@ -130,6 +130,7 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
             "agi_schema_version": run.get("agi_schema_version"),
             "agi_parent_snapshot_id": run.get("agi_parent_snapshot_id"),
             "agi_origin_snapshot_id": run.get("agi_origin_snapshot_id"),
+            "agi_origin_measurements_changed": run.get("agi_origin_measurements_changed"),
             "agi_archive_sha256": run.get("agi_archive_sha256"),
             "source_content_sha256": run.get("source_content_sha256"),
             "genome_build": run.get("genome_build"),
@@ -166,7 +167,8 @@ def _register_agi_revision(registry: JsonObject, run: JsonObject) -> None:
         run["genome_build"] = require_agi_build(run.get("genome_build"), actual)
         revision["genome_build"] = actual
     if isinstance(existing, dict):
-        for key in ("agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256"):
+        for key in ("agi_parent_snapshot_id", "agi_origin_snapshot_id", "agi_archive_sha256",
+                    "agi_origin_measurements_changed"):
             if existing.get(key):
                 if run.get(key) and existing[key] != run[key]:
                     raise ValueError("revision_provenance_mismatch")

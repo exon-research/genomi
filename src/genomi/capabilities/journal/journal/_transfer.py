@@ -195,7 +195,10 @@ def _merge(records: JsonObject) -> JsonObject:
 
         # This index is a copy of the snapshot it came from. That fact is the receiver's own.
         if genome.get("agi_origin_snapshot_id"):
-            record_snapshot_copy(connection, str(genome["agi_snapshot_id"]), str(genome["agi_origin_snapshot_id"]))
+            record_snapshot_copy(
+                connection, str(genome["agi_snapshot_id"]), str(genome["agi_origin_snapshot_id"]),
+                measurements_changed=bool(genome.get("agi_origin_measurements_changed")),
+            )
         for copy in records["copied_snapshots"]:
             record_snapshot_copy(
                 connection, copy["agi_snapshot_id"], copy["copied_from_agi_snapshot_id"],

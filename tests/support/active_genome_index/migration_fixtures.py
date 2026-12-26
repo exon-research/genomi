@@ -84,3 +84,26 @@ def registered_group(home, *, alignment=False, edit=None, owner="Case", version=
     for path in [result["source"], build, *options.values(), *(m["path"] for m in inputs)]:
         Path(path).unlink()
     return run
+
+
+def stage_portable_version(monkeypatch, *, version=12, edit=None):
+    """Generate an older synthetic index inside an otherwise genuine local package."""
+    from genomi.active_genome_index import portable
+
+    make = portable.make_snapshot
+
+    def write(run, target):
+        meta = make(run, target)
+        identity = mint_agi_snapshot_identity(
+            source_content_sha256=meta["source_content_sha256"], genome_build=meta["genome_build"],
+            schema_version=version, build_revision=meta["agi_build_revision"],
+        )
+        with closing(connect_existing(target)) as db:
+            for key, value in identity.items():
+                _upsert_metadata(db, key, value)
+            if edit:
+                db.execute(edit)
+            db.commit()
+        return {**meta, **identity}
+
+    monkeypatch.setattr(portable, "make_snapshot", write)

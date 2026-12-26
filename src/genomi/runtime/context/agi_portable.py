@@ -181,7 +181,12 @@ def _publish(verified: portable.Backup, nickname: str, home: Path, target: _Repl
             require(_replacement_target(nickname, target.agi_snapshot_id) == target, "replacement_target_changed")
             require(verified.metadata["agi_snapshot_id"] != target.agi_snapshot_id, "same_agi_snapshot")
         previously_registered = set(registry["agis"])
-        staged = DetachedSnapshot(verified.metadata, verified.agi_path, verified.contents.agi_artifact_sha256, "portable")
+        # Only a locally verified conversion can mark a correction. This flag is
+        # never accepted from a package or inferred from its origin ID.
+        metadata = dict(verified.metadata)
+        if verified.upgrade and verified.upgrade.revised_measurements:
+            metadata["agi_origin_measurements_changed"] = True
+        staged = DetachedSnapshot(metadata, verified.agi_path, verified.artifact_sha256, "portable")
         run = register_detached(registry, staged, home)
         agi_id = run["agi_id"]
         if target:

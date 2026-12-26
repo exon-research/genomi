@@ -242,3 +242,60 @@ def test_even_self_consistent_repackaging_requires_a_safe_index(modification, re
         _restore({"sha256": result.sha256}, "repacked.agi")
     assert failure.value.details["reason"] == reason
     assert not context.load_registry()["agis"]
+
+
+def test_verified_upgrade_has_repeatable_current_pins_and_retains_the_archive(tmp_path, monkeypatch):
+    from tests.support.active_genome_index.migration_fixtures import stage_portable_version
+
+    files = delivery()
+    run = _parse(group(*files))
+    paths = [Path(item["path"]) for item in files]
+    manifest = _pin_archive(run, paths)
+    with monkeypatch.context() as writer:
+        stage_portable_version(writer)
+        saved = _export(run)
+    for path in paths:
+        path.unlink()
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "replacement"))
+    checked = _agi_verify_backup({"backup": "backup.agi", "sha256": saved["sha256"]})
+    assert checked["upgraded_from_schema_version"] == 12
+    assert checked["agi_origin_snapshot_id"] == run["agi_snapshot_id"]
+    for key in ("agi_snapshot_id", "agi_artifact_sha256"):
+        assert checked[f"backup_{key}"] == saved[key] != checked[key]
+    assert checked["sha256"] == saved["sha256"]
+    assert not context.load_registry()["agis"]
+    restored = _restore(saved)
+    assert restored == _restore(saved)
+    assert all(restored[key] == val for key, val in checked.items())
+    assert context.active_accessible_agi_record()["agi_archive_sha256"] == manifest
+    assert archive.audit(manifest, deep=True)["status"] == "verified"
+    assert hashlib.sha256(Path("backup.agi").read_bytes()).hexdigest() == saved["sha256"]
+    with pytest.raises(OperationError, match="backup") as caught:
+        _restore(saved, nickname="Separate owner")
+    assert caught.value.details["reason"] == "member_owner_mismatch"
+
+
+@pytest.mark.parametrize("version,change,reason", [
+    (12, "update records set format='GT:DP:DP'", "invalid_agi_sample_format"),
+    (12, "update stats set value='5' where key='total_records'", "record_count_mismatch"),
+    (12, "delete from metadata where key='agi_build_revision'", "complete_snapshot_required"),
+    (12, "create index extra on records(pos)", "unsupported_backup_schema"),
+    (12, "insert into metadata values('agi_origin_measurements_changed','true')", "unexpected_backup_metadata"),
+    (11, None, "complete_snapshot_required"),
+    (99, None, "complete_snapshot_required"),
+])
+def test_only_finished_verified_evidence_can_be_upgraded(tmp_path, monkeypatch, version, change, reason):
+    from tests.support.active_genome_index.migration_fixtures import stage_portable_version
+
+    source = vcf("case.vcf", "1 12 rs12 A C . PASS . GT:DP:GQ 0/1:25:44")
+    with monkeypatch.context() as writer:
+        stage_portable_version(writer, version=version, edit=change)
+        saved = _export(_parse(source["path"]))
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "replacement"))
+    for action in (lambda: _agi_verify_backup({"backup": "backup.agi"}), lambda: _restore(saved)):
+        with pytest.raises(OperationError) as caught:
+            action()
+        assert caught.value.details["reason"] == reason
+        assert not context.load_registry()["agis"]
+        assert not context.load_registry()["users"]
+        assert hashlib.sha256(Path("backup.agi").read_bytes()).hexdigest() == saved["sha256"]

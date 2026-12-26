@@ -102,11 +102,15 @@ def _verified_identity(agi_run, agi_path):
     return identity
 
 
-def _write_revision(agi, agi_path, state, staged):
+def _write_revision(agi, agi_path, state, staged, *, portable=False):
     meta = state["metadata"]
     identity = mint_agi_snapshot_identity(
         source_content_sha256=meta["source_content_sha256"], genome_build=meta["genome_build"],
         schema_version=SCHEMA_VERSION,
+        # A verified package already binds the original pin, members and header.
+        # Keep those build inputs stable on retries. The schema changes the ID.
+        build_revision=meta["agi_build_revision"] if portable else None,
+        created_at=meta["agi_snapshot_created_at"] if portable else None,
     )
     tables = {name for kind, name in state["objects"] if kind == "table"}
     with closing(sqlite3.connect(staged.as_uri(), uri=True)) as target:
@@ -124,6 +128,17 @@ def _write_revision(agi, agi_path, state, staged):
                 or target.execute("pragma quick_check").fetchone()[0] != "ok"):
             raise MigrationBlocked("agi_migration_verification_failed")
     return identity, counts
+
+
+def upgrade_portable_snapshot(agi, path, state, staged):
+    """Convert a separately validated portable payload without touching the registry."""
+    if not _plan(agi, state, SCHEMA_VERSION):
+        raise MigrationBlocked("unsupported_agi_schema")
+    before = _check_artifact(path)
+    _, counts = _write_revision(agi, path, state, staged, portable=True)
+    if before != _check_artifact(path):
+        raise MigrationBlocked("agi_revision_changed")
+    return counts.get("revised_measurements", 0)
 
 
 @contextmanager

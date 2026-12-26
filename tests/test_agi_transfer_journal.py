@@ -455,3 +455,39 @@ def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_c
     with pytest.raises(OperationError) as refused:
         _write("decision", "Use the later record.", decision_status="supported", cited_entry_ids=[other["entry_id"]])
     assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"
+
+
+@pytest.mark.parametrize("corrected", [True, False])
+def test_imported_history_reflects_the_verified_transfer_measurements(device, monkeypatch, corrected):
+    from tests.support.active_genome_index.migration_fixtures import stage_portable_version
+
+    original = _parse()
+    note = _write("patient_report", "Patient described a long walk.")
+    finding = _write("observation", "The original analysis reported a genotype.")
+    device("receiver")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    package = Path("delivery.agi.age")
+    with monkeypatch.context() as writer:
+        stage_portable_version(writer, edit="update records set depth=75" if corrected else None)
+        sent = _export(original, recipient, package)
+    device("receiver", "receive")
+    for _ in range(2):
+        _restore_with_journal(package, sent, "Owner")
+        entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+        assert entries[note["entry_id"]]["genome_snapshot"]["is_current"]
+        assert entries[finding["entry_id"]]["genome_snapshot"]["is_current"] is not corrected
+
+    # Send on from the current writer. A second hop must retain the first
+    # correction without changing ordinary, independent notes.
+    current = context.active_accessible_agi_record()
+    device("next")
+    next_recipient = _invoke("prepare_transfer")["recipient"]
+    device("receiver", "receive")
+    forwarded = Path("next.agi.age")
+    sent = _export(current, next_recipient, forwarded)
+    device("next")
+    _restore_with_journal(forwarded, sent, "Owner")
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert entries[note["entry_id"]]["genome_snapshot"]["is_current"]
+    assert entries[finding["entry_id"]]["genome_snapshot"]["is_current"] is not corrected
