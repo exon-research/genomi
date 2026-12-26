@@ -7,9 +7,10 @@ from contextlib import contextmanager, nullcontext
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...active_genome_index.read_scope import SnapshotChanged
+from ...capabilities.clinvar.actions import refresh_matches_action
 from ...evidence.store.clinvar_files import output_lock
 from ...evidence.store.sample_scope import SampleEvidenceScope
-from .agi_access import _approval_error, open_agi, resolve_agi_record
+from .agi_access import _approval_error, approved_agi_id, open_agi, resolve_agi_record
 from .clinvar_library_gap import stale_context
 from .coerce import _approved_research_db, _optional_path, _standalone_research_db, _with_context
 from .errors import JsonObject
@@ -44,6 +45,13 @@ def gather_context(
         if matches and not required and not matches.is_file():
             resolved.pop("matches", None)
         gap = stale_context(resolved, operation=operation, sample_scope=scope)
+        if gap and agi_reader is not None:
+            gap["evidence_envelope"]["next_actions"] = [
+                refresh_matches_action(
+                    agi_id=approved_agi_id(params, agi_reader),
+                    genome_build=gap["evidence_envelope"]["query_scope"]["genome_build"],
+                )
+            ]
         yield resolved, scope, gap
         if agi_reader is not None:
             agi_reader.ensure_ready()

@@ -52,6 +52,10 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   `db` in `required_params`, reuse the original local database override.
 - Restart without a cursor when changing the selection or after a change to
   the approved genome, evidence or ClinVar release.
+- When a lookup identifies a single approved genome with stale evidence,
+  the `refresh_genome_matches` action supplies its `agi_id` and build in
+  `params`. Running `clinvar.match_variants` separately writes local matches
+  for that genome. Pick one profile before refreshing a multi-profile review.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
@@ -72,7 +76,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
-**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
 
 ### clinvar.scan_candidates
 

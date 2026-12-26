@@ -28,6 +28,10 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -57,6 +61,7 @@
         "clinvar_matches"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path",
         "db",
         "genome_build"

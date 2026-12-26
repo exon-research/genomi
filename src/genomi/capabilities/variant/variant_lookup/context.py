@@ -458,8 +458,20 @@ def _build_variant_envelope(
         "support_record_count": len((support_context or {}).get("genotype_support") or []) if isinstance(support_context, dict) else 0,
         "unanswered_count": len(unanswered_components),
     }
-    personal_context = _env._personal_context(uses_personal_dna=bool(query_scope.get("include_active_genome_index")))
-    coverage = _env._coverage(consulted_sources=["active_genome_index", "shared_evidence_db"])
+    # Named and multi-profile reads can both exclude the active selection.
+    # Even a search with no matching rows has consulted the approved index.
+    searched = any(entry.get("query_available") for entry in sample_context["searched_active_genome_indexes"])
+    personal_context = _env._personal_context(uses_personal_dna=searched)
+    consulted = ["active_genome_index"] if searched else []
+    for store in public_context["evidence_stores"]:
+        label = store["label"]
+        if label == "shared_db":
+            label = "shared_evidence_db"
+        elif label.startswith("agi:"):
+            label = "agi_evidence_db"
+        if label not in consulted:
+            consulted.append(label)
+    coverage = _env._coverage(consulted_sources=consulted)
     next_actions = [
         {
             "action": "fetch_rsid_coordinates",

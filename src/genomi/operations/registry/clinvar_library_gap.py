@@ -178,6 +178,5 @@ def stale_context(
             personal_context=_env._personal_context(uses_personal_dna=personal, source="active_genome_index" if personal else None),
             observations={"installed_release": installed, "stale_releases": stale, "incomplete_matches": incomplete},
             guidance=["stale_clinvar_evidence:refresh_before_reporting_classifications"],
-            next_actions=[{"action": "refresh_genome_matches", "operation": "clinvar.match_variants"}] if personal else [],
         ),
     }

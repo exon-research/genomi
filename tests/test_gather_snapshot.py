@@ -174,6 +174,69 @@ class GatherSnapshotTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         with mock.patch.object(gather, "query_genotype_support", side_effect=revoke_after_read):
             self.assertEqual(self.tool(ALLELE, error=True, **locus)["status"], "active_genome_index_approval_required")
 
+    def test_lookup_reports_actual_profile_reads_even_without_a_matching_site(self):
+        profile = self.parse(fx.GENOME)
+        self.parse(fx.OTHER_GENOME)
+        for request in ({"agi_id": profile["agi_id"]},
+                        {"include_active_genome_index": False, "include_known_active_genome_indexes": True}):
+            for pos in (1000, 9999):
+                with self.subTest(request=request, pos=pos):
+                    result = self.tool("variant.resolve", **request, **{**LOCUS, "pos": pos})
+                    envelope = result["evidence_envelope"]
+                    self.assertTrue(envelope["active_genome_index_context"]["used"])
+                    self.assertIn("active_genome_index", envelope["coverage"]["consulted_sources"])
+                    self.assertEqual(result["sample_context"]["count"], int(pos == 1000))
+        public = call_operation("variant.resolve", dict(LOCUS, include_active_genome_index=False))
+        envelope = public["evidence_envelope"]
+        self.assertFalse(envelope["personal_context"]["uses_personal_dna"])
+        self.assertFalse("active_genome_index" in envelope["coverage"]["consulted_sources"])
+
+    def test_stale_matches_propose_a_separate_write_for_one_approved_profile(self):
+        self.install_earlier_release()
+        profiles = []
+        for name, genotype in (("First", "0/1"), ("Second", "1/1")):
+            genome = self.genomi_home.parent / f"{name}.vcf"
+            genome.write_text(fx.GENOME.read_text().replace("0/1:40:99", f"{genotype}:40:99", 1))
+            self.tool("genomi.parse_source", source=str(genome), user_nickname=name)
+            self.tool("clinvar.match_variants")
+            profiles.append(context.active_agi_record())
+        first, second = profiles
+        before = [Path(profile["matches"]).read_bytes() for profile in profiles]
+        self.install_later_release()
+        locus = {**LOCUS, "pos": 1000}
+        lookup = self.tool("variant.resolve", agi_id=first["agi_id"], **locus)
+        self.assertEqual(lookup["sample_context"]["matches"][0]["genotype"], "0/1")
+        self.assertTrue(lookup["public_context"]["clinvar_release_gap"])
+        action, = (a for a in lookup["evidence_envelope"]["next_actions"] if a.get("operation") == "clinvar.match_variants")
+        self.assertEqual(action["params"], {"agi_id": first["agi_id"], "genome_build": "GRCh38"})
+        both = self.tool("variant.resolve", include_known_active_genome_indexes=True, **locus)
+        self.assertEqual(len(both["sample_context"]["matches"]), 2)
+        self.assertEqual([a for a in both["evidence_envelope"].get("next_actions", [])
+                          if a.get("operation") == "clinvar.match_variants"], [])
+        self.tool("active_genome_index.select_user", nickname="First")
+        for op, query in FOLLOWUPS:
+            gap = self.tool(op, **query)
+            self.assertEqual(gap["status"], "materialization_incomplete")
+            self.assertEqual(gap["evidence_envelope"]["next_actions"], [action])
+        self.tool("active_genome_index.select_user", nickname="Second")
+        conflict = self.tool(action["operation"], error=True, agi_path=second["agi_path"], **action["params"])
+        self.assertEqual(conflict["error"], "invalid_params")
+        self.assertEqual([Path(profile["matches"]).read_bytes() for profile in profiles], before)
+        self.tool(action["operation"], **action["params"])
+        self.assertEqual(context.active_agi_record()["agi_id"], second["agi_id"])
+        self.assertEqual(Path(second["matches"]).read_bytes(), before[1])
+        self.assertEqual(self.tool(GENE, gene="GENEA")["status"], "materialization_incomplete")
+        self.tool("active_genome_index.select_user", nickname="First")
+        refreshed = self.tool(GENE, gene="GENEA")
+        self.assertEqual(refreshed["sample_matches"]["total_records"], 1)
+        self.assertEqual(refreshed["sources"]["clinvar_source_version"], "2026-02-02")
+        self.assertNotEqual(Path(first["matches"]).read_bytes(), before[0])
+        self.tool("active_genome_index.select_user", nickname="Second")
+        context.revoke_agi_access(agi_id=first["agi_id"])
+        refused = self.tool(action["operation"], error=True, **action["params"])
+        self.assertEqual(refused["error"], "active_genome_index_approval_required")
+        self.assertEqual(Path(second["matches"]).read_bytes(), before[1])
+
     def test_match_snapshot_and_digest_are_required_even_when_file_metadata_agrees(self):
         self.install_earlier_release()
         self.tool("genomi.parse_source", source=str(fx.GENOME))
