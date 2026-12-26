@@ -33,6 +33,14 @@ from .static_annotation.cache import library_name_for_clinvar
 JsonObject = dict[str, Any]
 
 
+def variation_link(record: JsonObject) -> JsonObject:
+    """The Variation ID, not the Allele ID, identifies the public VCV page."""
+    identifier = str(record.get("clinvar_id") or "")
+    if identifier.isascii() and identifier.isdecimal() and identifier.lstrip("0"):
+        return {"variation_url": f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{identifier}/"}
+    return {}
+
+
 def release_date(value: str | None) -> date | None:
     if not isinstance(value, str):
         return None

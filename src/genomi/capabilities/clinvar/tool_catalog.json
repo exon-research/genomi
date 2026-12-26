@@ -2,11 +2,12 @@
   "capabilities": {
     "clinvar": {
       "title": "ClinVar Evidence",
-      "start_when": "The task needs exact ClinVar/sample matching or ClinVar candidate triage from a selected Active Genome Index.",
+      "start_when": "The task needs source records, exact ClinVar matching or candidate triage for a selected genome.",
       "skill_documents": [
         "skills/clinvar/SKILL.md"
       ],
       "entry_operations": [
+        "clinvar.query_matches",
         "clinvar.scan_candidates",
         "clinvar.match_variants"
       ],
@@ -17,7 +18,8 @@
       "library_check_operation": "genomi.check_libraries",
       "operations": [
         "clinvar.match_variants",
-        "clinvar.scan_candidates"
+        "clinvar.scan_candidates",
+        "clinvar.query_matches"
       ]
     }
   },
@@ -145,6 +147,123 @@
         "summary",
         "candidate_review_groups",
         "candidates_by_evidence_group",
+        "clinvar_compaction"
+      ],
+      "context_optional": [
+        "agi_path",
+        "agi_id",
+        "db",
+        "genome_build"
+      ],
+      "optional_libraries": [
+        "clinvar-grch38",
+        "clinvar-grch37"
+      ],
+      "library_check_operation": "genomi.check_libraries",
+      "privacy_scope": "local_private",
+      "operation_scope": "write",
+      "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index",
+        "local_private_match_file"
+      ],
+      "discovery_role": "entry_tool"
+    },
+    "clinvar.query_matches": {
+      "capability": "clinvar",
+      "namespace": "clinvar",
+      "description": "Search a genome’s matched ClinVar source records by gene, condition, Variation ID or rsID, including unclassified and conflicting records.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "db": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_auto_contextual"
+          },
+          "genes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "^\\S+$"
+            },
+            "description": "Exact reported gene symbols, case insensitive."
+          },
+          "condition_terms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "\\S"
+            },
+            "description": "Whole words in one reported condition label, matching phrases case insensitively."
+          },
+          "condition_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "^[^\\s:,|]+:[^\\s,|]+$"
+            },
+            "description": "Exact namespaced condition identifiers from CLNDISDB."
+          },
+          "variation_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "description": "Numeric ClinVar Variation IDs as strings."
+          },
+          "rsids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "^[rR][sS][1-9][0-9]*$"
+            },
+            "description": "Exact dbSNP identifiers reported by ClinVar."
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,17}-[a-f0-9]{64}$",
+            "description": "Continue with the parameters in evidence_envelope.next_actions."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "skill": "skills/clinvar/SKILL.md",
+      "area": "clinvar",
+      "requires": [
+        "approved_active_genome_index",
+        "clinvar-grch38_or_clinvar-grch37"
+      ],
+      "produces": [
+        "clinvar_release",
+        "match_records",
+        "page",
         "clinvar_compaction"
       ],
       "context_optional": [

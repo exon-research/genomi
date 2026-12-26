@@ -207,6 +207,7 @@ _DISPLAY_TITLE_OVERRIDES: dict[str, str] = {
     "pharmacogenomics.fetch_clinpgx": "Using Genomi to fetch ClinPGx guideline evidence",
     "pharmacogenomics.fetch_pgxdb": "Using Genomi to fetch PGxDB association evidence",
     "pharmacogenomics.fetch_fda_labels": "Using Genomi to fetch FDA PGx label evidence",
+    "clinvar.query_matches": "Using Genomi to search matched ClinVar records",
     "clinvar.scan_candidates": "Using Genomi to scan ClinVar candidate variants",
     "clinvar.match_variants": "Using Genomi to match ClinVar variants",
     "ancestry.list_reference_panels": "Using Genomi to list ancestry reference panels",

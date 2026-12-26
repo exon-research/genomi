@@ -2724,6 +2724,7 @@ description: |
 tools:
   - genomi.check_libraries
   - clinvar.match_variants
+  - clinvar.query_matches
   - clinvar.scan_candidates
   - variant.gather_allele_context
   - variant.gather_gene_context
@@ -2784,6 +2785,36 @@ call quality and review. `candidate_review_groups` gives counts by review type.
 - Drug-response rows use pharmacogenomic source context before actionability is
   implied.
 
+### Searching the matched source records
+
+Use `clinvar.query_matches` to inspect the individual ClinVar VCF records
+matching an approved genome. It keeps disagreements, repeated observations
+and records without a candidate group. No priority or significance filter
+is applied. To rank grouped evidence use `clinvar.scan_candidates`.
+
+- Filter on `genes`, `condition_terms`, `condition_ids`, `variation_ids` or
+  `rsids`. Values in each list are alternatives. Every supplied field must
+  match the same source record. Different labels and identifiers on that
+  record need not refer to the same condition. Omit filters for every match.
+- Symbols, condition identifiers and rsIDs match exactly ignoring case.
+  Condition terms match contiguous words within one label ignoring case and
+  punctuation. No synonyms or ontology expansion. Use the numeric Variation
+  ID as a string. An Allele ID or submission accession identifies something
+  different.
+- `page.total` counts sample-call and source-record pairs. Follow
+  `continue_match_query` until `page.remaining` is zero. Supply a custom
+  database again if requested. Restart if the release, selection or source
+  changes. For a local file of every match, `clinvar.match_variants` can write
+  the full unfiltered JSONL to an approved private output path.
+- Check `match_basis`, `sample_call`, any `locus_issue` and liftover before
+  interpreting a match. This covers passing observed calls. Missing rows
+  cannot establish reference genotypes or exclude a condition.
+- The `clinvar` fields describe a source record in the stated local release.
+  A public Variation link may show newer data. Aggregate labels cannot be
+  assigned to a specific submitter or to each condition in a list. Frequency
+  fields in `info` are source annotations. Do not assign a vector to an
+  allele without resolving the source allele order.
+
 ## Cross-Capability Synthesis
 
 A scope-limited result from this capability is not a final user-facing answer
@@ -2798,6 +2829,12 @@ unexamined is a host-agent failure mode.
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
 **Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
+
+### clinvar.query_matches
+
+**Use when**: A question needs the matched source rows for a gene, condition, identifier or whole approved genome.
+
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `cursor` (string).
 
 ### clinvar.scan_candidates
 

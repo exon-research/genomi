@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Any
 
 from ...evidence.store.constants import CANDIDATE_EVIDENCE_GROUPS
-from ..clinvar.carried_classifications import canonical_significance, evidence_groups
+from ..clinvar.carried_classifications import canonical_significance, evidence_groups, variation_link
 from .conditions import IDENTIFIERS, changed_conditions, identifier_coverage
 from .genotypes import GENOTYPE_STATES, compare_genotypes
 
@@ -141,8 +141,7 @@ def _change(
                     for side, source in (("from", before), ("to", to)):
                         if detail in source:
                             change[side][detail] = source[detail]
-    if str(identity.get("clinvar_id", "")).isdigit():
-        change["variation_url"] = f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{identity['clinvar_id']}/"
+    change.update(variation_link(identity))
     return change
 
 

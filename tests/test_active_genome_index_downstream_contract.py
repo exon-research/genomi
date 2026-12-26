@@ -661,7 +661,15 @@ class ActiveGenomeIndexDownstreamContractTests(
         )
         self.assertEqual(scanned["status"], "completed", scanned)
         self.assertEqual(scanned["summary"]["total_match_variants"], EXPECTED_CLINVAR_MATCHED_ALLELES)
+        matches = call_operation("clinvar.query_matches", {"db": str(clinvar_db), "genome_build": "GRCh37"})
+        self.assertEqual(matches["page"]["total"], EXPECTED_CLINVAR_MATCHED_ALLELES)
+        self.assertTrue(matches["evidence_envelope"]["personal_context"]["uses_personal_dna"])
         candidates_by_pos = {int(candidate["variant"]["pos"]): candidate for candidate in scanned["candidate_inventory"]}
+        for row in matches["match_records"]:
+            candidate = candidates_by_pos[row["sample_call"]["pos"]]
+            self.assertEqual(row["match_basis"], candidate["match_provenance"]["primary_match_basis"])
+            self.assertEqual(row["sample_call"]["genotype"], candidate["variant"]["genotype"])
+            self.assertIn(row["clinvar"]["clinvar_id"], candidate["clinvar"]["clinvar_ids"])
         self.assertIn(200, candidates_by_pos)
         self.assertIn("heterozygous_p_lp_context_needed", candidates_by_pos[200]["buckets"])
         if contract.expected_format in {"vcf", "gvcf", "bam", "cram", "fastq", "genome"}:

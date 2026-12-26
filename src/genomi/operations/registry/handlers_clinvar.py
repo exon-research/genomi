@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
-from ...capabilities.clinvar import static_annotation
+from ...capabilities.clinvar import matched_records, static_annotation
 from ...capabilities.clinvar.inventory import SCAN_ROWS, InvalidInventoryCursor, InventoryPage
 from ...runtime.context import context_scope
 from ...runtime.paths import CLINVAR_MATCHES_NAME
@@ -90,7 +90,7 @@ def scan_agi_candidates(
         agi_id=agi_id,
         custom_db=custom_db,
     )
-    materialized = _materialize_clinvar_matches_for_scan(agi_reader, resolved)
+    materialized = _materialize_clinvar_matches(agi_reader, resolved, operation="clinvar.scan_candidates")
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     scan = static_annotation.scan_static_candidates(
@@ -114,14 +114,14 @@ def scan_agi_candidates(
     return scan
 
 
-def _materialize_clinvar_matches_for_scan(
-    reader: ActiveGenomeIndexReader, resolved: JsonObject
+def _materialize_clinvar_matches(
+    reader: ActiveGenomeIndexReader, resolved: JsonObject, *, operation: str
 ) -> JsonObject:
     agi_path = reader.agi_path
     if not agi_path.exists():
         raise OperationError(
             "needs_active_genome_index",
-            "Select or parse an Active Genome Index before ClinVar candidate scanning.",
+            "Select or parse an Active Genome Index before querying ClinVar.",
         )
     output_path = Path(
         str(resolved.get("matches") or agi_path.with_name(CLINVAR_MATCHES_NAME))
@@ -132,6 +132,34 @@ def _materialize_clinvar_matches_for_scan(
         output=output_path,
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         force=_bool(resolved, "force"),
-        operation="clinvar.scan_candidates",
-        intent="ClinVar candidate scanning for this Active Genome Index",
+        operation=operation,
+        intent="ClinVar matching for this Active Genome Index",
     )
+
+
+def _clinvar_query_matches(params: JsonObject) -> JsonObject:
+    operation = "clinvar.query_matches"
+    try:
+        selection = matched_records.Selection.from_params(params)
+    except ValueError as exc:
+        raise OperationError("invalid_params", str(exc)) from exc
+    reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action="reading parsed Active Genome Index artifacts", params=params)
+    resolved = _with_context(params, db=True, matches=True, genome_build=True, allow_shared_db_without_vcf=False)
+    agi_id, custom_db = evidence_store_target(params, reader)
+    materialized = _materialize_clinvar_matches(reader, resolved, operation=operation)
+    if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
+        return materialized
+    try:
+        return matched_records.query_matches(
+            materialized, selection, cursor=params.get("cursor"), session=context_scope(), agi_id=agi_id,
+            agi_snapshot_id=reader.verified_snapshot_id or reader.readiness["agi_snapshot_id"],
+            agi_artifact_sha256=reader.verified_artifact_sha256,
+            evidence_db=_path(resolved, "db"), custom_db=custom_db,
+        )
+    except matched_records.InvalidMatchCursor as exc:
+        raise OperationError(
+            "invalid_params", "Restart this ClinVar query with the approved genome, filters and current release.",
+            details={"next_actions": [{"action": "restart_match_query", "operation": operation}]},
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise OperationError("source_unavailable", "ClinVar match records could not be verified for this genome.") from exc

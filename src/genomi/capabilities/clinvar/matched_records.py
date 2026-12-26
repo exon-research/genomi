@@ -1,0 +1,238 @@
+"""Page a genome's ClinVar matches before any candidate grouping or prioritization."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ...evidence.envelope import SCOPED_ANSWER_ONLY, empty_consulted_scope, evidence_present
+from ...evidence.genes import reported_genes
+from ...evidence.store.candidate_calls import sample_identifiers
+from ...evidence.store.clinvar_files import match_manifest, output_lock
+from ...evidence.store.clinvar_records import imported_clinvar_release, iter_clinvar_matches
+from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION
+from ...evidence.store.helpers import _clinvar_rsids, _gene_symbols
+from .carried_classifications import variation_link
+
+JsonObject = dict[str, Any]
+OPERATION = "clinvar.query_matches"
+PAGE_ROWS = 25
+_FILTERS = ("genes", "condition_terms", "condition_ids", "variation_ids", "rsids")
+
+
+class InvalidMatchCursor(ValueError):
+    """A continuation must describe this selection on this approved genome."""
+
+
+def _words(value: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+
+def _identifier(value: str) -> str:
+    """Collapse an explicitly repeated namespace such as MONDO:MONDO:123."""
+    first, _, rest = value.strip().casefold().partition(":")
+    return rest if rest.startswith(first + ":") else value.strip().casefold()
+
+
+@dataclass(frozen=True)
+class Selection:
+    """OR within one field, AND across fields on a single ClinVar record."""
+
+    filters: dict[str, list[str]]
+
+    @classmethod
+    def from_params(cls, params: JsonObject) -> Selection:
+        filters = {}
+        for field in _FILTERS:
+            if field not in params:
+                continue
+            values = params[field]
+            if not values or any(not v.strip() or not _words(v) for v in values):
+                raise ValueError(f"Supply a nonempty list of meaningful {field}.")
+            filters[field] = list(dict.fromkeys(v.strip() for v in values))
+        return cls(filters)
+
+    def accepts(self, record: JsonObject) -> bool:
+        f = self.filters
+        if "variation_ids" in f and str(record.get("clinvar_id")) not in f["variation_ids"]:
+            return False
+        if "genes" in f:
+            genes = _gene_symbols(record.get("gene_info") or "")
+            if not any(g.upper() in genes for g in f["genes"]):
+                return False
+        if "rsids" in f:
+            ids = {v.lower() for v in _clinvar_rsids((record.get("info") or {}).get("RS"))}
+            if not any(v.lower() in ids for v in f["rsids"]):
+                return False
+        if "condition_ids" in f:
+            ids = {_identifier(x) for x in re.split(r"[,|]", record.get("condition_identifiers") or "")}
+            if not any(_identifier(v) in ids for v in f["condition_ids"]):
+                return False
+        if "condition_terms" in f:
+            labels = [" " + _words(s) + " " for s in (record.get("conditions") or "").split("|")]
+            if not any(" " + _words(v) + " " in label for v in f["condition_terms"] for label in labels):
+                return False
+        return True
+
+
+def _row(match: JsonObject, number: int) -> JsonObject:
+    """A source record is a VCF aggregate. Never attach its label to an individual submission."""
+    record = match["clinvar"]
+    sample = match["sample_variant"]
+    provenance = match["match_provenance"]
+    return {
+        "match_number": number,
+        "clinvar": {
+            **{
+                k: record.get(k)
+                for k in (
+                    "clinvar_id",
+                    "allele_id",
+                    "chrom",
+                    "pos",
+                    "ref",
+                    "alt",
+                    "hgvs",
+                    "conditions",
+                    "condition_identifiers",
+                    "clinical_significance",
+                    "review_status",
+                )
+            },
+            "reported_genes": [g.evidence() for g in reported_genes(record.get("gene_info"))],
+            "info": record.get("info", {}),
+            **variation_link(record),
+        },
+        "sample_call": {
+            **{
+                k: sample.get(k)
+                for k in ("chrom", "pos", "ref", "alt", "genotype", "depth", "genotype_quality", "filter")
+            },
+            **{k: sample[k] for k in ("genotype_filter", "observed_alleles", "record_kind") if k in sample},
+            **sample_identifiers(sample),
+        },
+        **{
+            k: provenance[k]
+            for k in (
+                "match_basis",
+                "evidence_scope",
+                "source_format",
+                "liftover",
+                "locus_issue",
+                "inferred_clinvar_allele",
+            )
+            if k in provenance
+        },
+    }
+
+
+def _cursor(position: int, identity: list[Any]) -> str:
+    payload = json.dumps([position, PAGE_ROWS, *identity], sort_keys=True, separators=(",", ":"))
+    return f"{position}-{hashlib.sha256(payload.encode()).hexdigest()}"
+
+
+def query_matches(
+    materialized: JsonObject,
+    selection: Selection,
+    *,
+    cursor: str | None,
+    session: JsonObject,
+    agi_id: str,
+    agi_snapshot_id: str,
+    agi_artifact_sha256: str | None,
+    evidence_db: Path,
+    custom_db: bool,
+) -> JsonObject:
+    """Read a bounded page from the same verified match generation as its coverage."""
+    path = Path(materialized["output"])
+    source = materialized["clinvar_evidence"]
+    stats = materialized["stats"]
+    rows = []
+    offset = total = count = 0
+    with output_lock(path):
+        manifest = match_manifest(path)
+        if (
+            manifest.get("sample_input_id") != agi_snapshot_id
+            or manifest.get("rule_set_version") != CLINVAR_MATCH_RULE_SET_VERSION
+            or manifest.get("clinvar_evidence") != source
+            or manifest.get("stats") != stats
+            or manifest.get("max_records") is not None
+            or manifest.get("max_evidence_per_allele") is not None
+            or manifest.get("pass_only") is not True
+            or Path(manifest["evidence_db"]).resolve() != evidence_db.resolve()
+        ):
+            raise ValueError("ClinVar match identity changed")
+        release = imported_clinvar_release(evidence_db, matched=source)
+        params = {"agi_id": agi_id, "genome_build": manifest["genome_build"], **selection.filters}
+        identity = [
+            session,
+            params,
+            agi_snapshot_id,
+            agi_artifact_sha256,
+            str(evidence_db.resolve()),
+            manifest["output_sha256"],
+            source,
+            CLINVAR_MATCH_RULE_SET_VERSION,
+        ]
+        if cursor is not None:
+            offset = int(cursor.partition("-")[0])
+            if offset <= 0 or cursor != _cursor(offset, identity):
+                raise InvalidMatchCursor
+        for count, match in enumerate(iter_clinvar_matches(path), start=1):
+            if not selection.accepts(match["clinvar"]):
+                continue
+            if offset <= total < offset + PAGE_ROWS:
+                rows.append(_row(match, count))
+            total += 1
+        if count != stats["written_records"] or match_manifest(path) != manifest:
+            raise ValueError("Incomplete ClinVar matches")
+    if cursor is not None and not rows:
+        raise InvalidMatchCursor
+    stop = offset + len(rows)
+    actions = []
+    if stop < total:
+        actions.append(
+            {
+                "action": "continue_match_query",
+                "operation": OPERATION,
+                "params": {**params, "cursor": _cursor(stop, identity)},
+                **({"required_params": ["db"]} if custom_db else {}),
+            }
+        )
+    info: JsonObject = {
+        "operation": OPERATION,
+        "personal_context": {"uses_personal_dna": True, "source": "active_genome_index"},
+        "query_scope": params,
+        "coverage": {
+            "source": "clinvar_vcf_aggregate_records",
+            "pass_only": True,
+            "filter_fields": manifest["filter_fields"],
+            "matched_rows": count,
+            **{
+                k: stats[k]
+                for k in ("scanned_records", "queried_alleles", "matched_alleles", "lift_dropped_alleles")
+                if k in stats
+            },
+        },
+        "observations": {"selected_match_rows": total, "emitted_match_rows": len(rows)},
+        "next_actions": actions,
+        "guidance": ["aggregate_classification:do_not_assign_to_individual_conditions_or_submitters"],
+    }
+    envelope = (
+        evidence_present(**info, answer_readiness=SCOPED_ANSWER_ONLY) if rows else empty_consulted_scope(**info)
+    )
+    return {
+        "status": "completed",
+        "coverage_state": "data_returned" if rows else "in_scope_empty",
+        "clinvar_release": release,
+        "match_records": rows,
+        "page": {"offset": offset, "emitted": len(rows), "total": total, "remaining": total - stop},
+        "evidence_envelope": envelope,
+        **(
+            {"clinvar_compaction": materialized["clinvar_compaction"]} if "clinvar_compaction" in materialized else {}
+        ),
+    }

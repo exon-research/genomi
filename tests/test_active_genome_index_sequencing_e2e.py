@@ -404,6 +404,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         )
         self.assertEqual(clinvar_scan["status"], "completed", clinvar_scan)
         self.assertEqual(clinvar_scan["summary"]["total_match_variants"], 1, clinvar_scan)
+        query = run("clinvar.query_matches", {"db": str(clinvar_db), "genome_build": "GRCh37"})
+        record, = query["match_records"]
+        self.assertEqual(record["match_basis"], "exact_allele")
+        self.assertEqual(query["page"]["remaining"], 0)
 
         triage = run("rare_variants.triage_candidates", {"db": str(clinvar_db)})
         candidate, = triage["candidates"]

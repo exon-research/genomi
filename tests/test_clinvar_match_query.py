@@ -1,0 +1,190 @@
+"""Source-level match evidence stays tied to one approved sample and public release."""
+
+import gzip
+import json
+import os
+from unittest.mock import patch
+
+from genomi.evidence import init_evidence_db
+from genomi.runtime import context
+from tests.support.runtime.genomi import GenomiRuntimeTestCase
+from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+
+QUERY = "clinvar.query_matches"
+
+
+def advance(result):
+    (action,) = result["evidence_envelope"]["next_actions"]
+    return action["params"]
+
+
+class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.library = self.genomi_home / "resources/clinvar/GRCh38/clinvar.vcf.gz"
+        self.library.parent.mkdir(parents=True)
+        self._release()
+        self._parse("first", "0|1")
+
+    def _release(self, change="not_provided"):
+        with gzip.open(self.library, "wt") as handle:
+            handle.write("##fileformat=VCFv4.2\n##fileDate=20260312\n##source=ClinVar\n")
+            handle.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+            for i in range(1, 60):
+                significance = "Benign" if i % 2 else "Uncertain_significance"
+                if i == 57:
+                    significance = change
+                # First 25 refer to one allele. The final two sample calls fail quality.
+                label = "Beta_Spectrum-2|Other" if i == 57 else "Alpha_Spectrum"
+                symbol = "DEMO2" if i == 2 else "DEMO"
+                handle.write(
+                    f"2\t{max(25, i)}\t{1000 + i}\tA\tG\t.\t.\tALLELEID={3000 + i};CLNSIG={significance};"
+                    f"CLNREVSTAT=criteria_provided,_single_submitter;GENEINFO={symbol}:9;CLNDN={label};"
+                    f"CLNDISDB=MedGen:C{i},MONDO:MONDO:{500 + i};RS={4000 + i};AF_TGP=0.007;"
+                    "CLNSIGCONF=Benign(2);MC=SO:0001583|missense_variant\n"
+                )
+
+    def _parse(self, name, genotype):
+        vcf = self.genomi_home / f"{name}.vcf"
+        with vcf.open("w") as handle:
+            handle.write(
+                "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPRIVATE_PERSON\n"
+            )
+            for pos in range(25, 60):
+                ft = "weak" if pos == 58 else "PASS"
+                status = "LowQual" if pos == 59 else "PASS"
+                handle.write(
+                    f"2\t{pos}\trs{9000 + pos}\tA\tG\t60\t{status}\tHIDDEN=PRIVATE_INFO\tGT:DP:GQ:FT\t{genotype}:22:0:{ft}\n"
+                )
+        self.tool("genomi.parse_source", source=str(vcf), genome_build="GRCh38")
+
+    def test_read_every_observation_including_unclassified_and_overlapping_sources(self):
+        result = self.tool(QUERY)
+        records = []
+        for width in (25, 25, 7):
+            self.assertEqual(
+                result["page"],
+                {
+                    "offset": len(records),
+                    "total": 57,
+                    "emitted": width,
+                    "remaining": 57 - len(records) - width,
+                },
+            )
+            self.assertEqual(len(result["match_records"]), width)
+            self.assertEqual(result["coverage_state"], "data_returned")
+            envelope = result["evidence_envelope"]
+            self.assertTrue(envelope["active_genome_index_context"]["used"])
+            self.assertFalse(envelope["negative_inference"]["allowed"])
+            self.assertEqual(envelope["answer_readiness"], "scoped_answer_only")
+            self.assertFalse(
+                any(s in json.dumps(result) for s in ("PRIVATE_PERSON", "PRIVATE_INFO", str(self.genomi_home)))
+            )
+            records.extend(result["match_records"])
+            if result["page"]["remaining"]:
+                result = self.tool(QUERY, **advance(result))
+        self.assertFalse(result["evidence_envelope"].get("next_actions"))
+        self.assertEqual([r["match_number"] for r in records], list(range(1, 58)))
+        self.assertEqual(sorted(int(r["clinvar"]["clinvar_id"]) for r in records), list(range(1001, 1058)))
+        common = [r for r in records if r["sample_call"]["pos"] == 25]
+        self.assertEqual(len(common), 25)
+        self.assertEqual(
+            {r["clinvar"]["clinical_significance"] for r in common}, {"Uncertain_significance", "Benign"}
+        )
+        self.assertEqual({r["match_basis"] for r in records}, {"exact_allele"})
+
+    def test_source_selection_is_before_paging_and_never_mixes_records(self):
+        filters = dict(
+            condition_terms=["beta spectrum"],
+            genes=["Other", "demo"],
+            condition_ids=["MONDO:557"],
+            variation_ids=["1057"],
+            rsids=["rs4057"],
+        )
+        result = self.tool(QUERY, **filters)
+        self.assertEqual(result["page"]["total"], 1)
+        (record,) = result["match_records"]
+        public = record["clinvar"]
+        self.assertEqual(public["clinical_significance"], "not_provided")
+        self.assertEqual(public["conditions"], "Beta_Spectrum-2|Other")
+        self.assertEqual(public["condition_identifiers"], "MedGen:C57,MONDO:MONDO:557")
+        self.assertEqual(public["variation_url"], "https://www.ncbi.nlm.nih.gov/clinvar/variation/1057/")
+        self.assertEqual(public["reported_genes"], [{"symbol": "DEMO", "ncbi_gene_id": "9"}])
+        self.assertEqual(public["info"]["CLNSIGCONF"], "Benign(2)")
+        self.assertEqual(float(public["info"]["AF_TGP"]), 0.007)
+        self.assertEqual(record["sample_call"]["rsid"], "rs9057")
+        self.assertEqual(record["sample_call"]["genotype"], "0|1")
+        self.assertEqual(record["sample_call"]["genotype_quality"], 0)
+        for criteria in (
+            {"condition_ids": ["MedGen:C5"], "genes": ["DEMO2"]},
+            {"genes": ["demo"], "variation_ids": ["1002"]},
+            {"condition_terms": ["Spectrum 2 other"]},
+            {"condition_terms": ["Alph"]},
+            {"condition_ids": ["MedGen:C0"]},
+            {"rsids": ["rs9057"]},
+            {"variation_ids": ["3057"]},
+        ):
+            with self.subTest(criteria=criteria):
+                result = self.tool(QUERY, **criteria)
+                self.assertEqual(result["coverage_state"], "in_scope_empty")
+                self.assertEqual(result["page"]["total"], 0)
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
+                self.assertFalse(result["evidence_envelope"]["negative_inference"]["allowed"])
+
+    def test_continuation_is_bound_to_filters_session_and_release_bytes(self):
+        first = self.tool(QUERY, genes=["demo"])
+        params = advance(first)
+        self.assertEqual(params["genes"], ["demo"])
+        self.assertEqual(self.tool(QUERY, **params)["page"]["offset"], 25)
+        for change in (
+            {"cursor": "invalid"},
+            {"cursor": "0" + params["cursor"]},
+            {"genes": ["DEMO2"]},
+            {"condition_terms": ["alpha"]},
+        ):
+            self.assertEqual(self.tool(QUERY, error=True, **{**params, **change})["error"], "invalid_params")
+        with patch.dict(os.environ, GENOMI_SESSION_ID="second-reader"):
+            context.approve_agi_access(agi_id=params["agi_id"])
+            self.assertEqual(self.tool(QUERY, error=True, **params)["error"], "invalid_params")
+        self._release("Pathogenic")
+        self.assertEqual(self.tool(QUERY, error=True, **params)["error"], "invalid_params")
+        fresh = self.tool(QUERY, variation_ids=["1057"])
+        self.assertEqual(fresh["match_records"][0]["clinvar"]["clinical_significance"], "Pathogenic")
+        self.assertNotEqual(first["clinvar_release"]["source_sha256"], fresh["clinvar_release"]["source_sha256"])
+
+    def test_custom_store_and_active_sample_switch_require_original_authority(self):
+        db = self.genomi_home / "custom.sqlite"
+        init_evidence_db(db)
+        first = self.tool(QUERY, db=str(db))
+        (action,) = first["evidence_envelope"]["next_actions"]
+        self.assertEqual(action["required_params"], ["db"])
+        self.assertFalse(str(db) in json.dumps(first))
+        params = action["params"]
+        self.assertEqual(self.tool(QUERY, error=True, **params)["error"], "invalid_params")
+        self._parse("other", "1/1")
+        result = self.tool(QUERY, db=str(db), **params)
+        self.assertEqual({r["sample_call"]["genotype"] for r in result["match_records"]}, {"0|1"})
+        context.revoke_agi_access(agi_id=params["agi_id"])
+        denied = self.tool(QUERY, db=str(db), error=True, **params)
+        self.assertEqual(denied["error"], "active_genome_index_approval_required")
+
+    def test_meaningless_filter_never_broadens_to_all_genome_matches(self):
+        for invalid in (
+            {"condition_terms": []},
+            {"condition_terms": ["  "]},
+            {"condition_terms": ["---"]},
+            {"condition_ids": ["56"]},
+            {"genes": [""]},
+            {"variation_ids": ["rs1"]},
+            {"rsids": ["0"]},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.tool(QUERY, error=True, **invalid)["error"], "invalid_params")
+
+    def test_missing_release_is_distinct_from_a_consulted_empty_scope(self):
+        self.library.unlink()
+        missing = self.tool(QUERY, genes=["demo"])
+        self.assertEqual(missing["status"], "requires_library_install")
+        self.assertEqual(missing["operation"], QUERY)
+        self.assertFalse(missing["evidence_envelope"]["negative_inference"]["allowed"])

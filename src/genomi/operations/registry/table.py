@@ -81,6 +81,7 @@ OPERATIONS: list[Operation] = [
     Operation('variant.query_effect_predictions', 'handlers_variant_predictions._variant_query_effect_predictions', agi_need=_AGI_VARIANT),
     Operation('variant.find_gene_variants', 'handlers_variant_gene._variant_find_gene_variants', agi_need=_AGI_VARIANT),
     Operation('clinvar.match_variants', 'handlers_clinvar._clinvar_match', agi_need=_AGI_VARIANT),
+    Operation('clinvar.query_matches', 'handlers_clinvar._clinvar_query_matches', agi_need=_AGI_VARIANT),
     Operation('clinvar.scan_candidates', 'handlers_clinvar._clinvar_scan', agi_need=_AGI_VARIANT),
     Operation('ancestry.list_reference_panels', 'handlers_ancestry_prs._ancestry_list_reference_panels'),
     Operation('ancestry.check_sample_overlap', 'handlers_ancestry_prs._ancestry_check_sample_overlap', agi_need=_AGI_REFERENCE),
