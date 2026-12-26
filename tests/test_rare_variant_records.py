@@ -87,6 +87,29 @@ class RareVariantRecordTests(RareVariantTestCase):
         self.assertEqual(_gene(screen, "BRCA1")["listed_clinvar_variant_count"], 0)
         self.assertEqual(screen["evidence_envelope"]["finding_state"], "not_assessed")
 
+    def test_conflicting_submission_counts_use_whole_labels_and_positive_counts(self):
+        labels = [
+            "Likely_pathogenic_(1)|Uncertain_significance_(3)",
+            "Benign_(10)|Pathogenic_(2)",
+            "Likely_pathogenic(2)|Benign(1)",
+            "Pathogenic,_low_penetrance_(4)|Benign_(2)",
+            "Conflicting_classifications_of_pathogenicity_(1)|Benign_(3)",
+            "Nonpathogenic_(4)|Likely_pathogenic_(0)",
+            "Likely_pathogenic_(x)|Pathogenic_(1)_unconfirmed",
+            "Not_provided_(3)|Uncertain_significance_(2)",
+        ]
+        self._parse("sample.vcf", _vcf(*(
+            f"1 {i} . A G . PASS . GT:DP:GQ 0/1:32:82" for i in range(100, 100 + len(labels))
+        )))
+        self._install_clinvar([
+            _record(i, i, "GENE", "synonymous_variant", label=CONFLICT, extra=";CLNSIGCONF=" + text)
+            for i, text in enumerate(labels, start=100)
+        ])
+        rows = call_operation(TRIAGE, {})["candidates"]
+        self.assertEqual({row["variant"]["pos"] for row in rows}, {100, 101, 102, 103})
+        self.assertEqual({row["clinvar"]["classification"] for row in rows},
+                         {"conflicting_with_pathogenic_submission"})
+
     def test_frequency_uses_all_reports_only_on_the_exact_carried_allele(self):
         self._parse("sample.vcf", _vcf(
             "chr1 100 . A C,G,T . PASS . GT:DP:GQ 1/2:40:90",

@@ -109,7 +109,10 @@ def classification(record: JsonObject) -> str:
     label = _label_class(record.get("clinical_significance"))
     if label == CONFLICTING:
         submissions = ",".join(_info_values(record.get("info", {}).get("CLNSIGCONF")))
-        if re.search(r"(?:^|[|/,])(?:Pathogenic|Likely_pathogenic)(?:,_low_penetrance)?\([1-9]\d*\)", submissions):
+        # VCF underscores can separate a term from its submission count.
+        # A word inside a longer label conveys no positive assertion.
+        pattern = r"(?:Pathogenic|Likely_pathogenic)(?:,_low_penetrance)?_?\([1-9]\d*\)"
+        if any(re.fullmatch(pattern, text) for text in submissions.split("|")):
             return CONFLICTING_WITH_PATHOGENIC
     return label
 
