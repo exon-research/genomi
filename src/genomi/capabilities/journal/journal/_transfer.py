@@ -17,7 +17,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._origin import CALL_DIGEST_FIELDS
+from ._origin import CALL_DIGEST_FIELDS, identifies_genomi_result
 from ._snapshots import record_genome_snapshot, record_snapshot_copy, snapshot_copies
 from ._transfer_contract import LINK_TEXT_FIELDS as _LINK_TEXT_FIELDS
 from ._transfer_contract import validate_records as _validate
@@ -135,6 +135,7 @@ def _entry_record(connection, row) -> JsonObject:
             {
                 "link_id": link["link_id"],
                 **({"private_evidence": True} if link["private_evidence"] else {}),
+                **({"transferred_call": True} if link["transferred_call"] else {}),
                 "operation": link["operation"],
                 **{field: link[field] for field in _LINK_TEXT_FIELDS},
                 "linked_payload": _json_loads(link["linked_payload_json"], {}),
@@ -142,8 +143,11 @@ def _entry_record(connection, row) -> JsonObject:
             }
             for link in connection.execute(
                 """
-                select l.*, g.agi_id is not null as private_evidence from journal_evidence_links l
-                left join journal_link_genomes g using (link_id) where l.entry_id = ? order by l.rowid
+                select l.*, g.agi_id is not null as private_evidence, t.link_id is not null as transferred_call
+                from journal_evidence_links l
+                left join journal_link_genomes g using (link_id)
+                left join journal_transferred_calls t using (link_id)
+                where l.entry_id = ? order by l.rowid
                 """, (entry_id,)
             ).fetchall()
         ],
@@ -229,6 +233,12 @@ def _merge(records: JsonObject, *, completed_here: bool) -> JsonObject:
                             link["created_at"],
                         ),
                     )
+                    # Only an imported receipt can supply the historical basis for the
+                    # original wording. Its digests never become a local completed call.
+                    if link.get("transferred_call") or (not completed_here and identifies_genomi_result(link)):
+                        connection.execute(
+                            "insert into journal_transferred_calls(link_id) values (?)", (link["link_id"],)
+                        )
                     if link.get("private_evidence"):
                         connection.execute(
                             "insert into journal_link_genomes(link_id, agi_id) values (?, ?)",

@@ -5,6 +5,7 @@ from __future__ import annotations
 APPEND_ONLY_TABLES = {
     "journal_evidence_links": ("link_id",),
     "journal_link_genomes": ("link_id",),
+    "journal_transferred_calls": ("link_id",),
     "journal_session_link_snapshots": ("link_id",),
     "journal_parallel_revisions": ("entry_id",),
     "journal_amendments": ("amendment_id",),
@@ -30,6 +31,10 @@ ENTRY_CONTENT_COLUMNS = (
 )
 
 STANDING_SCHEMA = """
+create table if not exists journal_transferred_calls (
+  link_id text primary key references journal_evidence_links(link_id)
+) without rowid;
+
 create table if not exists journal_session_link_snapshots (
   link_id text primary key references journal_link_genomes(link_id),
   agi_snapshot_id text not null

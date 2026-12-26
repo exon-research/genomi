@@ -350,3 +350,70 @@ def test_transfer_preserves_a_migrations_effect_on_the_journal(device, tmp_path,
         assert restored["genome_snapshot"] == {"agi_snapshot_id": run["agi_snapshot_id"], "is_current": not corrected}
     if corrected:
         assert "cited_entry_recorded_against_earlier_genome_snapshot" in records[decision["entry_id"]]["review_reasons"]
+
+
+def test_imported_source_for_wording_remains_a_pointer_after_a_second_transfer(device):
+    original = _parse()
+    device("review")
+    recipient = _invoke("prepare_transfer")["recipient"]
+    device("other")
+    next_recipient = _invoke("prepare_transfer")["recipient"]
+    device("desktop")
+    params = {"rsid": "rs42"}
+    call_operation("variant.resolve", params)
+    observation = _write(
+        "observation", "This variant is pathogenic.",
+        evidence_links=[{"operation": "variant.resolve", "params": params}],
+    )
+    summary = _write("summary", "Check the reported classification.",
+                     decision_status="supported", cited_entry_ids=[observation["entry_id"]])
+    file = Path("first.agi.age")
+    sent = _export(original, recipient, file)
+    device("review", "receive")
+    _restore_with_journal(file, sent, "Review")
+    plan = _write("plan", "Look up the source record.")
+    forward = Path("forward.agi.age")
+    onward = _export(context.active_accessible_agi_record(), next_recipient, forward)
+    device("other", "receive")
+    _restore_with_journal(forward, onward, "Other")
+    entries = {entry["entry_id"]: entry for entry in _genome_entries()}
+    assert entries[plan["entry_id"]]["content"] == plan["content"]
+    prior, = entries[observation["entry_id"]]["evidence_links"]
+    assert prior["host_supplied"] is True
+    assert prior["linked_payload"]["recorded_on_another_computer"]["output_digest"] == (
+        observation["evidence_links"][0]["output_digest"]
+    )
+    assert "supported_on_evidence_not_recorded_on_this_computer" in entries[summary["entry_id"]]["review_reasons"]
+    with pytest.raises(OperationError) as error:
+        _write("decision", "Proceed with interpretation.", decision_status="supported",
+               cited_entry_ids=[observation["entry_id"]])
+    assert error.value.code == "supported_claim_without_genomi_evidence_or_citation"
+
+
+def test_a_nested_pointer_alone_cannot_authorize_carried_wording(device):
+    from genomi.capabilities.journal.journal import _transfer
+
+    snapshot = _parse()["agi_snapshot_id"]
+    params = {"rsid": "rs42"}
+    call_operation("variant.resolve", params)
+    _write(
+        "observation", "This variant is pathogenic.",
+        evidence_links=[{"operation": "variant.resolve", "params": params}],
+    )
+    plain = Path("outgoing.json")
+    _transfer.write_genome_records(plain, agi_snapshot_id=snapshot)
+    records = json.loads(plain.read_bytes())
+    link = records["entries"][0]["evidence_links"][0]
+    pointer = {field: link[field] for field in ("input_digest", "output_digest")}
+    link.update(input_digest=None, output_digest=None, linked_payload={"recorded_on_another_computer": pointer})
+    plain.write_text(json.dumps(records))
+    with pytest.raises(_transfer.JournalError) as refused:
+        _transfer.read_genome_records(plain, copied_from_agi_snapshot_id=snapshot)
+    assert refused.value.code == "transfer_journal_entry_refused"
+
+    link["transferred_call"] = True
+    pointer.pop("output_digest")
+    plain.write_text(json.dumps(records))
+    with pytest.raises(_transfer.JournalError) as malformed:
+        _transfer.read_genome_records(plain, copied_from_agi_snapshot_id=snapshot)
+    assert malformed.value.code == "invalid_transfer_journal"
