@@ -12,6 +12,7 @@ from itertools import accumulate
 from pathlib import Path
 
 from ..coordinates import chromosome_aliases
+from .coordinate_build import check_table_build
 
 
 @dataclass(frozen=True)
@@ -60,13 +61,16 @@ class IntervalMask:
         }
 
 
-def read_mask(path: Path, targets: Iterable[tuple[str, int, int]] | None) -> IntervalMask:
+def read_mask(
+    path: Path, targets: Iterable[tuple[str, int, int]] | None, *, genome_build: str | None = None,
+) -> IntervalMask:
     """Read all BED3 coordinates or retain only those touching a known set of spans."""
     if not path.is_file() or not path.name.lower().endswith((".bed", ".bed.gz", ".bed.bgz")):
         raise ValueError("Supply a local .bed, .bed.gz or .bed.bgz file.")
     regions = defaultdict(list)
-    for chrom, start, end in targets if targets is not None else ():
-        regions[_contig(chrom)].append((start, end))
+    if targets is not None:
+        for chrom, start, end in targets:
+            regions[_contig(chrom)].append((start, end))
     wanted = {key: _Union.merge(spans) for key, spans in regions.items()}
     matching = defaultdict(list)
     digest = hashlib.sha256()
@@ -74,6 +78,8 @@ def read_mask(path: Path, targets: Iterable[tuple[str, int, int]] | None) -> Int
         for number, line in enumerate(stream, 1):
             digest.update(line)
             if not line.strip() or line.lstrip().startswith((b"#", b"track ", b"browser ")):
+                if genome_build:
+                    check_table_build([line.decode("utf-8").strip()], genome_build)
                 continue
             # Preserve empty BED fields. A numeric name cannot replace a missing coordinate.
             fields = line.rstrip(b"\r\n").split(b"\t", 3) if b"\t" in line else line.split(None, 3)

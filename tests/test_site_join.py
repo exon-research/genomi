@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import random
+import zipfile
 from unittest.mock import patch
 
 from genomi.operations import call_operation
@@ -151,6 +152,62 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
         ):
             with self.subTest(text=text):
                 self.assertIn(self.panel(text, error=True)["error"], {"needs_input", "out_of_scope_for_input"})
+
+    def test_reject_malformed_event_spans_for_both_sides_of_the_join(self):
+        for info in ("END=115;END=100", "END=100,101", "END=oops", "END=95", "SVLEN=-abc"):
+            with self.subTest(info=info):
+                text = VCF + f"1\t96\t.\tA\t<DEL>\t.\tPASS\t{info}\n"
+                self.assertEqual(self.panel(text, error=True)["error"], "needs_input")
+                src = vcf(self.genomi_home / "bad.vcf", f"1 96 . A <DEL> . PASS {info} GT 0/1")
+                error = self.tool(
+                    "genomi.parse_source", error=True, source=src["path"], genome_build="GRCh38",
+                    auto_reference_fasta=False,
+                )
+                self.assertEqual(error["error"], "needs_input")
+        src = vcf(self.genomi_home / "overflow.vcf", "1 96 . A <NON_REF> . PASS . GT:LEN 0/0:2147483647")
+        error = self.tool(
+            "genomi.parse_source", error=True, source=src["path"], genome_build="GRCh38", auto_reference_fasta=False,
+        )
+        self.assertEqual(error["error"], "needs_input")
+        _, rows = self.panel(VCF + "1\t96\t.\tA\t<DEL>\t.\tPASS\tEND=.;SVLEN=-4\n")
+        self.assertEqual(rows[0]["end"], 100)
+
+    def test_mapped_hash_header_and_missing_endpoint(self):
+        header = "#chr\tstart\tstop\n"
+        text = header + "1\t100\t100\n1\t110\t.\n1\t120\tNA\n1\t130\t\n"
+        result, rows = self.panel(text, columns={"chrom": "#chr", "pos": "start", "end": "stop"})
+        self.assertEqual(result["unplaced_sites"], 3)
+        self.assertEqual(rows[0]["site"]["#chr"], "1")
+        self.assertTrue(all(r["reason"] == "missing_coordinates" for r in rows[1:]))
+
+    def test_known_assembly_declarations_apply_to_the_selected_columns_and_mask(self):
+        table = "chrom\tpos\n1\t100\n"
+        _, matched = self.panel("##assembly=GRCh38.p14\n" + table)
+        self.assertEqual(matched[0]["site"]["pos"], "100")
+        for meta in ("##assembly=GRCh37.p13", "# genome_build = GRCh37", "#genome build: hg19", "##assembly=GRCh36", "##reference=hg18"):
+            with self.subTest(meta=meta):
+                self.assertIn(self.panel(meta + "\n" + table, error=True)["error"], {"needs_input", "out_of_scope_for_input"})
+        hm = "chr_name\tHM_CHR\tHM_POS\n1\t2\t100\n"
+        mismatch = self.panel(
+            "#genome_build=GRCh38\n#HmPOS_build=GRCh37\n" + hm, error=True, columns={"chrom": "HM_CHR", "pos": "HM_POS"}
+        )
+        self.assertEqual(mismatch["error"], "out_of_scope_for_input")
+        mixed = self.panel(hm, error=True, columns={"chrom": "chr_name", "pos": "HM_POS"})
+        self.assertEqual(mixed["error"], "needs_input")
+        bed = self.genomi_home / "other.bed"
+        for line in ("#genome_build=GRCh37", 'track name=test db="hg19"'):
+            bed.write_text(f"{line}\n1\t99\t100\n")
+            mask = {"bed": str(bed), "genome_build": "hg38"}
+            self.assertEqual(self.panel(table, error=True, mask=mask)["error"], "out_of_scope_for_input")
+            other = self.tool("active_genome_index.query_records", error=True, regions=["1:100"], mask=mask)
+            self.assertEqual(other["error"], "out_of_scope_for_input")
+
+    def test_require_one_table_stream(self):
+        with zipfile.ZipFile(self.sites, "w") as archive:
+            for name in ("one", "two"):
+                archive.writestr(name + ".tsv", "chrom\tpos\n1\t100\n")
+        self.assertEqual(self.tool(JOIN, error=True, **self.options)["error"], "needs_input")
+        self.assertFalse(self.output.exists())
 
     def test_permission_changes_and_existing_destination(self):
         self.sites.write_text("chrom\tpos\n1\t100\n1\t110\n")

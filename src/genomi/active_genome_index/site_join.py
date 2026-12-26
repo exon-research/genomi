@@ -57,7 +57,7 @@ def join_sites(
     mask_path: Path | None,
     overlaps_only: bool,
 ) -> JsonObject:
-    mask = read_mask(mask_path, None) if mask_path else None
+    mask = read_mask(mask_path, None, genome_build=reader.genome_build) if mask_path else None
     total = unplaced = overlapping = hits = 0
     with reader.site_lookup() as lookup:
         for total, site in enumerate(sites, 1):

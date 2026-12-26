@@ -8,11 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from ..runtime.liftover import normalize_build
 from ..runtime.static_dependencies import infer_genome_build_from_metadata
-from .coordinate_build import require_agi_build
+from .coordinate_build import check_table_build, require_agi_build
 from .source_intake.text_io import open_genomic_binary
-from .vcf import VcfRecord
+from .vcf import reference_end
 
 _VCF = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
 _MISSING = {"", ".", "NA"}
@@ -42,25 +41,11 @@ def _check_build(metadata: list[str], build: str, names: dict[str, str]) -> None
         require_agi_build(declared, build)
     # A harmonized table can also describe a different original assembly.
     # Use the declaration for the actual coordinate pair, never the first header.
-    builds = {"genome_build": set(), "hmpos_build": set()}
-    for line in metadata:
-        key, sep, value = line.lstrip("#").partition("=")
-        if sep and key.lower() in builds:
-            builds[key.lower()].add(value.strip())
-    if not any(builds.values()):
-        return
-    hm_chrom, hm_pos = names["chrom"] == "hm_chr", names["pos"] == "hm_pos"
-    if hm_chrom != hm_pos:
+    chrom = names["chrom"].strip().lower()
+    pos = names["pos"].strip().lower()
+    if (chrom == "hm_chr") != (pos == "hm_pos"):
         raise ValueError("Use coordinate columns from the same assembly.")
-    labels = builds["hmpos_build" if hm_pos else "genome_build"]
-    if not labels:
-        raise ValueError("No assembly declaration for the selected coordinate columns.")
-    for value in labels:
-        try:
-            declared = normalize_build(value)
-        except ValueError as exc:
-            raise ValueError("Unsupported assembly in site table header.") from exc
-        require_agi_build(declared, build)
+    check_table_build(metadata, build, harmonized=pos == "hm_pos")
 
 
 @dataclass(frozen=True)
@@ -74,7 +59,7 @@ class Columns:
     def parse(cls, header: tuple[str, ...], mapping: dict[str, str] | None) -> Columns:
         if not all(name.strip() for name in header) or len(set(header)) != len(header):
             raise ValueError("Supply a site table with unique nonempty column names.")
-        vcf = header[0] == "#CHROM"
+        vcf = header[:len(_VCF)] == _VCF
         if vcf:
             if header != _VCF or mapping is not None:
                 raise ValueError("Use a sites-only VCF with eight columns and no column mapping.")
@@ -94,7 +79,9 @@ class Columns:
             raise ValueError(f"Unexpected column count on site table line {line}.")
         index = self.indexes
         chrom, pos = fields[index["chrom"]], fields[index["pos"]]
-        if not self.vcf and (chrom in _MISSING or pos in _MISSING):
+        if not self.vcf and (
+            chrom in _MISSING or pos in _MISSING or ("end" in index and fields[index["end"]] in _MISSING)
+        ):
             return Site(fields, chrom, 0, 0, "", "")
         if not chrom or chrom == "." or not chrom.isprintable() or " " in chrom:
             raise ValueError(f"Invalid site contig on line {line}.")
@@ -104,10 +91,7 @@ class Columns:
         if self.vcf:
             if not ref or ref == "." or not alt:
                 raise ValueError(f"Missing VCF allele field on line {line}.")
-            info = fields[7]
-            if "END=" in info or ("<" in alt and "SVLEN=" in info):
-                record = VcfRecord(chrom, start, fields[2], ref, alt, fields[5], fields[6], info, "", "")
-                end = record.end
+            end = reference_end(start, ref, alt, fields[7])
         elif "end" in index:
             end = _position(fields[index["end"]], line)
         if end < start + max(1, len(ref)) - 1 or end > _MAX:
@@ -129,14 +113,15 @@ class SiteTable:
         metadata = []
         if not self.path.is_file():
             raise ValueError("Supply a local site table.")
-        with open_genomic_binary(self.path) as stream:
+        with open_genomic_binary(self.path, allow_archive=False) as stream:
             lines = enumerate(stream, 1)
             for _, raw in lines:
                 self.digest.update(raw)
                 text = raw.decode("utf-8").rstrip("\r\n")
                 if not text:
                     continue
-                if text.startswith("#") and not text.startswith("#CHROM\t"):
+                mapped = self.mapping and self.mapping["chrom"] in text.split("\t") and "\t" in text
+                if text.startswith("#") and not text.startswith("#CHROM\t") and not mapped:
                     metadata.append(text)
                     continue
                 self.columns = Columns.parse(tuple(text.split("\t")), self.mapping)

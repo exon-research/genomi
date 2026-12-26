@@ -22,6 +22,8 @@ def _span(row: JsonObject) -> tuple[str, int, int]:
 
 
 def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
+    if row["end"] < row["pos"]:
+        raise ValueError("Inverted indexed record span. Check the VCF and reimport the sample.")
     # Counts address the unmodified REF, ALT1, ... vector, including uncalled
     # slots. Never turn a partial call or placeholder into zero observed copies.
     indices = called_indices(row["genotype"] or "", row["alts"])
@@ -70,7 +72,7 @@ def query_records(
     mask = None
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
-        mask = read_mask(mask_path, chain(intervals, spans))
+        mask = read_mask(mask_path, chain(intervals, spans), genome_build=reader.genome_build)
     entries = [record_group(coords, rows, mask) for coords, rows in zip(intervals, groups, strict=True)]
     hits = sum(map(len, groups))
     result = {

@@ -220,7 +220,9 @@ def _open_bare_compressed(path: Path, compression: str | None) -> BinaryIO:
 
 
 @contextmanager
-def open_genomic_binary(source_path: Path, *, member_name: str | None = None) -> Iterator[BinaryIO]:
+def open_genomic_binary(
+    source_path: Path, *, member_name: str | None = None, allow_archive: bool = True,
+) -> Iterator[BinaryIO]:
     """Yield a decompressed binary stream over the genomic payload of ``source_path``.
 
     Peels, by content: zip / tar archives (selecting or honoring ``member_name``)
@@ -229,6 +231,8 @@ def open_genomic_binary(source_path: Path, *, member_name: str | None = None) ->
     parsers reach raw bytes, so neither has to know how the file was packaged.
     """
     if _looks_like_zip(source_path):
+        if not allow_archive:
+            raise ValueError("Supply one file, not a ZIP archive.")
         with zipfile.ZipFile(source_path) as archive:
             member = member_name or _select_member(
                 [(i.filename, i.file_size) for i in archive.infolist() if not i.is_dir()]
@@ -239,6 +243,8 @@ def open_genomic_binary(source_path: Path, *, member_name: str | None = None) ->
                 yield _wrap_member_compression(raw, member)  # type: ignore[arg-type]
         return
     if _looks_like_tar(source_path):
+        if not allow_archive:
+            raise ValueError("Supply one file, not a tar archive.")
         with tarfile.open(source_path) as archive:
             member = member_name or _select_member(
                 [(m.name, m.size) for m in archive.getmembers() if m.isfile()]

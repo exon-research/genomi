@@ -1,5 +1,8 @@
 """Coordinate checks for operations that consume a selected index without liftover."""
 
+import re
+from collections.abc import Iterable
+
 from ..runtime.liftover import normalize_build
 
 
@@ -22,3 +25,34 @@ def require_agi_build(requested: str | None, actual: str | None) -> str | None:
     ):
         raise AgiBuildMismatch(requested, actual)
     return actual
+
+
+_DECLARATION = re.compile(r"^#+\s*(genome[ _]build|hmpos[ _]build|assembly)\s*[:=]\s*(.*)$", re.I)
+_TRACK_BUILD = re.compile(r'(?:^|\s)db\s*=\s*(?:"([^"]*)"|(\S+))', re.I)
+
+
+def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = False) -> None:
+    """Validate explicit coordinate metadata in TSV comments or BED tracks."""
+    fields = {"genome_build": set(), "hmpos_build": set()}
+    for line in lines:
+        if match := _DECLARATION.match(line):
+            key = match[1].lower().replace(" ", "_")
+            if key == "assembly":
+                key = "genome_build"
+            fields[key].add(match[2].strip().strip('"'))
+        if line.startswith("track "):
+            for db in _TRACK_BUILD.finditer(line):
+                fields["genome_build"].add(db[1] or db[2] or "")
+    if not any(fields.values()):
+        return
+    names = fields["hmpos_build" if harmonized else "genome_build"]
+    if not names:
+        raise ValueError("Missing assembly for the selected coordinate columns.")
+    for label in names:
+        try:
+            # Patch releases retain primary assembly coordinates.
+            patch = re.fullmatch(r"(GRCh3[78])\.p[0-9]+", label, re.I)
+            declared = normalize_build(patch[1] if patch else label)
+        except ValueError as exc:
+            raise ValueError("Unsupported assembly in table header.") from exc
+        require_agi_build(declared, build)

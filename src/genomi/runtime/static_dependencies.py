@@ -86,6 +86,10 @@ _PRIMARY_LENGTHS = {
     "X": (155270560, 156040895), "Y": (59373566, 57227415),
 }
 _BUILD_BY_CHROMOSOME_1_LENGTH = dict(zip(_PRIMARY_LENGTHS["1"], ("GRCh37", "GRCh38"), strict=True))
+_OTHER_HUMAN_BUILD = re.compile(
+    r"(?<![a-z0-9])(?:grch(?!37|38)[0-9]{2}|hg(?!19|38)[0-9]{2}|(?:t2t[-_])?chm13(?:v[0-9.]+)?)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 _REFERENCE_PATTERNS = {
     build: re.compile(
         r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, tokens)) + r")(?![a-z0-9])",
@@ -120,6 +124,8 @@ def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
         # Bare numbers identify an assembly only as the entire label. A path,
         # accession or filename can contain unrelated version numbers.
         label = label.strip().strip('"')
+        if _OTHER_HUMAN_BUILD.search(label):
+            raise ValueError("unsupported_genome_build")
         if label in {"37", "38"}:
             builds.add(_normalize_genome_build(label))
         builds.update(build for build, pattern in _REFERENCE_PATTERNS.items() if pattern.search(label))

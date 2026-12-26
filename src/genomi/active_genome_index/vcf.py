@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,34 +102,15 @@ class VcfRecord:
 
     @property
     def end(self) -> int:
-        info = parse_info(self.info)
-        end = _optional_int(str(info.get("END", "")))
-        return self.sample_end(end if end is not None else self.pos + max(len(self.ref), 1) - 1)
-
-    def sample_end(self, fallback: int) -> int:
-        """Honor reference LEN and infer the span of symbolic events without END."""
-        if "<" in self.alt and "SVLEN=" in self.info:
-            info = parse_info(self.info)
-            if _optional_int(str(info.get("END", ""))) is None:
-                # VCF 4.5 section 3. The padding base precedes the affected
-                # segment. Insertion length does not consume reference bases.
-                lengths = str(info.get("SVLEN", "")).split(",")
-                for allele, length in zip(self.alt.split(","), lengths, strict=False):
-                    if not (allele.startswith("<") and allele.endswith(">")):
-                        continue
-                    kind = allele[1:-1].split(":", 1)[0]
-                    if kind in {"DEL", "DUP", "INV", "CNV"} and (bases := _optional_int(length)):
-                        if not -(2**31) < bases < 2**31:
-                            raise ValueError("SVLEN must be a valid VCF integer")
-                        fallback = max(fallback, self.pos + abs(bases))
+        fallback = reference_end(self.pos, self.ref, self.alt, self.info)
         if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
             return fallback
         length = parse_sample(self.format, self.sample).get("LEN")
         if length in (None, "", "."):
             return fallback
         count = _optional_int(length)
-        if count is None or count <= 0:
-            raise ValueError("A reference block requires a positive FORMAT/LEN")
+        if count is None or count <= 0 or self.pos + count - 1 >= 2**31:
+            raise ValueError("A reference block requires a positive FORMAT/LEN in coordinate range")
         return self.pos + count - 1
 
     @property
@@ -196,6 +178,50 @@ class VcfRecord:
             payload["line_length"] = self.line_length
             payload["line_number"] = self.line_number
         return payload
+
+
+def reference_end(pos: int, ref: str, alt: str, info: str) -> int:
+    """Validate any explicit span before using it to select or exclude evidence."""
+    end = pos + max(len(ref), 1) - 1
+    explicit = None
+    lengths = None
+    if "END" in info or "SVLEN" in info:
+        seen = set()
+        for item in info.split(";"):
+            key, _, value = item.partition("=")
+            if key not in {"END", "SVLEN"}:
+                continue
+            if key in seen:
+                raise ValueError(f"Duplicate INFO/{key} in VCF record.")
+            seen.add(key)
+            if value == ".":
+                continue
+            values = value.split(",") if key == "SVLEN" else [value]
+            if any(v != "." and not re.fullmatch(r"[+-]?[0-9]{1,10}", v) for v in values):
+                raise ValueError(f"Invalid INFO/{key} in VCF record.")
+            if key == "END":
+                explicit = int(value)
+                if explicit < end:
+                    raise ValueError("VCF END precedes the final reference base.")
+            else:
+                lengths = [int(v) if v != "." else None for v in values]
+                if any(v is not None and abs(v) >= 2**31 for v in lengths):
+                    raise ValueError("SVLEN must be a valid VCF integer")
+    if explicit is not None:
+        end = explicit
+    elif lengths and "<" in alt:
+        # A symbolic deletion consumes sequence after its anchor. An insertion does not.
+        for i, allele in enumerate(alt.split(",")):
+            if allele.startswith("<") and allele.endswith(">") and allele[1:-1].split(":", 1)[0] in {
+                "DEL", "DUP", "INV", "CNV",
+            }:
+                if i >= len(lengths):
+                    raise ValueError("Missing SVLEN entry for a symbolic ALT.")
+                if length := lengths[i]:
+                    end = max(end, pos + abs(length))
+    if end >= 2**31:
+        raise ValueError("VCF reference span exceeds the coordinate range.")
+    return end
 
 
 def parse_info(info: str) -> dict[str, str | bool]:

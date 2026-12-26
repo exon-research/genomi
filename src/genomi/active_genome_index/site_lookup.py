@@ -30,6 +30,9 @@ class _Covered:
         ]
         try:
             for pos, end in merge(*streams, key=lambda row: row[0]):
+                # Older indexes may contain invalid inverted spans. Their anchors
+                # must still reach the ordinary reader for validation.
+                end = max(pos, end)
                 if self.ends and pos <= self.ends[-1] + 1:
                     if end > self.ends[-1]:
                         self.ends[-1] = end

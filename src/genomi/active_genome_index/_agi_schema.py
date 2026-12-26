@@ -12,7 +12,7 @@ from ..runtime.sqlite_support import connect_sqlite, connect_readonly_sqlite
 from .intervals import SPAN_INDEX_SQL
 from .read_scope import check_registered_file
 from .agi_info import merge_info_blocks, pack_info
-from .vcf import SIMPLE_GENE_KEYS, alt_is_reference_only
+from .vcf import alt_is_reference_only
 from .vcf import VcfHeader
 from .vcf import VcfRecord
 from .observations import vcf_call
@@ -497,14 +497,12 @@ class _ReferenceRunCoalescer:
 
 def _record_row(record: VcfRecord) -> tuple[Any, ...]:
     genotype, depth, genotype_quality = record.metrics
-    end, info_genes = _info_end_and_genes(record.info, record.pos, record.ref)
+    end, info_genes = record.end, record.info_genes
     record_kind, observed_alleles = vcf_call(record.ref, record.alt, genotype)
     # An uncarried structural ALT can supply a long INFO/END. That is the
     # event span, not independent reference evidence across its interior.
     if record_kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(record.alt):
         end = record.pos
-    else:
-        end = record.sample_end(end)
     is_variant = record_kind == RECORD_KIND_VARIANT_CALL
     # Reference blocks — the bulk of a WGS gVCF — carry no genes, so skip the
     # json.dumps round-trip for the empty list with a shared literal.
@@ -535,65 +533,6 @@ def _record_row(record: VcfRecord) -> tuple[Any, ...]:
         json.dumps(observed_alleles),
     )
 
-
-def _info_end_and_genes(info: str, pos: int, ref: str) -> tuple[int, list[str]]:
-    fallback_end = pos + max(len(ref), 1) - 1
-    if not info or info == ".":
-        return fallback_end, []
-    end = fallback_end
-    genes: list[str] = []
-    for item in info.split(";"):
-        if "=" not in item:
-            continue
-        key, value = item.split("=", 1)
-        if key == "END":
-            try:
-                end = int(value)
-            except ValueError:
-                end = fallback_end
-            continue
-        if key in SIMPLE_GENE_KEYS:
-            genes.extend(_split_gene_values(value))
-            continue
-        if key == "ANN":
-            for annotation in value.split(","):
-                fields = annotation.split("|")
-                if len(fields) > 3:
-                    genes.extend(_split_gene_values(fields[3]))
-            continue
-        if key == "CSQ":
-            for annotation in value.split(","):
-                fields = annotation.split("|")
-                for field_index in (3, 4):
-                    if len(fields) > field_index:
-                        genes.extend(_split_gene_values(fields[field_index]))
-            continue
-        if key == "EFF":
-            for annotation in value.split(","):
-                if "(" not in annotation or ")" not in annotation:
-                    continue
-                fields = annotation.split("(", 1)[1].split(")", 1)[0].split("|")
-                if len(fields) > 5:
-                    genes.extend(_split_gene_values(fields[5]))
-    return end, _unique_gene_values(genes)
-
-def _split_gene_values(value: str) -> list[str]:
-    return [
-        item.strip()
-        for item in value.replace("&", ",").replace("+", ",").split(",")
-        if item.strip() and item.strip() not in {".", "-"}
-    ]
-
-def _unique_gene_values(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    output = []
-    for value in values:
-        key = value.upper()
-        if key in seen:
-            continue
-        seen.add(key)
-        output.append(value)
-    return output
 
 _RECORD_COLUMNS = (
     "chrom", "chrom_sort", "pos", "end", "rsid", "sample_index", "sample_name", "info_genes", "info",
