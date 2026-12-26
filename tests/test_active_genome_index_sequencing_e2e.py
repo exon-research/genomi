@@ -19,7 +19,7 @@ from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
 from genomi.capabilities.health_markers import catalog as health_marker_catalog
 from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 
 from tests.support.matrix.capability_contract import SOURCE_FORMAT_MATRIX_OPERATIONS
 from tests.support.matrix.clinvar_release import UNOBSERVED_GLA, assert_unassessed_profiles, installed_clinvar_release
@@ -298,6 +298,10 @@ class ActiveGenomeIndexSequencingE2ETests(GenomiRuntimeTestCase):
         summary = run("active_genome_index.summarize")
         stats = summary["active_genome_index"]["stats"]
         self.assertGreaterEqual(stats["variant_records"], 1, summary)
+
+        with self.assertRaises(OperationError) as blocked:
+            run("active_genome_index.query_records", {"regions": [f"1:{pos}"]})
+        self.assertEqual(blocked.exception.code, "out_of_scope_for_input")
 
         callset_qc = run("active_genome_index.classify_callset_qc", {"genome_build": "GRCh37", "scan_records": 100})
         self.assertEqual(callset_qc["status"], "completed", callset_qc)
