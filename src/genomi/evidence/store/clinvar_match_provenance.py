@@ -12,6 +12,7 @@ from ...clinvar_match_model import (
     MATCH_BASIS_LIFTOVER_EXACT_ALLELE as MATCH_BASIS_LIFTOVER_EXACT_ALLELE,
     MATCH_BASIS_LIFTOVER_MULTIALLELIC_ALT as MATCH_BASIS_LIFTOVER_MULTIALLELIC_ALT,
     MATCH_BASIS_MULTIALLELIC_ALT as MATCH_BASIS_MULTIALLELIC_ALT,
+    MATCH_BASIS_TRIMMED_SAMPLE,
     MATCH_BASIS_VALUES as MATCH_BASIS_VALUES,
     evidence_scope_for_match_basis as _evidence_scope_for_match_basis,
 )
@@ -244,7 +245,17 @@ def _write_clinvar_match_rows(
             inferred_clinvar_allele=inferred_clinvar_allele,
             liftover=liftover,
         )
-        allele = candidate_allele_from_match(payload, sample_variant)
+        if row["match_basis"] == MATCH_BASIS_TRIMMED_SAMPLE:
+            # Resolve conflicts and support at the actual indexed observation,
+            # not at the shortened reference record's potentially shifted anchor.
+            allele = sample_variant
+            left = int(row["pos"]) - int(allele["pos"])
+            payload["match_provenance"]["sample_padding"] = {
+                "left_bases": left,
+                "right_bases": len(allele["ref"]) - len(row["ref"]) - left,
+            }
+        else:
+            allele = candidate_allele_from_match(payload, sample_variant)
         if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"]):
             payload["match_provenance"]["locus_issue"] = issue
         handle.write(json.dumps(payload, sort_keys=True) + "\n")

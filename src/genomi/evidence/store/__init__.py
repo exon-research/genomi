@@ -171,10 +171,12 @@ from .clinvar_import import (
     build_clinvar_rsid_index,
     import_clinvar_vcf,
 )
-from .clinvar_match import (
+from .clinvar_join import (
     _clinvar_index_direct_select_sql,
     _write_clinvar_active_genome_index_direct_matches,
-    _write_clinvar_match_rows,
+)
+from .clinvar_match_provenance import _write_clinvar_match_rows
+from .clinvar_match import (
     match_clinvar_variants,
     match_clinvar_variants_from_active_genome_index,
 )

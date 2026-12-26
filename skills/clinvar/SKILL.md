@@ -48,7 +48,7 @@ Materialize ClinVar matches for the selected genome. Use a private
 Find matching source records before ranking, including disagreements,
 repeated observations and unclassified records.
 
-**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `cursor` (string).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `include_trimmed_sample_alleles` (boolean, default false); `cursor` (string).
 
 - Alternatives within each filter are joined by OR. All supplied filters
   must match one source record. Omit filters to inspect every match.
@@ -58,6 +58,13 @@ repeated observations and unclassified records.
 - `condition_terms` matches contiguous words within a label ignoring case
   and punctuation. No synonyms or ontology expansion. A matching label and
   ID may describe different conditions on one record.
+- For a same-build search set `include_trimmed_sample_alleles` to true to
+  also compare called A/C/G/T alleles after removing shared suffix then
+  prefix, keeping both alleles nonempty. A `trimmed_sample_allele` match
+  reports `sample_padding` and the original sample call. Check the ALT
+  index against `genotype_alts` for multiallelic calls. Only the sample
+  allele is shortened. This does not left-align repeats, combine records
+  or add results to candidate scans, exact exports or snapshots.
 - `page.total` counts pairs of sample calls and source rows. Follow
   `continue_match_query` until `page.remaining` is zero.
 - On single-sample VCF or gVCF indexes, compare `sample_call.record_offset`

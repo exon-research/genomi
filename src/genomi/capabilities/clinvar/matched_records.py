@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from ...clinvar_match_model import MATCH_BASIS_TRIMMED_SAMPLE
 from ...evidence.envelope import SCOPED_ANSWER_ONLY, empty_consulted_scope, evidence_present
 from ...evidence.genes import reported_genes
 from ...evidence.store.candidate_calls import sample_identifiers
 from ...evidence.store.clinvar_files import match_manifest, output_lock
 from ...evidence.store.clinvar_records import imported_clinvar_release, iter_clinvar_matches
-from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION
+from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from ...evidence.store.helpers import _clinvar_rsids, _gene_symbols
 from .carried_classifications import variation_link
 from .static_annotation.cache import library_name_for_clinvar
@@ -49,6 +50,7 @@ class Selection:
     """OR within one field, AND across fields on a single ClinVar record."""
 
     filters: dict[str, list[str]]
+    include_trimmed_sample_alleles: bool = False
 
     @classmethod
     def from_params(cls, params: JsonObject) -> Selection:
@@ -60,7 +62,7 @@ class Selection:
             if not values or any(not v.strip() or not _words(v) for v in values):
                 raise ValueError(f"Supply a nonempty list of meaningful {field}.")
             filters[field] = list(dict.fromkeys(v.strip() for v in values))
-        return cls(filters)
+        return cls(filters, params.get("include_trimmed_sample_alleles", False))
 
     def accepts(self, record: JsonObject) -> bool:
         f = self.filters
@@ -128,6 +130,7 @@ def _row(match: JsonObject, number: int) -> JsonObject:
             k: provenance[k]
             for k in (
                 "match_basis",
+                "sample_padding",
                 "evidence_scope",
                 "source_format",
                 "liftover",
@@ -168,12 +171,13 @@ def query_matches(
     path = Path(materialized["output"])
     stats = materialized["stats"]
     rows = []
-    offset = total = count = 0
+    offset = total = count = trimmed = 0
+    rules = CLINVAR_TRIMMED_QUERY_VERSION if selection.include_trimmed_sample_alleles else CLINVAR_MATCH_RULE_SET_VERSION
     with output_lock(path):
         manifest = match_manifest(path)
         if (
             manifest.get("sample_input_id") != agi_snapshot_id
-            or manifest.get("rule_set_version") != CLINVAR_MATCH_RULE_SET_VERSION
+            or manifest.get("rule_set_version") != rules
             or manifest.get("clinvar_evidence") != source
             or manifest.get("stats") != stats
             or manifest.get("max_records") is not None
@@ -184,6 +188,8 @@ def query_matches(
             raise ValueError("ClinVar match identity changed")
         release = imported_clinvar_release(evidence_db, matched=source)
         params = {"agi_id": agi_id, "genome_build": manifest["genome_build"], **selection.filters}
+        if selection.include_trimmed_sample_alleles:
+            params["include_trimmed_sample_alleles"] = True
         identity = [
             session,
             params,
@@ -192,13 +198,17 @@ def query_matches(
             str(evidence_db.resolve()),
             manifest["output_sha256"],
             source,
-            CLINVAR_MATCH_RULE_SET_VERSION,
+            rules,
         ]
         if cursor is not None:
             offset = int(cursor.partition("-")[0])
             if offset <= 0 or cursor != _cursor(offset, identity):
                 raise InvalidMatchCursor
         for count, match in enumerate(iter_clinvar_matches(path), start=1):
+            if match["match_provenance"]["match_basis"] == MATCH_BASIS_TRIMMED_SAMPLE:
+                if not selection.include_trimmed_sample_alleles:
+                    raise ValueError("Unexpected sample padding comparison")
+                trimmed += 1
             if not selection.accepts(match["clinvar"]):
                 continue
             if offset <= total < offset + PAGE_ROWS:
@@ -228,6 +238,7 @@ def query_matches(
             "pass_only": True,
             "filter_fields": manifest["filter_fields"],
             "matched_rows": count,
+            **({"trimmed_sample_matches": trimmed} if selection.include_trimmed_sample_alleles else {}),
             **{
                 k: stats[k]
                 for k in ("scanned_records", "queried_alleles", "matched_alleles", "lift_dropped_alleles")

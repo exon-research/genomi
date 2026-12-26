@@ -115,7 +115,7 @@ def scan_agi_candidates(
 
 
 def _materialize_clinvar_matches(
-    reader: ActiveGenomeIndexReader, resolved: JsonObject, *, operation: str
+    reader: ActiveGenomeIndexReader, resolved: JsonObject, *, operation: str, include_trimmed_sample_alleles: bool = False
 ) -> JsonObject:
     agi_path = reader.agi_path
     if not agi_path.exists():
@@ -126,8 +126,12 @@ def _materialize_clinvar_matches(
     output_path = Path(
         str(resolved.get("matches") or agi_path.with_name(CLINVAR_MATCHES_NAME))
     )
+    if include_trimmed_sample_alleles:
+        # Keep supplemental evidence out of the exact inventory and snapshots.
+        output_path = output_path.with_suffix(".trimmed-query.jsonl")
     return static_annotation.match_static_clinvar_from_active_genome_index(
         reader,
+        include_trimmed_sample_alleles=include_trimmed_sample_alleles,
         evidence_db=_path(resolved, "db"),
         output=output_path,
         genome_build=_str(resolved, "genome_build", "GRCh38"),
@@ -146,7 +150,9 @@ def _clinvar_query_matches(params: JsonObject) -> JsonObject:
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action="reading parsed Active Genome Index artifacts", params=params)
     resolved = _with_context(params, db=True, matches=True, genome_build=True, allow_shared_db_without_vcf=False)
     agi_id, custom_db = evidence_store_target(params, reader)
-    materialized = _materialize_clinvar_matches(reader, resolved, operation=operation)
+    materialized = _materialize_clinvar_matches(
+        reader, resolved, operation=operation, include_trimmed_sample_alleles=selection.include_trimmed_sample_alleles
+    )
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     try:

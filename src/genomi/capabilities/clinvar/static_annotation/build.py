@@ -487,6 +487,7 @@ def match_static_clinvar_from_active_genome_index(
     genome_build: str = "GRCh38",
     force: bool = False,
     operation: str = "clinvar.match_variants",
+    include_trimmed_sample_alleles: bool = False,
     intent: str = "ClinVar matching for this Active Genome Index",
 ) -> dict[str, Any]:
     agi_path = reader.agi_path
@@ -501,6 +502,13 @@ def match_static_clinvar_from_active_genome_index(
     )
     if missing_library is not None:
         return missing_library
+    if include_trimmed_sample_alleles and effective_genome_build != cache_build:
+        return {
+            "status": "source_unavailable",
+            "reason": "same_build_required_for_sample_trimming",
+            "operation": operation,
+            "library": library_name_for_clinvar(effective_genome_build),
+        }
     result = attach_evidence_context(
         match_clinvar_variants_from_active_genome_index(
             reader,
@@ -508,10 +516,15 @@ def match_static_clinvar_from_active_genome_index(
             output_path,
             genome_build=effective_genome_build,
             cache_genome_build=cache_build,
+            include_trimmed_sample_alleles=include_trimmed_sample_alleles,
             force=force,
         ),
         "static",
-        reason="Provenance-marked ClinVar matches should be scanned into a deterministic candidate inventory.",
+        reason=(
+            "Review the sample allele and match basis for each source record."
+            if include_trimmed_sample_alleles
+            else "Provenance-marked ClinVar matches should be scanned into a deterministic candidate inventory."
+        ),
     )
     if compaction:
         result["clinvar_compaction"] = compaction

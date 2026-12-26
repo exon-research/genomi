@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
-from ...clinvar_match_model import match_basis_sql_expression
-from ...coordinates import chromosome_aliases
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
 )
@@ -17,8 +14,9 @@ from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
+from .clinvar_join import _write_clinvar_active_genome_index_direct_matches
 from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
-from .constants import CLINVAR_MATCH_RULE_SET_VERSION
+from .constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from .helpers import (
     _is_passing_filter,
     _iter_vcf_record_groups,
@@ -38,7 +36,6 @@ from .clinvar_match_provenance import (
     MATCH_BASIS_LIFTOVER_EXACT_ALLELE,
     MATCH_BASIS_LIFTOVER_MULTIALLELIC_ALT,
     MATCH_BASIS_MULTIALLELIC_ALT,
-    _write_clinvar_match_rows,
     build_clinvar_match_payload,
 )
 
@@ -275,6 +272,7 @@ def match_clinvar_variants_from_active_genome_index(
     max_evidence_per_allele: int | None = None,
     batch_size: int = 25_000,
     force: bool = False,
+    include_trimmed_sample_alleles: bool = False,
 ) -> dict[str, Any]:
     agi_path = reader.agi_path
     evidence_db = Path(evidence_db)
@@ -289,6 +287,8 @@ def match_clinvar_variants_from_active_genome_index(
 
     cache_build = cache_genome_build or genome_build
     cross_build = cache_build != genome_build
+    if include_trimmed_sample_alleles and cross_build:
+        raise ValueError("Sample padding comparison requires a same-build release.")
 
     require_separate_output(output_path, agi_path, evidence_db)
     output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -299,7 +299,7 @@ def match_clinvar_variants_from_active_genome_index(
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
-        "rule_set_version": CLINVAR_MATCH_RULE_SET_VERSION,
+        "rule_set_version": CLINVAR_TRIMMED_QUERY_VERSION if include_trimmed_sample_alleles else CLINVAR_MATCH_RULE_SET_VERSION,
         "input_active_genome_index": file_metadata(agi_path),
         "sample_input_id": reader.readiness["agi_snapshot_id"],
         "evidence_db": str(evidence_db),
@@ -377,6 +377,7 @@ def match_clinvar_variants_from_active_genome_index(
             genome_build=cache_build,
             max_evidence_per_allele=max_evidence_per_allele,
             source_format=staged.get("source_format"),
+            include_trimmed_sample_alleles=include_trimmed_sample_alleles,
             cross_build=cross_build,
             sample_build=genome_build,
         )
@@ -405,171 +406,3 @@ def match_clinvar_variants_from_active_genome_index(
             reason="Active Genome Index ClinVar matches include explicit provenance and can be summarized into deterministic candidate inventory.",
         ),
     }
-
-
-def _write_clinvar_active_genome_index_direct_matches(
-    reader: ActiveGenomeIndexReader,
-    connection: sqlite3.Connection,
-    handle: Any,
-    *,
-    pass_only: bool,
-    max_records: int | None,
-    genome_build: str,
-    max_evidence_per_allele: int | None,
-    source_format: str | None,
-    cross_build: bool = False,
-    sample_build: str | None = None,
-) -> dict[str, int]:
-    # Resolve spelling once per contig, not per allele. A mixed release may
-    # contain multiple valid spellings of one contig, each with distinct evidence.
-    chromosomes = reader.staged_clinvar_chromosomes(connection, cross_build=cross_build)
-    if not _stage_chromosome_matches(connection, chromosomes, genome_build):
-        return {"matched_alleles": 0, "written_records": 0}
-    joined_sql = _clinvar_index_direct_select_sql(cross_build=cross_build)
-    if cross_build:
-        # The cross-build CTE reads from a pre-populated temp table that
-        # ignores pass_only / max_records; those were already applied while
-        # staging the lifted rows.
-        selection_params: tuple[Any, ...] = ()
-    else:
-        selection_params = (max_records,) if max_records is not None else ()
-    params = (*selection_params, genome_build)
-    # Materialization normally needs every matching record. Rank within
-    # each observed allele only when the caller requested a sample.
-    order = "imported_at desc, clinvar_id, allele_id, chrom, ref, alt, clinvar_info_json"
-    selection = f"select * from clinvar_joined order by batch_id, {order}"
-    if max_evidence_per_allele is not None:
-        params = (*params, max_evidence_per_allele)
-        selection = f"""
-        select * from (
-            select
-                row_number() over (partition by batch_id order by {order}) as evidence_rank,
-                *
-            from clinvar_joined
-        )
-        where evidence_rank <= ?
-        order by batch_id, evidence_rank
-        """
-    rows = connection.execute(
-        f"""
-        {reader.clinvar_match_records_cte_sql(pass_only=pass_only, max_records=max_records, cross_build=cross_build)},
-        clinvar_joined as (
-            {joined_sql}
-        )
-        {selection}
-        """,
-        params,
-    )
-    with reader.locus_genotypes() as panel:
-        return _write_clinvar_match_rows(
-            handle,
-            rows,
-            panel=panel,
-            sample_build=sample_build,
-            cache_build=genome_build if cross_build else None,
-            default_source_format=source_format,
-        )
-
-
-def _stage_chromosome_matches(
-    connection: sqlite3.Connection, chromosomes: list[str], genome_build: str,
-) -> bool:
-    """Retain only aliases present in this library, with one row per spelling pair."""
-    connection.execute("drop table if exists temp.clinvar_chromosome_matches")
-    connection.execute(
-        """create temp table clinvar_chromosome_matches (
-               sample text not null, reference text not null, primary key (sample, reference)
-           ) without rowid"""
-    )
-    aliases = [(chrom, alias) for chrom in chromosomes for alias in chromosome_aliases(chrom)]
-    connection.executemany(
-        """insert into temp.clinvar_chromosome_matches
-           select ?, ? where exists (
-               select 1 from clinvar_variants where chrom = ? and genome_build = ?
-           )""",
-        ((chrom, alias, alias, genome_build) for chrom, alias in aliases),
-    )
-    return connection.execute("select 1 from temp.clinvar_chromosome_matches limit 1").fetchone() is not None
-
-
-def _clinvar_index_direct_select_sql(*, cross_build: bool = False) -> str:
-    match_basis = match_basis_sql_expression("r.clinvar_match_mode", cross_build=cross_build)
-    where = """
-              and cv.chrom = names.reference
-              and cv.pos = r.pos
-              and cv.alt = r.clinvar_match_alt
-              and (
-                  (r.record_kind = 'array_call'
-                   and upper(cv.ref) in ('A', 'C', 'G', 'T')
-                   and upper(cv.alt) in ('A', 'C', 'G', 'T'))
-                  or (r.record_kind = 'variant_call' and cv.ref = r.ref)
-              )
-              and cv.genome_build = ?
-        """
-    if cross_build:
-        # In cross-build mode r.chrom / r.pos are the lifted coords (used by
-        # the JOIN); the sample's native coords ride along on
-        # sample_chrom_original / sample_pos_original.
-        sample_chrom_select = "r.sample_chrom_original as sample_chrom"
-        sample_pos_select = "r.sample_pos_original as sample_pos"
-        lifted_columns_select = (
-            ", r.chrom as lifted_chrom, r.pos as lifted_pos"
-        )
-    else:
-        sample_chrom_select = "r.chrom as sample_chrom"
-        sample_pos_select = "r.pos as sample_pos"
-        lifted_columns_select = ", null as lifted_chrom, null as lifted_pos"
-    return f"""
-            select
-                r.clinvar_batch_id as batch_id,
-                {match_basis} as match_basis,
-                {sample_chrom_select},
-                {sample_pos_select},
-                r.rsid as sample_rsid,
-                r.ref as sample_ref,
-                case
-                    when r.record_kind = 'array_call' then r.alt
-                    else r.clinvar_match_alt
-                end as sample_alt,
-                case when r.record_kind = 'array_call' then cv.ref else null end as inferred_clinvar_ref,
-                case when r.record_kind = 'array_call' then cv.alt else null end as inferred_clinvar_alt,
-                r.qual as sample_qual,
-                r.filter as sample_filter,
-                r.genotype_filter as genotype_filter,
-                r.sample_index as sample_index,
-                r.sample_name as sample_name,
-                r.genotype as genotype,
-                r.depth as depth,
-                r.genotype_quality as genotype_quality,
-                r.agi_record_offset,
-                r.ref as agi_record_ref,
-                r.alt as agi_record_alt,
-                r.format as agi_record_format,
-                r.genotype as agi_record_genotype,
-                r.record_kind as agi_record_kind,
-                r.observed_alleles as agi_record_observed_alleles,
-                agi_info_text(r.info) as agi_record_info,
-                null as source_format,
-                cv.chrom as chrom,
-                cv.pos as pos,
-                cv.ref as ref,
-                cv.alt as alt,
-                cv.genome_build as genome_build,
-                cv.clinvar_id as clinvar_id,
-                cv.allele_id as allele_id,
-                cv.clinical_significance as clinical_significance,
-                cv.review_status as review_status,
-                cv.conditions as conditions,
-                cv.raw_info_json as clinvar_info_json,
-                cv.gene_info as gene_info,
-                cv.hgvs as hgvs,
-                cv.source_path as source_path,
-                cv.source_version as source_version,
-                cv.imported_at as imported_at
-                {lifted_columns_select}
-            from selected_records r
-            join temp.clinvar_chromosome_matches names on names.sample = r.chrom
-            cross join clinvar_variants as cv
-            where 1 = 1
-              {where}
-        """

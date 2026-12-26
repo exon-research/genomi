@@ -245,6 +245,11 @@
             },
             "description": "Exact dbSNP identifiers reported by ClinVar."
           },
+          "include_trimmed_sample_alleles": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also look up carried sample alleles after removing unchanged flanks on the same build. Retains the original call. No left alignment or haplotype reconstruction."
+          },
           "cursor": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,17}-[a-f0-9]{64}$",
