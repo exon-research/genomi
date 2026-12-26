@@ -700,14 +700,18 @@ def _warnings(
     return warnings
 
 
-def _next_actions(mode: str, *, target: dict[str, Any], context_scope: str) -> list[dict[str, Any]]:
+def _next_actions(
+    mode: str, *, target: dict[str, Any], context_scope: str, agi_id: str | None, requires_db: bool,
+) -> list[dict[str, Any]]:
     actions = []
+    selector = {"agi_id": agi_id} if agi_id else {"include_active_genome_index": False}
     for gene in target.get("genes") or []:
         actions.append(
             {
                 "operation": "variant.gather_gene_context",
-                "params": {"gene": gene, "genome_build": target.get("genome_build")},
-                "reason": "refresh gene-level ClinVar, sample-match, and reviewed-source context",
+                "params": {"gene": gene, "genome_build": target.get("genome_build"), **selector},
+                **({"required_params": ["db"]} if requires_db else {}),
+                "reason": "refresh gene-level ClinVar and reviewed-source context in the selected scope",
             }
         )
     if context_scope == "active_genome_index_selected":
@@ -729,7 +733,8 @@ def _next_actions(mode: str, *, target: dict[str, Any], context_scope: str) -> l
         actions.append(
             {
                 "operation": "research.query",
-                "params": {"target_type": "gene", "gene": gene},
+                "params": {"target_type": "gene", "gene": gene, "scope": "shared", "genome_build": target.get("genome_build")},
+                **({"required_params": ["db"]} if requires_db else {}),
                 "reason": "separate hereditary cancer source support from somatic cancer-gene context before final synthesis",
             }
         )

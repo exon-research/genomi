@@ -4,7 +4,7 @@ from ...capabilities.research import intent_research
 from ...evidence import research_scope_choices
 from ...runtime import context as runtime_context
 from ...runtime.paths import shared_evidence_db_path
-from .agi_access import require_session_access
+from .agi_access import _approval_error, require_session_access, resolve_agi_record
 from .coerce import (
     _approved_research_db, _bool, _int, _optional_path, _path, _require_context_value,
     _standalone_research_db, _str, _target_kwargs, _with_context,
@@ -36,11 +36,17 @@ def _fetch_source_records(params: JsonObject) -> JsonObject:
 def _evidence_packet(params: JsonObject) -> JsonObject:
     selected = _approved_research_db(params)
     resolved = _with_context(params, db=True, genome_build=True, allow_shared_db_without_vcf=not selected)
+    database = _path(resolved, "db").resolve()
+    record = resolve_agi_record(resolved, require_approved=True) if selected else None
+    if selected and (not record or _path(record, "evidence_db").resolve() != database):
+        raise _approval_error("reading the selected genome's research")
     return intent_research.evidence_packet(
-        _path(resolved, "db"),
+        database,
         _str(resolved, "target_type"),
         **_target_kwargs(resolved),
         scope=None if selected else "shared",
+        agi_id=record["agi_id"] if record else None,
+        requires_db=database != shared_evidence_db_path().resolve(),
         source_id=resolved.get("source_id"),
         limit=_int(resolved, "limit", 20),
     )

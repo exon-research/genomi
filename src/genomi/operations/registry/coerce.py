@@ -289,8 +289,10 @@ def _standalone_research_db(params: JsonObject) -> bool:
     db = _optional_path(params, "db")
     if db is None:
         return False
-    active = runtime_context.active_accessible_agi_record() or {}
-    registered = _optional_path(active, "evidence_db")
+    from .agi_access import resolve_agi_record
+
+    selected = resolve_agi_record(params, require_approved=True) or {}
+    registered = _optional_path(selected, "evidence_db")
     return registered is None or db.resolve() != registered.resolve()
 
 
@@ -307,7 +309,9 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
     if operation_name == "prs.check_score_overlap" and parameter == "offset" and "cursor" in params:
         return _SKIP_DEFAULT
     if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":
-        if not params.get("matches") and _standalone_research_db(params):
+        if params.get("include_active_genome_index") is False:
+            return "GRCh38"
+        if not any(params.get(key) for key in ("matches", "agi_id", "include_active_genome_index")) and _standalone_research_db(params):
             return "GRCh38"
     if operation_name == "research.query" and parameter == "genome_build":
         if params.get("scope") != "private" or _standalone_research_db(params):

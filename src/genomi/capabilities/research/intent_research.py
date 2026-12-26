@@ -99,6 +99,8 @@ def evidence_packet(
     genome_build: str = "GRCh38",
     source_id: str | None = None,
     scope: str | None = "shared",
+    agi_id: str | None = None,
+    requires_db: bool = True,
     limit: int = 20,
 ) -> dict[str, Any]:
     payload = prepare_investigation_packet(
@@ -115,6 +117,8 @@ def evidence_packet(
         genome_build=genome_build,
         source_id=source_id,
         scope=scope,
+        agi_id=agi_id,
+        requires_db=requires_db,
         limit=limit,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
@@ -592,6 +596,7 @@ def risk_investigation_context(
     limit: int = 25,
     search_stored_research: bool = True,
     approved_agi_source_kind: str | None = None,
+    requires_db: bool = True,
 ) -> dict[str, Any]:
     payload = prepare_risk_investigation(
         evidence_db,
@@ -607,6 +612,7 @@ def risk_investigation_context(
         limit=limit,
         search_stored_research=search_stored_research,
         approved_agi_source_kind=approved_agi_source_kind,
+        requires_db=requires_db,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
     payload["evidence_context"] = evidence_context(

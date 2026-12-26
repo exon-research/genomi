@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...capabilities.clinvar.actions import refresh_matches_action
 from ...evidence import envelope as _env
 from ...evidence.store.clinvar_files import match_manifest
 from ...evidence.store.clinvar_release import clinvar_library_for_build, installed_release, stored_release
@@ -178,5 +179,9 @@ def stale_context(
             personal_context=_env._personal_context(uses_personal_dna=personal, source="active_genome_index" if personal else None),
             observations={"installed_release": installed, "stale_releases": stale, "incomplete_matches": incomplete},
             guidance=["stale_clinvar_evidence:refresh_before_reporting_classifications"],
+            next_actions=(
+                [refresh_matches_action(agi_id=sample_scope.agi_id, genome_build=build)]
+                if personal and sample_scope.agi_id else []
+            ),
         ),
     }

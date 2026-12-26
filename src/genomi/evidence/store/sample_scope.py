@@ -14,6 +14,8 @@ class SampleEvidenceScope:
     agi_path: Path | None = None
     agi_snapshot_id: str | None = None
     approved_store: bool = False
+    # For follow-up requests only. Stored evidence still has to match the exact revision.
+    agi_id: str | None = None
 
     @property
     def private_store(self) -> bool:

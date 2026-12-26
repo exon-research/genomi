@@ -143,9 +143,9 @@ def _operation_reads_active_genome_index(operation: str, params: JsonObject) -> 
         return True
     if params.get("matches") or params.get("db") or params.get("include_known_active_genome_indexes"):
         return True
+    if operation in {"variant.gather_gene_context", "variant.gather_allele_context"}:
+        return bool(params.get("agi_id") or params.get("include_active_genome_index", True))
     if operation in {
-        "variant.gather_gene_context",
-        "variant.gather_allele_context",
         "active_genome_index.move_originals",
         "active_genome_index.migrate",
         "active_genome_index.archive_originals",

@@ -70,13 +70,26 @@ when other Genomi capabilities can contribute orthogonal evidence to the same
 question. Returning "cannot answer" while applicable capabilities remain
 unexamined is a host-agent failure mode.
 
+## Choosing evidence for a gene or allele
+
+For a public question, set `include_active_genome_index=false` on either gather
+operation. This excludes personal matches and sample rows even in an approved
+session. Omit `agi_id` and `matches` for a public request. Use `agi_id` on its own
+to return to one approved profile, or set `include_active_genome_index=true`
+to require the selected profile. Without a selector, a gather still uses an
+approved profile when available unless given a standalone store.
+
+A follow-up with `required_params` needs the indicated inputs from the original
+request. Supply the same local store when `db` is required. An unfilled
+`missing_inputs` hint describes an optional future step.
+
 ## Tools
 
 ### variant.gather_allele_context
 
 **Use when**: The agent needs a consolidated context pack for one exact allele before interpreting or reporting it.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session); `population_source` (string); `population` (string).
 
 **Result semantics**: Combines stored sample/static/population/research evidence; missing sections are facts for the agent to interpret.
 
@@ -84,7 +97,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: a selected gene needs existing sample, ClinVar, and reviewed-research context before synthesis.
 
-**Params**: `gene` (string, required); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `gene` (string, required); `agi_id` (string, session); `include_active_genome_index` (boolean, session); `db` (path, session); `matches` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Result semantics**: Combines stored gene-scoped sample, static, and reviewed research evidence; absence of a section is not negative evidence by itself.
 

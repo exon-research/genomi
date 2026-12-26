@@ -847,7 +847,7 @@ def _next_actions(query: dict[str, Any], *, mode: str, direct: bool) -> list[dic
         actions.append(
             {
                 "operation": "variant.gather_gene_context",
-                "params": {"gene": query["genes"][0]},
+                "params": {"gene": query["genes"][0], "include_active_genome_index": False},
                 "reason": "refresh deterministic gene-level context after source review",
             }
         )

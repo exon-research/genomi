@@ -51,6 +51,7 @@ def prepare_risk_investigation(
     limit: int = 25,
     search_stored_research: bool = True,
     approved_agi_source_kind: str | None = None,
+    requires_db: bool = True,
 ) -> dict[str, Any]:
     """Prepare a source-review plan and optional Active Genome Index context for disease/cancer risk questions."""
     bounded_limit = max(1, min(int(limit or 25), 200))
@@ -80,7 +81,9 @@ def prepare_risk_investigation(
         "genome_build": genome_build,
     }
     if matches_path is not None and not matches_path.exists():
-        return _materialization_incomplete_response(target, mode=mode, genome_build=genome_build)
+        return _materialization_incomplete_response(
+            target, mode=mode, genome_build=genome_build, agi_id=research_scope.agi_id,
+        )
 
     context_scope = "active_genome_index_selected" if matches_path is not None else "public_only"
     if matches_path is None:
@@ -147,7 +150,9 @@ def prepare_risk_investigation(
         "gene_context": gene_context,
         "active_genome_index_evidence": active_candidates,
         "record_research_templates": _record_research_templates(target),
-        "next_actions": _next_actions(mode, target=target, context_scope=context_scope),
+        "next_actions": _next_actions(
+            mode, target=target, context_scope=context_scope, agi_id=research_scope.agi_id, requires_db=requires_db,
+        ),
         "evidence_context": evidence_context(
             "research",
             reason="Risk investigation guidance is ready; record reviewed public findings before user-facing interpretation.",
@@ -182,6 +187,7 @@ def _materialization_incomplete_response(
     *,
     mode: str,
     genome_build: str,
+    agi_id: str | None,
 ) -> dict[str, Any]:
     context_scope = "active_genome_index_selected"
     clinvar_library = _clinvar_library_for_build(genome_build)
@@ -207,7 +213,10 @@ def _materialization_incomplete_response(
     next_actions = [
         {
             "operation": "clinvar.scan_candidates",
-            "params": {"genome_build": genome_build},
+            **(
+                {"params": {"genome_build": genome_build, "agi_id": agi_id}}
+                if agi_id else {"missing_inputs": ["agi_id"]}
+            ),
             "materializes": "clinvar_candidate_inventory",
             "uses_active_genome_index": True,
         }
@@ -419,7 +428,7 @@ def _genome_verification_actions(target: dict[str, Any], approved_agi_source_kin
         {
             "action": "read_reported_variant_from_genome",
             "operation": "variant.resolve",
-            "missing_inputs": ["rsid_or_exact_allele_of_the_reported_variant"],
+            "missing_inputs": ["agi_id", "rsid_or_exact_allele_of_the_reported_variant"],
         }
     ]
     genes = list(target.get("genes") or [])
@@ -428,7 +437,8 @@ def _genome_verification_actions(target: dict[str, Any], approved_agi_source_kin
             {
                 "action": "find_genome_variants_in_named_genes",
                 "operation": "variant.find_gene_variants",
-                "params": {"genes": genes},
+                "missing_inputs": ["agi_id"],
+                "target": {"genes": genes},
             }
         )
     return actions

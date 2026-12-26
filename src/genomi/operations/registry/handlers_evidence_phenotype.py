@@ -130,6 +130,9 @@ def _risk_context(resolved: JsonObject, research_scope: SampleEvidenceScope) -> 
         topic=resolved.get("topic"),
         matches=_optional_path(resolved, "matches"),
         research_scope=research_scope,
+        requires_db=(
+            not research_scope.private_store and _path(resolved, "db").resolve() != shared_evidence_db_path().resolve()
+        ),
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         limit=_int(resolved, "limit", 25),
         search_stored_research=_bool(resolved, "search_stored_research", True),

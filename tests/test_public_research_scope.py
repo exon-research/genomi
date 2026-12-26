@@ -140,3 +140,92 @@ class PublicResearchScopeTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.assertEqual(conflict["status"], "invalid_params")
         self.assertNotIn("sample_gene_match_count", str(conflict))
         self.assertNotIn(matches, str(conflict))
+
+    def test_public_operations_keep_gathers_public_with_an_approved_profile(self):
+        self.install_earlier_release()
+        profile = self.parse(fx.GENOME)
+        self.tool("clinvar.match_variants")
+        locus = {"chrom": "1", "pos": 1000, "ref": "A", "alt": "G"}
+        self.tool("active_genome_index.classify_genotype_support", **locus)
+        plan = self.tool(RISK, gene="GENEA", include_active_genome_index=False)
+        for hint in plan["evidence_envelope"]["next_actions"]:
+            self.assertIn("agi_id", hint["missing_inputs"])
+            self.assertNotIn("params", hint)
+        hpo = self.tool(
+            "phenotype.compare_gene_hpo_evidence", genes=["GENEA", "GENEB"], phenotypes=["test-only"],
+            use_hpo_annotations=False, search_stored_research=False,
+        )
+        actions = [
+            next(a for a in source["next_actions"] if a["operation"] == "variant.gather_gene_context")
+            for source in (plan, hpo if "next_actions" in hpo else hpo["evidence_envelope"])
+        ]
+        for target in (GENE, {"target_type": "variant", **locus}):
+            packet = self.research(PACKET, **target, genome_build="GRCh37")
+            actions.append(next(a for a in packet["available_operations"] if a["tool"].startswith("variant.gather_")))
+            self.assertEqual(actions[-1]["params"]["genome_build"], "GRCh37")
+        for action in actions:
+            params = action["params"]
+            self.assertIs(params["include_active_genome_index"], False)
+            name = action.get("tool") or action["operation"]
+            result = self.tool(name, **params)
+            self.assertNotIn("agi_snapshot_id", result)
+            self.assertNotIn(profile["agi_id"], json.dumps(result))
+            if "sample_matches" in result:
+                self.assertIsNone(result["sample_matches"])
+            if "private_sample_context" in result:
+                self.assertEqual(result["private_sample_context"]["genotype_support"]["count"], 0)
+        public = self.tool("variant.gather_allele_context", **locus, db=profile["evidence_db"], include_active_genome_index=False)
+        self.assertEqual(public["private_sample_context"]["genotype_support"]["count"], 0)
+        self.assertNotIn("agi_snapshot_id", public)
+
+    def test_personal_followups_bind_the_original_approved_profile(self):
+        self.install_earlier_release()
+        original = self.parse(fx.GENOME)
+        missing = self.tool(RISK, gene="GENEA", include_active_genome_index=True)
+        scan = next(a for a in missing["next_actions"] if a["operation"] == "clinvar.scan_candidates")
+        self.assertEqual(scan["params"]["agi_id"], original["agi_id"])
+        self.tool("clinvar.match_variants")
+        active = self.tool(RISK, gene="GENEA", include_active_genome_index=True)
+        gather = "variant.gather_gene_context"
+        plan = next(a for a in active["next_actions"] if a["operation"] == gather)
+        packet = self.research(PACKET, db=original["evidence_db"], **GENE)
+        action = next(a for a in packet["available_operations"] if a["tool"] == gather)
+        self.assertEqual(plan["params"], action["params"])
+        self.assertNotIn("required_params", action)
+        self.assertEqual(action["params"]["agi_id"], original["agi_id"])
+        second = self.parse(fx.OTHER_GENOME)
+        self.assertNotEqual(second["agi_id"], original["agi_id"])
+        result = self.tool(gather, **action["params"])
+        self.assertEqual(result["agi_snapshot_id"], original["agi_snapshot_id"])
+        self.assertEqual(result["sample_matches"]["total_records"], 1)
+        implicit = self.tool(gather, gene="GENEA")
+        self.assertEqual(implicit["agi_snapshot_id"], second["agi_snapshot_id"])
+        self.tool("active_genome_index.revoke_access", agi_id=original["agi_id"])
+        denied = self.tool(gather, error=True, **action["params"])
+        self.assertEqual(denied["status"], "active_genome_index_approval_required")
+        self.assertEqual(self.tool(gather, gene="GENEA")["agi_snapshot_id"], second["agi_snapshot_id"])
+
+    def test_explicit_gather_scope_handles_user_stores_and_conflicts(self):
+        gather = "variant.gather_gene_context"
+        denied = self.tool(gather, gene="GENEA", include_active_genome_index=True, error=True)
+        self.assertNotIn("agi_snapshot_id", denied)
+        self.install_earlier_release()
+        profile = self.parse(fx.GENOME)
+        self.tool("clinvar.match_variants")
+        db = str(self.genomi_home / "external.sqlite")
+        self.mixed_store(db)
+        plan = self.tool(RISK, db=db, gene="GENEA")
+        packet = self.research(PACKET, db=db, **GENE)
+        for action in (
+            next(a for a in plan["next_actions"] if a["operation"] == gather),
+            next(a for a in packet["available_operations"] if a["tool"] == gather),
+        ):
+            self.assertEqual(action["required_params"], ["db"])
+            self.assertNotIn(db, json.dumps(action))
+            public = self.tool(gather, db=db, **action["params"])
+            self.assertNotIn("agi_snapshot_id", public)
+            self.assertIn("amberstone", json.dumps(public))
+            self.assertNotIn("violetstone", json.dumps(public))
+        for extra in ({"agi_id": profile["agi_id"]}, {"matches": profile["matches"]}):
+            conflict = self.tool(gather, gene="GENEA", include_active_genome_index=False, error=True, **extra)
+            self.assertEqual(conflict["status"], "invalid_params")
