@@ -90,17 +90,28 @@ def record_completed_call(
         return
 
 
-def completed_call_result_sha256(
-    operation: str, params: object, *, agi: AgiCallScope | None, root: str | Path | None = None
-) -> str | None:
-    """The digest of the latest result this chat got for this operation, these parameters and this genome, if it ran."""
+class CompletedCall(NamedTuple):
+    agi: AgiCallScope | None
+    input_digest: str
+    output_digest: str
+
+
+def latest_completed_call(
+    operation: str, params: object, *, root: str | Path | None = None
+) -> CompletedCall | None:
+    """Use chronological order when the same query has both public and genome results."""
     try:
-        wanted = call_sha256(operation, params, agi).encode("ascii")
+        approved = approved_call_scope()
+        wanted = {call_sha256(operation, params, scope).encode("ascii"): scope
+                  for scope in ((approved, None) if approved else (None,))}
         lines = _path(root).read_bytes().splitlines()
     except (OSError, TypeError, ValueError, RecursionError):
         return None
     for line in reversed(lines):
         recorded = line.split()
-        if len(recorded) == 2 and recorded[0] == wanted and len(recorded[1]) == 64:
-            return recorded[1].decode("ascii", "replace")
+        if len(recorded) != 2 or recorded[0] not in wanted:
+            continue
+        query, result = recorded
+        if len(result) == 64 and all(c in b"0123456789abcdef" for c in result):
+            return CompletedCall(wanted[query], query.decode("ascii"), result.decode("ascii"))
     return None

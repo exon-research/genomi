@@ -183,3 +183,22 @@ def test_failure_to_verify_a_private_pin_does_not_create_a_public_receipt(chat):
         patch.setattr(table, "approved_call_scope", unavailable)
         assert call_operation("variant.resolve", RS42["params"])
     assert refusal(evidence_links=[RS42]) == "evidence_link_call_not_completed_in_this_session"
+
+
+def test_most_recent_eligible_identity_wins_when_a_call_switches_between_public_and_private(chat):
+    parse("alice.vcf", "Alice")
+    call_operation("variant.resolve", RS42["params"])
+    private = write(evidence_links=[RS42])["entry"]["evidence_links"][0]
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True, "read_targets": {"rsids": ["rs7"]}})
+    response = call_operation("variant.resolve", RS42["params"])
+    assert response["genome_not_read"]["reason"] == "outside_approved_read_targets"
+    project = {"scope": "project", "entry_type": "observation", "content": "Public record.", "evidence_links": [RS42]}
+    public = call_operation("journal.append_entry", project)["entry"]["evidence_links"][0]
+    assert public["genome_not_read"] is True
+    assert public["input_digest"] != private["input_digest"]
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True})
+    call_operation("variant.resolve", RS42["params"])
+    assert write(evidence_links=[RS42])["entry"]["evidence_links"][0]["input_digest"] == private["input_digest"]
+    with pytest.raises(OperationError) as error:
+        call_operation("journal.append_entry", project)
+    assert error.value.code == "private_evidence_not_allowed"

@@ -167,17 +167,16 @@ def _normalize_link(link: JsonObject) -> JsonObject:
 
 def _completed_call(operation: str, params: JsonObject) -> JsonObject:
     """The digests of the call this chat completed, for the genome it may read or for no genome."""
-    from ....runtime.context.session_calls import approved_call_scope, call_sha256, completed_call_result_sha256
+    from ....runtime.context.session_calls import latest_completed_call
 
-    for agi in dict.fromkeys((approved_call_scope(), None)):
-        result_sha256 = completed_call_result_sha256(operation, params, agi=agi)
-        if result_sha256 is not None:
-            return _drop_none({
-                "input_digest": call_sha256(operation, params, agi),
-                "output_digest": result_sha256,
-                "read_agi_id": agi.agi_id if agi else None,
-                "read_agi_snapshot_id": agi.agi_snapshot_id if agi else None,
-            })
+    receipt = latest_completed_call(operation, params)
+    if receipt:
+        return _drop_none({
+            "input_digest": receipt.input_digest,
+            "output_digest": receipt.output_digest,
+            "read_agi_id": receipt.agi.agi_id if receipt.agi else None,
+            "read_agi_snapshot_id": receipt.agi.agi_snapshot_id if receipt.agi else None,
+        })
     raise JournalError(
         "evidence_link_call_not_completed_in_this_session",
         "No call of this operation with these params has returned evidence in this chat for the genome it may read.",
