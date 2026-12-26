@@ -54,8 +54,6 @@ def _clinvar_match(params: JsonObject) -> JsonObject:
 
 
 def _clinvar_scan(params: JsonObject) -> JsonObject:
-    if params.get("agi_id") and params.get("agi_path"):
-        raise OperationError("invalid_params", "Choose one Active Genome Index by agi_id or agi_path.")
     if "cursor" in params and (not params["cursor"] or params.get("force") or params.get("output")):
         raise OperationError("invalid_params", "Use a nonempty cursor without force or output to continue a scan.")
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action="reading parsed Active Genome Index artifacts", params=params)

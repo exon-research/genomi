@@ -169,6 +169,36 @@ class AncestryCapabilityTests(unittest.TestCase):
         self.assertAlmostEqual(half["pca_projection"]["component_scores"]["PC1"], reference_pc1, places=6)
         self.assertIn("EUR", [group["label"] for group in half["nearest_reference_groups"][:2]])
 
+    def test_overlap_action_projects_the_requested_profile_with_the_same_policy(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=20)
+        self._write_indexed_vcf("partial.vcf", markers, usable_count=13)
+        target = runtime_context.active_agi_record()
+        self._write_indexed_vcf("complete.vcf", markers, usable_count=20)
+        current = runtime_context.active_agi_record()
+        settings = {"min_ancestry_overlap": 0.625, "moderate_ancestry_overlap": 0.7,
+                    "high_ancestry_overlap": 0.9}
+        request = dict(settings, agi_path=target["agi_path"], genome_build="hg38")
+        overlap = call_operation("ancestry.check_sample_overlap", request)
+        self.assertEqual(overlap["sample_qc"]["marker_overlap_quality"], "low")
+        action, = overlap["next_actions"]
+        self.assertEqual([action], overlap["evidence_envelope"]["next_actions"])
+        self.assertEqual(action["operation"], "ancestry.project_pca")
+        self.assertEqual(action["params"], dict(settings, agi_id=target["agi_id"], genome_build="GRCh38"))
+        projection = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
+        self.assertEqual(projection["sample_qc"], overlap["sample_qc"])
+        self.assertEqual(projection["pca_projection"]["used_marker_count"], 13)
+        self.assertEqual(call_operation(action["operation"])["pca_projection"]["used_marker_count"], 20)
+        estimate = call_operation("ancestry.estimate_population_context", action["params"])
+        self.assertEqual(estimate["pca_projection"], projection["pca_projection"])
+        self.assertEqual(runtime_context.active_agi_record()["agi_id"], current["agi_id"])
+        with self.assertRaises(OperationError) as mixed:
+            call_operation(action["operation"], dict(action["params"], agi_path=current["agi_path"]))
+        self.assertEqual(mixed.exception.code, "invalid_params")
+        runtime_context.revoke_agi_access(agi_id=target["agi_id"])
+        with self.assertRaises(OperationError) as refused:
+            call_operation(action["operation"], action["params"])
+        self.assertEqual(refused.exception.code, "active_genome_index_approval_required")
+
     def test_projection_floor_and_quality_grades_are_independent_and_scoped(self) -> None:
         markers = self._install_synthetic_panel(marker_count=20)
         self._write_indexed_vcf("sample_floor.vcf", markers, usable_count=10)

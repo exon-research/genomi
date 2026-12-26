@@ -22,7 +22,7 @@ from ...capabilities.prs.term_export import TermExport, TermExportError
 from ...capabilities.prs.term_paging import InvalidTermCursor, validate_cursor
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import approved_agi_id, open_agi
 from .coerce import (
     _bool,
     _int,
@@ -65,6 +65,7 @@ def _ancestry_check_sample_overlap(params: JsonObject) -> JsonObject:
         return missing
     return ancestry_overlap.check_sample_overlap(
         agi_reader,
+        agi_id=approved_agi_id(params, agi_reader),
         genome_build=genome_build,
     )
 
@@ -279,17 +280,6 @@ def _prs_build_source_context(_: JsonObject) -> JsonObject:
     return prs_source_context.build_source_context()
 
 
-def _approved_score_target(params: JsonObject, agi_reader: ActiveGenomeIndexReader) -> str:
-    """Identify the approved reader's target without disclosing its local path."""
-    run = resolve_agi_record(params, require_approved=True)
-    if not run:
-        raise OperationError("active_genome_index_approval_required", "Approve this genome before reviewing the score.")
-    snapshot = agi_reader.verified_snapshot_id or agi_reader.readiness.get("agi_snapshot_id")
-    if not snapshot or run.get("agi_snapshot_id") != snapshot:
-        raise OperationError("invalid_params", "The genome changed. Start a new score review.")
-    return run["agi_id"]
-
-
 @contextmanager
 def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
     """Only publish for the same approved, unrestricted revision used to compute the terms."""
@@ -299,7 +289,7 @@ def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
         targets = session_read_targets()
         if targets:
             raise outside_read_targets(targets)
-        _approved_score_target(params, agi_reader)
+        approved_agi_id(params, agi_reader)
         yield
 
 
@@ -323,7 +313,7 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
         )
         return prs_scorer.check_score_overlap(
             agi_reader,
-            agi_id=_approved_score_target(params, agi_reader),
+            agi_id=approved_agi_id(params, agi_reader),
             term_status=term_status,
             order_by=order_by,
             offset=offset,
@@ -351,6 +341,7 @@ def _prs_calculate_score(params: JsonObject) -> JsonObject:
     agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="calculating a polygenic score from local Active Genome Index artifacts", params=params)
     return prs_scorer.calculate_score(
         agi_reader,
+        agi_id=approved_agi_id(params, agi_reader),
         pgs_id=_optional_str(params, "pgs_id"),
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),

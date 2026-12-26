@@ -1,4 +1,4 @@
-"""Follow an audit through the public tools using synthetic scores and calls."""
+"""Round-trip scores and term audits through public tools with synthetic inputs."""
 
 import json
 from pathlib import Path
@@ -36,6 +36,11 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         self.assertEqual(audit["next_actions"], audit["evidence_envelope"]["next_actions"])
         action, = audit["next_actions"]
         self.assertEqual(action["operation"], CALCULATE)
+        return action
+
+    def _inspection(self, score):
+        self.assertEqual(score["next_actions"], score["evidence_envelope"]["next_actions"])
+        action, = (step for step in score["next_actions"] if step.get("operation") == AUDIT)
         return action
 
     def test_nonactive_sample_and_actual_settings_survive_export_and_continuation(self):
@@ -86,6 +91,12 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         self.assertEqual(score["status"], "completed")
         self.assertEqual(score["sample_qc"], first["sample_qc"])
         self.assertEqual(score["score_result"]["raw_weighted_score"], 1.5)
+        inspect = self._inspection(score)
+        self.assertEqual(inspect["params"], action["params"])
+        review = self.tool(inspect["operation"], **inspect["params"])
+        self.assertEqual(review["sample_qc"], score["sample_qc"])
+        self.assertEqual(review["score_terms"]["total"], 6)
+        self.assertEqual(self._action(review), action)
         self.assertEqual(score["sample_qc"]["absolute_weight_coverage"]["fraction"], 5.5 / 7.5)
         for result in (first, saved, second, score):
             evidence = result["evidence_envelope"]["observations"]
@@ -99,6 +110,8 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         context.revoke_agi_access(agi_id=target["agi_id"])
         denied = self.tool(action["operation"], error=True, **action["params"])
         self.assertEqual(denied["error"], "active_genome_index_approval_required")
+        refused = self.tool(inspect["operation"], error=True, **inspect["params"])
+        self.assertEqual(refused["error"], "active_genome_index_approval_required")
 
     def test_explicit_private_score_directory_must_be_reused_for_a_colliding_id(self):
         private = self._import(["1\t100\tC\tA\t2"]).rename(Path(self._home_tmp.name) / "private")
@@ -118,6 +131,32 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         score = self.tool(action["operation"], **action["params"], **local)
         self.assertEqual(score["sample_qc"], audit["sample_qc"])
         self.assertEqual(score["score_result"]["raw_weighted_score"], 4)
+        inspect = self._inspection(score)
+        self.assertEqual(inspect["required_params"], ["score_dir"])
+        self.assertEqual(inspect["params"], action["params"])
+        self.assertFalse(str(private) in json.dumps(score))
+        withheld = self.tool(inspect["operation"], **inspect["params"])
+        self.assertEqual(withheld["status"], "requires_score_import")
+        reviewed = self.tool(inspect["operation"], **inspect["params"], **local)
+        self.assertEqual(reviewed["score_terms"]["rows"], audit["score_terms"]["rows"])
+        self.assertEqual(reviewed["score_terms"]["rows"][0]["contribution"], 4)
+
+    def test_score_inspection_keeps_the_original_selection_when_the_default_changes(self):
+        self._import(["1\t100\tC\tA\t0.625"])
+        self._select_approved_agi(self._write_indexed_vcf("first.vcf"))
+        first = context.active_agi_record()
+        score = self.tool(CALCULATE, pgs_id=SCORE, min_score_variants=1, min_compared_variants=4)
+        self._select_approved_agi(self._write_indexed_vcf("other.vcf", include_positions={500}))
+        current = context.active_agi_record()
+        inspect = self._inspection(score)
+        review = self.tool(inspect["operation"], **inspect["params"])
+        self.assertEqual(review["score_terms"]["rows"][0]["contribution"], 1.25)
+        self.assertEqual(review["sample_qc"], score["sample_qc"])
+        self.assertEqual(context.active_agi_record()["agi_id"], current["agi_id"])
+        for op in (AUDIT, CALCULATE):
+            blocked = self.tool(op, agi_id=first["agi_id"], agi_path=current["agi_path"],
+                                pgs_id=SCORE, error=True)
+            self.assertEqual(blocked["error"], "invalid_params")
 
     def test_default_term_cutoff_and_sample_positions_after_liftover(self):
         self._import([f"1\t{index}\tC\tA\t0.5" for index in range(100, 111)])
@@ -133,6 +172,10 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
             action = self._action(audit)
             score = self.tool(action["operation"], **action["params"])
             self.assertEqual(score["score_result"]["raw_weighted_score"], 10)
+            inspect = self._inspection(score)
+            self.assertEqual(inspect["params"]["genome_build"], "GRCh37")
+            reviewed = self.tool(inspect["operation"], **inspect["params"])
+            self.assertEqual(reviewed["sample_qc"], audit["sample_qc"])
             self.assertEqual(score["sample_qc"], audit["sample_qc"])
             self.assertEqual(audit["score_terms"]["total"], 1)
             for operation in (AUDIT, CALCULATE):

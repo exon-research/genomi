@@ -86,6 +86,10 @@ Do not treat a missing panel as evidence about the sample.
 - Marker-overlap quality is graded by the fraction of the loaded panel covered
   by usable sample dosages. There is no absolute marker-count floor.
 - Read `sample_qc.thresholds` for the active projection and grading cutoffs.
+  An allowed projection carries the approved index ID, build and cutoffs
+  in the `params` of its `ancestry.project_pca` action. A direct request
+  accepts one selector, `agi_id` or `agi_path`. Without either, it uses
+  the current selection.
   Defaults require 20% usable overlap for projection. Moderate and high
   overlap begin at 50% and 80%. Low overlap supports neighbor context only.
 - Use wording like: "The sample projects closest to the EUR reference cluster
@@ -124,7 +128,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Public panel metadata; use ancestry.list_reference_panels. Ethnicity or origin prediction; ancestry tools provide reference-panel similarity only.
 
@@ -136,7 +140,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Ethnicity prediction, determining origin, component percentages, haplogroups, local ancestry, or relative matching.
 
@@ -162,7 +166,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Haplogroups, local ancestry, relative matching, component proportions, or identity/origin prediction.
 

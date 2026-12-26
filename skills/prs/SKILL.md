@@ -78,10 +78,13 @@ total absolute coefficient weight covered by matched terms). Both include
 measured zero dosages. A few missing high-weight terms can matter even
 when most rows match. Neither fraction measures predictive accuracy.
 
-- When `sample_qc.calculation_allowed` is true, use the `prs.calculate_score`
-  action in `next_actions` with its `params`. If `required_params` lists
-  `score_dir`, add the original directory from the audit request. The action
-  applies to the full score regardless of the page or selection.
+- When `sample_qc.calculation_allowed` is true, the `prs.calculate_score`
+  action applies to the full score regardless of the page or selection.
+  To check a result, follow its `prs.check_score_overlap` action. Each
+  direction supplies the approved index ID, sample build and term settings
+  in `params`. If `required_params` lists `score_dir`, supply the same local
+  directory used in the original request. A new call uses the current
+  approved index and score file. Recheck both if either was replaced.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use

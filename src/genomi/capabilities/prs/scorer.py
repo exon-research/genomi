@@ -9,7 +9,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
 from ...runtime.parameters import prs as policy
-from . import accounting, harmonize, score_builds, scoring_files, source_context
+from . import accounting, actions, harmonize, score_builds, scoring_files, source_context
 from .term_export import TermExport
 from .term_paging import TermSelection
 
@@ -63,7 +63,7 @@ def check_score_overlap(
             agi_reader, collected, offset=offset, limit=limit, cursor=cursor
         ),
         "limitations": source_context.limitations(),
-        "next_actions": _overlap_next_actions(
+        "next_actions": actions.after_audit(
             agi_id, collected, explicit_directory=bool(score_dir),
             skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         ),
@@ -77,6 +77,7 @@ def check_score_overlap(
 def calculate_score(
     agi_reader: ActiveGenomeIndexReader,
     *,
+    agi_id: str,
     pgs_id: str | None = None,
     score_dir: str | Path | None = None,
     genome_build: str = "GRCh38",
@@ -102,7 +103,7 @@ def calculate_score(
             "score_result": None,
             "interpretation": _interpretation(collected, score_result=None),
             "limitations": source_context.limitations(),
-            "next_actions": _insufficient_overlap_actions(),
+            "next_actions": actions.insufficient_overlap(),
         }
         result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result, collected)
         return result
@@ -128,7 +129,10 @@ def calculate_score(
         "score_result": score_result,
         "interpretation": _interpretation(collected, score_result=score_result),
         "limitations": source_context.limitations(),
-        "next_actions": _score_next_actions(sample_qc, collected["polygenic_score"], reference),
+        "next_actions": actions.after_calculation(
+            agi_id, collected, reference, explicit_directory=bool(score_dir),
+            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+        ),
     }
     if isinstance(reference.get("ask_user"), dict):
         result["ask_user"] = reference["ask_user"]
@@ -461,79 +465,6 @@ def _interpretation(collected: JsonObject, *, score_result: JsonObject | None) -
             "clinical risk needs a validated risk model and clinical review."
         ),
     }
-
-
-def _overlap_next_actions(
-    agi_id: str, collected: JsonObject, *, explicit_directory: bool, skip_ambiguous_palindromic: bool,
-) -> list[JsonObject]:
-    """Carry only the inputs that determine this audit's full-score result."""
-    if not collected["sample_qc"]["calculation_allowed"]:
-        return _insufficient_overlap_actions()
-    genome_build = collected["sample_qc"]["genome_build"]
-    score = collected["polygenic_score"]
-    params = {
-        "agi_id": agi_id,
-        "genome_build": genome_build,
-        **{p.name: p.value() for p in policy.GROUPS["prs_overlap"]},
-        "skip_ambiguous_palindromic": skip_ambiguous_palindromic,
-    }
-    action: JsonObject = {"action": "calculate_score", "operation": "prs.calculate_score", "params": params}
-    if explicit_directory:
-        # A caller-owned cache can share an ID with a different installed score.
-        # Keep private paths with the caller and never silently select the latter.
-        by_id = scoring_files.resolve_score_cache(pgs_id=score["pgs_id"], genome_build=genome_build)
-        if by_id["status"] != "installed" or Path(by_id["score_dir"]).resolve() != Path(score["score_dir"]).resolve():
-            action["required_params"] = ["score_dir"]
-            return [action]
-    params["pgs_id"] = score["pgs_id"]
-    return [action]
-
-
-def _insufficient_overlap_actions() -> list[JsonObject]:
-    return [
-        {"action": "check_sample_build_and_score_build"},
-        {"action": "use_more_complete_or_matching_genotype_source"},
-    ]
-
-
-def _score_next_actions(sample_qc: JsonObject, score: JsonObject, reference: JsonObject) -> list[JsonObject]:
-    actions: list[JsonObject] = []
-    reference_status = reference.get("status")
-    missing_library = reference.get("missing_library") if isinstance(reference.get("missing_library"), dict) else {}
-    if reference_status == "requires_reference_genotypes":
-        actions.append(
-            {
-                "action": "import_reference_genotypes",
-                "operation": "prs.import_reference_genotypes",
-                "params": {"pgs_id": score.get("pgs_id"), "genome_build": score.get("genome_build")},
-                "install_command": missing_library.get("install_command"),
-            }
-        )
-    elif reference_status == "requires_library_install":
-        actions.append(
-            {
-                "action": "install_library",
-                "library": missing_library.get("library"),
-                "install_command": missing_library.get("install_command"),
-            }
-        )
-    elif reference_status == "not_comparable_genotype_source_omits_reference_calls":
-        actions.append({"action": "use_genotype_source_with_reference_calls"})
-    elif reference_status == "outside_reference_retrieval_limit":
-        actions.append(
-            {
-                "action": "choose_score_within_reference_retrieval_limit",
-                "operation": "prs.search_scores",
-                "reference_retrieval_variant_limit": reference.get("reference_retrieval_variant_limit"),
-            }
-        )
-    elif reference_status == "ancestry_placement_unavailable":
-        actions.append({"action": "check_ancestry_marker_overlap", "operation": "ancestry.check_sample_overlap"})
-    if sample_qc.get("overlap_quality") in {"low", "insufficient"}:
-        actions.append({"action": "use_more_complete_or_matching_genotype_source"})
-    actions.append({"action": "inspect_terms", "operation": "prs.check_score_overlap", "pgs_id": score.get("pgs_id")})
-    actions.append({"action": "review_score_metadata", "operation": "prs.fetch_score_metadata", "pgs_id": score.get("pgs_id")})
-    return actions
 
 
 def _add_unsupported_genome_build_envelope(
