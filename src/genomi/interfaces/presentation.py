@@ -873,6 +873,14 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
                 continue
             if _omit_key(str(key)) or _is_local_path_value(item):
                 continue
+            # Gene records and their annotation conflicts are source evidence.
+            # Preserve each complete set while applying the usual path redaction.
+            if (key == "reported_genes" and "clinvar_id" in value) or (
+                key in {"matches", "conflicting_annotations", "matched_hpo_ids"}
+                and value.get("source") == "HPO gene annotations"
+            ):
+                compact[str(key)] = _compact_generic_value(item)
+                continue
             compact[str(key)] = _compact_generic_value(item, depth=depth + 1)
         return compact
     if isinstance(value, list):

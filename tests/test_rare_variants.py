@@ -26,12 +26,20 @@ ARRAY_HEADER = (
 )
 
 
+def _fixture_gene_id(gene: str) -> int:
+    # The old shared :1 paired unrelated BRCA1, CFTR and MUTYH calls and
+    # contradicted both HPO IDs. Keep the cross-file fixtures aligned and
+    # assign all other synthetic labels a stable, distinct placeholder.
+    fixture_ids = {"BRCA1": 672, "CFTR": 1080, "MUTYH": 3, "GENEX": 4, "GENEY": 5}
+    return fixture_ids.get(gene, int.from_bytes(gene.encode("ascii"), "big"))
+
+
 def _clinvar_row(
     chrom: str, pos: int, variation_id: int, ref: str, alt: str, significance: str, review: str, gene: str, consequence: str, extra: str = ""
 ) -> str:
     return (
         f"{chrom}\t{pos}\t{variation_id}\t{ref}\t{alt}\t.\t.\tALLELEID={variation_id};CLNSIG={significance};"
-        f"CLNREVSTAT={review};CLNDN=Fixture_condition;GENEINFO={gene}:1;MC={consequence}{extra}"
+        f"CLNREVSTAT={review};CLNDN=Fixture_condition;GENEINFO={gene}:{_fixture_gene_id(gene)};MC={consequence}{extra}"
     )
 
 

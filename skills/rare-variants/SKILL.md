@@ -54,13 +54,19 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   assertion. The row uses the strongest qualifying classification, then review
   status. Its reported genes, consequences and assertion come from that
   same record.
-- A row has a `gene` only when the record names one distinct gene. With
-  several genes, `gene_assignment` is `unresolved_multiple_clinvar_genes`.
-  `overlapping_genes` maps each reported symbol to its available GenCC
-  inheritance modes, HPO matches and gnomAD constraint metrics. These
-  annotations describe each gene. ClinVar's consequence terms apply to the
-  record as a whole. Gene order does not link a term to a gene.
-  This also applies to common pathogenic assertions.
+- `clinvar.reported_genes` pairs each selected record's `symbol` with its
+  `ncbi_gene_id` when available. Symbols retain their case and colons.
+  Within the release, labels with the same GeneID count as one gene.
+  For one distinct gene, `gene` displays a label from that record.
+  Symbol-only rows can group by an unambiguous name, separately from
+  rows with an ID. GenCC and gnomAD look up the displayed symbol.
+- With several distinct genes, `gene_assignment` is
+  `unresolved_multiple_clinvar_genes`. `overlapping_genes` maps each reported
+  symbol to its available GenCC inheritance modes, HPO matches and gnomAD
+  constraint metrics. A repeated symbol with conflicting IDs separates them
+  under `by_ncbi_gene_id`. These annotations describe each gene. ClinVar's
+  consequence terms apply to the record as a whole. Gene order does not link
+  a term to a gene. This also applies to common pathogenic assertions.
 - If any reported frequency for that exact allele reaches
   `max_population_frequency`, the allele is excluded. This includes reports
   on benign records and stored global population frequencies. Where several
@@ -84,7 +90,14 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   - `clinvar`: classification, review status, and `review_stars` (0-4).
   - For a single reported gene, `gene_constraint` gives pLI, LOEUF and
     missense Z when available. `phenotype_match` lists which supplied
-    `hpo_ids` the HPO annotations associate with that gene.
+    `hpo_ids` the HPO annotations associate with that gene. Each entry in
+    `matches` identifies the source label and how it matched. A declared
+    NCBI or Entrez GeneID takes precedence when both sources report one.
+    Otherwise an unambiguous symbol can match. `conflicting_annotations`
+    records same-name disagreements separately. An empty `matched_hpo_ids`
+    means the gene had annotations but none of the supplied terms matched.
+    Missing annotations and conflicting IDs do not establish a phenotype
+    mismatch.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
     `single_copy_carrier_of_recessive_gene` is carrier status.
     `possible_compound_heterozygote_phase_unknown` requires distinct resolved

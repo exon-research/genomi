@@ -9,7 +9,7 @@ from genomi.evidence import build_clinvar_gene_index, import_clinvar_vcf, import
 from genomi.operations import call_operation
 from genomi.runtime import liftover
 from tests.test_rare_variant_assessment import SCREEN, TRIAGE, _gene, _vcf
-from tests.test_rare_variants import SINGLE, RareVariantTestCase
+from tests.test_rare_variants import SINGLE, RareVariantTestCase, _fixture_gene_id
 
 EXPERT = "reviewed_by_expert_panel"
 CONFLICT = "Conflicting_classifications_of_pathogenicity"
@@ -21,7 +21,7 @@ def _record(
 ) -> str:
     # Different assertions may share the allele ID and even lack a variation ID.
     info = (
-        f"ALLELEID={pos};GENEINFO={gene}:1;CLNSIG={label};CLNREVSTAT={review};"
+        f"ALLELEID={pos};GENEINFO={gene}:{_fixture_gene_id(gene)};CLNSIG={label};CLNREVSTAT={review};"
         f"CLNDN=Trait_{gene};CLNHGVS=example.{gene};MC=SO:0|{consequence}{extra}"
     )
     return f"1\t{pos}\t{variation or '.'}\tA\t{alt}\t.\t.\t{info}"

@@ -526,12 +526,22 @@ def _iter_hpo_gene_rows(path: Path) -> Iterable[dict[str, str]]:
     with path.open("r", encoding="utf-8") as handle:
         for raw_line in handle:
             line = raw_line.rstrip("\n")
-            if not line or line.startswith("#"):
+            if not line:
                 continue
             cols = line.split("\t")
-            lower_cols = [col.strip().lower() for col in cols]
-            if header is None and any(name in lower_cols for name in ("hpo-id", "hpo_id", "hpo term id", "hpo term name", "entrez-gene-symbol", "gene_symbol")):
-                header = lower_cols
+            if header is None:
+                # Both current and older HPO files can declare the columns,
+                # including in a commented header. Positional data has no ID namespace.
+                declaration = line.lstrip("#").strip().lower()
+                if declaration.startswith("format:"):
+                    declaration = declaration.removeprefix("format:").replace("<tab>", "\t")
+                names = [re.sub(r"[-_ ]", "", col.strip()) for col in declaration.split("\t")]
+                if {"hpoid", "hpotermid"}.intersection(names):
+                    header = names
+                    continue
+                if not line.startswith("#"):
+                    header = []
+            if line.startswith("#"):
                 continue
             parsed = _parse_hpo_gene_row(cols, header)
             if parsed:
@@ -540,12 +550,19 @@ def _iter_hpo_gene_rows(path: Path) -> Iterable[dict[str, str]]:
 
 def _parse_hpo_gene_row(cols: list[str], header: list[str] | None) -> dict[str, str] | None:
     if header:
-        by_name = {name: cols[index] for index, name in enumerate(header) if index < len(cols)}
-        hpo_id = by_name.get("hpo-id") or by_name.get("hpo_id") or by_name.get("hpo term id")
-        phenotype_name = by_name.get("hpo-name") or by_name.get("hpo_name") or by_name.get("hpo term name")
-        gene = by_name.get("entrez-gene-symbol") or by_name.get("gene_symbol") or by_name.get("gene symbol")
-        if hpo_id and gene:
-            return {"hpo_id": hpo_id, "phenotype": phenotype_name or hpo_id, "gene": gene}
+        by_name = dict(zip(header, cols, strict=False))
+        hpo_id = by_name.get("hpoid") or by_name.get("hpotermid")
+        phenotype_name = by_name.get("hponame") or by_name.get("hpotermname")
+        gene = (by_name.get("entrezgenesymbol") or by_name.get("genesymbol")
+                or by_name.get("ncbigenesymbol") or by_name.get("gene"))
+        gene_id = by_name.get("ncbigeneid") or by_name.get("entrezgeneid") or by_name.get("entrezid")
+        if hpo_id and (gene or gene_id):
+            row = {"hpo_id": hpo_id, "phenotype": phenotype_name or hpo_id, "gene": gene or ""}
+            if gene_id:
+                row["ncbi_gene_id"] = gene_id
+            return row
+        # Never reinterpret another declared column as the missing symbol.
+        return None
     hpo_index = next((index for index, value in enumerate(cols) if HPO_ID_RE.fullmatch(value.strip())), None)
     if hpo_index is None:
         return None
