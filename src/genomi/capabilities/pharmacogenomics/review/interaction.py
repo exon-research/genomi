@@ -416,6 +416,7 @@ def review_medication_interaction(
         sample_context_requested=sample_context_requested,
     )
     evidence_components = _evidence_components(
+        source_availability=source_availability,
         selected_drug=selected_drug,
         atc_code=atc_code,
         drugbank_id=drugbank_id,

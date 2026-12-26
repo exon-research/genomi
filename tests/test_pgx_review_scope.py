@@ -147,6 +147,78 @@ class MedicationReviewScopeTests(PGxMedicationReviewTestBase):
         ordinary = query_reviewed_research(self.db, "drug", drug="examplemed", scope="shared", limit=1)
         self.assertEqual([row["source"]["title"] for row in ordinary["records"]], ["example-9"])
 
+    def test_limit_does_not_turn_unread_records_into_absent_public_evidence(self) -> None:
+        owner = self._select_genome()
+        _note(self.db, "guideline", accessed_at="2016-03-01")
+        _note(self.db, "personal", scope="private", owner=owner, accessed_at="2019-02-01")
+        _note(self.db, "other", scope="private", owner="other", accessed_at="2023-01-01")
+        _note(self.db, "unassigned", scope="private", accessed_at="2024-01-01")
+
+        limited = _invoke(limit=1)
+        self.assertEqual(_titles(limited), {"personal"})
+        self.assertEqual(limited["public_evidence"]["source_evidence_count"], 0)
+        self.assertEqual(limited["sample_evidence"]["stored_sample_evidence_count"], 1)
+        self.assertEqual(limited["status"], "stored_research_incomplete")
+        self.assertEqual(limited["public_evidence"]["stored_research"]["status"], "limit_reached")
+        self.assertEqual(limited["evidence_components"]["answer_basis"]["public_evidence"], "unresolved")
+        self.assertTrue(limited["evidence_envelope"]["coverage"]["stored_research_limit_reached"])
+        published = present_result("pharmacogenomics.review_medication", limited)
+        self.assertEqual(published["status"], limited["status"])
+        self.assertEqual(published["public_evidence"]["source_availability"]["stored_research_status"], "limit_reached")
+        self.assertTrue(published["evidence_envelope"]["coverage"]["stored_research_limit_reached"])
+
+        # The other two rows cannot influence either coverage state.
+        for active, expected in ((False, {"guideline"}), (True, {"guideline", "personal"})):
+            with self.subTest(active=active):
+                exact = _invoke(db=str(self.db), include_active_genome_index=active, limit=len(expected))
+                self.assertEqual(_titles(exact), expected)
+                self.assertEqual(exact["status"], "completed")
+                self.assertEqual(exact["public_evidence"]["stored_research"]["status"], "completed")
+                self.assertEqual(exact["public_evidence"]["source_evidence_count"], 1)
+                self.assertNotIn("stored_research_limit_reached", exact["evidence_envelope"]["coverage"])
+
+    def test_failed_store_read_is_distinct_from_empty_or_limited_research(self) -> None:
+        _note(self.db, "missing_on_failure")
+        with patch(
+            "genomi.capabilities.research.intent_research.query_reviewed_research",
+            side_effect=OSError("reader offline"),
+        ):
+            failed = _invoke(db=str(self.db), include_active_genome_index=False)
+        self.assertEqual(failed["status"], "stored_research_incomplete")
+        self.assertEqual(failed["public_evidence"]["stored_research"]["status"], "query_failed")
+        self.assertEqual(failed["public_evidence"]["source_evidence_count"], 0)
+        self.assertEqual(failed["evidence_components"]["answer_basis"]["public_evidence"], "unresolved")
+        self.assertTrue(failed["evidence_envelope"]["coverage"]["stored_research_query_failed"])
+        self.assertNotIn("stored_research_limit_reached", failed["evidence_envelope"]["coverage"])
+
+    def test_more_than_ten_public_sources_are_available_within_the_requested_budget(self) -> None:
+        names = {f"source-{i:02d}" for i in range(14)}
+        for name in sorted(names):
+            _note(self.db, name)
+        for size in (6, 11, 14, 25):
+            with self.subTest(size=size):
+                result = _invoke(db=str(self.db), limit=size, include_active_genome_index=False)
+                stored = result["public_evidence"]["stored_research"]
+                self.assertEqual(len(_titles(result)), min(size, len(names)))
+                self.assertLessEqual(_titles(result), names)
+                self.assertEqual(stored["status"], "limit_reached" if size < len(names) else "completed")
+                self.assertEqual(result["public_evidence"]["source_evidence_count"], min(size, len(names)))
+                self.assertEqual(result["status"], "completed")
+
+    def test_a_copy_in_the_linked_store_does_not_consume_the_last_slot(self) -> None:
+        self._select_genome()
+        shared = self.root / "shared.sqlite"
+        for db in (self.db, shared):
+            _note(db, "same", accessed_at="2023-03-01")
+        _note(shared, "older", accessed_at="2005-01-01")
+        for size in (1, 2):
+            with self.subTest(size=size):
+                result = _invoke(db=str(self.db), shared_db=str(shared), limit=size)
+                stored = result["public_evidence"]["stored_research"]
+                self.assertEqual(_titles(result), {"same"} if size == 1 else {"same", "older"})
+                self.assertEqual(stored["status"], "limit_reached" if size == 1 else "completed")
+                self.assertEqual(stored["record_count"], size)
+
     def test_review_prioritizes_evidence_across_stores_before_final_limit(self) -> None:
         owner = self._select_genome()
         _note(self.db, "example", sample_call=True)

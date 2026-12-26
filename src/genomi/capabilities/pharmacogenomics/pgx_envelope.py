@@ -65,6 +65,12 @@ def build_medication_review_envelope(
     if determination_observations:
         observations["pharmacogene_determination"] = determination_observations
     determination_guidance = _pharmacogene_determination_guidance(determination_observations)
+    if source_availability.get("stored_research_limit_reached"):
+        coverage["stored_research_limit_reached"] = True
+        determination_guidance.append("stored_research_limit_reached:check_public_sources_separately_or_increase_limit")
+    if source_availability.get("stored_research_query_failed"):
+        coverage["stored_research_query_failed"] = True
+        determination_guidance.append("stored_research_query_failed:check_store_availability")
     personal_context = _env._personal_context(uses_personal_dna=bool(sample_context_requested))
     scope_payload = {
         "drug": query.get("drug"),
@@ -78,11 +84,13 @@ def build_medication_review_envelope(
     }
     has_public = bool(evidence_state.get("has_public_pgx_evidence"))
     has_sample = bool(evidence_state.get("has_sample_evidence"))
-    if source_availability.get("status") == "source_unavailable_no_evidence":
+    if source_availability.get("status") == "source_unavailable_no_evidence" or (
+        source_availability.get("status") == "stored_research_incomplete" and not has_sample
+    ):
         return _with_guidance(
             _env.not_assessed(
                 operation="pharmacogenomics.review_medication",
-                reason="All consulted PGx sources were unavailable.",
+                reason="The available PGx sources could not be fully assessed.",
                 query_scope=scope_payload,
                 personal_context=personal_context,
                 coverage=coverage,

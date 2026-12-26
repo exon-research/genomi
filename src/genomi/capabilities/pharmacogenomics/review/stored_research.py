@@ -46,7 +46,9 @@ def _stored_research_context(
     records: list[JsonObject] = []
     queries: list[JsonObject] = []
     warnings: list[JsonObject] = []
-    per_query_limit = max(1, min(limit, 10))
+    # Fetch one extra authorized row so an exact fit can be distinguished
+    # from an incomplete review. Each query orders useful records first.
+    capacity = max(1, min(limit, 25))
     for store in stores:
         for target in targets:
             query = {"store": store["scope"], **target}
@@ -58,7 +60,7 @@ def _stored_research_context(
                     gene=target.get("gene"),
                     topic=target.get("topic"),
                     genome_build=target.get("genome_build") or genome_build,
-                    limit=per_query_limit,
+                    limit=capacity + 1,
                     priority=_finding_priority,
                     research_agi_id=research_agi_id if store["scope"] == "private" else None,
                     scope="shared" if public_only or store["scope"] == "shared" else None,
@@ -76,9 +78,18 @@ def _stored_research_context(
     # A later store or target can contribute evidence after an earlier one
     # returned only examples. Keep those examples when the review has room.
     records.sort(key=_review_priority, reverse=True)
-    records = records[: max(1, min(limit, 25))]
+    # A copy of a public note in both stores is still one record.
+    limited = len(records) > capacity
+    records = records[:capacity]
+    if warnings:
+        status = "query_failed" if not queries else "partial_query_failure"
+    elif limited:
+        status = "limit_reached"
+    else:
+        status = "completed" if records else "no_stored_pgx_research"
     return {
-        "status": "completed" if records else "no_stored_pgx_research",
+        "status": status,
+        **({"limited": True} if limited else {}),
         "query_count": len(queries),
         "record_count": len(records),
         "queries": queries,
