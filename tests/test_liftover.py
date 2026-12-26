@@ -68,6 +68,15 @@ class LiftoverChainTests(unittest.TestCase):
         result = lifter.lift_position("19", 44908684)
         self.assertEqual(result, ("19", 45411941))
 
+    def test_mitochondrial_aliases_use_the_same_chain_in_both_directions(self):
+        for source, target in (("GRCh38", "GRCh37"), ("GRCh37", "GRCh38")):
+            lifter = get_liftover(source, target)
+            expected = lifter.lift_position("chrM", 230)
+            self.assertIsNotNone(expected)
+            for chrom in ("MT", "M", "chrM", "chrMT"):
+                with self.subTest(source=source, chrom=chrom):
+                    self.assertEqual(lifter.lift_position(chrom, 230), (chrom, expected[1]))
+
     def test_unmapped_position_returns_none(self) -> None:
         # Beyond the end of chromosome 1 in any reasonable assembly.
         lifter = get_liftover("GRCh38", "GRCh37")

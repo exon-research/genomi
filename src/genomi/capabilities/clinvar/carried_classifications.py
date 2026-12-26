@@ -22,11 +22,11 @@ from ...active_genome_index.observations import (
     observed_alleles_from_vcf_genotype,
 )
 from ...clinvar_match_model import MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+from ...coordinates import chromosome_key
 from ...evidence.store.candidate_calls import resolve_sample_calls, sample_identifiers
 from ...evidence.store.candidate_records import _candidate_evidence_groups
 from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
 from ...runtime.libraries import manager as library_manager
-from ..variant.variant_lookup.parsing import _clean_chrom
 from . import static_annotation
 from .static_annotation.cache import library_name_for_clinvar
 
@@ -231,8 +231,8 @@ def _classification(match: JsonObject) -> JsonObject:
     classification = {
         "clinvar_id": clinvar.get("clinvar_id"),
         "allele_id": clinvar.get("allele_id"),
-        # Source formats name chromosomes "1" or "chr1"; one genome position reads the same from either.
-        "chrom": _clean_chrom(sample.get("chrom")),
+        # Compare the same locus across equivalent sample contig spellings.
+        "chrom": chromosome_key(str(sample.get("chrom") or "")),
         "pos": sample.get("pos"),
         "ref": allele.get("ref"),
         "alt": allele.get("alt"),

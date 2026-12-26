@@ -148,8 +148,23 @@ class CandidateEvidenceTests(EvidenceImportTestBase):
             _insert_population_batch(db, [_frequency("C", 0.001, chrom="MT")])
 
         result = extract_clinvar_candidates(self.matches, self.db)
-        first, inferred, other = result["candidate_inventory"]
-        for candidate, chrom in [(first, "M"), (inferred, "chrM")]:
+        candidates = {row["candidate_allele"]["alt"]: row for row in result["candidate_inventory"]}
+        self.assertEqual(len(result["candidate_inventory"]), 2)
+        merged, other = candidates["C"], candidates["G"]
+        self.assertEqual(merged["match_provenance"]["sample_call_state"], "concordant")
+        calls = merged["match_provenance"]["sample_calls"]
+        self.assertCountEqual(
+            [(call["match_basis"], call["observed_alleles"]) for call in calls],
+            [("exact_allele", ["A", "C"]), ("consumer_array_allele_inference", ["A", "C"])],
+        )
+        self.assertCountEqual([row["chrom"] for row in merged["clinvar"]["records"]], ["M", "chrM"])
+        # Alone, each assay retains its input spelling. Both must still find the
+        # same population and most recent sample evidence across aliases.
+        self._write(_match("M", "C"))
+        first, = extract_clinvar_candidates(self.matches, self.db)["candidate_inventory"]
+        self._write(_match("chrM", "C", genotype="AC", inferred=True))
+        inferred, = extract_clinvar_candidates(self.matches, self.db)["candidate_inventory"]
+        for candidate, chrom in [(first, "M"), (inferred, "chrM"), (merged, "MT")]:
             frequency = candidate["population_evidence"]
             self.assertEqual((frequency["query"]["chrom"], frequency["record_count"]), (chrom, 2))
             self.assertIn("population_frequency_rare", candidate["tags"])
@@ -164,7 +179,7 @@ class CandidateEvidenceTests(EvidenceImportTestBase):
         compact = result["candidates_by_evidence_group"][0]["candidates"]
         self.assertEqual(
             [(row["variant"], row["genotype_support"], row["global_allele_frequency"]) for row in compact],
-            [("M-100-A-C", "weak", 0.001), ("chrM-100-A-C", "weak", 0.001), ("chrM-100-A-G", "not_checked", None)],
+            [("MT-100-A-C", "weak", 0.001), ("chrM-100-A-G", "not_checked", None)],
         )
 
     def test_two_inferred_alleles_at_one_site_remain_distinct_in_review_groups(self) -> None:

@@ -378,10 +378,10 @@ def _ucsc_chrom(chrom: str) -> str:
     chrom = str(chrom).strip()
     if not chrom:
         return chrom
+    if chrom in {"MT", "mt", "chrMT"}:
+        return "chrM"
     if chrom.startswith("chr"):
         return chrom
-    if chrom in {"MT", "mt"}:
-        return "chrM"
     return f"chr{chrom}"
 
 
@@ -392,6 +392,8 @@ def _strip_chr_prefix_like(input_chrom: str, output_chrom: str) -> str:
     strip the ``chr`` prefix on the way out so records round-trip cleanly.
     """
 
+    if input_chrom == "chrMT" and output_chrom == "chrM":
+        return input_chrom
     if input_chrom.startswith("chr"):
         return output_chrom
     if output_chrom.startswith("chr"):

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...coordinates import chromosome_key
 from .allele_evidence import Allele
 from .candidate_calls import resolve_sample_calls
 from .candidate_records import _ordered_candidate_evidence_groups, source_records
@@ -38,9 +39,13 @@ def matched_alleles(path: Path) -> Iterator[tuple[Allele, dict[str, Any]]]:
     for item in _iter_jsonl(path):
         sample = item.get("sample_variant") or {}
         allele = candidate_allele_from_match(item, sample)
-        key = (str(allele["chrom"]), int(allele["pos"] or 0), str(allele["ref"]), str(allele["alt"]))
+        key = (chromosome_key(str(allele["chrom"])), int(allele["pos"] or 0), str(allele["ref"]), str(allele["alt"]))
         if key not in grouped:
             grouped[key] = {"candidate_allele": allele, "records": []}
+        elif grouped[key]["candidate_allele"]["chrom"] != allele["chrom"]:
+            # One candidate per allele even when release rows use different aliases.
+            # The original contig stays on every source row.
+            grouped[key]["candidate_allele"]["chrom"] = key[0]
         grouped[key]["records"].append(item)
 
     for key in sorted(grouped):
@@ -49,7 +54,8 @@ def matched_alleles(path: Path) -> Iterator[tuple[Allele, dict[str, Any]]]:
             # Reproducible source and match-basis ties across VCF and AGI
             # traversal orders, even for distinct records without IDs.
             group["records"].sort(key=lambda item: json.dumps(item, sort_keys=True))
-        yield key, _build_clinvar_annotation(group)
+        # Preserve a single spelling in downstream frequency queries and reports.
+        yield (str(group["candidate_allele"]["chrom"]), *key[1:]), _build_clinvar_annotation(group)
 
 
 def _build_clinvar_annotation(group: dict[str, Any]) -> dict[str, Any]:

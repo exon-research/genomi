@@ -418,6 +418,22 @@ class SnapshotScopeTests(EvidenceUpdateTestCase):
 
 
 class ClassificationComparisonTests(EvidenceUpdateTestCase):
+    def test_older_mitochondrial_findings_accept_an_alias_and_require_the_same_locus(self):
+        from genomi.capabilities.evidence_updates.comparison_scope import comparison_gap
+
+        snapshot = {"library": "clinvar-grch38", "library_version": "2025-01-06"}
+        allele = {"chrom": "M", "pos": 230, "ref": "C", "alt": "T"}
+        previous = {"31": allele}
+        reading = {
+            "library": snapshot["library"], "library_version": "2026-01-05",
+            "classifications": {"31": {**allele, "chrom": "MT"}},
+        }
+        self.assertIsNone(comparison_gap(snapshot, previous, reading, "sample"))
+        for changed in ({"chrom": "Y"}, {"pos": 231}, {"ref": "G"}, {"alt": "G"}):
+            with self.subTest(changed=changed):
+                reading["classifications"]["31"] = {**allele, "chrom": "MT", **changed}
+                self.assertEqual(comparison_gap(snapshot, previous, reading, "sample"), "variation_identity_mismatch")
+
     def test_decreased_penetrance_changes_the_label_without_losing_pathogenic_evidence(self):
         for label in ("Pathogenic", "Likely_pathogenic"):
             original = {"clinvar_id": "1", "clinical_significance": label, "review_status": SINGLE_SUBMITTER}

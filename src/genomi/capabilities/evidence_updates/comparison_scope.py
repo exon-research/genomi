@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import Any
 
+from ...coordinates import chromosome_key
 from ..clinvar.carried_classifications import release_date
 from .conditions import changed_conditions
 
@@ -29,8 +30,9 @@ def comparison_gap(
     current = reading["classifications"]
     for key in previous.keys() & current.keys():
         a, b = previous[key], current[key]
-        if any(
-            a.get(field) != b.get(field) for field in ("chrom", "pos", "ref", "alt")
+        # Older snapshots may store M even when today's normalized call uses MT.
+        if chromosome_key(a.get("chrom") or "") != chromosome_key(b.get("chrom") or "") or any(
+            a.get(field) != b.get(field) for field in ("pos", "ref", "alt")
         ):
             return "variation_identity_mismatch"
         if (

@@ -45,3 +45,22 @@ class ClinVarContigTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
     def test_mixed_autosomes_do_not_double_count_matches(self):
         records = self.matches([("chr1", 200), ("2", 201)], [("1", 200), ("chr1", 200), ("chr2", 201), ("12", 201)])
         self.assertCountEqual([r["clinvar"]["clinvar_id"] for r in records], ["1", "2", "3"])
+
+    def test_aliases_group_by_allele_without_losing_source_identifiers(self):
+        rows = self.matches(
+            [("chrM", 230), ("1", 230), ("chrM_random", 230), ("chrM", 231)],
+            [("MT", 230), ("M", 230), ("1", 230), ("chr1", 230), ("chrM_random", 230), ("MT", 231)],
+        )
+        self.assertEqual(len(rows), 6)
+        scan = self.tool("clinvar.scan_candidates")
+        self.assertEqual(scan["summary"]["selected_candidate_variants"], 4)
+        snapshot = self.tool("evidence_updates.record_finding_snapshot")
+        self.assertEqual(snapshot["finding_snapshot"]["finding_count"], 6)
+
+    def test_repeated_calls_with_different_aliases_are_one_finding(self):
+        rows = self.matches([("M", 230), ("chrMT", 230)], [("MT", 230)])
+        self.assertEqual(len({r["sample_call"]["record_offset"] for r in rows}), 2)
+        snapshot = self.tool("evidence_updates.record_finding_snapshot")
+        self.assertEqual(snapshot["finding_snapshot"]["finding_count"], 1)
+        compared = self.tool("evidence_updates.compare_finding_snapshot")
+        self.assertEqual(compared["comparison_state"], "library_unchanged_since_snapshot")
