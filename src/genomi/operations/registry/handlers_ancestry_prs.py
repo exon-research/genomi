@@ -14,12 +14,14 @@ from ...capabilities.prs import reference_genotypes as prs_reference_genotypes
 from ...capabilities.prs import scorer as prs_scorer
 from ...capabilities.prs import scoring_files as prs_scoring_files
 from ...capabilities.prs import source_context as prs_source_context
+from ...capabilities.prs.term_paging import InvalidTermCursor, validate_cursor
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
 from .agi_access import open_agi
 from .coerce import (
     _bool,
     _int,
+    _optional_int,
     _optional_path,
     _optional_str,
     _str,
@@ -278,18 +280,34 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
     order_by = _str(params, "order_by", "score_file")
     if order_by == "absolute_contribution" and term_status != "matched":
         raise OperationError("invalid_params", "Contribution order requires term_status=matched.")
-    agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="checking sample overlap with a local polygenic-score file", params=params)
-    return prs_scorer.check_score_overlap(
-        agi_reader,
-        term_status=term_status,
-        order_by=order_by,
-        offset=_int(params, "offset", 0),
-        limit=_int(params, "limit", 10),
-        pgs_id=_optional_str(params, "pgs_id"),
-        score_dir=_optional_path(params, "score_dir"),
-        genome_build=_private_build(agi_reader, params),
-        skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
-    )
+    cursor = params.get("cursor")
+    offset = _optional_int(params, "offset")
+    try:
+        validate_cursor(cursor, offset)
+        agi_reader = open_agi(
+            need=ActiveGenomeIndexNeed.REFERENCE,
+            action="checking sample overlap with a local polygenic-score file",
+            params=params,
+        )
+        return prs_scorer.check_score_overlap(
+            agi_reader,
+            term_status=term_status,
+            order_by=order_by,
+            offset=offset,
+            cursor=cursor,
+            limit=_int(params, "limit", 10),
+            pgs_id=_optional_str(params, "pgs_id"),
+            score_dir=_optional_path(params, "score_dir"),
+            genome_build=_private_build(agi_reader, params),
+            skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
+        )
+    except InvalidTermCursor as exc:
+        raise OperationError(
+            "invalid_params",
+            "This cursor does not match the session, approved genome, selection or current score evidence. "
+            "Restart without cursor or offset.",
+            details={"next_actions": [{"action": "restart_score_audit", "operation": "prs.check_score_overlap"}]},
+        ) from exc
 
 
 def _prs_calculate_score(params: JsonObject) -> JsonObject:

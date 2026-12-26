@@ -10,6 +10,7 @@ from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
 from ...runtime.parameters import prs as policy
 from . import accounting, harmonize, score_builds, scoring_files, source_context
+from .term_paging import TermSelection
 
 JsonObject = dict[str, Any]
 
@@ -35,7 +36,8 @@ def check_score_overlap(
     skip_ambiguous_palindromic: bool = True,
     term_status: str = "all",
     order_by: str = "score_file",
-    offset: int = 0,
+    offset: int | None = None,
+    cursor: str | None = None,
     limit: int = 10,
 ) -> JsonObject:
     collected = collect_score_context(
@@ -53,8 +55,8 @@ def check_score_overlap(
         "personal_context": {"uses_personal_dna": True},
         "polygenic_score": collected["polygenic_score"],
         "sample_qc": collected["sample_qc"],
-        "score_terms": accounting.term_page(
-            collected, term_status=term_status, order_by=order_by, offset=offset, limit=limit
+        "score_terms": TermSelection(term_status, order_by, skip_ambiguous_palindromic).page(
+            agi_reader, collected, offset=offset, limit=limit, cursor=cursor
         ),
         "limitations": source_context.limitations(),
         "next_actions": _overlap_next_actions(collected["sample_qc"], collected["polygenic_score"]),
