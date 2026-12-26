@@ -251,6 +251,7 @@ Genomi separates four layers so every answer shows its work:
 | Cursor, Gemini CLI, Cline, Goose, Roo Code, Windsurf, Claude Desktop | MCP server (`genomi serve` over stdio) |
 
 - **Library catalog, AlphaGenome AVI setup, manual MCP config & shared ClinVar storage:** [`docs/sources-and-libraries.md`](docs/sources-and-libraries.md)
+- **Compare local VCFs and BEDs in Python:** [`genomi.Callsets`](docs/python.md)
 - **Local Python composition (`genomi.tables.GenomeTables`, `genomi.analysis.analyze`) & architecture audit:** [`docs/architecture-audit/README.md`](docs/architecture-audit/README.md)
 - **Evaluations:** [personal research](evals/personal_research.md) · [release comparisons](evals/longitudinal_research.md) · [public VCF benchmark](evals/public_vcf/README.md) · [score audit](evals/score_sensitivity.md) · [tooling](evals/tooling.md)
 

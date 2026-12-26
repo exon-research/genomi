@@ -1,0 +1,216 @@
+"""Make the same local observations in several explicitly named VCFs at once."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any, Self
+
+from .active_genome_index.interval_mask import IntervalMask, read_mask
+from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
+from .active_genome_index.tabix_calls import TabixCalls
+from .runtime.liftover import normalize_build
+from .tables import File, _site_rows
+
+__all__ = ["Callsets"]
+
+
+def _mapped_sites(
+    rows: Iterable[Mapping[str, Any]],
+    mapping: dict[str, str] | None,
+    build: str,
+) -> Iterator[tuple[tuple[str, ...], Site]]:
+    lines = _site_rows(rows)
+    columns = Columns.parse(tuple(next(lines)), mapping, build)
+    check_site_build([], build, columns.names)
+    for line, cells in enumerate(lines, 2):
+        yield columns.header, columns.site(cells, line)
+
+
+def _file_sites(
+    path: Path, mapping: dict[str, str] | None, build: str
+) -> Iterator[tuple[tuple[str, ...], Site]]:
+    table = SiteTable(path.expanduser(), build, mapping)
+    for site in table:
+        yield table.columns.header, site
+
+
+class Callsets:
+    """Compare named local indexed VCFs, with optional BED masks, from Python.
+
+    with Callsets({"a": "a.vcf.gz", "b": "b.vcf.gz"}, genome_build="GRCh38",
+                  beds={"a": "a.bed", "b": "b.bed"}) as panel:
+        calls = panel.query("1", 100, ref="A", alt="C")
+        for record in calls["a"]["records"]:
+            print(record["sample"], record["allele_counts"], record["allele_links"])
+
+    Pass samples={"label": "column"} for multi-sample files. Supply only files you
+    are authorized to read. Each label is independent. No profile, registry,
+    network or stored session is consulted or changed. Use GenomeTables for a
+    registered genome. Check index provenance before use. Older indexes are
+    rejected unless you explicitly set allow_older_index=True.
+    """
+
+    def __init__(
+        self,
+        vcfs: Mapping[str, File],
+        *,
+        genome_build: str,
+        beds: Mapping[str, File] | None = None,
+        samples: Mapping[str, str] | None = None,
+        allow_older_index: bool = False,
+    ):
+        if not vcfs or not all(isinstance(k, str) and k.strip() for k in vcfs):
+            raise ValueError("Supply at least one VCF with a nonempty label.")
+        if not isinstance(allow_older_index, bool):
+            raise ValueError("allow_older_index must be boolean.")
+        self._allow_older_index = allow_older_index
+        self._build = normalize_build(genome_build)
+        self._files = {label: Path(path) for label, path in vcfs.items()}
+        self._beds = {label: Path(path) for label, path in (beds or {}).items()}
+        self._samples = dict(samples or {})
+        if (self._beds.keys() | self._samples.keys()) - self._files.keys():
+            raise ValueError("Every sample and BED label must identify a supplied VCF.")
+        if not all(isinstance(name, str) and name for name in self._samples.values()):
+            raise ValueError("Select VCF samples by name.")
+        self._stack = ExitStack()
+        self._readers: dict[str, TabixCalls] = {}
+
+    @property
+    def genome_build(self) -> str:
+        return self._build
+
+    def __enter__(self) -> Self:
+        if self._readers:
+            raise RuntimeError("Callsets is already open.")
+        with ExitStack() as stack:
+            readers = {}
+            masks: dict[Path, IntervalMask] = {}
+            for label, path in self._files.items():
+                bed = self._beds.get(label)
+                if bed is not None and bed not in masks:
+                    masks[bed] = read_mask(
+                        bed.expanduser(), None, genome_build=self.genome_build
+                    )
+                readers[label] = TabixCalls(
+                    stack,
+                    path,
+                    self.genome_build,
+                    self._samples.get(label),
+                    masks[bed] if bed is not None else None,
+                    allow_older_index=self._allow_older_index,
+                )
+            self._stack = stack.pop_all()
+            self._readers = readers
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._readers = {}
+        self._stack.close()
+
+    def _open(self) -> dict[str, TabixCalls]:
+        if not self._readers:
+            raise RuntimeError("Use Callsets inside a with block.")
+        return self._readers
+
+    @property
+    def inputs(self) -> dict[str, dict[str, Any]]:
+        """Sample and index metadata, including uncompressed BED hashes when supplied."""
+        return {
+            label: {
+                "sample_name": reader.name,
+                "genome_build": self.genome_build,
+                "header_build": reader.header_build,
+                "vcf_bytes": reader.version[2],
+                "index_type": reader.index.suffix[1:],
+                "index_older_than_vcf": reader.index_version[3] < reader.version[3],
+                **({"bed_sha256": reader.mask.digest} if reader.mask else {}),
+            }
+            for label, reader in self._open().items()
+        }
+
+    def query(
+        self,
+        chrom: str | int,
+        pos: int,
+        end: int | None = None,
+        *,
+        ref: str | None = None,
+        alt: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """One-based inclusive region, grouped by label. Optional genomic REF/ALT add allele links.
+
+        Each group contains records, coverage_state and, for a supplied BED,
+        mask_overlap (full, partial or none) and mask_covered_bases. Each record
+        has the same measures for its own span, raw FORMAT fields in sample,
+        info_raw, ordered alts and allele_counts [REF, ALT1, ...] or None for
+        incomplete calls. Keep failed and conflicting calls for review.
+
+        Scope is overlaps returned by the supplied tabix/CSI index. An index
+        can omit long events with implicit spans. Missing calls, absent contigs
+        and BED coverage by themselves never establish a genotype.
+        """
+        target: dict[str, Any] = {"chrom": chrom, "pos": pos}
+        if end is not None:
+            target["end"] = end
+        if ref is not None or alt is not None:
+            if not ref or not alt:
+                raise ValueError("Supply both genomic REF and ALT.")
+            target.update(ref=ref, alt=alt)
+        _, site = next(_mapped_sites([target], None, self.genome_build))
+        if not site.pos:
+            raise ValueError("Supply a chromosome and positive position.")
+        return {label: reader.query(site) for label, reader in self._open().items()}
+
+    def join_sites(
+        self,
+        sites: File | Iterable[Mapping[str, Any]],
+        *,
+        columns: Mapping[str, str] | None = None,
+        overlaps_only: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream a TSV, sites-only VCF or mappings, pairing each row with all callsets.
+
+        Map chrom, pos and optional end, ref and alt to input column names.
+        Rows retain their original cells as text, one-based site_number and a
+        samples mapping as in query(). A missing position or mapped end
+        yields an explicit reason. Omit end to infer the span from REF.
+        overlaps_only drops sites without records in any callset.
+        """
+        readers = self._open()
+        mapping = dict(columns) if columns is not None else None
+        if mapping is not None and (
+            not {"chrom", "pos"} <= mapping.keys()
+            or mapping.keys() - {"chrom", "pos", "end", "ref", "alt"}
+        ):
+            raise ValueError("Map chrom, pos and optional end, ref and alt.")
+        if not isinstance(overlaps_only, bool):
+            raise ValueError("overlaps_only must be boolean.")
+        items = (
+            _file_sites(Path(sites), mapping, self.genome_build)
+            if isinstance(sites, (str, os.PathLike))
+            else _mapped_sites(sites, mapping, self.genome_build)
+        )
+        for number, (header, site) in enumerate(items, 1):
+            if readers is not self._open():
+                raise RuntimeError("Reopen the query in this Callsets context.")
+            if site.pos:
+                calls = {label: reader.query(site) for label, reader in readers.items()}
+            else:
+                calls = {
+                    label: {
+                        "sample_name": reader.name,
+                        "records": [],
+                        "reason": "missing_coordinates",
+                        "coverage_state": "out_of_scope_for_input",
+                    }
+                    for label, reader in readers.items()
+                }
+            if not overlaps_only or any(group["records"] for group in calls.values()):
+                yield {
+                    "site_number": number,
+                    "site": dict(zip(header, site.fields, strict=True)),
+                    "samples": calls,
+                }

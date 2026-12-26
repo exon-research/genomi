@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable
 
 from ..runtime.liftover import normalize_build
+from ..runtime.static_dependencies import infer_genome_build_from_metadata
 
 
 class AgiBuildMismatch(ValueError):
@@ -27,7 +28,8 @@ def require_agi_build(requested: str | None, actual: str | None) -> str | None:
     return actual
 
 
-_DECLARATION = re.compile(r"^#+\s*(genome[ _]build|hmpos[ _]build|assembly)\s*[:=]\s*(.*)$", re.I)
+_DECLARATION = re.compile(r"^#+\s*(genome[ _-]build|hmpos[ _-]build|assembly|genome)\s*[:=]\s*(.*)$", re.I)
+_REFERENCE = re.compile(r"^#+\s*reference(?:Info)?\s*[:=]\s*(.*)$", re.I)
 _TRACK_BUILD = re.compile(r'(?:^|\s)db\s*=\s*(?:"([^"]*)"|(\S+))', re.I)
 
 
@@ -35,12 +37,14 @@ def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = Fa
     """Validate explicit coordinate metadata in TSV comments or BED tracks."""
     fields = {"genome_build": set(), "hmpos_build": set()}
     for line in lines:
+        if ref := _REFERENCE.match(line):
+            require_agi_build(infer_genome_build_from_metadata(["##reference=" + ref[1]]), build)
         if match := _DECLARATION.match(line):
-            key = match[1].lower().replace(" ", "_")
-            if key == "assembly":
+            key = match[1].lower().replace(" ", "_").replace("-", "_")
+            if key in {"assembly", "genome"}:
                 key = "genome_build"
             fields[key].add(match[2].strip().strip('"'))
-        if line.startswith("track "):
+        if line.startswith(("track ", "browser ")):
             for db in _TRACK_BUILD.finditer(line):
                 fields["genome_build"].add(db[1] or db[2] or "")
     if not any(fields.values()):
@@ -51,7 +55,7 @@ def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = Fa
     for label in names:
         try:
             # Patch releases retain primary assembly coordinates.
-            patch = re.fullmatch(r"(GRCh3[78])\.p[0-9]+", label, re.I)
+            patch = re.fullmatch(r"(GRCh3[78])(?:\.?p[0-9]+|d[0-9]+|dh|lite)", label, re.I)
             declared = normalize_build(patch[1] if patch else label)
         except ValueError as exc:
             raise ValueError("Unsupported assembly in table header.") from exc

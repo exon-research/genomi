@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from .observations import is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
+from .observations import called_indices, is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
 from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .sample_fields import allele_cardinality, parse_sample, sample_metrics
 
@@ -113,12 +113,19 @@ class VcfRecord:
             raise ValueError("A reference block requires a positive FORMAT/LEN in coordinate range")
         return self.pos + count - 1
 
-    def observed_span(self, genotype: str | None) -> tuple[int, str, list[str]]:
+    def observed_span(self, genotype: str | None, *, include_literal_ref: bool = False) -> tuple[int, str, list[str]]:
         """An uncarried structural ALT cannot establish a reference run across the event."""
         end = self.end
         kind, alleles = vcf_call(self.ref, self.alt, genotype)
         if kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(self.alt):
-            end = self.pos
+            # Variant joins can compare a padded allele even at zero copies.
+            # A personal reference block, however, certifies only the anchor.
+            end = self.pos + (len(self.ref) - 1 if include_literal_ref else 0)
+        elif kind == RECORD_KIND_VARIANT_CALL and "," in self.alt and "<" in self.alt:
+            # END can be the maximum across ALT alleles or samples. A called
+            # SNV must not inherit a neighboring uncalled deletion's span.
+            selected = set(called_indices(genotype or "", self.alts))
+            end = reference_end(self.pos, self.ref, self.alt, self.info, selected=selected)
         return end, kind, alleles
 
     @property
@@ -188,7 +195,9 @@ class VcfRecord:
         return payload
 
 
-def reference_end(pos: int, ref: str, alt: str, info: str) -> int:
+def reference_end(
+    pos: int, ref: str, alt: str, info: str, *, selected: set[int] | None = None,
+) -> int:
     """Validate any explicit span before using it to select or exclude evidence."""
     end = pos + max(len(ref), 1) - 1
     explicit = None
@@ -215,18 +224,23 @@ def reference_end(pos: int, ref: str, alt: str, info: str) -> int:
                 lengths = [int(v) if v != "." else None for v in values]
                 if any(v is not None and abs(v) >= 2**31 for v in lengths):
                     raise ValueError("SVLEN must be a valid VCF integer")
-    if explicit is not None:
+    if explicit is not None and selected is None:
         end = explicit
-    elif lengths and "<" in alt:
+    elif (lengths or selected is not None) and "<" in alt:
         # A symbolic deletion consumes sequence after its anchor. An insertion does not.
         for i, allele in enumerate(alt.split(",")):
             if allele.startswith("<") and allele.endswith(">") and allele[1:-1].split(":", 1)[0] in {
                 "DEL", "DUP", "INV", "CNV",
             }:
-                if i >= len(lengths):
+                if selected is not None and i + 1 not in selected:
+                    continue
+                if lengths and i >= len(lengths):
                     raise ValueError("Missing SVLEN entry for a symbolic ALT.")
-                if length := lengths[i]:
+                if lengths and (length := lengths[i]):
                     end = max(end, pos + abs(length))
+                elif explicit is not None:
+                    # A symbolic allele without a length has only the row bound.
+                    end = explicit
     if end >= 2**31:
         raise ValueError("VCF reference span exceeds the coordinate range.")
     return end

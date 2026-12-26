@@ -35,7 +35,7 @@ def _position(value: str, line: int) -> int:
     raise ValueError(f"Invalid 1-based coordinate on site table line {line}.")
 
 
-def _check_build(metadata: list[str], build: str, names: dict[str, str]) -> None:
+def check_site_build(metadata: list[str], build: str, names: dict[str, str]) -> None:
     declared = infer_genome_build_from_metadata(metadata)
     if declared:
         require_agi_build(declared, build)
@@ -54,9 +54,11 @@ class Columns:
     names: dict[str, str]
     indexes: dict[str, int]
     vcf: bool
+    build: str
+    build_columns: tuple[int, ...]
 
     @classmethod
-    def parse(cls, header: tuple[str, ...], mapping: dict[str, str] | None) -> Columns:
+    def parse(cls, header: tuple[str, ...], mapping: dict[str, str] | None, build: str) -> Columns:
         if not all(name.strip() for name in header) or len(set(header)) != len(header):
             raise ValueError("Supply a site table with unique nonempty column names.")
         vcf = header[:len(_VCF)] == _VCF
@@ -72,11 +74,16 @@ class Columns:
             raise ValueError("Supply the site table's chrom and pos column names and check the requested fields.")
         if ("ref" in names) != ("alt" in names) or len(set(names.values())) != len(names):
             raise ValueError("Use distinct site columns. Supply ref and alt together for allele comparisons.")
-        return cls(header, names, {field: header.index(name) for field, name in names.items()}, vcf)
+        keys = {"hmpos_build"} if names["pos"].strip().lower() == "hm_pos" else {"genome_build", "assembly"}
+        build_columns = tuple(i for i, field in enumerate(header) if field.strip().lower() in keys)
+        return cls(header, names, {field: header.index(name) for field, name in names.items()}, vcf, build, build_columns)
 
     def site(self, fields: list[str], line: int) -> Site:
         if len(fields) != len(self.header):
             raise ValueError(f"Unexpected column count on site table line {line}.")
+        for i in self.build_columns:
+            if fields[i] not in _MISSING:
+                check_table_build(["#genome_build=" + fields[i]], self.build)
         index = self.indexes
         chrom, pos = fields[index["chrom"]], fields[index["pos"]]
         if not self.vcf and (
@@ -124,10 +131,10 @@ class SiteTable:
                 if text.startswith("#") and not text.startswith("#CHROM\t") and not mapped:
                     metadata.append(text)
                     continue
-                self.columns = Columns.parse(tuple(text.split("\t")), self.mapping)
+                self.columns = Columns.parse(tuple(text.split("\t")), self.mapping, self.build)
                 if not self.columns.vcf and any(s.startswith("##fileformat=VCF") for s in metadata):
                     raise ValueError("Missing sites-only VCF header.")
-                _check_build(metadata, self.build, self.columns.names)
+                check_site_build(metadata, self.build, self.columns.names)
                 break
             else:
                 raise ValueError("Missing site table header.")

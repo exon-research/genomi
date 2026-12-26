@@ -87,17 +87,24 @@ _PRIMARY_LENGTHS = {
 }
 _BUILD_BY_CHROMOSOME_1_LENGTH = dict(zip(_PRIMARY_LENGTHS["1"], ("GRCh37", "GRCh38"), strict=True))
 _OTHER_HUMAN_BUILD = re.compile(
-    r"(?<![a-z0-9])(?:grch(?!37|38)[0-9]{2}|hg(?!19|38)[0-9]{2}|(?:t2t[-_])?chm13(?:v[0-9.]+)?)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:grch(?!37|38)[0-9]{2}|hg(?!19|38)[0-9]{2}|mm[0-9]{1,2}|(?:t2t[-_])?chm13(?:v[0-9.]+)?)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _REFERENCE_PATTERNS = {
     build: re.compile(
-        r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, tokens)) + r")(?![a-z0-9])",
+        r"(?<![a-z0-9])(?:" + re.escape(build) + r"(?:p[0-9]+|d[0-9]+|dh|lite)|"
+        + "|".join(map(re.escape, tokens)) + r")(?![a-z0-9])",
         re.IGNORECASE,
     )
     for build, tokens in _BUILD_REFERENCE_TOKENS.items()
 }
+_ASSEMBLY_ACCESSION = re.compile(r"(?<![a-z0-9])GC([AF])_000001405\.([0-9]+)(?![a-z0-9])", re.I)
 _CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>]*)')
+
+
+def contig_attributes(line: str) -> dict[str, str]:
+    """Extract attributes from a VCF contig line, preserving quoted commas."""
+    return {k: v.strip().strip('"') for k, v in _CONTIG_ATTRIBUTE.findall(line.removeprefix("##contig=<"))}
 
 
 def _infer_genome_build_from_header(header: VcfHeader) -> str | None:
@@ -111,7 +118,7 @@ def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
         if line.startswith(("##reference=", "##referenceInfo=", "##assembly=")):
             label = line.partition("=")[2]
         elif line.startswith("##contig=<"):
-            attrs = {k: v.strip().strip('"') for k, v in _CONTIG_ATTRIBUTE.findall(line[10:])}
+            attrs = contig_attributes(line)
             label = attrs.get("assembly", "")
             chrom = attrs.get("ID", "").removeprefix("chr")
             lengths = _PRIMARY_LENGTHS.get(chrom)
@@ -126,6 +133,13 @@ def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
         label = label.strip().strip('"')
         if _OTHER_HUMAN_BUILD.search(label):
             raise ValueError("unsupported_genome_build")
+        # NCBI's GenBank and RefSeq versions differ for the same GRC assembly.
+        # Bound both ranges to published releases through GRCh38.p14.
+        for series, version in _ASSEMBLY_ACCESSION.findall(label):
+            first, split, last = (1, 15, 29) if series.upper() == "A" else (13, 26, 40)
+            if not first <= int(version) <= last:
+                raise ValueError("unsupported_genome_build")
+            builds.add("GRCh37" if int(version) < split else "GRCh38")
         if label in {"37", "38"}:
             builds.add(_normalize_genome_build(label))
         builds.update(build for build, pattern in _REFERENCE_PATTERNS.items() if pattern.search(label))

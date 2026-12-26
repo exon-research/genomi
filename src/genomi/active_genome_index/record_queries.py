@@ -46,7 +46,7 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
         if alt_is_reference_only(row["alt"] or ""):
             result["span_basis"] = "indexed_reference_run" if "offset" in row else "vcf_reference_block"
         else:
-            result["span_basis"] = "reference_anchor_only"
+            result["span_basis"] = "literal_ref_allele" if row["end"] > row["pos"] else "reference_anchor_only"
     if mask:
         result.update(mask.coverage(*_span(row)))
     return result
