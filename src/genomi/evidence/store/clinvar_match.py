@@ -476,13 +476,15 @@ def _write_clinvar_active_genome_index_direct_matches(
         """,
         params,
     )
-    return _write_clinvar_match_rows(
-        handle,
-        rows,
-        sample_build=sample_build,
-        cache_build=genome_build if cross_build else None,
-        default_source_format=source_format,
-    )
+    with reader.locus_genotypes() as panel:
+        return _write_clinvar_match_rows(
+            handle,
+            rows,
+            panel=panel,
+            sample_build=sample_build,
+            cache_build=genome_build if cross_build else None,
+            default_source_format=source_format,
+        )
 
 
 def _clinvar_table_chrom_style(connection: sqlite3.Connection, genome_build: str) -> str:

@@ -47,7 +47,7 @@ def _build_candidate(
     tags = _with_population_tags(tags, population_evidence)
     clinvar_triage_score = _clinvar_triage_score(clinvar_records)
     genotype_support = _candidate_private_genotype_support(latest_support, checked=population_query is not None)
-    if match_provenance.get("sample_call_state") in {"discordant", "multiple_samples"}:
+    if match_provenance.get("sample_call_state") in {"discordant", "multiple_samples", "unresolved"}:
         genotype_support = {
             **_candidate_unclassified_genotype_support(match_provenance["sample_call_state"]),
             "source": "matched_sample_calls",
@@ -539,4 +539,6 @@ def _candidate_group_row(candidate: dict[str, Any], group: str) -> dict[str, Any
     if "sample_call_state" in provenance:
         row["sample_call_state"] = provenance["sample_call_state"]
         row["sample_calls"] = provenance["sample_calls"]
+        if "locus_issues" in provenance:
+            row["locus_issues"] = provenance["locus_issues"]
     return row

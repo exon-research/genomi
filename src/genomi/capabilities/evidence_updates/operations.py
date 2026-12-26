@@ -45,6 +45,12 @@ _SNAPSHOT_FACTS = (
 )
 
 
+def _sample_qualifications(classifications: dict[str, JsonObject]) -> JsonObject:
+    count = sum(row.get("sample_call_state") in {"discordant", "multiple_samples", "unresolved"}
+                for row in classifications.values())
+    return {"unresolved_sample_calls": count} if count else {}
+
+
 def record_finding_snapshot(
     reader: ActiveGenomeIndexReader,
     *,
@@ -93,6 +99,7 @@ def record_finding_snapshot(
         snapshot_state=snapshot_state,
         finding_snapshot=_snapshot_facts(snapshot),
         finding_counts_by_evidence_group=clinvar_changes.classification_group_counts(classifications),
+        **_sample_qualifications(classifications),
     )
     envelope_fields = context.envelope_fields(
         reading,
@@ -142,7 +149,7 @@ def compare_finding_snapshot(
     classifications = reading["classifications"]
     current_reading = {
         key: reading[key] for key in ("library", "library_version", "library_retrieved_at") if key in reading
-    } | {"finding_count": len(classifications)}
+    } | {"finding_count": len(classifications)} | _sample_qualifications(classifications)
 
     if cursor and not finding_snapshot_id:
         raise ValueError("A change cursor requires its finding_snapshot_id.")

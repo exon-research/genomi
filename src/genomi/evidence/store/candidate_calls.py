@@ -24,7 +24,8 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
     """
     provenance = _candidate_match_provenance(records)
     sample = records[0]["sample_variant"]
-    if len(records) == 1:
+    issues = sorted({p["locus_issue"] for item in records if (p := item["match_provenance"]).get("locus_issue")})
+    if len(records) == 1 and not issues:
         return sample, provenance
 
     calls: dict[str, Record] = {}
@@ -32,7 +33,7 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
         observation = item["sample_variant"]
         key = json.dumps([observation, item["match_provenance"]], sort_keys=True)
         calls[key] = item
-    if len(calls) == 1:
+    if len(calls) == 1 and not issues:
         return sample, provenance
 
     # Stable ties, including different QUAL, FORMAT or source annotations.
@@ -42,11 +43,15 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
     identities = {(row.get("sample_index"), row.get("sample_name")) for row in samples}
     if len(identities) > 1:
         state = "multiple_samples"
-    elif len({tuple(sorted(_observed_copies(row))) for row in samples}) > 1:
+    elif "conflicting_genotypes" in issues or len({tuple(sorted(_observed_copies(row))) for row in samples}) > 1:
         state = "discordant"
+    elif issues:
+        state = "unresolved"
     else:
         state = "concordant"
 
+    if issues:
+        provenance["locus_issues"] = issues
     provenance["sample_call_state"] = state
     provenance["sample_calls"] = [_call_summary(item) for item in ordered]
     if state == "concordant":

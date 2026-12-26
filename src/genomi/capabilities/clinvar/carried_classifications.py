@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ...evidence.store.candidate_calls import resolve_sample_calls
 from ...evidence.store.candidate_records import _candidate_evidence_groups
 from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
 from ...runtime.libraries import manager as library_manager
@@ -77,6 +78,7 @@ def read_carried_classifications(
     if not release.get("record_count") or release.get("max_records") is not None:
         return unavailable("incomplete_clinvar_release")
     classifications: dict[str, JsonObject] = {}
+    observations: dict[str, list[JsonObject]] = {}
     count = 0
     for match in _iter_jsonl(Path(str(materialized["output"]))):
         count += 1
@@ -86,8 +88,15 @@ def read_carried_classifications(
         key, record = _variation_key(clinvar), _classification(match)
         if classifications.setdefault(key, record) != record:
             return unavailable("ambiguous_variation_identity")
+        observations.setdefault(key, []).append({
+            "sample_variant": match["sample_variant"], "match_provenance": match["match_provenance"],
+        })
     if count != materialized["stats"]["written_records"]:
         return unavailable("incomplete_match_records")
+    # Verify the release identity independently of source row ordering, aliases
+    # and GT indices. A contradictory sample call qualifies just its own finding.
+    for key, record in classifications.items():
+        record.update(_sample_reading(observations.pop(key)))
     reading: JsonObject = {
         "status": "completed",
         "library": library,
@@ -111,6 +120,25 @@ def _variation_key(clinvar: JsonObject) -> str:
     return f"{clinvar.get('chrom')}-{clinvar.get('pos')}-{clinvar.get('ref')}-{clinvar.get('alt')}"
 
 
+def _sample_reading(matches: list[JsonObject]) -> JsonObject:
+    sample, provenance = resolve_sample_calls(matches)
+    result = {"match_basis": provenance["primary_match_basis"]}
+    if sample.get("id") not in (None, ".", ""):
+        result["rsid"] = sample["id"]
+    if sample.get("genotype"):
+        result["genotype"] = sample["genotype"]
+        # Preserve the mapping for GT indices. The matched ALT may be only
+        # one entry in a longer source vector.
+        alts = sample.get("agi_record_alt") or sample.get("source_record_alt")
+        if alts and "," in alts:
+            result["genotype_alts"] = alts.split(",")
+    if state := provenance.get("sample_call_state"):
+        result["sample_call_state"] = state
+    if "locus_issues" in provenance:
+        result["locus_issues"] = provenance["locus_issues"]
+    return result
+
+
 def _classification(match: JsonObject) -> JsonObject:
     sample = match["sample_variant"]
     clinvar = match["clinvar"]
@@ -119,14 +147,11 @@ def _classification(match: JsonObject) -> JsonObject:
     classification = {
         "clinvar_id": clinvar.get("clinvar_id"),
         "allele_id": clinvar.get("allele_id"),
-        "match_basis": (match.get("match_provenance") or {}).get("match_basis"),
         # Source formats name chromosomes "1" or "chr1"; one genome position reads the same from either.
         "chrom": _clean_chrom(sample.get("chrom")),
         "pos": sample.get("pos"),
         "ref": allele.get("ref"),
         "alt": allele.get("alt"),
-        "rsid": sample.get("id"),
-        "genotype": sample.get("genotype"),
         "genes": sorted(_gene_symbols(clinvar.get("gene_info") or "")),
         "conditions": clinvar.get("conditions"),
         "clinical_significance": clinvar.get("clinical_significance"),

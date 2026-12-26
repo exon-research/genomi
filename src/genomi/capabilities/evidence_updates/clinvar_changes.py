@@ -24,7 +24,8 @@ PATHOGENIC_GROUP = "clinvar_p_lp"
 UNGROUPED = "other_classification"
 
 _GROUP_ORDER = {group: index for index, (group, _description) in enumerate(CANDIDATE_EVIDENCE_GROUPS)}
-_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "allele_id", "match_basis", *_CONTEXT_FIELDS)
+_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "allele_id", "match_basis",
+                    "sample_call_state", "locus_issues", "genotype_alts", *_CONTEXT_FIELDS)
 
 
 def compare_classifications(
@@ -110,6 +111,11 @@ def _change(identity: JsonObject, *, before: JsonObject | None = None, to: JsonO
             change.pop(field, None)
             change["from"][field] = before.get(field)
             change["to"][field] = to.get(field)
+            if field == "genotype":
+                change.pop("genotype_alts", None)
+                for side, source in (("from", before), ("to", to)):
+                    if "genotype_alts" in source:
+                        change[side]["genotype_alts"] = source["genotype_alts"]
     if str(identity.get("clinvar_id", "")).isdigit():
         change["variation_url"] = f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{identity['clinvar_id']}/"
     return change
