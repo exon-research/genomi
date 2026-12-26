@@ -306,3 +306,28 @@ def test_upgrade_keeps_measured_primary_depth_and_repairs_supplement(tmp_path):
         assert agi.query_rsid(f"rs{pos}")[0]["depth"] == (None if pos == observation["pos"] else 30)
     assert (observation["genotype"], observation["depth"]) == ("0/1", None)
     assert compute_agi_artifact_sha256(old["agi_path"]) == old["agi_artifact_sha256"]
+
+
+def test_invalid_historical_quality_cannot_support_an_upgraded_call(tmp_path):
+    def edit(db):
+        db.execute("""update records set sample='0/1:32:4294967315:14,18',
+                      genotype_quality=4294967315 where pos=20""")
+
+    old = registered_snapshot(tmp_path, version=12, edit=edit)
+    assert migrate(old)["migration"] == "migrated"
+    upgraded = reader(context.active_agi_record())
+    value = upgraded.resolve_locus_genotype("1", 20, "A", "G")
+    assert value["support_status"] == "unknown"
+    assert value["sample_observation"]["depth"] == 32
+    assert value["sample_observation"]["genotype_quality"] is None
+
+
+def test_duplicate_format_blocks_upgrade_without_changing_the_selected_revision(tmp_path):
+    def edit(db):
+        db.execute("update records set format='GT:DP:GQ:DP',sample='0/1:1:43:32' where pos=20")
+
+    old = registered_snapshot(tmp_path, version=12, edit=edit)
+    result = migrate(old)
+    assert (result["status"], result["reason"]) == ("blocked", "invalid_agi_sample_format")
+    assert context.active_agi_record()["agi_snapshot_id"] == old["agi_snapshot_id"]
+    assert compute_agi_artifact_sha256(old["agi_path"]) == old["agi_artifact_sha256"]

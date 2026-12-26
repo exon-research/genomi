@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from .allele_depths import depth_vector
-from .observations import called_indices, is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
+from .observations import is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
 from .record_kinds import RECORD_KIND_VARIANT_CALL
+from .sample_fields import allele_cardinality, parse_sample, sample_metrics
 
 VCF_COLUMNS = [
     "#CHROM",
@@ -293,63 +293,6 @@ def _unique_gene_values(values: list[str]) -> list[str]:
         seen.add(key)
         output.append(value)
     return output
-
-
-def parse_sample(format_field: str, sample_field: str) -> dict[str, str]:
-    if not format_field or not sample_field:
-        return {}
-    keys = format_field.split(":")
-    values = sample_field.split(":")
-    return {key: values[i] if i < len(values) else "" for i, key in enumerate(keys)}
-
-
-def allele_cardinality(alt: str) -> int:
-    return 1 if alt in ("", ".") else 2 + alt.count(",")
-
-
-def sample_metrics(
-    format_field: str,
-    sample_field: str,
-    *,
-    allele_count: int | None = None,
-) -> tuple[str | None, int | None, int | None]:
-    """Derive measurements from one FORMAT column, even for single-sample exports.
-
-    INFO statistics may still describe the original cohort after subsetting.
-    """
-    if not format_field or not sample_field:
-        return None, None, None
-    genotype = depth = genotype_quality = None
-    allele_depths = phred_likelihoods = minimum_depth = None
-    keys = format_field.split(":")
-    values = sample_field.split(":")
-    for index, key in enumerate(keys):
-        if index >= len(values):
-            break
-        value = values[index]
-        if key == "GT":
-            genotype = value
-        elif key == "DP":
-            depth = _optional_int(value)
-        elif key == "MIN_DP":
-            minimum_depth = _optional_int(value)
-        elif key == "GQ":
-            genotype_quality = _optional_int(value)
-        elif key == "AD":
-            allele_depths = value
-        elif key == "PL":
-            phred_likelihoods = value
-    if depth is None:
-        depth = _depth_from_allele_depths(allele_depths, allele_count)
-    # GATK MIN_DP is the minimum at any position within a reference block.
-    if genotype and not genotype.strip("0/|"):
-        if minimum_depth is not None:
-            depth = minimum_depth if depth is None else min(depth, minimum_depth)
-        elif "MIN_DP" in keys:
-            depth = None
-    if genotype_quality is None:
-        genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
-    return genotype, depth, genotype_quality
 
 
 def read_header(path: str | Path) -> VcfHeader:
@@ -687,37 +630,6 @@ def _optional_int(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
-
-
-def _depth_from_allele_depths(value: str | None, expected: int | None) -> int | None:
-    depths = depth_vector(value, expected)
-    return sum(depths) if depths is not None else None
-
-
-def _genotype_quality_from_likelihoods(
-    genotype: str | None, value: str | None, allele_count: int | None
-) -> int | None:
-    if not value or value == ".":
-        return None
-    alleles = called_indices(genotype or "", None)
-    if not alleles or (allele_count is not None and max(alleles) >= allele_count):
-        return None
-    if len(alleles) == 1:
-        called = alleles[0]
-        expected = allele_count
-    elif len(alleles) == 2:
-        first, second = sorted(alleles)
-        called = second * (second + 1) // 2 + first
-        expected = None if allele_count is None else allele_count * (allele_count + 1) // 2
-    else:
-        return None
-    likelihoods = value.split(",")
-    if (expected is not None and len(likelihoods) != expected) or len(likelihoods) < 2 or called >= len(likelihoods):
-        return None
-    if any(not token.isascii() or not token.isdecimal() or len(token) > 10 for token in likelihoods):
-        return None
-    next_best = min(int(token) for i, token in enumerate(likelihoods) if i != called)
-    return max(0, next_best - int(likelihoods[called]))
 
 
 def alt_is_reference_only(alt: str) -> bool:

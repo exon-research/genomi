@@ -51,3 +51,49 @@ def test_sample_likelihoods_and_block_minimum_remain_independent(tmp_path):
     block = agi.resolve_locus_genotype("1", 240, "G", "T")
     assert block["sample_observation"]["depth"] == 4
     assert block["support_status"] == "weak"
+
+
+@pytest.mark.parametrize("metric", ["-1", "2147483648", "4_000", "1.2", "1e2", "2" * 24])
+def test_malformed_numeric_measurements_do_not_supply_confidence(tmp_path, metric):
+    agi = build(
+        tmp_path,
+        f"1 71 . A C . PASS DP=20 GT:DP:AD:GQ 0/1:{metric}:11,19:38",
+        f"1 72 . A C . PASS DP=20 GT:DP:PL:GQ 0/1:37:80,0,98:{metric}",
+        f"1 73 . A C . PASS . GT:DP:PL 0/1:39:60,0,{metric}",
+        f"1 74 . A <NON_REF> . PASS END=80 GT:DP:GQ:MIN_DP 0/0:40:53:{metric}",
+    )
+    for pos, field in ((71, "depth"), (72, "genotype_quality"), (73, "genotype_quality"), (74, "depth")):
+        result = agi.resolve_locus_genotype("1", pos, "A", "C")
+        assert result["support_status"] == "unknown"
+        assert result["sample_observation"][field] is None
+
+
+@pytest.mark.parametrize("keys,values", [
+    ("GT:DP:DP:GQ", "0/1:0:90:46"),
+    ("GT:DP:GQ:GQ", "0/1:94:2:95"),
+    ("GT:GT:DP:GQ", "0/0:1/1:93:94"),
+])
+def test_ambiguous_format_cannot_select_the_last_measurement(tmp_path, keys, values):
+    with pytest.raises(ValueError, match="FORMAT keys must be unique"):
+        build(tmp_path, f"1 6 . C T . PASS . {keys} {values}")
+
+
+def test_valid_measurement_boundaries_and_missing_value_fallback(tmp_path):
+    agi = build(
+        tmp_path,
+        "1 41 . C T . PASS . GT:DP:GQ 0/1:2147483647:+70",
+        "1 42 . C T . PASS . GT:DP:AD:GQ:PL 0/1:.:12,14:.:70,0,80",
+    )
+    for pos, expected in ((41, 2147483647), (42, 26)):
+        value = agi.resolve_locus_genotype("1", pos, "C", "T")
+        assert value["support_status"] == "supported"
+        assert value["sample_observation"]["depth"] == expected
+        assert value["sample_observation"]["genotype_quality"] == 70
+
+
+def test_trailing_missing_sample_fields_can_be_omitted_but_extra_fields_have_no_identity(tmp_path):
+    from genomi.active_genome_index.sample_fields import sample_metrics
+
+    assert sample_metrics("GT:DP:GQ", "1/1:12") == ("1/1", 12, None)
+    with pytest.raises(ValueError, match="more values than FORMAT keys"):
+        build(tmp_path, "1 42 . C T . PASS . GT:DP:GQ 1/1:92:84:1")
