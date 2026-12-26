@@ -66,6 +66,12 @@ A changed sample revision can also affect matches.
   row. `context_changed` holds these changes when classification and review
   status stayed the same. A replacement variation ID produces a lost match
   and a new match. Neither establishes a change in the person's DNA.
+- `genotype_coverage` counts each paired record once. `compared` means the
+  alleles were resolved. A missing ALT list may still leave ploidy, phase,
+  reference copies and repeated alleles measurable (`copy_pattern_only`).
+  `partial_with_target_dosage` also compares the target allele count.
+  `untracked` means neither call pattern nor dosage could be compared.
+  A partial or untracked comparison cannot establish genotype stability.
 - Counts cover the whole comparison. Follow the returned `next_actions`
   parameters for another page when `truncated_change_lists` is present.
   The cursor is bound to that baseline, sample, evidence, page size and

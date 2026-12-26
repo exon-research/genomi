@@ -6,13 +6,22 @@ readings taken against different releases can be compared record by record.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
-from ...active_genome_index.observations import format_observed_genotype, observed_alleles_from_vcf_genotype
+from ...active_genome_index.array_genotypes import SUPPORTED_ARRAY_BASES
+from ...active_genome_index.observations import (
+    called_indices,
+    format_observed_genotype,
+    is_non_ref_placeholder,
+    normalize_allele,
+    observed_alleles_from_vcf_genotype,
+)
+from ...clinvar_match_model import MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
 from ...evidence.store.candidate_calls import resolve_sample_calls, sample_identifiers
 from ...evidence.store.candidate_records import _candidate_evidence_groups
 from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
@@ -121,17 +130,64 @@ def _variation_key(clinvar: JsonObject) -> str:
     return f"{clinvar.get('chrom')}-{clinvar.get('pos')}-{clinvar.get('ref')}-{clinvar.get('alt')}"
 
 
+def unmapped_carried_indices(record: JsonObject) -> list[int]:
+    """Complete GT for a carried allele whose original ALT vector was not saved."""
+    target = record.get("alt")
+    if (
+        record.get("genotype_alts") or record.get("observed_genotypes")
+        or record.get("sample_call_state") not in (None, "concordant")
+        or not target or target == "." or "," in target or is_non_ref_placeholder(target)
+        or record.get("match_basis") == MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+    ):
+        return []
+    return called_indices(record.get("genotype") or "", None)
+
+
+def _letter_genotype(gt: str, *, array: bool) -> str | None:
+    """Normalize stored allele calls without treating an unresolved GT index as a base."""
+    if array and gt.isalpha():
+        if len(gt) > 2:
+            return None
+        gt = "/".join(gt)
+    copies = gt.lstrip("/|").replace("|", "/").split("/")
+    if any(base in {"", "."} or base.isdecimal() or is_non_ref_placeholder(base) for base in copies):
+        return None
+    if array and any(base.upper() not in SUPPORTED_ARRAY_BASES for base in copies):
+        return None
+    if "|" in gt:
+        return re.sub(r"[^|/]+", lambda match: normalize_allele(match.group()), gt)
+    return "/".join(sorted(map(normalize_allele, copies)))
+
+
 def observed_genotypes(record: JsonObject) -> list[str]:
-    """Compare allele copies, retaining any explicit phase and ALT index mapping."""
-    if record.get("observed_genotypes"):
-        return record["observed_genotypes"]
+    """Return measured alleles in comparable form, or abstain on incomplete calls."""
+    if record.get("sample_call_state") not in (None, "concordant"):
+        return []
+    array = record.get("match_basis") == MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
+    if stored := record.get("observed_genotypes"):
+        # Each concordant observation may have come from a different ALT vector.
+        # Numeric indices cannot be decoded using just the displayed call's key.
+        observations = set()
+        for gt in stored:
+            if not (letters := _letter_genotype(gt, array=array)):
+                return []
+            observations.add(letters)
+        return sorted(observations)
     gt = record.get("genotype")
     if not gt:
         return []
+    if array or gt[0].isalpha():
+        letters = _letter_genotype(gt, array=True)
+        return [letters] if letters else []
     alts = ",".join(record.get("genotype_alts") or []) or record.get("alt")
     copies = observed_alleles_from_vcf_genotype(record.get("ref"), alts, gt)
+    if not copies and (indices := unmapped_carried_indices(record)):
+        # A single distinct non-reference index has to be the carried ALT.
+        # This identifies its copies and phase without filling in other ALTs.
+        if len(set(indices) - {0}) == 1 and record.get("ref") not in (None, "", "."):
+            copies = [normalize_allele(record["alt" if i else "ref"]) for i in indices]
     if not copies:
-        return [gt]  # Array letters or an old snapshot without its full ALT key.
+        return []
     return [format_observed_genotype(gt, copies) if "|" in gt else "/".join(sorted(copies))]
 
 

@@ -257,6 +257,8 @@ def compare_finding_snapshot(
         guidance.append("active_genome_index_changed_since_snapshot:do_not_attribute_changes_to_library_alone")
     if comparison["condition_identifier_coverage"]["untracked"]:
         guidance.append("condition_identifiers_untracked:do_not_infer_stability_of_unrecorded_identifiers")
+    if any(count for state, count in comparison["genotype_coverage"].items() if state != "compared"):
+        guidance.append("genotype_comparison_incomplete:do_not_infer_changes_or_stability_of_unresolved_alleles")
     if comparison["truncated_change_lists"]:
         guidance.append("change_list_stopped_at_limit:read_next_change_page")
     if changed:
