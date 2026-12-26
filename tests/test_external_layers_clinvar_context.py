@@ -132,6 +132,14 @@ class ExternalClinvarContextTests(EvidenceImportTestBase):
             self.assertTrue(Path(summary["output"]).exists())
             cached_summary = summarize_clinvar_matches(output, Path(tmp) / "summary.json")
             self.assertEqual(cached_summary["status"], "cached")
+            # Old summaries can preserve obsolete gene labels even when input bytes match.
+            manifest = Path(summary["manifest_path"])
+            meta = json.loads(manifest.read_text())
+            meta.pop("rule_set_version", None)
+            manifest.write_text(json.dumps(meta))
+            regenerated = summarize_clinvar_matches(output, Path(tmp) / "summary.json")
+            self.assertNotEqual(regenerated["status"], "cached")
+            self.assertEqual(regenerated["total_clinvar_match_records"], 2)
 
             annotations = build_clinvar_annotation_index(output, Path(tmp) / "annotations.json")
             self.assertEqual(annotations["summary"]["total_match_records"], 2)
@@ -354,6 +362,13 @@ class ExternalClinvarContextTests(EvidenceImportTestBase):
             create_active_genome_index(vcf, index)
             reader = open_reader(index, need=ActiveGenomeIndexNeed.VARIANT, genome_build="GRCh38")
             annotations = build_clinvar_rsid_annotation_index(reader, db, tmp_path / "rsid-annotations.json")
+            manifest = Path(annotations["manifest_path"])
+            previous = json.loads(manifest.read_text())
+            previous["rule_set_version"] = "clinvar-rsid-annotation-v2"
+            manifest.write_text(json.dumps(previous))
+            revised = build_clinvar_rsid_annotation_index(reader, db, tmp_path / "rsid-annotations.json")
+            self.assertNotEqual(revised["status"], "cached")
+            self.assertEqual(revised["annotations"], annotations["annotations"])
 
         self.assertEqual(rsid_index["rsid_links"], 1)
         self.assertEqual(annotations["summary"]["matched_rsids"], 1)

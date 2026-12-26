@@ -112,7 +112,7 @@ def build_clinvar_match_payload(
         # These annotations belong to this source record. Neither coordinates
         # nor the nullable variation and allele IDs uniquely identify it.
         info = _json_object(clinical_record.pop("clinvar_info_json"))
-        clinical_record["info"] = {key: info[key] for key in ("MC", "RS", "CLNSIGCONF") if key in info}
+        clinical_record["info"] = {key: info[key] for key in ("MC", "RS", "CLNSIGCONF", "SVTYPE", "CN") if key in info}
         identifiers = info.get("CLNDISDB")
         if isinstance(identifiers, list):
             identifiers = ",".join(str(value) for value in identifiers)

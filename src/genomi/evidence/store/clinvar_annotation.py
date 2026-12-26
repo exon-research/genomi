@@ -13,6 +13,7 @@ from ...runtime.handoff import evidence_context
 
 from .constants import (
     CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION,
+    CLINVAR_GENE_INDEX_RULE_SET_VERSION,
     CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION,
     STRICT_PATHOGENIC_CLINSIG,
 )
@@ -49,6 +50,7 @@ def summarize_clinvar_matches(
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
     cache_expected = {
         "step": "summarize_clinvar_matches",
+        "rule_set_version": CLINVAR_GENE_INDEX_RULE_SET_VERSION,
         "input": file_metadata(matches_path),
         "output": str(output_path),
         "example_limit": example_limit,
@@ -111,12 +113,9 @@ def summarize_clinvar_matches(
     }
     output_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     manifest = {
-        "step": "summarize_clinvar_matches",
+        **cache_expected,
         "created_at_utc": utc_now(),
-        "input": file_metadata(matches_path),
-        "output": str(output_path),
         "output_metadata": file_metadata(output_path),
-        "example_limit": example_limit,
         "summary": {
             "total_clinvar_match_records": total,
             "strict_pathogenic_or_likely_pathogenic_count": summary[

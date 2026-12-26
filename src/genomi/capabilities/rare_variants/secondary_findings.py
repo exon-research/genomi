@@ -7,12 +7,13 @@ policy. Each gene reports coverage and records needing separate review.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
+from ...evidence.genes import reported_genes
 from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
 from ...runtime.parameters.observations import BLOCK_DEPTH, DEPTH, GQ, GROUPS
 from .assessability import allele_reasons, matched_genotypes
@@ -69,25 +70,21 @@ def screen_secondary_findings(
 ) -> JsonObject:
     """Report listed variants this genome carries and, per gene, what was assessable."""
 
-    build, matches, uncertain = secondary_scope.partition_matches(matches_path)
+    build, matches, pending = secondary_scope.partition_matches(matches_path)
     clinvar_build = str(build or release["genome_build"] or genome_build)
     inventory = secondary_scope.inventory(evidence_db, clinvar_build)
     listed = inventory.listed
-    pending = {
-        (gene, allele): match for (gene, allele), match in uncertain.items()
-        if allele in inventory.withheld.get(gene, {})
-    }
     listed_alleles = set().union(*listed.values())
     # Only the sample observation is shared between genes at the same allele.
     samples = {
         allele: match for (gene, allele), match in sorted(matches.items()) if allele in listed.get(gene, ())
     }
     genotypes = matched_genotypes(
-        reader, {**{allele: match for (_, allele), match in sorted(pending.items())}, **samples}
+        reader, {**{allele: match for (_, allele, _), match in sorted(pending.items())}, **samples}
     )
     pending_records = [
         secondary_scope.pending_record(match, gene, genotypes[allele])
-        for (gene, allele), match in sorted(pending.items())
+        for (gene, allele, _), match in sorted(pending.items())
     ]
 
     callset_scope = reader.callset_scope()
@@ -102,6 +99,7 @@ def screen_secondary_findings(
     for gene in sorted(acmg.GENES):
         definition = acmg.GENES[gene]
         gene_findings = []
+        by_identity: dict[tuple[str, str], list[JsonObject]] = defaultdict(list)
         not_assessed: Counter[str] = Counter()
         for allele in sorted(listed.get(gene, ())):
             # An allele join alone cannot settle contradictory or weak calls.
@@ -109,6 +107,8 @@ def screen_secondary_findings(
             reason = reasons[allele]
             if match := matches.get((gene, allele)):
                 finding = _finding(match, definition, genotypes[allele])
+                names = reported_genes(match["clinvar"]["gene_info"])
+                finding["clinvar"]["reported_genes"] = [g.evidence() for g in names]
                 if reason:
                     finding["genotype"] = {
                         key: value for key, value in genotypes[allele].items()
@@ -118,9 +118,14 @@ def screen_secondary_findings(
                     unresolved.append({**finding, "reason": reason})
                 else:
                     gene_findings.append(finding)
+                    # Each eligible record resolves to one GeneID or an unambiguous symbol.
+                    # A shared label cannot establish a pair across incompatible identifiers.
+                    identity = next((g.identity for g in names if g.ncbi_gene_id), names[0].identity)
+                    by_identity[identity].append(finding)
             if reason:
                 not_assessed[reason] += 1
-        _set_copy_fit(gene_findings, definition["reporting_rule"])
+        for group in by_identity.values():
+            _set_copy_fit(group, definition["reporting_rule"])
         findings.extend(gene_findings)
         listed_count = len(listed.get(gene, ()))
         gene_row: JsonObject = {
@@ -214,7 +219,7 @@ def screen_secondary_findings(
         },
     }
     guidance = []
-    if withheld_total:
+    if withheld_total or pending_records:
         guidance.append("unassigned_clinvar_records:review_separately_from_screen_coverage")
     if "block_depth_sensitivity" in coverage:
         guidance.append("hypothetical_block_depth:do_not_infer_clinical_genotype_or_disease_exclusion")

@@ -308,7 +308,7 @@ def _select_candidates(
         if label == observed.BENIGN:
             rejected.setdefault(allele, "benign_or_likely_benign_classification")
             continue
-        if label not in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}:
+        if label not in observed.PATHOGENIC_SIGNALS:
             consequence = observed.consequence(record) or {}
             if consequence.get("class") not in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}:
                 rejected[allele] = "no_protein_altering_consequence_and_no_pathogenic_assertion"
@@ -386,7 +386,7 @@ def _review_tier(row: JsonObject) -> str:
     clinvar = row["clinvar"]
     if clinvar["classification"] == observed.PATHOGENIC and clinvar["review_stars"] >= 1:
         return TIER_PATHOGENIC_WITH_CRITERIA
-    if clinvar["classification"] in {observed.PATHOGENIC, observed.CONFLICTING_WITH_PATHOGENIC}:
+    if clinvar["classification"] in observed.PATHOGENIC_SIGNALS:
         return TIER_PATHOGENIC_WEAK
     if row.get("consequence", {}).get("class") == observed.LOSS_OF_FUNCTION:
         return TIER_LOSS_OF_FUNCTION

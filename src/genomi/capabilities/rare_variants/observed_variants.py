@@ -22,6 +22,7 @@ Allele = tuple[str, int, str, str]
 
 PATHOGENIC = "pathogenic_or_likely_pathogenic"
 CONFLICTING_WITH_PATHOGENIC = "conflicting_with_pathogenic_submission"
+MIXED_PATHOGENIC = "mixed_pathogenic_and_conflicting_labels"
 CONFLICTING = "conflicting_without_pathogenic_submission"
 UNCERTAIN = "uncertain_significance"
 BENIGN = "benign_or_likely_benign"
@@ -68,7 +69,8 @@ _REVIEW_STARS = {
     "criteria_provided,_single_submitter": 1,
     "criteria_provided,_conflicting_classifications": 1,
 }
-_CLASSIFICATION_ORDER = (PATHOGENIC, CONFLICTING_WITH_PATHOGENIC, CONFLICTING, UNCERTAIN, OTHER_CLASSIFICATION, BENIGN)
+PATHOGENIC_SIGNALS = (PATHOGENIC, MIXED_PATHOGENIC, CONFLICTING_WITH_PATHOGENIC)
+_CLASSIFICATION_ORDER = (*PATHOGENIC_SIGNALS, CONFLICTING, UNCERTAIN, OTHER_CLASSIFICATION, BENIGN)
 _CLINVAR_FREQUENCY_FIELDS = (
     ("AF_EXAC", "ExAC"),
     ("AF_ESP", "GO-ESP"),
@@ -93,8 +95,9 @@ def _label_class(clinical_significance: str | None) -> str:
     if re.search(r",(?!_)", text):
         return OTHER_CLASSIFICATION
     components = {part.strip() for part in re.split(r"[|/]", text) if part}
+    contradictory = {"Benign", "Likely_benign", "Uncertain_significance", "Conflicting_classifications_of_pathogenicity"}
     if components & (STRICT_PATHOGENIC_CLINSIG | LOW_PENETRANCE_CLINSIG):
-        return PATHOGENIC
+        return MIXED_PATHOGENIC if components & contradictory else PATHOGENIC
     if "Conflicting_classifications_of_pathogenicity" in components:
         return CONFLICTING
     if components & {"Benign", "Likely_benign"}:

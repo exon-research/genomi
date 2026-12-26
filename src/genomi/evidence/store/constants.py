@@ -8,12 +8,12 @@ from ...runtime.sqlite_support import (
     LONG_WRITE_BUSY_TIMEOUT_SECONDS,
 )
 
-CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v4"
+CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v5"
 CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v19"
 CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v4"
 CLINVAR_GENE_INDEX_RULE_SET_VERSION = "clinvar-gene-index-v2"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
-CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v2"
+CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v3"
 STRICT_PATHOGENIC_CLINSIG = {"Pathogenic", "Likely_pathogenic", "Pathogenic/Likely_pathogenic"}
 LOW_PENETRANCE_CLINSIG = {"Pathogenic,_low_penetrance", "Likely_pathogenic,_low_penetrance"}
 CONFLICTING_CLINSIG = "Conflicting_classifications_of_pathogenicity"

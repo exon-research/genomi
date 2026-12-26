@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 import re
 from typing import Any
@@ -39,16 +40,17 @@ def _eligibility(record: JsonObject, gene: str) -> str:
     if site_specific and not _specified_allele(record):
         return _OUTSIDE
 
-    label = observed.classification(record)
-    if label != observed.PATHOGENIC:
-        if site_specific and label in {observed.CONFLICTING, observed.CONFLICTING_WITH_PATHOGENIC}:
-            return "conflicting_classification"
-        return _OUTSIDE
-
     # A symbolic allele cannot be screened by matching the anchor base.
     if (not all(_DNA.fullmatch(record[k]) for k in ("ref", "alt"))
             or record["ref"] == record["alt"] or {"SVTYPE", "CN"} & record["info"].keys()):
         return _OUTSIDE
+    label = observed.classification(record)
+    if label != observed.PATHOGENIC:
+        conflict = label in {observed.CONFLICTING, observed.CONFLICTING_WITH_PATHOGENIC}
+        if label == observed.MIXED_PATHOGENIC or (site_specific and conflict):
+            return "conflicting_classification"
+        return _OUTSIDE
+
     consequence = None
     if rule == acmg.TRUNCATING_ONE_COPY:
         consequence = observed.consequence(record)
@@ -102,11 +104,11 @@ def inventory(evidence_db: Path, build: str) -> ScreenInventory:
 
 
 def partition_matches(matches_path: Path) -> tuple[
-    str | None, dict[tuple[str, Allele], JsonObject], dict[tuple[str, Allele], JsonObject]
+    str | None, dict[tuple[str, Allele], JsonObject], dict[tuple[str, Allele, str], JsonObject]
 ]:
     build = None
     eligible: dict[tuple[str, Allele], JsonObject] = {}
-    withheld: dict[tuple[str, Allele], JsonObject] = {}
+    withheld: dict[tuple[str, Allele, str], JsonObject] = {}
     for match in clinvar_records.iter_clinvar_matches(matches_path):
         record = match["clinvar"]
         build = build or record["genome_build"]
@@ -114,9 +116,15 @@ def partition_matches(matches_path: Path) -> tuple[
             scope = _eligibility(record, gene)
             if scope == _OUTSIDE:
                 continue
-            key = (gene, observed.clinvar_allele(record))
-            group = eligible if scope == _ELIGIBLE else withheld
-            group[key] = observed.preferred_match(group.get(key), match)
+            allele = observed.clinvar_allele(record)
+            if scope == _ELIGIBLE:
+                key = (gene, allele)
+                eligible[key] = observed.preferred_match(eligible.get(key), match)
+            else:
+                # Collapse repeated observations, never distinct source assertions.
+                # ClinVar IDs can be absent, repeated or shared by several records.
+                source_key = (gene, allele, json.dumps(record, sort_keys=True))
+                withheld[source_key] = observed.preferred_match(withheld.get(source_key), match)
     return build, eligible, withheld
 
 

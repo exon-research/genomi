@@ -4,7 +4,7 @@ from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 
 from tests.test_rare_variant_assessment import SCREEN, TRIAGE, _gene, _vcf
-from tests.test_rare_variant_records import CONFLICT, _record
+from tests.test_rare_variant_records import CONFLICT, EXPERT, _record
 from tests.test_rare_variants import SINGLE, RareVariantTestCase, _clinvar_row
 
 
@@ -69,6 +69,63 @@ class SecondaryScopeTests(RareVariantTestCase):
         self.assertEqual(only["clinvar"]["clinvar_id"], "48")
         self.assertEqual(only["screen_copy_fit"], "copy_requirement_met")
         self.assertEqual(_gene(updated, "TTN")["withheld_clinvar_variant_count"], 1)
+
+    def test_competing_assertions_keep_their_source_scope_on_the_same_allele(self):
+        self._parse("calls.vcf", _vcf("1 280 . A G . PASS . GT:DP:GQ 0/1:39:84"))
+        for flag in ("SVTYPE=INS", "CN=3"):
+            records = [
+                _record(280, 19, "BRCA2", "frameshift_variant"),
+                _record(280, 20, "BRCA2", "missense_variant", review=EXPERT, extra=";" + flag),
+            ]
+            for ordered in (records, list(reversed(records))):
+                self._install_clinvar(ordered)
+                for _ in range(2):  # new and cached matches
+                    result = call_operation(SCREEN, {})
+                    only, = result["findings"]
+                    self.assertEqual(only["clinvar"]["clinvar_id"], "19")
+                    self.assertEqual(only["consequence"]["terms"], ["frameshift_variant"])
+
+    def test_review_keeps_each_unresolved_assertion_when_another_supports_the_same_allele(self):
+        self._parse("calls.vcf", _vcf("1 260 . A G . PASS . GT:DP:GQ 0/1:39:84"))
+        leads = [
+            _record(260, 11, "TTN", "splice_acceptor_variant"),
+            _genes(_record(260, 12, "TTN", "nonsense"), "TTN:7273|SECOND:89"),
+        ]
+        for records in (leads, [*leads, _genes(_record(260, 13, "TTN", "nonsense"), "TTN:7273")]):
+            self._install_clinvar(records)
+            result = call_operation(SCREEN, {})
+            assigned = len(records) - len(leads)
+            self.assertEqual(len(result["findings"]), assigned)
+            self.assertEqual(_gene(result, "TTN").get("withheld_clinvar_variant_count", 0), 1 - assigned)
+            self.assertCountEqual(
+                [(r["clinvar"]["clinvar_id"], r["reason"]) for r in result["unassigned_matches"]],
+                [("11", "truncation_not_established"), ("12", "unresolved_multiple_clinvar_genes")],
+            )
+
+    def test_pair_requires_the_same_reported_identity_as_well_as_the_same_gene_label(self):
+        self._parse("calls.vcf", _vcf(*(
+            f"1 {pos} . A G . PASS . GT:DP:GQ 0/1:39:84" for pos in (270, 280, 290)
+        )))
+        self._install_clinvar([
+            _genes(_record(pos, pos, "MUTYH", "missense_variant"), "MUTYH:" + identifier)
+            for pos, identifier in ((270, "4595"), (280, "04595"), (290, "98880"))
+        ])
+        result = call_operation(SCREEN, {})
+        self.assertEqual([r["screen_copy_fit"] for r in result["findings"]], [
+            "two_variants_in_gene_phase_unknown", "two_variants_in_gene_phase_unknown",
+            "single_copy_below_requirement",
+        ])
+        self.assertEqual(result["findings"][2]["clinvar"]["reported_genes"][0]["ncbi_gene_id"], "98880")
+
+    def test_opposing_primary_labels_are_separate_from_a_qualified_pathogenic_assertion(self):
+        self._parse("calls.vcf", _vcf("1 260 . A G . PASS . GT:DP:GQ 0/1:39:84"))
+        for term in ("Benign", "Uncertain_significance", CONFLICT):
+            self._install_clinvar([_record(260, 21, "BRCA2", "nonsense", label=f"Likely_pathogenic|{term}")])
+            result = call_operation(SCREEN, {})
+            self.assertEqual(result["findings"], [])
+            pending, = result["unassigned_matches"]
+            self.assertEqual(pending["reason"], "conflicting_classification")
+            self.assertEqual(pending["clinvar"]["clinical_significance"], f"Likely_pathogenic|{term}")
 
     def test_exact_allele_requires_qualifying_evidence_in_this_release(self):
         self._parse("calls.vcf", _vcf("6 26092913 . G A . PASS . GT:DP:GQ 1/1:26:99"))

@@ -137,7 +137,8 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - Compare `list_condition` with the actual ClinVar evidence. The record
   may concern another condition or transcript. Each gene counts a distinct
   eligible allele once. A shared record with multiple gene identities
-  cannot support a gene-specific conclusion by itself.
+  cannot support a gene-specific conclusion by itself. Distinct reported
+  GeneIDs cannot establish a pair by matching the same gene label.
 - For HFE the screen requires the exact p.C282Y allele on the source build.
   A site identifier alone is insufficient. TTN stop gains and frameshifts
   are leads. Splice and start changes alone cannot establish truncation.
@@ -150,6 +151,9 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - Inspect `unresolved_matches` for uncertain calls. Inspect
   `unassigned_matches` separately for records with uncertain eligibility,
   including their reason, genes, classification and sample evidence.
+  Two records can concern the same change. A separately eligible record
+  can still support the allele while an ambiguous assertion stays visible.
+  The withheld totals count only alleles without independent support.
   `withheld_clinvar_variant_count` and `withheld_reasons` describe leads
   outside each gene's assessed and unassessed totals. Several reasons can
   apply to one allele. `screen_eligibility_unresolved` means no eligible
