@@ -15,11 +15,11 @@ from ...active_genome_index.active_genome_index import (
 )
 from ...active_genome_index.coordinate_build import AgiBuildMismatch
 from ...active_genome_index.reader import CappedCallset, MultipleSamples
-from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, single_snapshot_batch
+from ...active_genome_index.read_scope import SnapshotChanged, agi_read_scope, check_snapshot, single_snapshot_batch
 from ...active_genome_index.revisions import ActiveGenomeIndexArtifactIntegrityError
 from ...capabilities.research import intent_research
 from ...runtime.context.agi_access import AgiApprovalRequired
-from ...runtime.context.session_calls import record_completed_call
+from ...runtime.context.session_calls import approved_call_scope, record_completed_call
 from ...runtime.research_parameters import InvalidResearchParameter, research_parameters
 from ...runtime.job_context import requires_single_snapshot
 from .catalog_meta import EVIDENCE_PRODUCING_OPERATIONS, JOURNAL_LINKABLE_OPERATIONS
@@ -405,15 +405,19 @@ def _read_the_genome(operation: Operation, result: object) -> bool:
     return any(access.startswith(("active_genome_index", "local_private")) for access in operation.data_access)
 
 
-def _approved_agi_id() -> str | None:
-    """The genome this chat may read, which a completed call is recorded against."""
-    from ...runtime.context.agi_access import active_accessible_agi_record
-
-    try:
-        approved = active_accessible_agi_record()
-    except Exception:  # noqa: BLE001 - the record of a call never changes its outcome
-        return None
-    return str(approved["agi_id"]) if approved and approved.get("agi_id") else None
+def _record_evidence(operation: Operation, params: JsonObject, result: object, *, withheld: bool) -> None:
+    """A missing or changed private pin must never produce a public receipt."""
+    agi = None
+    if not withheld and _read_the_genome(operation, result):
+        try:
+            agi = approved_call_scope()
+            if (agi is None or params.get("agi_id") not in (None, agi.agi_id)
+                    or params.get("include_known_active_genome_indexes")):
+                return
+            check_snapshot(agi.agi_snapshot_id)
+        except Exception:  # noqa: BLE001 - a receipt must not change the operation's outcome
+            return
+    record_completed_call(operation.name, params, result, agi=agi)
 
 
 def call_operation(name: str, params: JsonObject | None = None) -> JsonObject:
@@ -444,10 +448,7 @@ def _call_operation_bound(name: str, params: JsonObject) -> JsonObject:
             if withheld_for and isinstance(result, dict):
                 result = dict(result, genome_not_read={"reason": "outside_approved_read_targets", "read_targets": withheld_for})
             if name in JOURNAL_LINKABLE_OPERATIONS:
-                record_completed_call(
-                    name, safe_params, result,
-                    agi_id=_approved_agi_id() if not withheld_for and _read_the_genome(operation, result) else None,
-                )
+                _record_evidence(operation, safe_params, result, withheld=bool(withheld_for))
     except InvalidResearchParameter as exc:
         raise OperationError('invalid_params', str(exc)) from exc
     except OperationError:

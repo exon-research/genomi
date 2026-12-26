@@ -153,3 +153,33 @@ def test_a_long_chain_of_notes_is_written_and_read_in_time_proportional_to_its_l
     last = call_operation("journal.search_entries", {"scope": "genome", "limit": 1, "text": "Reading 59"})["entries"][0]
     assert last["review_reasons"] == ["cited_entry_corrected"]
     assert time.monotonic() - started < 20
+
+
+def test_repack_preserves_prior_notes_but_fresh_claims_require_a_new_private_call(chat, tmp_path):
+    from tests.support.active_genome_index.migration_fixtures import registered_snapshot
+    from tests.support.journal_links import ran
+
+    first = registered_snapshot(tmp_path, version=12)
+    link = ran("variant.resolve", rsid="rs20")
+    original = write(content="rs20 was read.", evidence_links=[link], decision_status="supported")["entry"]
+    public = ran("gwas.compare_variant_associations", phenotype="LDL cholesterol", variants=["rs7412"])
+    revision = call_operation("active_genome_index.migrate", {"agi_snapshot_id": first["agi_snapshot_id"]})
+    assert revision["migration"] == "migrated"
+    assert refusal(evidence_links=[link]) == "evidence_link_call_not_completed_in_this_session"
+    assert write(evidence_links=[public])["entry"]["evidence_links"][0]["genome_not_read"] is True
+    call_operation(link["operation"], link["params"])
+    current = write(content="rs20 was read again.", evidence_links=[link], decision_status="supported")["entry"]
+    assert current["genome_snapshot"]["agi_snapshot_id"] == revision["agi_snapshot_id"]
+    assert original["evidence_links"][0]["input_digest"] != current["evidence_links"][0]["input_digest"]
+
+
+def test_failure_to_verify_a_private_pin_does_not_create_a_public_receipt(chat):
+    parse("alice.vcf", "Alice")
+
+    def unavailable():
+        raise OSError("registry unavailable")
+
+    with chat.context() as patch:
+        patch.setattr(table, "approved_call_scope", unavailable)
+        assert call_operation("variant.resolve", RS42["params"])
+    assert refusal(evidence_links=[RS42]) == "evidence_link_call_not_completed_in_this_session"

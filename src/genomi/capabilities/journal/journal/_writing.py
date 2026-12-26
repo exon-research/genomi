@@ -223,7 +223,10 @@ def append_entry(
             _insert_link(connection, entry_id, link, now)
         record_citations(connection, entry_id, notebook["notebook_id"], cited)
         if selected_scope == "genome":
-            record_genome_snapshot(connection, entry_id, str(_approved_genome()["agi_snapshot_id"]))
+            # Record the snapshot behind the result even if selection changes after insertion.
+            snapshot = next((link["read_agi_snapshot_id"] for link in normalized_links
+                             if link.get("read_agi_snapshot_id")), None)
+            record_genome_snapshot(connection, entry_id, snapshot or str(_approved_genome()["agi_snapshot_id"]))
         changes: JsonObject | None = None
         if superseded_entry_id:
             record_supersession(connection, entry_id, notebook["notebook_id"], normalized_type, superseded_entry_id)

@@ -37,6 +37,14 @@ def _include_private_evidence() -> bool:
 
 
 def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str) -> None:
+    if link.get("read_agi_snapshot_id"):
+        from ....runtime.context.session_calls import approved_call_scope
+
+        if (link["read_agi_id"], link["read_agi_snapshot_id"]) != approved_call_scope():
+            raise JournalError(
+                "active_genome_index_snapshot_changed",
+                "The approved genome revision changed while recording this result.",
+            )
     link_id = _new_id("link")
     connection.execute(
         """
@@ -159,17 +167,16 @@ def _normalize_link(link: JsonObject) -> JsonObject:
 
 def _completed_call(operation: str, params: JsonObject) -> JsonObject:
     """The digests of the call this chat completed, for the genome it may read or for no genome."""
-    from ....runtime.context.session_calls import call_sha256, completed_call_result_sha256
+    from ....runtime.context.session_calls import approved_call_scope, call_sha256, completed_call_result_sha256
 
-    approved = runtime_context.active_accessible_agi_record()
-    approved_agi_id = str(approved["agi_id"]) if approved and approved.get("agi_id") else None
-    for agi_id in dict.fromkeys((approved_agi_id, None)):
-        result_sha256 = completed_call_result_sha256(operation, params, agi_id=agi_id)
+    for agi in dict.fromkeys((approved_call_scope(), None)):
+        result_sha256 = completed_call_result_sha256(operation, params, agi=agi)
         if result_sha256 is not None:
             return _drop_none({
-                "input_digest": call_sha256(operation, params, agi_id),
+                "input_digest": call_sha256(operation, params, agi),
                 "output_digest": result_sha256,
-                "read_agi_id": agi_id,
+                "read_agi_id": agi.agi_id if agi else None,
+                "read_agi_snapshot_id": agi.agi_snapshot_id if agi else None,
             })
     raise JournalError(
         "evidence_link_call_not_completed_in_this_session",
