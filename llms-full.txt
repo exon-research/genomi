@@ -5043,7 +5043,11 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   under `by_ncbi_gene_id`. These annotations describe each gene. ClinVar's
   consequence terms apply to the record as a whole. Gene order does not link
   a term to a gene. This also applies to common pathogenic assertions.
-- If any reported frequency for that exact allele reaches
+- For a gnomAD API measurement, `rarity.max_allele_frequency` compares
+  the allele count divided by the allele number at full precision.
+  `rarity.frequencies` preserves the reported value, which may be rounded.
+  File-based estimates use the source frequency.
+- If any supported frequency for that exact allele reaches
   `max_population_frequency`, the allele is excluded. This includes reports
   on benign records and stored global population frequencies. Where several
   records exist, `rarity.frequencies[].clinvar_ids` identifies which ones
@@ -5057,8 +5061,9 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     call retains the reported genotype with its `issue` and unresolved
     zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
-    `frequency_not_reported` when no installed source reports one. An
-    unreported frequency leaves rarity unknown. Use the row's
+    `frequency_not_reported` when no installed source reports one.
+    `frequency_unresolved` preserves API estimates without adequate
+    counts. Rarity remains unknown in both cases. Where available, use the row's
     `population_lookup` parameters for an approved
     `gnomad.fetch_population_frequency` request. Supply the original
     database if requested and repeat the triage. For mapped alleles,

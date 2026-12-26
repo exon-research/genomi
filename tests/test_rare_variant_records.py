@@ -283,6 +283,43 @@ class RareVariantRecordTests(RareVariantTestCase):
         self.assertEqual(rarity["max_allele_frequency"], 0.004)
         self.assertEqual(rarity["frequencies"][0]["genome_build"], "GRCh38")
 
+    def test_rounded_population_estimates_keep_counts_at_their_actual_threshold(self):
+        values = [
+            {"ac": 7, "an": 700, "af": 0.009999999776482582},
+            {"ac": 7, "an": 700},
+            {"ac": 1, "an": 500, "af": 0.0020000000949949026},
+            {"ac": None, "an": None, "af": 0.00004},
+            {"ac": 1, "an": None, "af": 0.00005},
+            {"ac": 0, "an": 0},
+        ]
+        calls = dict(enumerate(values, 123))
+        self._parse("calls.vcf", _vcf(*(f"1 {pos} . A G . PASS . GT:DP:GQ 0/1:31:72" for pos in calls)))
+        self._install_clinvar([_record(pos, pos, "ONE", "missense_variant") for pos in calls])
+        db = str(Path("evidence.sqlite").resolve())
+        for pos, counts in calls.items():
+            locus = {"chrom": "1", "pos": pos, "ref": "A", "alt": "G"}
+            response = {"data": {"variant": {**locus, "exome": counts, "genome": None}}}
+            with patch("genomi.evidence._post_graphql", return_value=response) as fetch:
+                for expected_status in ("completed", "cached"):
+                    result = call_operation("gnomad.fetch_population_frequency", {**locus, "db": db, "sync_shared": False})
+                    self.assertEqual(result["status"], expected_status)
+                fetch.assert_called_once()
+
+        for cutoff in (0.01, 0.00200000001):
+            with self.subTest(cutoff=cutoff):
+                review = call_operation(TRIAGE, {"db": db, "max_population_frequency": cutoff})
+                common = review["pathogenic_assertions_above_frequency_threshold"]
+                self.assertEqual([row["variant"]["pos"] for row in common], [123, 124])
+                self.assertEqual([row["rarity"]["max_allele_frequency"] for row in common], [0.01, 0.01])
+                self.assertEqual(common[0]["rarity"]["frequencies"][0]["allele_frequency"], values[0]["af"])
+                candidates = {row["variant"]["pos"]: row["rarity"] for row in review["candidates"]}
+                self.assertEqual(candidates[125]["max_allele_frequency"], 0.002)
+                self.assertEqual(candidates[125]["state"], "rare")
+                for pos in (126, 127):
+                    self.assertEqual(candidates[pos]["state"], "frequency_unresolved")
+                    self.assertEqual(candidates[pos]["frequencies"][0]["allele_frequency"], calls[pos]["af"])
+                self.assertEqual(candidates[128], {"state": "frequency_not_reported"})
+
     def test_local_import_lifts_only_the_observed_alt_and_keeps_its_native_location(self):
         self._parse("sample.vcf", _vcf(
             "chr1 50 . A C,G . PASS . GT:DP:GQ 0/2:35:80",

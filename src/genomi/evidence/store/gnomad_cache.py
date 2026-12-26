@@ -8,16 +8,15 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from ..gnomad_dataset import VALID_FREQUENCY_SQL
+from ..gnomad_dataset import API_PROVENANCE_SQL, GNOMAD_API, VALID_FREQUENCY_SQL
 from .allele_evidence import Allele, AlleleEvidence
 from .helpers import _gnomad_metadata_key, _gnomad_source_labels
 
 # Exclude VCF imports even if their source labels coincide with API labels.
-_RESPONSE_ROWS = """
+_RESPONSE_ROWS = f"""
     chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
     and source_version = ? and source in (?, ?)
-    and case when json_valid(raw_info_json)
-        then json_extract(raw_info_json, '$.api') = 'gnomad_browser_graphql' end
+    and ({API_PROVENANCE_SQL}) = '{GNOMAD_API}'
 """
 
 

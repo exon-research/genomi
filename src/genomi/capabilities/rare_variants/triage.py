@@ -15,7 +15,7 @@ from typing import Any
 
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
-from ...evidence.gnomad_dataset import population_lookup
+from ...evidence.gnomad_dataset import GNOMAD_API, population_lookup
 from ...evidence.store import clinvar_records
 from ...runtime.libraries import manager as library_manager
 from ...runtime.parameters.observations import DEPTH, GQ
@@ -48,6 +48,7 @@ ORDER_WITHIN_TIER = (
 
 RARE = "rare"
 FREQUENCY_NOT_REPORTED = "frequency_not_reported"
+FREQUENCY_UNRESOLVED = "frequency_unresolved"
 AT_OR_ABOVE_THRESHOLD = "at_or_above_frequency_threshold"
 
 _CALL_CONFIDENCE_ORDER = (
@@ -223,6 +224,8 @@ def triage_candidates(
             guidance.append("multiple_overlapping_genes:do_not_assign_the_consequence_to_a_specific_gene")
         if any(row["inheritance_fit"]["state"] == gene_assignment.POSSIBLE_COMPOUND_HETEROZYGOTE for row in listed):
             guidance.append("two_variants_in_one_gene_phase_unknown:do_not_state_both_gene_copies_affected")
+        if any(row["rarity"]["state"] == FREQUENCY_UNRESOLVED for row in listed):
+            guidance.append("population_counts_incomplete:check_counts_before_calling_row_rare")
         if any(row["rarity"]["state"] == FREQUENCY_NOT_REPORTED for row in listed):
             guidance.append("population_frequency_not_reported:fetch_population_frequency_before_calling_row_rare")
             for row in listed:
@@ -374,12 +377,24 @@ def _evidence_row(
 def _rarity(frequencies: list[JsonObject], max_population_frequency: float) -> JsonObject:
     if not frequencies:
         return {"state": FREQUENCY_NOT_REPORTED}
-    highest = max(float(frequency["allele_frequency"]) for frequency in frequencies)
-    return {
-        "state": AT_OR_ABOVE_THRESHOLD if highest >= max_population_frequency else RARE,
-        "max_allele_frequency": highest,
-        "frequencies": frequencies,
-    }
+    estimates = []
+    for record in frequencies:
+        if record.get("reported_by") != GNOMAD_API:
+            # File annotations can be independent estimates without allele counts.
+            estimates.append(float(record["allele_frequency"]))
+        elif record.get("allele_number") and record.get("allele_count") is not None:
+            # The caller validated the API count pair. Preserve the supplied
+            # precision in the evidence, but compare the same ratio even if
+            # the service omitted AF or rounded it across the cutoff.
+            estimates.append(record["allele_count"] / record["allele_number"])
+    highest = max(estimates, default=None)
+    if highest is not None and highest >= max_population_frequency:
+        state = AT_OR_ABOVE_THRESHOLD
+    elif len(estimates) < len(frequencies):
+        return {"state": FREQUENCY_UNRESOLVED, "frequencies": frequencies}
+    else:
+        state = RARE
+    return {"state": state, "max_allele_frequency": highest, "frequencies": frequencies}
 
 
 def _review_tier(row: JsonObject) -> str:

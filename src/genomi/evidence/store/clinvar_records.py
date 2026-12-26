@@ -15,7 +15,7 @@ from typing import Any
 
 from ...coordinates import chromosome_aliases
 from ...runtime.liftover import build_spellings
-from ..gnomad_dataset import compatible_frequency_sql
+from ..gnomad_dataset import API_PROVENANCE_SQL, GNOMAD_API, compatible_frequency_sql
 from .connection import (
     _attached_table_exists,
     _ensure_schema,
@@ -162,7 +162,8 @@ def stored_global_population_frequencies(
                 for row in connection.execute(
                     f"""
                     select distinct a.allele_index, pf.source, pf.source_version, pf.allele_frequency,
-                           pf.allele_count, pf.allele_number, pf.homozygote_count
+                           pf.allele_count, pf.allele_number, pf.homozygote_count,
+                           {API_PROVENANCE_SQL} as provider
                     from temp._clinvar_record_alleles a
                     join {table} pf
                       on pf.chrom = a.chrom and pf.pos = a.pos and pf.ref = a.ref and pf.alt = a.alt
@@ -174,6 +175,8 @@ def stored_global_population_frequencies(
                     (*builds, DEFAULT_POPULATION_LABEL),
                 ):
                     record = dict(row)
+                    if record.pop("provider") == GNOMAD_API:
+                        record["reported_by"] = GNOMAD_API
                     rows_by_allele.setdefault(wanted[int(record.pop("allele_index"))], []).append(record)
         finally:
             connection.execute("drop table if exists temp._clinvar_record_alleles")

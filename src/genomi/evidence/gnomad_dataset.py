@@ -13,6 +13,8 @@ from ..runtime.liftover import normalize_build
 # https://gnomad.broadinstitute.org/news/2023-11-gnomad-v4-0/
 DEFAULT_DATASETS = {"GRCh37": "gnomad_r2_1", "GRCh38": "gnomad_r4"}
 DATASET_BUILDS = {"gnomad_r2_1": "GRCh37", "gnomad_r3": "GRCh38", "gnomad_r4": "GRCh38"}
+GNOMAD_API = "gnomad_browser_graphql"
+API_PROVENANCE_SQL = "case when json_valid(raw_info_json) then json_extract(raw_info_json, '$.api') end"
 VALID_FREQUENCY_SQL = "gnomad_frequency_error(allele_count, allele_number, allele_frequency, homozygote_count) is null"
 
 
@@ -52,8 +54,7 @@ def compatible_frequency_sql(build: str) -> str:
         for name, supported in DATASET_BUILDS.items() if supported != assembly
     ]
     return f"""case
-        when not json_valid(raw_info_json) then 1
-        when json_extract(raw_info_json, '$.api') is not 'gnomad_browser_graphql' then 1
+        when ({API_PROVENANCE_SQL}) is not '{GNOMAD_API}' then 1
         else not ({" or ".join(incompatible)}) and {VALID_FREQUENCY_SQL} end"""
 
 

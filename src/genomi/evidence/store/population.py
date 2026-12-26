@@ -8,7 +8,7 @@ from typing import Any
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
 from ...runtime.liftover import normalize_build
-from ..gnomad_dataset import canonical_allele, checked_variant, population_dataset
+from ..gnomad_dataset import GNOMAD_API, canonical_allele, checked_variant, population_dataset
 from .allele_evidence import read_allele_evidence
 from .gnomad_cache import GnomadLookup
 from .constants import (
@@ -467,7 +467,7 @@ def _gnomad_population_row(
         _optional_int_value(data.get("homozygote_count")),
         json.dumps(
             {
-                "api": "gnomad_browser_graphql",
+                "api": GNOMAD_API,
                 "dataset": dataset,
                 "variant_id": variant.get("variant_id"),
                 "rsids": variant.get("rsids") or [],
