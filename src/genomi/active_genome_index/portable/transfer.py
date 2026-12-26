@@ -106,13 +106,45 @@ def seal(run: dict, destination: Path, recipient: str, staging: Path, *,
             beside_checksum, beside_size = _encrypt(companion[0], pending_beside, public)
             sealed.update(companion_file_name=beside.name, companion_sha256=beside_checksum, companion_size_bytes=beside_size)
         with publication:
-            if beside_target is not None:
-                require(_overwrite_target(beside) == beside_target, "overwrite_target_changed")
-            _publish(pending, destination, target)
             if companion:
-                _publish(pending_beside, beside, beside_target)
+                _publish_pair(pending, destination, target, pending_beside, beside, beside_target)
+            else:
+                _publish(pending, destination, target)
             _fsync_directory(destination.parent)
     return sealed
+
+
+def _publish_pair(
+    pending: Path, destination: Path, target: tuple[int, ...] | None,
+    companion: Path, beside: Path, beside_target: tuple[int, ...] | None,
+) -> None:
+    """Publish the index last. Undo only our companion if the index write fails."""
+    previous = companion.with_name("previous")
+    if beside_target is not None:
+        require(_overwrite_target(beside) == beside_target, "overwrite_target_changed")
+        # Keep the previous ciphertext until both writes succeed. Adding a
+        # hard link changes ctime, so recheck all other fingerprint fields.
+        os.link(beside, previous, follow_symlinks=False)
+        saved = _overwrite_target(previous)
+        require(saved[:-1] == beside_target[:-1], "overwrite_target_changed")
+        beside_target = saved
+    staged = fingerprint(companion)
+    _publish(companion, beside, beside_target)
+    try:
+        _publish(pending, destination, target)
+    except BaseException:
+        # Limit cleanup to the staged companion while its fingerprint matches.
+        try:
+            same_companion = fingerprint(beside)[:-1] == staged[:-1]
+        except FileNotFoundError:
+            same_companion = False
+        if same_companion:
+            if beside_target is None:
+                beside.unlink()
+            else:
+                os.replace(previous, beside)
+            _fsync_directory(destination.parent)
+        raise
 
 
 def _publish(pending: Path, destination: Path, target: tuple[int, ...] | None) -> None:

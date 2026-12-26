@@ -94,12 +94,12 @@ def _replacement_target(nickname: str, snapshot: str) -> _Replacement:
 
 def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_snapshot_id: str | None = None,
                      companion: tuple[str, str] | None = None,
-                     read_companion: Callable[[Path | None, str, tuple[Path, str] | None], Callable[[], dict]] | None = None,
-                     keep_replaced: Callable[[Path, str], dict] | None = None) -> dict:
+                     read_companion: Callable[[Path | None, str, tuple[Path, str] | None], Callable[[tuple[str, str]], dict]] | None = None,
+                     keep_replaced: Callable[[Path, str, tuple[str, str]], dict] | None = None) -> dict:
     """Restore the index. ``companion`` is a sealed file and its digest. ``read_companion`` checks it against
     the snapshot the index was copied from and returns what to run once the index is selected and approved,
     so a companion that is malformed or belongs to another index stops the restore before anything is kept.
-    ``keep_replaced`` receives the project folder and ID of a replaced index once the incoming one is selected."""
+    Both callbacks receive the published index and snapshot IDs so a later selection cannot redirect them."""
     from ...active_genome_index.portable import transfer
 
     target = _replacement_target(nickname, replace_agi_snapshot_id) if replace_agi_snapshot_id is not None else None
@@ -113,9 +113,10 @@ def restore_transfer(backup: str, sha256: str, nickname: str, *, replace_agi_sna
         previous = (_project_dir(target.agi_id), target.agi_id) if target else None
         keep_companion = read_companion(plain, verified.metadata["agi_origin_snapshot_id"], previous) if read_companion else None
         restored = {**_publish(verified, nickname, home, target), "sha256": sha256, "size_bytes": size}
-        kept = keep_companion() if keep_companion else {}
+        destination = (restored["agi_id"], restored["agi_snapshot_id"])
+        kept = keep_companion(destination) if keep_companion else {}
         if previous and keep_replaced:
-            replaced = keep_replaced(*previous)
+            replaced = keep_replaced(*previous, destination)
             kept = {**kept, **replaced, "warnings": [*kept.get("warnings", []), *replaced.get("warnings", [])]}
         return {**restored, **{key: value for key, value in kept.items() if value != []}}
 

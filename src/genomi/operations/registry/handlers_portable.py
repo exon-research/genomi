@@ -88,7 +88,7 @@ def _agi_export_transfer(params: JsonObject) -> JsonObject:
 
 def _read_transfer_journal(
     path: Path | None, copied_from_agi_snapshot_id: str, replaced: tuple[Path, str] | None,
-) -> Callable[[], JsonObject]:
+) -> Callable[[tuple[str, str]], JsonObject]:
     """Refuse a journal that is malformed or belongs to another index before the index is kept.
 
     Writing the checked records happens once the index is selected. If that write
@@ -101,18 +101,20 @@ def _read_transfer_journal(
             raise OperationError(exc.code, exc.message, details=exc.details) from exc
         raise BackupError(exc.code) from exc
 
-    def keep_journal() -> JsonObject:
+    def keep_journal(destination: tuple[str, str]) -> JsonObject:
         try:
-            return keep()
+            return keep(destination)
         except (journal.JournalError, sqlite3.Error, OSError):
             return {"warnings": ["transfer_journal_not_restored:repeat_restore_with_the_same_files"]}
 
     return keep_journal
 
 
-def _keep_replaced_journal(replaced_project_dir: Path, replaced_agi_id: str) -> JsonObject:
+def _keep_replaced_journal(
+    replaced_project_dir: Path, replaced_agi_id: str, destination: tuple[str, str],
+) -> JsonObject:
     try:
-        return journal.carry_replaced_genome_records(replaced_project_dir, replaced_agi_id)
+        return journal.carry_replaced_genome_records(replaced_project_dir, replaced_agi_id, destination=destination)
     except (journal.JournalError, sqlite3.Error, OSError):
         return {"warnings": ["replaced_index_journal_not_kept:read_it_by_selecting_the_replaced_index"]}
 

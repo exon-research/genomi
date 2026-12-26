@@ -171,8 +171,8 @@ def _init_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-def _ensure_notebook(connection: sqlite3.Connection, scope: str) -> JsonObject:
-    scope_id = _scope_id(scope)
+def _ensure_notebook(connection: sqlite3.Connection, scope: str, *, agi_id: str | None = None) -> JsonObject:
+    scope_id = agi_id if scope == "genome" and agi_id else _scope_id(scope)
     existing = connection.execute(
         "select * from notebooks where scope = ? and scope_id = ?",
         (scope, scope_id),

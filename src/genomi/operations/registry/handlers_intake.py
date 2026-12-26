@@ -142,10 +142,12 @@ def _keep_journal_of_earlier_index(parsed: JsonObject, intake_path: Path, base: 
     from ...capabilities.journal import journal
     from ...runtime.context.agi_inference import _resolved_intake_source_path
 
-    genome = runtime_context.active_accessible_agi_record()
-    if genome is None:
-        return
+    published = parsed.get("active_genome_index") or {}
     registry = runtime_context.load_registry()
+    genome = registry["agis"].get(published.get("agi_id"))
+    if not genome or not genome.get("agi_snapshot_id") or genome["agi_snapshot_id"] != published.get("agi_snapshot_id"):
+        return
+    destination = (genome["agi_id"], genome["agi_snapshot_id"])
 
     def owners(agi_id: object) -> set[str]:
         return {
@@ -182,7 +184,9 @@ def _keep_journal_of_earlier_index(parsed: JsonObject, intake_path: Path, base: 
                 })
             continue
         try:
-            carried = journal.carry_replaced_genome_records(Path(earlier["project_dir"]), str(earlier["agi_id"]))
+            carried = journal.carry_replaced_genome_records(
+                Path(earlier["project_dir"]), str(earlier["agi_id"]), destination=destination,
+            )
         except (journal.JournalError, sqlite3.Error, OSError):
             parsed.setdefault("warnings", []).append({
                 "code": "earlier_index_journal_not_kept:read_it_by_selecting_the_earlier_index",

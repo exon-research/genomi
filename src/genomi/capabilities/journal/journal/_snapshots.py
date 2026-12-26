@@ -54,7 +54,19 @@ def snapshot_copies(connection: sqlite3.Connection, agi_id: str) -> list[JsonObj
     revisions = load_registry()["agi_revisions"]
     for snapshot, revision in revisions.items():
         migration = revision.get("agi_migration")
-        if revision.get("agi_id") != agi_id or not isinstance(migration, dict):
+        if revision.get("agi_id") != agi_id:
+            continue
+        if not isinstance(migration, dict):
+            # A portable index can arrive before either computer has notes.
+            # Its verified origin still connects the first later entry to
+            # the original snapshot when the notebook travels back.
+            origin = revision.get("agi_origin_snapshot_id")
+            if origin and origin != snapshot:
+                known = origins.get(snapshot)
+                if known and known[0] != origin:
+                    raise JournalError("transfer_journal_mismatch", "The journal and registered snapshot disagree.")
+                changed = bool(revision.get("agi_origin_measurements_changed") or (known and known[1]))
+                origins[snapshot] = (origin, changed)
             continue
         previous = migration.get("previous_agi_snapshot_id")
         earlier = revisions.get(previous) if isinstance(previous, str) else None
