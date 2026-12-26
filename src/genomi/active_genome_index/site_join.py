@@ -18,7 +18,7 @@ JsonObject = dict[str, Any]
 _BASES = frozenset("ACGT")
 
 
-def _alleles(pos: int, ref: str, alts: list[str]):
+def literal_alleles(pos: int, ref: str, alts: list[str], *, trim: bool = True):
     if not ref or not set(ref) <= _BASES:
         return
     for i, alt in enumerate(alts, 1):
@@ -26,20 +26,25 @@ def _alleles(pos: int, ref: str, alts: list[str]):
         if not alt or alt == ref or not set(alt) <= _BASES:
             continue
         allele = (pos, ref, alt)
-        yield i, allele, trim_allele(*allele) or allele
+        yield i, allele, (trim_allele(*allele) or allele) if trim else allele
+
+
+def compatible_references(left: int, ref1: str, right: int, ref2: str) -> bool:
+    """Two overlapping REF alleles must agree at every shared position."""
+    lo, hi = max(left, right), min(left + len(ref1), right + len(ref2))
+    return lo < hi and ref1[lo-left : hi-left] == ref2[lo-right : hi-right]
 
 
 def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
     """One link per matching ALT pair. A link by itself says nothing about carriage."""
     left, right = site.pos, row["pos"]
     ref1, ref2 = site.ref.upper(), (row["ref"] or "").upper()
-    lo, hi = max(left, right), min(left + len(ref1), right + len(ref2))
-    if lo >= hi or ref1[lo-left : hi-left] != ref2[lo-right : hi-right]:
+    if not compatible_references(left, ref1, right, ref2):
         return []
-    targets = list(_alleles(left, ref1, site.alt.split(",")))
+    targets = list(literal_alleles(left, ref1, site.alt.split(",")))
     counts = row["allele_counts"]
     links = []
-    for j, sample, key in _alleles(right, ref2, row["alts"]):
+    for j, sample, key in literal_alleles(right, ref2, row["alts"]):
         for i, original, trimmed in targets:
             if key == trimmed:
                 links.append({

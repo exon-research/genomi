@@ -105,6 +105,7 @@ class TabixCalls:
                         raise ValueError("Invalid or conflicting VCF contig lengths.")
                     self.lengths[name] = int(length)
         self.mask = mask
+        self._scanning = False
         self.check()
 
     def check(self) -> None:
@@ -114,8 +115,23 @@ class TabixCalls:
         ):
             raise ValueError("The VCF or index changed. Reopen a consistent pair.")
 
-    def _rows(self, contig: str, start: int, end: int) -> Iterator[dict[str, Any]]:
-        for raw in self.reader.fetch(contig, start - 1, end):
+    def rows(self, contig: str, start: int, end: int) -> Iterator[dict[str, Any]]:
+        # A nested scan or point lookup needs its own cursor. A lone scan
+        # should not reopen and parse the same index for every chromosome.
+        nested = self._scanning
+        stream = self.reader.fetch(contig, start - 1, end, multiple_iterators=nested)
+        if not nested:
+            self._scanning = True
+        try:
+            yield from self._decode(stream, contig, start, end)
+        finally:
+            if not nested:
+                self._scanning = False
+
+    def _decode(
+        self, stream: Iterator[str], contig: str, start: int, end: int
+    ) -> Iterator[dict[str, Any]]:
+        for raw in stream:
             fields = raw.split("\t")
             if len(fields) != self.width or fields[0] != contig:
                 raise ValueError(
@@ -150,23 +166,35 @@ class TabixCalls:
                 "format": rec.format.split(":"),
             }
 
-    def query(self, site: Site) -> dict[str, Any]:
-        self.check()
-        contigs = [
-            name for name in chromosome_aliases(site.chrom) if name in self.contigs
-        ]
-        rows = [row for name in contigs for row in self._rows(name, site.pos, site.end)]
-        self.check()
-        data = record_group((site.chrom, site.pos, site.end), rows, self.mask)
+    def aliases(self, chrom: str) -> list[str]:
+        return [name for name in chromosome_aliases(chrom) if name in self.contigs]
+
+    def group(
+        self,
+        chrom: str,
+        start: int,
+        end: int,
+        rows: list[dict[str, Any]],
+        contigs: list[str],
+    ) -> dict[str, Any]:
+        data = record_group((chrom, start, end), rows, self.mask)
         data["sample_name"] = self.name
         if not contigs:
             data.update(
                 coverage_state="out_of_scope_for_input", reason="contig_not_indexed"
             )
-        elif all(self.lengths.get(name, site.end) < site.end for name in contigs):
+        elif all(self.lengths.get(name, end) < end for name in contigs):
             data["reason"] = "outside_declared_contig"
             if not rows:
                 data["coverage_state"] = "out_of_scope_for_input"
+        return data
+
+    def query(self, site: Site) -> dict[str, Any]:
+        self.check()
+        contigs = self.aliases(site.chrom)
+        rows = [row for name in contigs for row in self.rows(name, site.pos, site.end)]
+        self.check()
+        data = self.group(site.chrom, site.pos, site.end, rows, contigs)
         if site.ref:
             for row in data["records"]:
                 row["allele_links"] = allele_links(site, row)

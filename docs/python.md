@@ -19,6 +19,12 @@ with Callsets(
         for record in group["records"]:
             print(record["filter"], record["sample"], record["allele_links"])
 
+    # Scan the union of observed ALTs without creating a target list.
+    for allele in panel.iter_alleles("1", 100, 5000):
+        for name, group in allele["samples"].items():
+            copies = [record["copies"] for record in group["records"]]
+            print(allele["pos"], allele["ref"], allele["alt"], name, copies)
+
     sites = [{"chrom": 1, "pos": 125}, {"chrom": 2, "pos": 315}]
     for row in panel.join_sites(sites):
         print(row["site"], {k: len(v["records"]) for k, v in row["samples"].items()})
@@ -43,7 +49,15 @@ with Callsets(
   of copies, including zero, or `None` when unresolved. It does no repeat
   realignment or haplotype reconstruction. A padded REF match is local to that
   allele. It cannot establish a callable reference run.
-- Use this interface for targeted queries. Results depend on the index, which
+- `iter_alleles()` visits all literal A/C/G/T alternate alleles by chromosome
+  and coordinate in one pass. A supplied interval selects anchors. Each group
+  preserves the ALT index, original genotype, duplicate observations and filter
+  status. Empty records mean no matching ALT. A zero dosage requires an explicit
+  call. A `None` dosage indicates an unresolved genotype. Other ALTs such as `*`
+  retain their slots in the source record and create no literal comparison key.
+  `trim=True` matches minimal representations and checks overlapping REF bases.
+  Group masks describe the emitted key and record masks describe original spans.
+- Point queries and scans depend on the index, which
   can miss events with implicit spans. An empty lookup and a BED interval alone
   cannot establish a genotype. For a full scan of a large annotation table against
   one registered sample use `GenomeTables.join_sites`.

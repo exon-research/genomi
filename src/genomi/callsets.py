@@ -7,10 +7,13 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Self
+from weakref import WeakSet
 
+from .active_genome_index.allele_sweep import sweep
 from .active_genome_index.interval_mask import IntervalMask, read_mask
 from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
 from .active_genome_index.tabix_calls import TabixCalls
+from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File, _site_rows
 
@@ -22,8 +25,11 @@ def _mapped_sites(
     mapping: dict[str, str] | None,
     build: str,
 ) -> Iterator[tuple[tuple[str, ...], Site]]:
-    lines = _site_rows(rows)
-    columns = Columns.parse(tuple(next(lines)), mapping, build)
+    lines = _site_rows(rows, allow_empty=True)
+    header = next(lines, None)
+    if header is None:
+        return
+    columns = Columns.parse(tuple(header), mapping, build)
     check_site_build([], build, columns.names)
     for line, cells in enumerate(lines, 2):
         yield columns.header, columns.site(cells, line)
@@ -45,6 +51,9 @@ class Callsets:
         calls = panel.query("1", 100, ref="A", alt="C")
         for record in calls["a"]["records"]:
             print(record["sample"], record["allele_counts"], record["allele_links"])
+
+    iter_alleles() scans without a target list. join_sites() takes a table
+    or Python iterable. query() returns overlapping observations by label.
 
     Pass samples={"label": "column"} for multi-sample files. Supply only files you
     are authorized to read. Each label is independent. No profile, registry,
@@ -76,6 +85,7 @@ class Callsets:
         if not all(isinstance(name, str) and name for name in self._samples.values()):
             raise ValueError("Select VCF samples by name.")
         self._stack = ExitStack()
+        self._streams = WeakSet()
         self._readers: dict[str, TabixCalls] = {}
 
     @property
@@ -108,6 +118,8 @@ class Callsets:
 
     def __exit__(self, *exc: Any) -> None:
         self._readers = {}
+        for stream in list(self._streams):
+            stream.close()
         self._stack.close()
 
     def _open(self) -> dict[str, TabixCalls]:
@@ -163,6 +175,60 @@ class Callsets:
         if not site.pos:
             raise ValueError("Supply a chromosome and positive position.")
         return {label: reader.query(site) for label, reader in self._open().items()}
+
+    def iter_alleles(
+        self,
+        chrom: str | int | None = None,
+        start: int = 1,
+        end: int | None = None,
+        *,
+        trim: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream the union of literal A/C/G/T ALTs in the supplied callsets.
+
+        With no region, visit all contigs in lexical chromosome-key order.
+        Otherwise include alleles whose anchor falls in [start, end] (one-based).
+        Each row has chrom, pos, ref, alt and samples. Each group's records
+        list contains only that ALT's observations. Inspect alt_index, copies,
+        basis, original FORMAT and FILTER. No matching ALT leaves an empty
+        list, including at reference blocks. Only explicit calls give dosages.
+
+        Exact by default. trim=True removes common sequence, keeps the VCF
+        anchor and checks shared reference bases. No repeat realignment.
+        Missing, symbolic and spanning-deletion ALTs never form literal keys.
+        Use query for all overlapping records at a particular locus.
+        """
+        readers = self._open()
+        if not isinstance(trim, bool):
+            raise ValueError("trim must be boolean.")
+        if chrom is None:
+            if start != 1 or end is not None:
+                raise ValueError("Provide a chromosome with coordinate limits.")
+            contigs = sorted(
+                {chromosome_key(c) for r in readers.values() for c in r.contigs}
+            )
+            stop = 2**31 - 1
+        else:
+            request = {
+                "chrom": chrom,
+                "pos": start,
+                "end": 2**31 - 1 if end is None else end,
+            }
+            _, region = next(_mapped_sites([request], None, self.genome_build))
+            if not region.pos:
+                raise ValueError("Supply a chromosome and positive position.")
+            contigs = [chromosome_key(region.chrom)]
+            start, stop = region.pos, region.end
+        for name in contigs:
+            if readers is not self._open():
+                raise RuntimeError("Reopen the scan in this Callsets context.")
+            stream = sweep(readers, name, start, stop, trim)
+            self._streams.add(stream)
+            try:
+                yield from stream
+            finally:
+                stream.close()
+                self._streams.discard(stream)
 
     def join_sites(
         self,

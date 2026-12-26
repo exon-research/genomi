@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,17 +28,18 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
     # Counts address the unmodified REF, ALT1, ... vector, including uncalled
     # slots. Never turn a partial call or placeholder into zero observed copies.
     indices = called_indices(row["genotype"] or "", row["alts"])
-    copies = Counter(indices)
+    copies = None
+    if indices and row["record_kind"] != RECORD_KIND_NO_CALL:
+        copies = [0] * (len(row["alts"]) + 1)
+        for i in indices:
+            copies[i] += 1
     result = {k: row[k] for k in (
         "chrom", "pos", "end", "id", "ref", "alts", "qual", "filter", "record_kind", "genotype",
         "sample", "info_raw", "format",
     )}
     if "offset" in row:
         result["record_offset"] = row["offset"]
-    result["allele_counts"] = (
-        [copies[i] for i in range(len(row["alts"]) + 1)]
-        if indices and row["record_kind"] != RECORD_KIND_NO_CALL else None
-    )
+    result["allele_counts"] = copies
     # An index can compact adjacent reference blocks with identical metrics.
     # A hom-ref call at an ALT site covers the anchor only, even with INFO/END.
     if row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:

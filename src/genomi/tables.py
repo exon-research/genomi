@@ -94,7 +94,7 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
-def _site_rows(rows: Iterable[Mapping[str, Any]]) -> Iterator[list[str]]:
+def _site_rows(rows: Iterable[Mapping[str, Any]], *, allow_empty: bool = False) -> Iterator[list[str]]:
     names: list[str] = []
     for row in rows:
         if not isinstance(row, Mapping) or not row:
@@ -110,7 +110,7 @@ def _site_rows(rows: Iterable[Mapping[str, Any]]) -> Iterator[list[str]]:
         if cells[0].startswith("#"):
             raise ValueError("The first site field cannot start with a comment marker.")
         yield cells
-    if not names:
+    if not names and not allow_empty:
         raise ValueError("Provide at least one site.")
 
 
