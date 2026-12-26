@@ -40,7 +40,7 @@ def refusal(**fields) -> str:
 
 def returning(monkeypatch, name: str, result: dict) -> None:
     operation = table.get_operation(name)
-    monkeypatch.setitem(table._OPERATION_BY_NAME, name, dataclasses.replace(operation, handler=lambda params: dict(result)))
+    monkeypatch.setitem(table._OPERATION_BY_NAME, name, dataclasses.replace(operation, implementation=lambda params: dict(result)))
 
 
 RS42 = {"operation": "variant.resolve", "params": {"rsid": "rs42"}}
