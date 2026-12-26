@@ -359,8 +359,8 @@
         "genome_build"
       ],
       "privacy_scope": "local_private_prs_score",
-      "operation_scope": "read",
-      "mutating": false,
+      "operation_scope": "write",
+      "mutating": true,
       "external_io": [],
       "data_access": [
         "active_genome_index",

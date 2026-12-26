@@ -593,6 +593,7 @@ def _input_problem(
     try:
         before = revision or score_identity.database_revision(database)
         digest = score_identity.inputs_digest(manifest, database)
+        retained = score_identity.retained_file_matches(directory, manifest)
         if parsed is not None:
             with connect_readonly_sqlite(database, row_factory=False) as db:
                 pairs = zip_longest(db.execute(_ORDERED_VARIANTS), _database_rows(parsed["variants"]))
@@ -600,6 +601,8 @@ def _input_problem(
                     return "different_imported_rows"
         if read_manifest(directory) != manifest or before != score_identity.database_revision(database):
             return "score_changed_during_read"
+        if not retained:
+            return "retained_file_mismatch"
         if manifest["score_inputs_sha256"] != digest:
             return "different_imported_rows"
     except (OSError, sqlite3.Error, TypeError, ValueError, KeyError):
@@ -847,8 +850,6 @@ def _already_imported(
         reason = "unverified_scoring_file"
     elif requested and installed != requested:
         reason = "different_scoring_file"
-    elif not score_identity.retained_file_matches(score_dir, manifest):
-        reason = "retained_file_mismatch"
     else:
         reason = _input_problem(score_dir, manifest, parsed=parsed)
     if reason:

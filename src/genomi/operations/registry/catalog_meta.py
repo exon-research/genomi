@@ -56,6 +56,7 @@ WRITE_OPERATIONS = {
     "research.record",
     "pharmacogenomics.prepare_outside_call_tsv",
     "pharmacogenomics.run_pharmcat",
+    "prs.check_score_overlap",
     "prs.import_scoring_file",
     "prs.import_reference_genotypes",
     "journal.append_entry",

@@ -9,7 +9,7 @@ from unittest import mock
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
 from genomi.interfaces.presentation import present_result
-from genomi.operations import OperationError, call_operation
+from genomi.operations import OperationError, all_operations, call_operation
 from genomi.runtime import context
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -132,6 +132,9 @@ class ScoreExportTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         self.assertFalse(self.output.exists())
 
     def test_export_is_explicit_and_never_overwrites(self):
+        op = next(op for op in all_operations() if op["name"] == "prs.check_score_overlap")
+        self.assertEqual(op["annotations"]["operationScope"], "write")
+        self.assertTrue(op["annotations"]["mutating"])
         self.assertIsNone(self.audit().get("score_terms_export"))
         self.assertFalse(self.output.exists())
         earlier = b"Earlier review"

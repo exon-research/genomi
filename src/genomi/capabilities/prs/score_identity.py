@@ -54,8 +54,13 @@ def retained_file_matches(directory: Path, manifest: JsonObject) -> bool:
         return False
     opener = gzip.open if path.name.endswith(".gz") else open
     try:
+        before = path.stat()
         with opener(path, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        after = path.stat()
+        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if path.is_symlink() or any(getattr(before, key) != getattr(after, key) for key in fields):
+            return False
     except (OSError, EOFError, zlib.error):
         return False
     return digest == manifest["scoring_file_sha256"]

@@ -196,11 +196,23 @@ class ScoreIdentityTests(PolygenicScoreTestBase):
                 self.assertFalse(output.exists())
 
     def test_import_rechecks_its_retained_copy(self) -> None:
+        self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))
         directory = Path(self._install()["score_cache"]["score_dir"])
         retained = Path(scoring_files.read_manifest(directory)["source_file"])
         retained.write_bytes(self.original.replace(b"\t0.5\n", b"\t-4.5\n"))
         rejected = self._install()
         self.assertEqual(rejected["reason"], "retained_file_mismatch")
+        inventory = call_operation("prs.list_imported_scores", {})
+        self.assertEqual(inventory["score_count"], 0)
+        self.assertEqual(inventory["unavailable_scores"][0]["reason"], "retained_file_mismatch")
+        output = self.source.parent / "untrusted.json"
+        for result in [
+            self._calculate(),
+            call_operation("prs.check_score_overlap", {"pgs_id": "PGS900001", "output": str(output)}),
+        ]:
+            self.assertEqual(result["status"], "requires_score_import")
+            self.assertEqual(result["reason"], "retained_file_mismatch")
+        self.assertFalse(output.exists())
         self.assertEqual(self._install(force=True)["status"], "completed")
         self.assertEqual(retained.read_bytes(), self.original)
 
