@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
+from ...runtime import context as runtime_context
+from ...runtime.context.agi_access import session_read_targets
 from ...runtime.parameters.evidence import MIN_EVIDENCE_TIER
 from ...runtime.parameters.prs import SKIP_AMBIGUOUS
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
@@ -14,10 +18,11 @@ from ...capabilities.prs import reference_genotypes as prs_reference_genotypes
 from ...capabilities.prs import scorer as prs_scorer
 from ...capabilities.prs import scoring_files as prs_scoring_files
 from ...capabilities.prs import source_context as prs_source_context
+from ...capabilities.prs.term_export import TermExport, TermExportError
 from ...capabilities.prs.term_paging import InvalidTermCursor, validate_cursor
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
-from .agi_access import open_agi
+from .agi_access import open_agi, resolve_agi_record
 from .coerce import (
     _bool,
     _int,
@@ -274,8 +279,29 @@ def _prs_build_source_context(_: JsonObject) -> JsonObject:
     return prs_source_context.build_source_context()
 
 
+@contextmanager
+def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
+    """Only publish for the same approved, unrestricted revision used to compute the terms."""
+    from .session_gates import outside_read_targets
+
+    with runtime_context.context_authority_lock():
+        targets = session_read_targets()
+        if targets:
+            raise outside_read_targets(targets)
+        run = resolve_agi_record(params, require_approved=True)
+        if not run:
+            raise OperationError("active_genome_index_approval_required", "Approve this genome before saving the review.")
+        snapshot = agi_reader.verified_snapshot_id or agi_reader.readiness.get("agi_snapshot_id")
+        if not snapshot or run.get("agi_snapshot_id") != snapshot:
+            raise OperationError("invalid_params", "The genome changed. Start a new score review.")
+        yield
+
+
 def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("prs.check_score_overlap", params)
+    output = _optional_path(params, "output")
+    if output and ("cursor" in params or "offset" in params):
+        raise OperationError("invalid_params", "Save the complete selection on the first request without cursor or offset.")
     term_status = _str(params, "term_status", "all")
     order_by = _str(params, "order_by", "score_file")
     if order_by == "absolute_contribution" and term_status != "matched":
@@ -295,12 +321,15 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
             order_by=order_by,
             offset=offset,
             cursor=cursor,
+            export=TermExport(output, _score_publication(params, agi_reader)) if output else None,
             limit=_int(params, "limit", 10),
             pgs_id=_optional_str(params, "pgs_id"),
             score_dir=_optional_path(params, "score_dir"),
             genome_build=_private_build(agi_reader, params),
             skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
         )
+    except TermExportError as exc:
+        raise OperationError("score_export_failed", str(exc)) from exc
     except InvalidTermCursor as exc:
         raise OperationError(
             "invalid_params",

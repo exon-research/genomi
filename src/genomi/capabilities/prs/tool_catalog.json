@@ -283,6 +283,9 @@
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
+          "output": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
           "term_status": {
             "type": "string",
             "enum": [
@@ -333,6 +336,7 @@
       "produces": [
         "prs_variant_overlap",
         "score_terms",
+        "score_terms_export",
         "sample_qc",
         "score_readiness",
         "evidence_envelope"

@@ -86,6 +86,17 @@ predictive accuracy.
   You may change `limit`. Only `continuity="verified_cursor"` checks the
   previous page's evidence. Using `next_offset` as `offset` gives unbound
   random access. If a cursor fails, restart without either parameter.
+- For a complete local review, set `output` to a new file in an existing
+  folder chosen by the user. Omit `offset` and `cursor`. The JSON file
+  contains sensitive, unencrypted personal data. Keep it private. It
+  includes the entire selection in the requested order, including selected
+  missing and excluded terms. Check `sample_qc` for
+  unaccounted scoring-file rows and `agi_state` for provisional results.
+  The response still shows one page. Verify the file against
+  `score_terms_export.sha256` and check `row_count` before analysis.
+  Existing files stay unchanged. The file identifies the approved genome
+  snapshot and the ordered imported score rows. Changing the score's
+  weights changes `imported_rows_sha256` even if its name stays the same.
 
 For a calculated score, `score_result.unresolved_contribution_bounds`
 gives the minimum and maximum **additional** raw contribution under
@@ -216,7 +227,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (path); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 

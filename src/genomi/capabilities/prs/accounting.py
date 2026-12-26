@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from heapq import merge, nsmallest
 from itertools import chain, islice
 from math import fsum
@@ -120,6 +121,34 @@ def _term_row(term: JsonObject, context: JsonObject) -> JsonObject:
 def term_page(
     context: JsonObject, *, term_status: str, order_by: str, offset: int, limit: int
 ) -> JsonObject:
+    groups = _groups(context, term_status)
+    total = sum(len(rows) for rows in groups.values())
+    end = min(total, offset + limit)
+    page = {
+        "term_status": term_status,
+        "order_by": order_by,
+        "offset": offset,
+        "total": total,
+        "coverage_state": "data_returned" if offset < total else "in_scope_empty",
+        "rows": [],
+    }
+    if offset < total:
+        ordered = _ordered(context, groups, order_by, end)
+        page["rows"] = [_term_row(t, context) for t in islice(ordered, offset, end)]
+        if end < total:
+            page["next_offset"] = end
+    return page
+
+
+def term_rows(context: JsonObject, *, term_status: str, order_by: str) -> Iterator[JsonObject]:
+    """Stream the same ordered selection as an interactive review in one pass."""
+    groups = _groups(context, term_status)
+    total = sum(len(rows) for rows in groups.values())
+    for term in _ordered(context, groups, order_by, total):
+        yield _term_row(term, context)
+
+
+def _groups(context: JsonObject, term_status: str) -> dict[str, list[JsonObject]]:
     groups = {
         "matched": context["matched_variants"],
         "missing": context["missing_variants"],
@@ -129,40 +158,27 @@ def term_page(
         del groups["matched"]
     elif term_status != "all":
         groups = {term_status: groups[term_status]}
-    total = sum(len(rows) for rows in groups.values())
-    end = min(total, offset + limit)
-    page = {
-        "term_status": term_status,
-        "order_by": order_by,
-        "offset": offset,
-        "total": total,
-        "coverage_state": "data_returned" if offset < total else "in_scope_empty",
-    }
-    if offset >= total:
-        page["rows"] = []
-        return page
+    return groups
 
+
+def _ordered(
+    context: JsonObject, groups: dict[str, list[JsonObject]], order_by: str, end: int,
+) -> Iterator[JsonObject]:
     if order_by == "score_file":
         # Dosages keep score order. Dropped liftover terms precede any AGI exclusions.
         index = itemgetter("variant_index")
         if "excluded" in groups and context["sample_qc"].get("liftover"):
             groups["excluded"] = sorted(groups["excluded"], key=index)
-        ordered = merge(*groups.values(), key=index)
-        selected = islice(ordered, offset, end)
-    else:
-        field = (
-            "contribution" if order_by == "absolute_contribution" else "effect_weight"
-        )
-        ranked = nsmallest(
-            end,
-            chain.from_iterable(groups.values()),
-            key=lambda t: (-abs(t[field]), t["variant_index"]),
-        )
-        selected = islice(ranked, offset, end)
-    page["rows"] = [_term_row(t, context) for t in selected]
-    if end < total:
-        page["next_offset"] = end
-    return page
+        return merge(*groups.values(), key=index)
+    field = "contribution" if order_by == "absolute_contribution" else "effect_weight"
+    terms = chain.from_iterable(groups.values())
+
+    def priority(term: JsonObject) -> tuple[float, int]:
+        return -abs(term[field]), term["variant_index"]
+
+    if end >= sum(len(rows) for rows in groups.values()):
+        return iter(sorted(terms, key=priority))
+    return iter(nsmallest(end, terms, key=priority))
 
 
 def liftover_exclusions(

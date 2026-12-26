@@ -10,6 +10,7 @@ from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
 from ...runtime.parameters import prs as policy
 from . import accounting, harmonize, score_builds, scoring_files, source_context
+from .term_export import TermExport
 from .term_paging import TermSelection
 
 JsonObject = dict[str, Any]
@@ -38,6 +39,7 @@ def check_score_overlap(
     order_by: str = "score_file",
     offset: int | None = None,
     cursor: str | None = None,
+    export: TermExport | None = None,
     limit: int = 10,
 ) -> JsonObject:
     collected = collect_score_context(
@@ -62,6 +64,8 @@ def check_score_overlap(
         "next_actions": _overlap_next_actions(collected["sample_qc"], collected["polygenic_score"]),
     }
     result["evidence_envelope"] = _prs_envelope("prs.check_score_overlap", result)
+    if export is not None:
+        result["score_terms_export"] = export.write(agi_reader, collected, result)
     return result
 
 
