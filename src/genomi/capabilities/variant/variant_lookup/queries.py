@@ -9,6 +9,7 @@ from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
 from ....evidence.gnomad_dataset import compatible_frequency_sql
 from ....evidence.store import clinvar_binding, clinvar_index
+from ....runtime.liftover import build_spellings
 from ....runtime.sqlite_support import connect_readonly_sqlite
 from .parsing import _dedupe_records, _target_key
 
@@ -196,12 +197,14 @@ def _query_clinvar_region(
 
 def _query_population_allele(path: Path, label: str, target: JsonObject, *, limit: int, warnings: list[str]) -> list[JsonObject]:
     genome_build = target.get("genome_build") or "GRCh38"
+    builds = build_spellings(genome_build)
+    placeholders = ", ".join("?" for _ in builds)
     sql = f"""
         select chrom, pos, ref, alt, genome_build, source, source_version,
                population, allele_count, allele_number, allele_frequency,
                homozygote_count, imported_at
         from population_frequencies
-        where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
+        where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build in ({placeholders})
           and {compatible_frequency_sql(genome_build)}
         order by source, case when population = 'global' then 0 else 1 end, population
         limit ?
@@ -210,7 +213,7 @@ def _query_population_allele(path: Path, label: str, target: JsonObject, *, limi
         path,
         label,
         sql,
-        [target["chrom"], target["pos"], target["ref"], target["alt"], genome_build, limit],
+        [target["chrom"], target["pos"], target["ref"], target["alt"], *builds, limit],
         warnings=warnings,
     )
 

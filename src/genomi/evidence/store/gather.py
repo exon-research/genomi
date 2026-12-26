@@ -52,6 +52,7 @@ def gather_variant_evidence(
     population_limit: int = 20,
     sample_limit: int = 20,
 ) -> dict[str, Any]:
+    ref, alt = ref.upper(), alt.upper()
     clinvar = query_clinvar(
         evidence_db,
         chrom,

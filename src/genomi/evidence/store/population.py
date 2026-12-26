@@ -183,7 +183,7 @@ def query_population_frequency(
     population: str | None = None,
     limit: int = 20,
 ) -> dict[str, Any]:
-    allele = (chrom, pos, ref, alt)
+    allele = (chrom, pos, ref.upper(), alt.upper())
     evidence = read_allele_evidence(
         Path(evidence_db), [allele], genome_build=genome_build,
         population_source=source, population=population, population_limit=limit,

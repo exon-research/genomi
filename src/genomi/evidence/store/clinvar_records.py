@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ...coordinates import chromosome_aliases
+from ...runtime.liftover import build_spellings
 from ..gnomad_dataset import compatible_frequency_sql
 from .connection import (
     _attached_table_exists,
@@ -155,6 +156,8 @@ def stored_global_population_frequencies(
         _ensure_schema(connection)
         _stage_alleles(connection, wanted)
         try:
+            builds = build_spellings(genome_build)
+            placeholders = ", ".join("?" for _ in builds)
             for table in _population_tables(connection):
                 for row in connection.execute(
                     f"""
@@ -163,12 +166,12 @@ def stored_global_population_frequencies(
                     from temp._clinvar_record_alleles a
                     join {table} pf
                       on pf.chrom = a.chrom and pf.pos = a.pos and pf.ref = a.ref and pf.alt = a.alt
-                    where pf.genome_build = ? and pf.population = ?
+                    where pf.genome_build in ({placeholders}) and pf.population = ?
                       and {compatible_frequency_sql(genome_build)}
                     order by a.allele_index, pf.source, pf.source_version, pf.allele_frequency,
                              pf.allele_count, pf.allele_number, pf.homozygote_count
                     """,
-                    (genome_build, DEFAULT_POPULATION_LABEL),
+                    (*builds, DEFAULT_POPULATION_LABEL),
                 ):
                     record = dict(row)
                     rows_by_allele.setdefault(wanted[int(record.pop("allele_index"))], []).append(record)

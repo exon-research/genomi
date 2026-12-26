@@ -132,6 +132,30 @@ class PopulationFrequencyTests(EvidenceImportTestBase):
                 self.assertEqual(cached["populations"], result["populations"])
                 post.assert_called_once()
 
+    def test_emitted_frequency_request_satisfies_the_original_spelling_without_crossing_builds(self):
+        locus = {"chrom": "2", "pos": 70, "ref": "G", "alt": "C"}
+        data = {"data": {"variant": {**locus, "exome": {"ac": 1, "an": 200}, "genome": None}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for alias, canonical, other in (("hg19", "GRCh37", "GRCh38"), ("hg38", "GRCh38", "GRCh37")):
+                params = {
+                    "chrom": "chr2", "pos": 70, "ref": "g", "alt": "c", "genome_build": alias,
+                    "db": str(Path(tmp) / f"{alias}.sqlite"), "include_active_genome_index": False,
+                }
+                operation = "variant.gather_allele_context"
+                first = call_operation(operation, params)
+                action = next(a for a in first["evidence_options"] if a.get("component") == "public_population_frequency")
+                self.assertEqual(action["target"]["genome_build"], canonical)
+                with patch("genomi.evidence._post_graphql", return_value=data):
+                    call_operation(action["available_operation"], {**action["target"], "db": params["db"], "sync_shared": False})
+                for build, expected in ((alias, 1), (canonical, 1), (other, 0), ("isolated", 0)):
+                    query = {**params, "genome_build": build}
+                    gathered = call_operation(operation, query)
+                    resolved = call_operation("variant.resolve", query)
+                    self.assertEqual(gathered["public_population_compare"]["count"], expected)
+                    self.assertEqual(len(resolved["public_context"]["population_frequencies"]), expected)
+                    if expected:
+                        self.assertFalse(any(a["component"] == "public_population_frequency" for a in gathered["evidence_options"]))
+
     def test_complete_wide_panel_and_repair_of_in_place_cache_damage(self):
         locus = {"chrom": "1", "pos": 44, "ref": "A", "alt": "G"}
         groups = [{"id": f"panel:{i}", "ac": 0, "an": 100} for i in range(503)]
