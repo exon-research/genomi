@@ -9,7 +9,7 @@ from ...runtime.sqlite_support import (
 )
 
 CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v3"
-CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v17"
+CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v18"
 CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v3"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
 CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v2"

@@ -519,6 +519,7 @@ def _candidate_group_row(candidate: dict[str, Any], group: str) -> dict[str, Any
         "variant": "{chrom}-{pos}-{ref}-{alt}".format(
             chrom=variant.get("chrom"), pos=variant.get("pos"), ref=variant.get("ref"), alt=variant.get("alt")
         ),
+        "rsid": None,
         **sample_identifiers(candidate["variant"]),
         "clinvar_ids": _ordered_unique(record["clinvar_id"] for record in selected if record["clinvar_id"]),
         "match_basis": primary if primary in bases else min(bases),

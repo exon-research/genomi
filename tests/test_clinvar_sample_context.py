@@ -116,6 +116,7 @@ class SampleContextTests(fx.EvidenceUpdateTestCase):
                 self.assertEqual((result["genotype"], result["genotype_alts"]), ("1/2", ["C", "G"]))
                 self.assertEqual(result["sample_record_id"], "lab-9")
                 self.assertIsNone(result.get("rsid"))
+            self.assertIsNone(row["rsid"])
             self.assertEqual(change["alt_allele_count"], 1)
             self.assertEqual(change["support_status"], "supported")
 
