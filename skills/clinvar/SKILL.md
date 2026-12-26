@@ -60,6 +60,9 @@ repeated observations and unclassified records.
   ID may describe different conditions on one record.
 - `page.total` counts pairs of sample calls and source rows. Follow
   `continue_match_query` until `page.remaining` is zero.
+- On single-sample VCF or gVCF indexes, compare `sample_call.record_offset`
+  with `record_offset` in `active_genome_index.query_records` for the
+  original FORMAT fields. Only compare offsets within one `agi_snapshot_id`.
 - Check `sample_call`, `match_basis`, `locus_issue` and any liftover.
   Only passing calls are matched. Absence cannot establish a reference
   genotype or exclude a condition.

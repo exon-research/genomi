@@ -135,7 +135,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
             "gnomad": {"gnomad.fetch_population_frequency"},
             "journal": {"journal.append_entry", "journal.search_entries", "journal.export_memory"},
             "genomi": {"genomi.invoke", "genomi.check_libraries", "genomi.parse_source"},
-            "clinvar": {"clinvar.match_variants", "clinvar.scan_candidates"},
+            "clinvar": {"clinvar.match_variants", "clinvar.query_matches", "clinvar.scan_candidates"},
             "nutrigenomics": {"nutrigenomics.list_domains", "nutrigenomics.retrieve_domain_markers"},
             "health_markers": {
                 "health_markers.list_domains",

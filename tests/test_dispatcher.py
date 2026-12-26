@@ -58,7 +58,7 @@ class GenomiInvokeDispatcherTests(unittest.TestCase):
             call_operation("genomi.invoke", {"tool": "clinvar", "params": {}})
         self.assertEqual(
             raised.exception.details["available_operations"],
-            ["clinvar.match_variants", "clinvar.scan_candidates"],
+            ["clinvar.match_variants", "clinvar.query_matches", "clinvar.scan_candidates"],
         )
 
     def test_invoke_rejects_base_capability_tool(self) -> None:

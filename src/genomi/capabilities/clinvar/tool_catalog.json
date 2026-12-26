@@ -261,6 +261,7 @@
         "clinvar-grch38_or_clinvar-grch37"
       ],
       "produces": [
+        "agi_snapshot_id",
         "clinvar_release",
         "match_records",
         "page",

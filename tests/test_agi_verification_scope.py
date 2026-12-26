@@ -438,7 +438,7 @@ class AgiRevisionUseTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             return resolve(*args, **kwargs)
 
         with patch.object(handlers_clinvar, "_with_context", side_effect=select_other_store):
-            for operation in ("clinvar.match_variants", "clinvar.scan_candidates"):
+            for operation in ("clinvar.match_variants", "clinvar.query_matches", "clinvar.scan_candidates"):
                 with self.subTest(operation=operation):
                     context.select_user(first)
                     denied = self.tool(operation, error=True)
