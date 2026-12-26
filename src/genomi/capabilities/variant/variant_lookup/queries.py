@@ -7,7 +7,7 @@ from typing import Any
 
 from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
-from ....evidence.gnomad_dataset import compatible_frequency_sql
+from ....evidence.gnomad_dataset import compatible_frequency_sql, register_frequency_check
 from ....evidence.store import clinvar_binding, clinvar_index
 from ....runtime.liftover import build_spellings
 from ....runtime.sqlite_support import connect_readonly_sqlite
@@ -265,6 +265,8 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
                     clinvar_binding.install_attached_views(connection)
                 elif not _table_exists(connection, table):
                     return []
+                if table == "population_frequencies":
+                    register_frequency_check(connection)
             rows = [dict(row) for row in connection.execute(sql, params)]
     except (sqlite3.Error, FileNotFoundError, ValueError):
         warnings.append("evidence_store_query_failed:public_context_incomplete")

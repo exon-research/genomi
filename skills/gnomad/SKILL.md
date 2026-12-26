@@ -49,9 +49,12 @@ schema and returns the underlying tool's response with an added
   `gnomad_r2_1` for GRCh37 and `gnomad_r4` for GRCh38.
 - A coordinate on one assembly cannot be relabelled as another. Resolve a
   conflict before querying. Known incompatible cached API rows are skipped.
-- Public population data only — does not read the user's Active Genome Index.
-- Cached after first fetch — subsequent queries for the same variant reuse the
-  local evidence store.
+- The query uses public population data only. Fresh API records with
+  contradictory allele counts, frequencies or homozygote counts fail
+  validation. Reuse skips inconsistent cached API rows. A missing row,
+  denominator or frequency cannot establish absence or rarity.
+- Subsequent queries for the same variant can reuse the local evidence
+  store. Check the dataset and population before comparing frequencies.
 
 ## Cross-Capability Synthesis
 

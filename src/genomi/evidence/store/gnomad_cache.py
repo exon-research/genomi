@@ -8,6 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from ..gnomad_dataset import VALID_FREQUENCY_SQL
 from .allele_evidence import Allele, AlleleEvidence
 from .helpers import _gnomad_metadata_key, _gnomad_source_labels
 
@@ -75,7 +76,7 @@ class GnomadLookup:
                    population, allele_count, allele_number, allele_frequency, homozygote_count,
                    source_path, imported_at
             from main.population_frequencies
-            where {_RESPONSE_ROWS} and source_path = ?
+            where {_RESPONSE_ROWS} and source_path = ? and {VALID_FREQUENCY_SQL}
             order by source, case when population = 'global' then 0 else 1 end, population
             """,
             (*self.bindings, self.api_url),

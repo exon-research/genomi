@@ -10,6 +10,7 @@ from typing import Any
 from ...runtime.external import file_metadata
 from ...runtime.libraries import manager
 from ...runtime.sqlite_support import connect_sqlite
+from ..gnomad_dataset import register_frequency_check
 
 from . import clinvar_binding
 from .constants import (
@@ -102,6 +103,7 @@ def connect_evidence(
         wal=True,
         uri=True,
     )
+    register_frequency_check(connection)
     if attach_shared:
         try:
             _attach_linked_shared_evidence(connection, Path(path), attach_clinvar, clinvar_build)
