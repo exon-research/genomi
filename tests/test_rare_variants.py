@@ -10,6 +10,8 @@ from genomi.capabilities.rare_variants import acmg_secondary_findings as acmg
 from genomi.capabilities.rare_variants import predicted_effect
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
+from genomi.operations.registry.errors import OperationError
+from genomi.runtime import context
 from genomi.runtime.paths import genomi_data_root
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
@@ -290,9 +292,18 @@ class RareVariantTriageTests(RareVariantTestCase):
         action = next(item for item in result["evidence_envelope"]["next_actions"]
                       if item["action"] == "list_remaining_candidates")
         self.assertEqual(action["params"]["limit"], 7)
+        first = context.active_agi_record()
+        self.assertEqual(action["params"]["agi_id"], first["agi_id"])
+        self._parse("other.vcf", VCF_HEADER + "3\t999\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:99\n")
+        self.assertNotEqual(context.active_agi_record()["agi_id"], first["agi_id"])
+        self.assertEqual(self._triage()["candidates"], [])
         expanded = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
         self.assertEqual(expanded["candidates"][:2], result["candidates"])
         self.assertEqual(len(expanded["candidates"]), 7)
+        context.revoke_agi_access(agi_id=first["agi_id"])
+        with self.assertRaises(OperationError) as exc:
+            self._triage(**action["params"])
+        self.assertEqual(exc.exception.code, "active_genome_index_approval_required")
 
     def test_connected_predictor_is_shown_on_the_row_and_orders_within_a_tier(self) -> None:
         self._install_clinvar()
@@ -409,6 +420,21 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         result = call_operation("rare_variants.screen_secondary_findings", {})
         self.assertEqual(result["status"], "completed", result)
         return result
+
+    def test_read_review_requires_the_original_profile_and_user_supplied_inputs(self):
+        self._install_clinvar()
+        self._parse("sample.vcf", VARIANT_VCF)
+        profile = context.active_agi_record()
+        settings = {"min_depth": 22, "min_read_depth": 17, "min_block_depth": 12, "compare_thresholds": False}
+        op = "rare_variants.screen_secondary_findings"
+        for db in ({}, {"db": str(Path("custom.sqlite").resolve())}):
+            result = call_operation(op, {"agi_path": profile["agi_path"], **settings, **db})
+            action = next(a for a in result["evidence_envelope"]["next_actions"] if a["operation"] == op)
+            self.assertEqual(action["params"]["agi_id"], profile["agi_id"])
+            self.assertEqual({k: action["params"][k] for k in settings}, settings)
+            self.assertEqual(action["required_params"], ["fastq_pair", *db])
+            self.assertNotIn("db", action["params"])
+            self.assertNotIn("agi_path", action["params"])
 
     def test_gene_list_is_the_cited_version_with_one_rule_per_gene(self) -> None:
         result = call_operation("rare_variants.list_secondary_findings_genes", {})

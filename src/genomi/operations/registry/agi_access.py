@@ -246,6 +246,14 @@ def approved_agi_record(params: JsonObject, agi_reader: ActiveGenomeIndexReader)
     return run
 
 
+def evidence_store_target(params: JsonObject, reader: ActiveGenomeIndexReader) -> tuple[str, bool]:
+    """Identify the profile and whether a follow-up needs a caller-owned store."""
+    record = approved_agi_record(params, reader)
+    registered = record.get("evidence_db")
+    custom_db = params.get("db") and (not registered or _resolved_path(params["db"]) != _resolved_path(registered))
+    return record["agi_id"], bool(custom_db)
+
+
 def require_artifact_access(params: JsonObject) -> None:
     """An explicit artifact cannot select a second genome or bypass revocation."""
     from ...runtime.paths import enclosing_project_dir

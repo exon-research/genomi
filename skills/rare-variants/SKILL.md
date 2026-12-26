@@ -175,13 +175,21 @@ When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted
 variants.
 
+## Continuing an existing review
+
+Use one approved `agi_id` or one `agi_path` to choose a profile. Preserve
+the returned `agi_id` and quality thresholds when requesting additional
+candidates or following up on a coverage gap. Supply each `required_params`
+input separately. Reuse the original store if `db` is required. Only add a
+local read pair when the user has approved that pair for this profile.
+
 ## Tools
 
 ### rare_variants.triage_candidates
 
 **Use when**: The user asks which of their rare variants deserve attention, wants candidate variants for a condition or a set of HPO terms, or asks what they are a carrier for.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `hpo_ids` (array of string); `max_population_frequency` (number, default 0.01, at most 0.05); `limit` (integer, default 50, at least 1).
 
 **Not for**: Common-variant markers (`health_markers.scan_markers`), polygenic scores, medication response, the full ClinVar inventory including benign and drug-response rows (`clinvar.scan_candidates`), or naming a diagnosis.
 
@@ -193,7 +201,7 @@ variants.
 
 **Use when**: The user asks whether they carry a medically actionable variant, asks about the ACMG secondary-findings list, or asks about a listed gene such as BRCA1, LDLR, or MYBPC3 across their genome.
 
-**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_path` (path, session); `db` (path, session).
+**Params**: `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `compare_thresholds` (boolean, default true); `min_block_depth` (integer [1, 255] = 10); `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `fastq_pair` (array of string); `agi_id` (string, session); `agi_path` (path, session); `db` (path, session).
 
 **Not for**: A clinical secondary-findings report, variants without a ClinVar pathogenic classification, copy-number variants, or genes outside the list.
 

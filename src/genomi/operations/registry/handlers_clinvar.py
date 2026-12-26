@@ -7,7 +7,7 @@ from ...capabilities.clinvar import static_annotation
 from ...capabilities.clinvar.inventory import SCAN_ROWS, InvalidInventoryCursor, InventoryPage
 from ...runtime.context import context_scope
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import evidence_store_target, open_agi
 from .coerce import (
     _bool,
     _list_str,
@@ -79,9 +79,7 @@ def scan_agi_candidates(
     )
     snapshot = agi_reader.verified_snapshot_id or agi_reader.readiness["agi_snapshot_id"]
     db = _path(resolved, "db")
-    explicit_agi = params.get("agi_id") or params.get("agi_path")
-    record = resolve_agi_record(params, require_approved=True) if explicit_agi or params.get("db") else None
-    registered_db = _optional_path(record or {}, "evidence_db")
+    agi_id, custom_db = evidence_store_target(params, agi_reader)
     page = InventoryPage.for_scan(
         session=context_scope(),
         agi_snapshot_id=snapshot,
@@ -89,8 +87,8 @@ def scan_agi_candidates(
         evidence_db=str(db.resolve()),
         cursor=params.get("cursor"),
         row_budget=row_budget,
-        agi_id=record["agi_id"] if explicit_agi and record else None,
-        custom_db=bool(params.get("db") and (not registered_db or db.resolve() != registered_db.resolve())),
+        agi_id=agi_id,
+        custom_db=custom_db,
     )
     materialized = _materialize_clinvar_matches_for_scan(agi_reader, resolved)
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:

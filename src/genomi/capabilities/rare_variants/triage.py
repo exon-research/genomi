@@ -85,6 +85,8 @@ def out_of_scope_hpo_ids(hpo_ids: list[str]) -> JsonObject | None:
 def triage_candidates(
     *,
     agi_reader: ActiveGenomeIndexReader,
+    agi_id: str,
+    custom_db: bool,
     matches_path: Path,
     evidence_db: Path,
     release: JsonObject,
@@ -237,8 +239,11 @@ def triage_candidates(
             guidance.append("unresolved_genotype:do_not_infer_inheritance_or_carrier_status")
         if len(candidates) > len(listed):
             next_actions.append(
-                {"action": "list_remaining_candidates", "operation": TRIAGE_OPERATION,
-                 "params": {**criteria, "limit": len(candidates)}}
+                {
+                    "action": "list_remaining_candidates", "operation": TRIAGE_OPERATION,
+                    "params": {"agi_id": agi_id, **criteria, "limit": len(candidates)},
+                    **({"required_params": ["db"]} if custom_db else {}),
+                }
             )
         envelope = _env.evidence_present(
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION if pathogenic_observed else _env.SCOPED_ANSWER_ONLY,

@@ -160,7 +160,7 @@ class ClinVarInventoryPagesTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         new_release = self.tool(SCAN, evidence_groups=["clinvar_benign"])
         self.assertNotEqual(new_release["clinvar_release"], updated["clinvar_release"])
 
-    def test_explicit_target_stays_approved_and_private_after_switch(self):
+    def test_implicit_and_explicit_targets_stay_bound_and_private_after_switch(self):
         active = context.active_agi_record()
         (implicit,) = _actions(self.tool(SCAN))
         explicit = self.tool(SCAN, agi_path=active["agi_path"], output=str(self.genomi_home / "private.json"))
@@ -168,8 +168,12 @@ class ClinVarInventoryPagesTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(action["params"]["agi_id"], active["agi_id"])
         self.assertFalse(str(self.genomi_home) in json.dumps(explicit))
         self._parse("two", "1/1")
-        self.assertEqual(self.tool(SCAN, error=True, **implicit["params"])["error"], "invalid_params")
+        self.assertEqual(implicit["params"]["agi_id"], active["agi_id"])
+        redirected = {**implicit["params"], "agi_id": context.active_agi_record()["agi_id"]}
+        self.assertEqual(self.tool(SCAN, error=True, **redirected)["error"], "invalid_params")
         continued = self.tool(SCAN, **action["params"])
+        implicit_page = self.tool(SCAN, **implicit["params"])
+        self.assertEqual(implicit_page["candidates_by_evidence_group"], continued["candidates_by_evidence_group"])
         genotypes = {
             row["genotype"] for group in continued["candidates_by_evidence_group"] for row in group["candidates"]
         }

@@ -16,7 +16,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...evidence.store import clinvar_records
 from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
-from ...runtime.parameters.observations import BLOCK_DEPTH, DEPTH, GQ
+from ...runtime.parameters.observations import BLOCK_DEPTH, DEPTH, GQ, GROUPS
 from .assessability import allele_reasons, matched_genotypes
 from . import acmg_secondary_findings as acmg
 from . import observed_variants as observed
@@ -60,6 +60,8 @@ def list_secondary_findings_genes() -> JsonObject:
 def screen_secondary_findings(
     reader: ActiveGenomeIndexReader,
     *,
+    agi_id: str,
+    custom_db: bool,
     matches_path: Path,
     evidence_db: Path,
     release: JsonObject,
@@ -231,8 +233,17 @@ def screen_secondary_findings(
             if any(item.get("unretained_target_count") for item in reviews):
                 guidance.append("targets_outside_retained_panel:do_not_infer_read_absence")
     elif not_assessed_total:
-        next_actions.append({"action": "review_unassessed_alleles_with_approved_fastq_pair",
-                             "operation": SCREEN_OPERATION, "param": "fastq_pair"})
+        settings = {
+            parameter.name: parameter.value()
+            for group in ("genotype_quality", "retained_reads", "threshold_comparison", "block_sensitivity")
+            for parameter in GROUPS[group]
+        }
+        next_actions.append({
+            "action": "review_unassessed_alleles_with_approved_fastq_pair",
+            "operation": SCREEN_OPERATION,
+            "params": {"agi_id": agi_id, **settings},
+            "required_params": ["fastq_pair", *(["db"] if custom_db else [])],
+        })
     if coverage["not_assessed_reasons"].get(LIMITED_REFERENCE):
         guidance.append("limited_reference_block_depth:do_not_infer_site_depth_or_variant_absence")
     if not_assessed_total:
