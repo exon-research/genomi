@@ -37,7 +37,7 @@ def _plan(agi, state, target_version):
     # the process which launched the update.
     if target_version > SCHEMA_VERSION:
         return version < target_version
-    if target_version != 12 or version not in MIGRATABLE_SCHEMA_VERSIONS:
+    if target_version != SCHEMA_VERSION or version not in MIGRATABLE_SCHEMA_VERSIONS:
         raise MigrationBlocked("unsupported_agi_schema")
     if (meta.get("active_genome_index_complete") is not True
             or meta.get("active_genome_index_build_status") != "completed"
@@ -52,7 +52,7 @@ def _plan(agi, state, target_version):
     from .read_capture import TABLES
     from . import genome_tracks
     optional = TABLES | genome_tracks.TABLES
-    if version == 12:
+    if version >= 12:
         required.add("info_blocks")
     if version in (9, 10):
         optional.add("spans")  # Fully derived from records.
@@ -62,7 +62,7 @@ def _plan(agi, state, target_version):
         optional.update(_OPTIONAL_GROUP_TABLES | {"agi_depth", "agi_depth_blocks"})
     if required - tables:
         raise MigrationBlocked("missing_agi_evidence_tables", reimport=True)
-    if tables - required - optional or (grouped and version != 12):
+    if tables - required - optional or (grouped and version < 12):
         raise MigrationBlocked("unsupported_agi_tables")
     if (not state["stats"] or state["missing_metadata"]
             or not agi.execute("select 1 from source_header_lines limit 1").fetchone()):

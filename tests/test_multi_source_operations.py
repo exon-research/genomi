@@ -104,11 +104,12 @@ class MultiSourceOperationTests(GenomiRuntimeTestCase):
         launch.assert_called_once()
 
     def test_update_repairs_group_offline_and_blocks_ambiguous_ownership(self):
+        from genomi.active_genome_index._agi_schema import SCHEMA_VERSION
         from tests.support.active_genome_index.migration_fixtures import registered_group
 
         run = registered_group(Path(self._home_tmp.name))
         with (
-            mock.patch.object(handlers_admin, "_effective_runtime_schema", return_value=12),
+            mock.patch.object(handlers_admin, "_effective_runtime_schema", return_value=SCHEMA_VERSION),
             mock.patch.object(background_jobs, "start_operation_job", return_value={"job_id": "job1"}) as start,
         ):
             outcome = handlers_admin._migrate_stale_genomes()

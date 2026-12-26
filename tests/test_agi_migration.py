@@ -51,7 +51,7 @@ def test_journal_entries_stay_current_after_migration(tmp_path):
     assert call_operation("journal.summarize", {"scope": "genome"})["summary"]["entries_to_review"] == []
 
 
-@pytest.mark.parametrize("version", [9, 10, 11])
+@pytest.mark.parametrize("version", [9, 10, 11, 12])
 def test_info_reference_no_calls_quality_and_history_survive_offline_migration(tmp_path, version):
     old = registered_snapshot(tmp_path, version=version)
     before = context.load_registry()
@@ -84,7 +84,7 @@ def test_info_reference_no_calls_quality_and_history_survive_offline_migration(t
 
 @pytest.mark.parametrize(("version", "edit", "reason"), [
     (8, None, "unverified_reference_confidence"),
-    (13, None, "active_genome_index_schema_too_new"),
+    (SCHEMA_VERSION + 1, None, "active_genome_index_schema_too_new"),
     (9, lambda db: db.execute("update records set end=92 where pos=25"), "ambiguous_reference_run_annotations"),
     (11, lambda db: _upsert_metadata(db, "max_records", 3), "sampled_agi_build"),
     (11, lambda db: _upsert_metadata(db, "active_genome_index_complete", False), "incomplete_agi_build"),
@@ -104,7 +104,7 @@ def test_unsupported_or_incomplete_snapshots_fail_without_minting_a_revision(tmp
 
 
 def test_repair_missing_query_index_in_current_schema(tmp_path):
-    old = registered_snapshot(tmp_path, version=12, edit=lambda db: db.execute("drop index records_multiple_ids_idx"))
+    old = registered_snapshot(tmp_path, version=SCHEMA_VERSION, edit=lambda db: db.execute("drop index records_multiple_ids_idx"))
     assert migrate(old)["migration"] == "migrated"
     updated = context.active_agi_record()
     assert reader(updated).query_rsid("rs20")[0]["genotype"] == "0/1"
@@ -112,7 +112,7 @@ def test_repair_missing_query_index_in_current_schema(tmp_path):
 
 
 def test_registered_digest_rechecked_even_for_current_snapshot(tmp_path):
-    old = registered_snapshot(tmp_path, version=12)
+    old = registered_snapshot(tmp_path, version=SCHEMA_VERSION)
     path = Path(old["agi_path"])
     path.chmod(0o600)
     with path.open("ab") as file:
@@ -269,3 +269,40 @@ def test_vendor_arrays_and_genome_bundle_repair_preserves_assay_scope(tmp_path, 
     agi = reader(context.active_agi_record())
     states = [row["state"] for row in agi.classify_site_calls([("1", 100), ("1", 101)])]
     assert states == ["low_quality_call" if fmt == "genome" else "called", "no_record"]
+
+
+@pytest.mark.parametrize("version", [9, 10, 11, 12])
+def test_upgrade_recomputes_individual_depth_from_retained_format(tmp_path, version):
+    def edit(db):
+        db.execute("""update records set info='DP=979', format='GT:GQ',
+                      sample='0/1:43', depth=979 where pos=20""")
+
+    old = registered_snapshot(tmp_path, version=version, edit=edit)
+    assert migrate(old)["migration"] == "migrated"
+    upgraded = reader(context.active_agi_record())
+    call = upgraded.resolve_locus_genotype("1", 20, "A", "G")
+    assert (call["support_status"], call["sample_observation"]["depth"]) == ("unknown", None)
+    assert upgraded.query_rsid("rs20")[0]["info_raw"] == "DP=979"
+    assert upgraded.resolve_locus_genotype("1", 25, "A", "T")["sample_observation"]["depth"] == 26
+    assert compute_agi_artifact_sha256(old["agi_path"]) == old["agi_artifact_sha256"]
+
+
+def test_upgrade_keeps_measured_primary_depth_and_repairs_supplement(tmp_path):
+    # Part ordering depends on the serialized database sizes.
+    def edit(db):
+        db.execute("""update records set format='GT:AD:GQ',sample='0/1:10,20:60',info='DP=780'
+                      where pos not in (select pos from agi_supplement)""")
+        for table in ("records", "agi_supplement"):
+            db.execute(f"""update {table} set format='GT:GQ',sample='0/1:60',depth=423,info='DP=423'
+                          where pos in (select pos from agi_supplement)""")
+
+    old = registered_group(tmp_path, version=12, edit=edit, extra_calls=(
+        "1 280 rs280 A C . PASS . GT:DP:GQ 0/1:30:60",
+    ))
+    assert migrate(old)["migration"] == "migrated"
+    agi = reader(context.active_agi_record())
+    observation, = agi.multi_evidence("1", 201, 280)["supplemental_calls"]
+    for pos in (201, 280):
+        assert agi.query_rsid(f"rs{pos}")[0]["depth"] == (None if pos == observation["pos"] else 30)
+    assert (observation["genotype"], observation["depth"]) == ("0/1", None)
+    assert compute_agi_artifact_sha256(old["agi_path"]) == old["agi_artifact_sha256"]

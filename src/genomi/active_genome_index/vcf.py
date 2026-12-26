@@ -106,7 +106,7 @@ class VcfRecord:
         return self.sample_end(end if end is not None else self.pos + max(len(self.ref), 1) - 1)
 
     def sample_end(self, fallback: int) -> int:
-        """VCF 4.5 §5.5 gives a sample's reference LEN precedence over INFO/END."""
+        """VCF 4.5 `5.5 gives a sample's reference LEN precedence over INFO/END."""
         if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
             return fallback
         length = parse_sample(self.format, self.sample).get("LEN")
@@ -129,8 +129,7 @@ class VcfRecord:
 
     @property
     def metrics(self) -> tuple[str | None, int | None, int | None]:
-        count = 1 if self.alt in ("", ".") else 2 + self.alt.count(",")
-        return sample_metrics(self.format, self.sample, self.info, allele_count=count)
+        return sample_metrics(self.format, self.sample, allele_count=allele_cardinality(self.alt))
 
     @property
     def depth(self) -> int | None:
@@ -304,13 +303,20 @@ def parse_sample(format_field: str, sample_field: str) -> dict[str, str]:
     return {key: values[i] if i < len(values) else "" for i, key in enumerate(keys)}
 
 
+def allele_cardinality(alt: str) -> int:
+    return 1 if alt in ("", ".") else 2 + alt.count(",")
+
+
 def sample_metrics(
     format_field: str,
     sample_field: str,
-    info_field: str | dict[str, str | bool] | None = None,
     *,
     allele_count: int | None = None,
 ) -> tuple[str | None, int | None, int | None]:
+    """Derive measurements from one FORMAT column, even for single-sample exports.
+
+    INFO statistics may still describe the original cohort after subsetting.
+    """
     if not format_field or not sample_field:
         return None, None, None
     genotype = depth = genotype_quality = None
@@ -335,15 +341,12 @@ def sample_metrics(
             phred_likelihoods = value
     if depth is None:
         depth = _depth_from_allele_depths(allele_depths, allele_count)
-    # GATK MIN_DP is the minimum at any position within the block. For
-    # reference calls, never substitute INFO/DP (depth across samples).
+    # GATK MIN_DP is the minimum at any position within a reference block.
     if genotype and not genotype.strip("0/|"):
         if minimum_depth is not None:
             depth = minimum_depth if depth is None else min(depth, minimum_depth)
         elif "MIN_DP" in keys:
             depth = None
-    elif depth is None:
-        depth = _depth_from_info(info_field)
     if genotype_quality is None:
         genotype_quality = _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
     return genotype, depth, genotype_quality
@@ -689,21 +692,6 @@ def _optional_int(value: str | None) -> int | None:
 def _depth_from_allele_depths(value: str | None, expected: int | None) -> int | None:
     depths = depth_vector(value, expected)
     return sum(depths) if depths is not None else None
-
-
-def _depth_from_info(value: str | dict[str, str | bool] | None) -> int | None:
-    if value in (None, "", "."):
-        return None
-    info = parse_info(value) if isinstance(value, str) else value
-    if not isinstance(info, dict):
-        return None
-    depth = _optional_int(str(info.get("DP") or ""))
-    if depth is not None:
-        return depth
-    dp4 = info.get("DP4")
-    if not isinstance(dp4, str):
-        return None
-    return _depth_from_allele_depths(dp4, 4)
 
 
 def _genotype_quality_from_likelihoods(

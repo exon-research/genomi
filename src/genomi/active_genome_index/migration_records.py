@@ -12,7 +12,7 @@ from ._agi_schema import (
 from .agi_info import InfoReader, pack_info
 from .depth_storage import _unpack, store_depth
 from .source_intake import multi_records
-from .vcf import alt_is_reference_only
+from .vcf import allele_cardinality, alt_is_reference_only, sample_metrics
 
 
 class MigrationBlocked(ValueError):
@@ -180,6 +180,27 @@ def _depth_tracks(agi, target, tables):
     return count
 
 
+def _restore_sample_depth(target, tables):
+    """Repair derived depth only on the verified copy of a pre-13 snapshot.
+
+    The original FORMAT and sample are retained even when INFO is compressed.
+    Read tracks and array measurements have separate provenance. No need to
+    unpack site annotations or reopen a source that may no longer exist.
+    """
+    def sample_depth(fmt, sample, alt):
+        return sample_metrics(fmt, sample, allele_count=allele_cardinality(alt))[1]
+
+    target.create_function("sample_depth", 3, sample_depth, deterministic=True)
+    try:
+        for table in ("records", "agi_supplement"):
+            if table in tables:
+                target.execute(f"""update {table} set depth=sample_depth(format,sample,alt)
+                    where depth is not null and format is not null and sample is not null
+                    and depth is not sample_depth(format,sample,alt)""")
+    finally:
+        target.create_function("sample_depth", 3, None)
+
+
 def transfer_evidence(agi, target, agi_path, tables, version):
     """Copy retained tables with the current writer and check every transferred row."""
     _reset_schema(target)
@@ -189,7 +210,7 @@ def transfer_evidence(agi, target, agi_path, tables, version):
     target.execute("attach database ? as prior", (agi_path.as_uri() + "?mode=ro&immutable=1",))
     for name in ("metadata", "stats", "source_header_lines"):
         _copy_table(agi, target, name)
-    if version == 12:
+    if version >= 12:
         _copy_table(agi, target, "info_blocks")
         count = _copy_table(agi, target, "records")
         _validate_info(target, "records")
@@ -218,5 +239,7 @@ def transfer_evidence(agi, target, agi_path, tables, version):
         _validate_info(target, "agi_supplement")
         tracks = _depth_tracks(agi, target, tables)
         multi_records.create_indexes(target)
+    if version < 13:
+        _restore_sample_depth(target, tables)
     _create_query_indexes(target)
     return {"records": count, "depth_runs": tracks}
