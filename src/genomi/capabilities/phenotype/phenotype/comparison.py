@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from ....runtime.paths import shared_evidence_db_path
 from ....runtime.parameters.phenotype import CONTEXT_TOKENS, DENSITY_MARGIN, OVERLAP_WEIGHT, TIER_LIMIT
 
 from ....evidence.candidate_evidence import (
@@ -194,7 +195,7 @@ def compare_disease_phenotype_evidence(
         "discrimination": discrimination,
         "source_review_plan": _source_review_plan("disease"),
         "record_research_templates": _record_templates(query, mode="disease"),
-        "next_actions": _next_actions(query, mode="disease", direct=direct),
+        "next_actions": _next_actions(query, mode="disease", direct=direct, evidence_db=evidence_db),
     }
     return _apply_view(payload, view, hpo_context, operation="phenotype.compare_disease_evidence")
 
@@ -277,7 +278,7 @@ def compare_gene_hpo_evidence(
         },
         "source_review_plan": _source_review_plan("gene"),
         "record_research_templates": _record_templates(query, mode="gene"),
-        "next_actions": _next_actions(query, mode="gene", direct=direct),
+        "next_actions": _next_actions(query, mode="gene", direct=direct, evidence_db=evidence_db),
     }
     return _apply_view(payload, view, hpo_context, operation="phenotype.compare_gene_hpo_evidence")
 
@@ -822,32 +823,32 @@ def _summary(matrix: list[dict[str, Any]], records: list[dict[str, Any]]) -> dic
     }
 
 
-def _next_actions(query: dict[str, Any], *, mode: str, direct: bool) -> list[dict[str, Any]]:
+def _next_actions(
+    query: dict[str, Any], *, mode: str, direct: bool, evidence_db: str | Path | None,
+) -> list[dict[str, Any]]:
+    required = ["db"] if evidence_db and Path(evidence_db).resolve() != shared_evidence_db_path().resolve() else []
+    write = {
+        "operation": "research.record",
+        "params": {"scope": "shared"},
+        "required_params": ["payload", *required],
+        "reason": "store reviewed public phenotype evidence with support spans",
+    }
     if direct:
-        return [
-            {
-                "operation": "research.record",
-                "params": {"payload": "<reviewed finding>", "scope": "shared"},
-                "reason": "persist source-backed phenotype evidence before user-facing interpretation",
-            }
-        ]
+        return [write]
     actions = [
         {
             "operation": "research.list_sources",
             "params": {"target_type": "condition" if mode == "disease" else "gene"},
             "reason": "identify authoritative phenotype, disease, and gene-disease sources to review",
         },
-        {
-            "operation": "research.record",
-            "params": {"payload": "<reviewed finding>", "scope": "shared"},
-            "reason": "store HPO, Orphanet, OMIM, MONDO, GeneReviews, ClinGen, or GenCC findings with support spans",
-        },
+        write,
     ]
     if mode == "gene" and query.get("genes"):
         actions.append(
             {
                 "operation": "variant.gather_gene_context",
                 "params": {"gene": query["genes"][0], "include_active_genome_index": False},
+                **({"required_params": required} if required else {}),
                 "reason": "refresh deterministic gene-level context after source review",
             }
         )

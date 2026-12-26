@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -352,3 +353,18 @@ class LongitudinalResearchTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
             self.tool(fx.COMPARE)["comparison_state"],
             "library_unchanged_since_snapshot",
         )
+
+    def test_refresh_after_selection_change_keeps_profile_and_requires_caller_store(self):
+        db = str(self.genomi_home / "alternate.sqlite")
+        self.tool("clinvar.match_variants", db=db)
+        self.install_later_release()
+        missing = self.tool(GATHER, **ALLELE, db=db, agi_id=self.agi["agi_id"])
+        (action,) = missing["evidence_envelope"]["next_actions"]
+        self.assertEqual(action["required_params"], ["db"])
+        self.assertEqual(action["params"]["agi_id"], self.agi["agi_id"])
+        self.assertNotIn(db, json.dumps(action))
+        self.parse(fx.OTHER_GENOME)
+        self.tool(action["operation"], **action["params"], db=db)
+        renewed = self.tool(GATHER, **ALLELE, db=db, agi_id=self.agi["agi_id"])
+        self.assertNotEqual(renewed.get("status"), "materialization_incomplete")
+        self.assertEqual(renewed["agi_snapshot_id"], self.agi["agi_snapshot_id"])

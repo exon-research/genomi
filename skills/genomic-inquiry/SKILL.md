@@ -94,3 +94,10 @@ Use `scope=shared` only for reusable findings.
 **Params**: `trait` (string, required); `min_trait_tokens` (integer [1, 100] = 2); `nearby_trait_limit` (integer [0, 10] = 5); `min_trait_target_depth` (integer [1, 500] = 100); `trait_query_limit` (integer [1, 8] = 8); `genes` (array of string); `opentargets_api_url` (string, default https://api.platform.opentargets.org/api/v4/graphql); `limit` (integer, default 25); `semantic_context` (object); `minimum_clinical_stage` (string, one of APPROVAL | APPROVED | PREAPPROVAL | PHASE_4 | PHASE_3 | PHASE_2_3 | PHASE_2 | PHASE_1_2 | PHASE_1 | EARLY_PHASE_1 | IND | PRECLINICAL, default PHASE_2).
 
 **Result semantics**: Returns native retrieved source records grouped by gene and evidence regime; it does not return a recommended answer. Association-only records are labelled as association_only_not_causal. A clean empty result means the declared sources had no matching trait-to-gene records for the input trait and optional gene filter.
+
+## Resuming a review
+
+Keep the profile, genome build and requested evidence store with the
+follow-up. Supply any missing inputs before submitting it. A saved
+profile identifies whose evidence to read. A write uses the revision
+and source release current when it runs. Check both before saving.

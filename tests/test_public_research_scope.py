@@ -229,3 +229,44 @@ class PublicResearchScopeTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         for extra in ({"agi_id": profile["agi_id"]}, {"matches": profile["matches"]}):
             conflict = self.tool(gather, gene="GENEA", include_active_genome_index=False, error=True, **extra)
             self.assertEqual(conflict["status"], "invalid_params")
+
+    def test_public_and_personal_allele_options_retain_the_build_and_approval_boundary(self):
+        locus = {"chrom": "1", "pos": 1000, "ref": "A", "alt": "G"}
+        first = self.parse(fx.GENOME)
+        gather = "variant.gather_allele_context"
+        public = self.tool(gather, **locus, genome_build="GRCh37", include_active_genome_index=False)
+        options = {row["component"]: row for row in public["evidence_options"]}
+        self.assertNotIn("target", options["sample_genotype_support"])
+        self.assertEqual(options["sample_genotype_support"]["missing_inputs"], ["agi_id"])
+        target = options["public_population_frequency"]["target"]
+        self.assertEqual(target, {**locus, "genome_build": "GRCh37", "dataset": "gnomad_r2_1"})
+
+        active = self.tool(gather, **locus)
+        hint = next(row for row in active["evidence_options"] if row["component"] == "sample_genotype_support")
+        self.assertEqual(hint["target"], {**locus, "genome_build": "GRCh38", "agi_id": first["agi_id"]})
+        second = self.parse(fx.OTHER_GENOME)
+        self.assertNotEqual(first["agi_id"], second["agi_id"])
+        check = self.tool(hint["available_operation"], **hint["target"])
+        self.assertEqual(check["agi_snapshot_id"], first["agi_snapshot_id"])
+        self.tool("active_genome_index.revoke_access", agi_id=first["agi_id"])
+        blocked = self.tool(hint["available_operation"], error=True, **hint["target"])
+        self.assertEqual(blocked["status"], "active_genome_index_approval_required")
+
+    def test_phenotype_followups_request_the_review_and_original_store(self):
+        db = str(self.genomi_home / "external.sqlite")
+        self.mixed_store(db)
+        self.parse(fx.GENOME)
+        evidence = self.tool(
+            "phenotype.compare_gene_hpo_evidence", genes=["GENEA", "GENEB"], phenotypes=["test-only"],
+            use_hpo_annotations=False, search_stored_research=False, db=db,
+        )
+        actions = {item["operation"]: item for item in evidence.get("next_actions", evidence["evidence_envelope"]["next_actions"])}
+        write = actions["research.record"]
+        self.assertEqual(write["params"], {"scope": "shared"})
+        self.assertEqual(set(write["required_params"]), {"payload", "db"})
+        gather = actions["variant.gather_gene_context"]
+        self.assertEqual(gather["required_params"], ["db"])
+        result = self.tool(gather["operation"], **gather["params"], db=db)
+        self.assertIn("amberstone", json.dumps(result))
+        self.assertNotIn("violetstone", json.dumps(result))
+        self.assertNotIn("agi_snapshot_id", result)

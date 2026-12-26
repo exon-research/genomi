@@ -7,7 +7,7 @@ from typing import Any
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from . import catalog, genotyping, measurement_catalog
-from .actions import LIST_DOMAINS_OPERATION, SCAN_MARKERS_OPERATION, measurement_action
+from .actions import LIST_DOMAINS_OPERATION, SCAN_MARKERS_OPERATION, marker_effect_action, measurement_action
 
 JsonObject = dict[str, Any]
 
@@ -177,6 +177,8 @@ def scan_markers(
         pair["analyte"] for pair in measurement_catalog.MEASUREMENT_PAIRS if pair["domain"] in genotyped_domains
     ]
     next_actions = [measurement_action(relatable_analytes, agi_id=agi_id)] if relatable_analytes and agi_id else []
+    if not marker_evidence and domain_ids:
+        next_actions.append(marker_effect_action(selected_domains, agi_id=None))
     other_build = _other_build_with_marker_reads(reader, selected_domains, genome_build) if not marker_evidence else None
     if other_build:
         # Nothing was read on the index's build, yet called records carry marker

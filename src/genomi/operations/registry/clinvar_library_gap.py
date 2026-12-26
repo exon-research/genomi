@@ -12,6 +12,7 @@ from pathlib import Path
 from ...capabilities.clinvar.actions import refresh_matches_action
 from ...evidence import envelope as _env
 from ...evidence.store.clinvar_files import match_manifest
+from ...runtime.context.agi_access import session_read_targets
 from ...evidence.store.clinvar_release import clinvar_library_for_build, installed_release, stored_release
 from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION
 from ...evidence.store.sample_scope import SampleEvidenceScope
@@ -180,8 +181,10 @@ def stale_context(
             observations={"installed_release": installed, "stale_releases": stale, "incomplete_matches": incomplete},
             guidance=["stale_clinvar_evidence:refresh_before_reporting_classifications"],
             next_actions=(
-                [refresh_matches_action(agi_id=sample_scope.agi_id, genome_build=build)]
-                if personal and sample_scope.agi_id else []
+                [refresh_matches_action(
+                    agi_id=sample_scope.agi_id, genome_build=build, requires_db=not sample_scope.approved_store,
+                )]
+                if personal and sample_scope.agi_id and not session_read_targets() else []
             ),
         ),
     }

@@ -140,3 +140,11 @@ class MarkerFollowupTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(scan["params"], {"domain_ids": [DOMAIN], "agi_id": first, **QUALITY})
         wrong = self.tool(coordinate["operation"], **coordinate["params"], agi_id=second, error=True)
         self.assertEqual(wrong["status"], "out_of_scope_for_input")
+
+    def test_a_domain_with_no_sample_coverage_still_has_cited_public_evidence(self):
+        source = self.genomi_home.parent / "uncovered.vcf"
+        source.write_text(VCF_HEADER + _variant_row("1", 1000, "A", "C", "0/1", depth=30, quality=40), encoding="utf-8")
+        self.tool("genomi.parse_source", source=str(source), genome_build="GRCh38")
+        result = self.tool("health_markers.scan_markers", domain_ids=[DOMAIN])
+        self.assertFalse(result["marker_evidence"])
+        self._public_evidence(result)

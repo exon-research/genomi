@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ....active_genome_index.coordinate_build import require_agi_build
+from ....runtime.context.agi_access import session_read_targets
 from ...clinvar.actions import refresh_matches_action
 
 from .context import (
@@ -144,9 +145,13 @@ def lookup_variant(
         variant_env.setdefault("guidance", []).append("stale_clinvar_release:refresh_matches_before_classification")
         # The public evidence may be shared across several profiles. There
         # is a unique personal refresh target only for a single genome read.
-        if len(runs) == 1 and opened_agi_readers:
+        if len(runs) == 1 and opened_agi_readers and not session_read_targets():
+            run = runs[0][0]
+            custom_db = db and (
+                not run.get("evidence_db") or Path(db).expanduser().resolve() != Path(run["evidence_db"]).resolve()
+            )
             variant_env.setdefault("next_actions", []).append(
-                refresh_matches_action(agi_id=runs[0][0]["agi_id"], genome_build=effective_build)
+                refresh_matches_action(agi_id=run["agi_id"], genome_build=effective_build, requires_db=bool(custom_db))
             )
     return {
         "query": query_scope,
