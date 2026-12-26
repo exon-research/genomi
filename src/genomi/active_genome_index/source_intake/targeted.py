@@ -15,11 +15,11 @@ def panel_key(build):
     from ...capabilities.rare_variants import acmg_secondary_findings
     from .projection import method
     return {"projection": method(), "cftr": "tg_poly_t", "secondary_findings": acmg_secondary_findings.LIST_VERSION,
-            "clinvar": manager.installed_clinvar_digest(build)}
+            "selection": "record_specific_alleles", "clinvar": manager.installed_clinvar_digest(build)}
 
 
 def _targets(folder, build):
-    from ...capabilities.rare_variants.secondary_findings import listed_variants
+    from ...capabilities.rare_variants.secondary_scope import inventory
     from ...evidence.store.clinvar_compaction import bind_installed_clinvar
 
     name = f"clinvar-{build.lower()}"
@@ -30,7 +30,7 @@ def _targets(folder, build):
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         path = Path(tmp) / "panel.sqlite"
         bind_installed_clinvar(path, build)
-        listed = listed_variants(path, build)
+        listed = inventory(path, build).listed
     if manager.installed_clinvar_digest(build) != digest:
         raise ValueError("read_panel_release_changed")
     return sorted(set().union(*listed.values())), {"library": name, "state": "installed", "sha256": digest}

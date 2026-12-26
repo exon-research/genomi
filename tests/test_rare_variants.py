@@ -212,7 +212,7 @@ class RareVariantTriageTests(RareVariantTestCase):
         self.assertEqual(cftr["phase"], "unknown")
         self.assertEqual(cftr["other_rows_in_gene"], ["7-117587806-G-A"])
         # One copy in a recessive-only gene is carrier status.
-        self.assertEqual(rows["1-45331556-C-T"]["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+        self.assertEqual(rows["1-45331556-C-T"]["inheritance_fit"]["state"], "single_copy_in_recessive_gene")
         # Two copies of one variant.
         self.assertEqual(rows["2-500-A-G"]["inheritance_fit"]["state"], "two_copies_homozygous")
         self.assertEqual(rows["2-500-A-G"]["clinvar"]["classification"], "conflicting_with_pathogenic_submission")
@@ -473,7 +473,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
                 unresolved, = result["unresolved_matches"]
                 self.assertEqual(unresolved["reason"], reason)
                 self.assertEqual(unresolved["genotype"]["call_confidence"], "unresolved")
-                self.assertNotIn("acmg_reporting_fit", unresolved)
+                self.assertNotIn("screen_copy_fit", unresolved)
                 gene = next(g for g in result["genes"] if g["gene"] == "BRCA1")
                 self.assertEqual(gene["assessed_variant_count"], 0)
                 self.assertEqual(gene["not_assessed_reasons"][reason], 1)
@@ -512,8 +512,8 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         self.assertEqual([finding["row_id"] for finding in result["findings"]], ["17-43045712-C-T"])
         finding = result["findings"][0]
         self.assertEqual(finding["gene"], "BRCA1")
-        self.assertEqual(finding["condition"], "Hereditary breast and/or ovarian cancer")
-        self.assertEqual(finding["acmg_reporting_fit"], "meets_reporting_rule")
+        self.assertEqual(finding["list_condition"], "Hereditary breast and/or ovarian cancer")
+        self.assertEqual(finding["screen_copy_fit"], "copy_requirement_met")
         self.assertEqual(finding["clinvar"]["review_stars"], 3)
         genes = {gene["gene"]: gene for gene in result["genes"]}
         self.assertEqual(len(genes), 84)
@@ -579,11 +579,11 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
 
         result = self._screen()
 
-        fits = {finding["gene"]: finding["acmg_reporting_fit"] for finding in result["findings"]}
+        fits = {finding["gene"]: finding["screen_copy_fit"] for finding in result["findings"]}
         # HFE p.C282Y in two copies meets its rule; one MUTYH copy is carrier status.
-        self.assertEqual(fits, {"HFE": "meets_reporting_rule", "MUTYH": "single_copy_carrier_below_reporting_rule"})
+        self.assertEqual(fits, {"HFE": "copy_requirement_met", "MUTYH": "single_copy_below_requirement"})
         genes = {gene["gene"]: gene for gene in result["genes"]}
-        self.assertEqual(genes["MUTYH"]["screen_state"], "carrier_variant_observed_below_reporting_rule")
+        self.assertEqual(genes["MUTYH"]["screen_state"], "single_copy_observed_below_requirement")
         self.assertEqual(genes["HFE"]["screen_state"], "listed_variant_observed")
         # BRCA1: one listed site is on the array and reads reference; the other has no probe.
         self.assertEqual(genes["BRCA1"]["screen_state"], "none_observed_some_listed_variants_not_assessed")
@@ -593,7 +593,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         self.assertEqual(genes["TTN"]["not_assessed_reasons"], {"no_call_at_position": 1})
         envelope = result["evidence_envelope"]
         self.assertEqual(envelope["coverage"]["genome_source_scope"], "array_positions")
-        self.assertEqual(envelope["observations"]["carrier_variants_below_reporting_rule"], 1)
+        self.assertEqual(envelope["observations"]["single_copy_variants_below_requirement"], 1)
         self.assertIn("unconfirmed_genotype:recommend_clinical_test_before_acting", envelope["guidance"])
 
     def test_missing_clinvar_library_blocks_with_an_install_request(self) -> None:

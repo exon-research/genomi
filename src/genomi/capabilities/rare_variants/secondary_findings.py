@@ -1,9 +1,8 @@
 """Screen one genome against the ACMG secondary-findings gene list.
 
-The screen looks for the ClinVar pathogenic and likely pathogenic variants the
-list reports in each gene. A variant can only be called absent where the
-genome source holds a confident call, so every gene reports how many of its
-listed variants were assessed and how many were not, and why.
+The screen tests allele and copy criteria against aggregate ClinVar assertions.
+It does not adjudicate whether a condition, tissue or transcript matches the
+policy. Each gene reports coverage and records needing separate review.
 """
 
 from __future__ import annotations
@@ -14,12 +13,12 @@ from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
-from ...evidence.store import clinvar_records
 from ...active_genome_index.reference_coverage import LIMITED_MINIMUM, LIMITED_REFERENCE
 from ...runtime.parameters.observations import BLOCK_DEPTH, DEPTH, GQ, GROUPS
 from .assessability import allele_reasons, matched_genotypes
 from . import acmg_secondary_findings as acmg
 from . import observed_variants as observed
+from . import secondary_scope
 
 JsonObject = dict[str, Any]
 
@@ -27,15 +26,15 @@ CAPABILITY_ID = "rare-variants"
 SCREEN_OPERATION = "rare_variants.screen_secondary_findings"
 LIST_GENES_OPERATION = "rare_variants.list_secondary_findings_genes"
 
-MEETS_REPORTING_RULE = "meets_reporting_rule"
+COPY_REQUIREMENT_MET = "copy_requirement_met"
 TWO_VARIANTS_PHASE_UNKNOWN = "two_variants_in_gene_phase_unknown"
-SINGLE_COPY_BELOW_RULE = "single_copy_carrier_below_reporting_rule"
-PLOIDY_UNRESOLVED = "reporting_rule_unresolved_for_ploidy"
-_REPORTABLE_FITS = {MEETS_REPORTING_RULE, TWO_VARIANTS_PHASE_UNKNOWN}
+SINGLE_COPY_BELOW_RULE = "single_copy_below_requirement"
+PLOIDY_UNRESOLVED = "copy_requirement_unresolved_for_ploidy"
+_REVIEW_FITS = {COPY_REQUIREMENT_MET, TWO_VARIANTS_PHASE_UNKNOWN}
 
-GENE_REPORTABLE_OBSERVED = "listed_variant_observed"
-GENE_CARRIER_OBSERVED = "carrier_variant_observed_below_reporting_rule"
-GENE_UNRESOLVED_OBSERVED = "listed_variant_observed_reporting_fit_unresolved"
+GENE_CANDIDATE_OBSERVED = "listed_variant_observed"
+GENE_SINGLE_COPY_OBSERVED = "single_copy_observed_below_requirement"
+GENE_UNRESOLVED_OBSERVED = "listed_variant_observed_copy_fit_unresolved"
 GENE_NONE_OBSERVED_ALL_ASSESSED = "none_observed_all_listed_variants_assessed"
 GENE_NONE_OBSERVED_PARTLY_ASSESSED = "none_observed_some_listed_variants_not_assessed"
 GENE_NOT_ASSESSED = "not_assessed"
@@ -70,23 +69,26 @@ def screen_secondary_findings(
 ) -> JsonObject:
     """Report listed variants this genome carries and, per gene, what was assessable."""
 
-    matches: dict[tuple[str, observed.Allele], JsonObject] = {}
-    clinvar_build = None
-    for match in clinvar_records.iter_clinvar_matches(matches_path):
-        record = match["clinvar"]
-        clinvar_build = clinvar_build or record["genome_build"]
-        for gene in observed.gene_symbols(record.get("gene_info")):
-            if gene in acmg.GENES and _covered_by_rule(record, gene):
-                key = (gene, observed.clinvar_allele(record))
-                matches[key] = observed.preferred_match(matches.get(key), match)
-    clinvar_build = str(clinvar_build or release["genome_build"] or genome_build)
-    listed = listed_variants(evidence_db, clinvar_build)
+    build, matches, uncertain = secondary_scope.partition_matches(matches_path)
+    clinvar_build = str(build or release["genome_build"] or genome_build)
+    inventory = secondary_scope.inventory(evidence_db, clinvar_build)
+    listed = inventory.listed
+    pending = {
+        (gene, allele): match for (gene, allele), match in uncertain.items()
+        if allele in inventory.withheld.get(gene, {})
+    }
     listed_alleles = set().union(*listed.values())
     # Only the sample observation is shared between genes at the same allele.
     samples = {
         allele: match for (gene, allele), match in sorted(matches.items()) if allele in listed.get(gene, ())
     }
-    genotypes = matched_genotypes(reader, samples)
+    genotypes = matched_genotypes(
+        reader, {**{allele: match for (_, allele), match in sorted(pending.items())}, **samples}
+    )
+    pending_records = [
+        secondary_scope.pending_record(match, gene, genotypes[allele])
+        for (gene, allele), match in sorted(pending.items())
+    ]
 
     callset_scope = reader.callset_scope()
     reasons = allele_reasons(
@@ -118,7 +120,7 @@ def screen_secondary_findings(
                     gene_findings.append(finding)
             if reason:
                 not_assessed[reason] += 1
-        _set_reporting_fit(gene_findings, definition["reporting_rule"])
+        _set_copy_fit(gene_findings, definition["reporting_rule"])
         findings.extend(gene_findings)
         listed_count = len(listed.get(gene, ()))
         gene_row: JsonObject = {
@@ -129,6 +131,13 @@ def screen_secondary_findings(
             "assessed_variant_count": listed_count - sum(not_assessed.values()),
             "not_assessed_variant_count": sum(not_assessed.values()),
         }
+        if withheld := inventory.withheld.get(gene):
+            gene_row["withheld_clinvar_variant_count"] = len(withheld)
+            gene_row["withheld_reasons"] = dict(Counter(reason for group in withheld.values() for reason in sorted(group)))
+            if not listed_count:
+                gene_row["screen_state"] = "screen_eligibility_unresolved"
+            elif gene_row["screen_state"] == GENE_NONE_OBSERVED_ALL_ASSESSED:
+                gene_row["screen_state"] = "none_observed_in_assessed_subset_with_unresolved_records"
         if not_assessed:
             gene_row["not_assessed_reasons"] = dict(not_assessed)
         if gene_findings:
@@ -139,12 +148,13 @@ def screen_secondary_findings(
     listed_total = sum(gene["listed_clinvar_variant_count"] for gene in genes)
     assessed_total = sum(gene["assessed_variant_count"] for gene in genes)
     not_assessed_total = listed_total - assessed_total
-    fits = Counter(finding["acmg_reporting_fit"] for finding in findings)
-    reportable = sum(fits[fit] for fit in _REPORTABLE_FITS)
+    withheld_total = sum(len(items) for items in inventory.withheld.values())
+    fits = Counter(finding["screen_copy_fit"] for finding in findings)
+    candidates = sum(fits[fit] for fit in _REVIEW_FITS)
     result: JsonObject = {
         "capability": CAPABILITY_ID,
         "status": "completed",
-        "coverage_state": "data_returned" if findings or unresolved else "in_scope_empty",
+        "coverage_state": "data_returned" if findings or unresolved or pending_records else "in_scope_empty",
         "genome_build": genome_build,
         "secondary_findings_list": {**acmg.LIST_SOURCE, "gene_count": len(acmg.GENES)},
         "findings": findings,
@@ -153,6 +163,8 @@ def screen_secondary_findings(
     }
     if unresolved:
         result["unresolved_matches"] = unresolved
+    if pending_records:
+        result["unassigned_matches"] = pending_records
     coverage = _env._coverage(
         libraries=[observed.clinvar_library(clinvar_build, release)],
         consulted_sources=["active_genome_index", "clinvar", "acmg_secondary_findings_list"],
@@ -172,6 +184,8 @@ def screen_secondary_findings(
             "gene_screen_state_counts": dict(state_counts),
         }
     )
+    if withheld_total:
+        coverage["withheld_gene_allele_count"] = withheld_total
     if BLOCK_DEPTH.value() != BLOCK_DEPTH.default:
         projected = allele_reasons(
             reader, listed_alleles, genotypes, callset_scope, clinvar_build, genome_build,
@@ -193,12 +207,15 @@ def screen_secondary_findings(
         "coverage": coverage,
         "observations": {
             "observed_listed_variant_count": len(findings),
-            "variants_meeting_or_possibly_meeting_reporting_rule": reportable,
-            "carrier_variants_below_reporting_rule": fits[SINGLE_COPY_BELOW_RULE],
-            "variants_with_unresolved_reporting_fit": fits[PLOIDY_UNRESOLVED],
+            "variants_meeting_copy_requirement": fits[COPY_REQUIREMENT_MET],
+            "variants_in_unphased_pairs": fits[TWO_VARIANTS_PHASE_UNKNOWN],
+            "single_copy_variants_below_requirement": fits[SINGLE_COPY_BELOW_RULE],
+            "variants_with_unresolved_copy_requirement": fits[PLOIDY_UNRESOLVED],
         },
     }
     guidance = []
+    if withheld_total:
+        guidance.append("unassigned_clinvar_records:review_separately_from_screen_coverage")
     if "block_depth_sensitivity" in coverage:
         guidance.append("hypothetical_block_depth:do_not_infer_clinical_genotype_or_disease_exclusion")
     next_actions: list[JsonObject] = []
@@ -259,16 +276,16 @@ def screen_secondary_findings(
     if fits[PLOIDY_UNRESOLVED]:
         guidance.append("non_diploid_call:verify_copy_number_before_applying_two_copy_rule")
     if fits[SINGLE_COPY_BELOW_RULE]:
-        guidance.append("carrier_variant_below_reporting_rule:report_as_carrier_not_as_secondary_finding")
+        guidance.append("single_copy_below_requirement:report_the_observed_allele_only")
     scope_code = "screen_scope:report_what_the_screen_does_not_cover"
-    if reportable:
+    if candidates:
         result["evidence_envelope"] = _env.evidence_present(
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION,
             guidance=[
                 "listed_variant_observed:recommend_clinical_confirmation_before_acting",
                 *(
                     ["two_variants_in_one_gene_phase_unknown:do_not_state_both_gene_copies_affected"]
-                    if any(finding["acmg_reporting_fit"] == TWO_VARIANTS_PHASE_UNKNOWN for finding in findings)
+                    if any(finding["screen_copy_fit"] == TWO_VARIANTS_PHASE_UNKNOWN for finding in findings)
                     else []
                 ),
                 scope_code,
@@ -279,6 +296,12 @@ def screen_secondary_findings(
     elif findings:
         result["evidence_envelope"] = _env.evidence_present(
             answer_readiness=_env.SCOPED_ANSWER_ONLY,
+            guidance=[scope_code, *guidance],
+            **envelope_fields,
+        )
+    elif pending_records:
+        result["evidence_envelope"] = _env.not_assessed(
+            reason="matched records require separate review before gene or copy criteria can be applied",
             guidance=[scope_code, *guidance],
             **envelope_fields,
         )
@@ -300,47 +323,12 @@ def screen_secondary_findings(
     return result
 
 
-def _covered_by_rule(record: JsonObject, gene: str) -> bool:
-    """Apply the same record-scoped rule to the release and to direct matches."""
-    rule = acmg.GENES[gene]["reporting_rule"]
-    if rule == acmg.HFE_C282Y_TWO_COPIES:
-        return acmg.HFE_C282Y_RSID in observed.rsids(record)
-    if observed.classification(record) != observed.PATHOGENIC:
-        return False
-    if rule == acmg.TRUNCATING_ONE_COPY:
-        return (observed.consequence(record) or {}).get("class") == observed.LOSS_OF_FUNCTION
-    return True
-
-
-def listed_variants(evidence_db: Path, clinvar_build: str) -> dict[str, set[observed.Allele]]:
-    """The ClinVar alleles each gene's reporting rule covers."""
-
-    site_specific_genes = [
-        gene for gene, definition in acmg.GENES.items() if definition["reporting_rule"] == acmg.HFE_C282Y_TWO_COPIES
-    ]
-    truncating_genes = [
-        gene for gene, definition in acmg.GENES.items() if definition["reporting_rule"] == acmg.TRUNCATING_ONE_COPY
-    ]
-    listed: dict[str, set[observed.Allele]] = {}
-    for genes, pathogenic_labelled_only in (
-        ([gene for gene in acmg.GENES if gene not in site_specific_genes], True),
-        (site_specific_genes, False),
-    ):
-        for record in clinvar_records.iter_clinvar_records_for_genes(
-            evidence_db, genes, genome_build=clinvar_build, pathogenic_labelled_only=pathogenic_labelled_only,
-            info_genes=truncating_genes if pathogenic_labelled_only else site_specific_genes,
-        ):
-            if _covered_by_rule(record, record["gene"]):
-                listed.setdefault(record["gene"], set()).add(observed.clinvar_allele(record))
-    return listed
-
-
 def _finding(match: JsonObject, definition: JsonObject, genotype: JsonObject) -> JsonObject:
     identity = observed.variant_identity(match)
     finding: JsonObject = {
         "row_id": observed.row_id(identity),
         "gene": definition["gene"],
-        "condition": definition["condition"],
+        "list_condition": definition["condition"],
         "inheritance": definition["inheritance"],
         "reporting_rule": definition["reporting_rule"],
         "variant": identity,
@@ -353,32 +341,32 @@ def _finding(match: JsonObject, definition: JsonObject, genotype: JsonObject) ->
     return finding
 
 
-def _set_reporting_fit(gene_findings: list[JsonObject], rule: str) -> None:
+def _set_copy_fit(gene_findings: list[JsonObject], rule: str) -> None:
     pair = sum(observed.diploid_heterozygote(row["genotype"]) for row in gene_findings) > 1
     for finding in gene_findings:
         genotype = finding["genotype"]
         if rule not in _TWO_COPY_RULES:
-            fit = MEETS_REPORTING_RULE
+            fit = COPY_REQUIREMENT_MET
         elif genotype["ploidy"] != 2:
             fit = PLOIDY_UNRESOLVED
         elif genotype["alt_allele_count"] == 2:
-            fit = MEETS_REPORTING_RULE
+            fit = COPY_REQUIREMENT_MET
         elif pair and rule == acmg.TWO_COPIES:
             fit = TWO_VARIANTS_PHASE_UNKNOWN
         else:
             fit = SINGLE_COPY_BELOW_RULE
-        finding["acmg_reporting_fit"] = fit
+        finding["screen_copy_fit"] = fit
         if fit == TWO_VARIANTS_PHASE_UNKNOWN:
             finding["phase"] = "unknown"
 
 
 def _gene_screen_state(gene_findings: list[JsonObject], listed_count: int, not_assessed_count: int) -> str:
-    if any(finding["acmg_reporting_fit"] in _REPORTABLE_FITS for finding in gene_findings):
-        return GENE_REPORTABLE_OBSERVED
-    if any(finding["acmg_reporting_fit"] == PLOIDY_UNRESOLVED for finding in gene_findings):
+    if any(finding["screen_copy_fit"] in _REVIEW_FITS for finding in gene_findings):
+        return GENE_CANDIDATE_OBSERVED
+    if any(finding["screen_copy_fit"] == PLOIDY_UNRESOLVED for finding in gene_findings):
         return GENE_UNRESOLVED_OBSERVED
     if gene_findings:
-        return GENE_CARRIER_OBSERVED
+        return GENE_SINGLE_COPY_OBSERVED
     if not listed_count:
         return GENE_NO_LISTED_VARIANTS
     if not_assessed_count == listed_count:

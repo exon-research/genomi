@@ -24,6 +24,24 @@ from tests.support.capabilities.external_layers import (
 
 
 class CandidateInventoryTests(EvidenceImportTestBase):
+    def test_qualified_pathogenic_label_keeps_its_evidence_group_and_qualifier(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            matches = Path(tmp) / "calls.jsonl"
+            matches.write_text(json.dumps({
+                "match_provenance": {"match_basis": "exact_allele"},
+                "sample_variant": {"chrom": "3", "pos": 219, "ref": "G", "alt": "A", "filter": "PASS",
+                                   "genotype": "0/1", "depth": "42", "genotype_quality": "90"},
+                "clinvar": {"clinical_significance": "Likely_pathogenic,_low_penetrance",
+                            "review_status": "criteria_provided,_single_submitter", "gene_info": "GENE1:1",
+                            "conditions": "condition", "clinvar_id": "28"},
+            }) + "\n")
+            only, = extract_clinvar_candidates(matches)["candidate_inventory"]
+            self.assertEqual(only["evidence_groups"], ["clinvar_p_lp"])
+            self.assertEqual(sorted(only["tags"]), [
+                "clinvar_low_penetrance", "low_review_status", "population_evidence_not_checked",
+            ])
+            self.assertIn("low_penetrance_or_carrier_context", only["buckets"])
+
     def test_candidate_inventory_exposes_decision_points(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"

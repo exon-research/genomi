@@ -158,7 +158,7 @@ def _with_population_tags(tags: list[str], population_evidence: dict[str, Any]) 
     combined = list(tags)
     combined.extend(_candidate_population_tags(population_evidence))
     tag_set = set(combined)
-    disease_like = bool({"clinvar_strict_p_lp", "clinvar_conflicting"} & tag_set)
+    disease_like = bool({"clinvar_strict_p_lp", "clinvar_low_penetrance", "clinvar_conflicting"} & tag_set)
     if disease_like and {"population_frequency_common", "population_homozygotes_present"} & tag_set:
         combined.append("population_frequency_context_needed")
     return sorted(set(combined))
@@ -372,7 +372,7 @@ def _candidate_decision_points(
         f"Use genotype_support status {genotype_support['support_status']} before interpreting this row; weak/unknown/no-call support should be downgraded or blocked.",
         "After gathering evidence, interpret ClinVar significance together with review status, zygosity, inheritance context, and population frequency.",
     ]
-    if "clinvar_strict_p_lp" in tags and population_evidence["status"] != "present":
+    if {"clinvar_strict_p_lp", "clinvar_low_penetrance"}.intersection(tags) and population_evidence["status"] != "present":
         decisions.append("Because ClinVar has P/LP evidence, the agent should usually gather variant evidence with missing gnomAD population fetch enabled before explaining importance.")
     if population_evidence["status"] == "present":
         decisions.append("Use population evidence according to the user's question; check source dates if currentness matters.")

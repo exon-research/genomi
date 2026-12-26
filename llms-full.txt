@@ -5071,7 +5071,8 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     Missing annotations and conflicting IDs do not establish a phenotype
     mismatch.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
-    `single_copy_carrier_of_recessive_gene` is carrier status.
+    `single_copy_in_recessive_gene` describes the observed allele count.
+    Gene inheritance alone cannot establish carrier status.
     `possible_compound_heterozygote_phase_unknown` requires distinct resolved
     diploid heterozygotes each assigned to the same single gene.
     `other_rows_in_gene` names up to 20 eligible partners.
@@ -5097,21 +5098,29 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 **Secondary-findings screen** (`rare_variants.screen_secondary_findings`)
 
-- The declared scope is the gene list in `secondary_findings_list` (version,
-  citation, DOI) and, within it, ClinVar pathogenic and likely pathogenic
-  variants under each gene's `reporting_rule`: one copy, two copies,
-  truncating variants only (TTN), or HFE p.C282Y in two copies.
-- Each gene counts an allele once. When one allele occurs under several
-  genes, each finding uses a record for that gene that meets its own rule.
-  The genotype is shared across those findings.
-- `findings` lists the listed variants this genome carries, each with its
-  ClinVar evidence, genotype, and `acmg_reporting_fit`:
-  `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,
-  `single_copy_carrier_below_reporting_rule`, or
-  `reporting_rule_unresolved_for_ploidy`. A non-diploid observation can
-  establish the presence of the allele while leaving a two-copy rule
-  unresolved. `unresolved_matches` retains calls that could not establish
-  presence, with the reason for each.
+- Read `secondary_findings_list` for the version and source. This is a
+  research screen for sequence variants with a pathogenic or likely
+  pathogenic ClinVar label. Retain any low-penetrance qualifier.
+- Compare `list_condition` with the actual ClinVar evidence. The record
+  may concern another condition or transcript. Each gene counts a distinct
+  eligible allele once. A shared record with multiple gene identities
+  cannot support a gene-specific conclusion by itself.
+- For HFE the screen requires the exact p.C282Y allele on the source build.
+  A site identifier alone is insufficient. TTN stop gains and frameshifts
+  are leads. Splice and start changes alone cannot establish truncation.
+- For a call in `findings`, `screen_copy_fit` describes only the copy
+  requirement. `copy_requirement_met` does not establish reportability.
+  Other values are `two_variants_in_gene_phase_unknown`,
+  `single_copy_below_requirement` and
+  `copy_requirement_unresolved_for_ploidy`. A non-diploid call can
+  establish presence while leaving a two-copy requirement unresolved.
+- Inspect `unresolved_matches` for uncertain calls. Inspect
+  `unassigned_matches` separately for records with uncertain eligibility,
+  including their reason, genes, classification and sample evidence.
+  `withheld_clinvar_variant_count` and `withheld_reasons` describe leads
+  outside each gene's assessed and unassessed totals. Several reasons can
+  apply to one allele. `screen_eligibility_unresolved` means no eligible
+  allele remains in that gene while these leads need review.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
@@ -5127,14 +5136,15 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   an array reads only its own positions, and a variant-sites-only callset
   records no reference calls, so most listed variants are not assessed.
 - "None observed" is true only for the assessed variants of that gene. Report
-  the assessed and not-assessed counts with it.
+  the assessed, unassessed and withheld counts with it.
 - `not_covered_by_screen` names what the screen does not look at at all.
 
 ## Answering
 
 Present candidates as a short list of rows worth a closer look, each with the
-evidence that put it there and what is missing. In triage, say "carrier" only
-for `single_copy_carrier_of_recessive_gene`. Never describe two variants in one
+evidence that put it there and what is missing. State what the call establishes
+and whether pathogenicity and inheritance are supported separately.
+Never describe two variants in one
 gene as affecting both copies unless phase is established outside Genomi.
 Any ClinVar pathogenic assertion or secondary finding needs confirmation by
 a clinical-grade test before anyone acts on it. Emphasize this when

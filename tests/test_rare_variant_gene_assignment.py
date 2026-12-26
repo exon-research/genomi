@@ -70,7 +70,7 @@ class RareVariantGeneAssignmentTests(RareVariantTestCase):
         )))
         result = call_operation(TRIAGE, {})
         rows = {r["variant"]["pos"]: r for r in result["candidates"]}
-        self.assertEqual(rows[200]["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+        self.assertEqual(rows[200]["inheritance_fit"]["state"], "single_copy_in_recessive_gene")
         self.assertEqual(rows[300]["gene"], "MUTYH")
         self.assertEqual(rows[300]["inheritance_fit"]["other_rows_in_gene"], ["1-400-A-G"])
         self.assertEqual(rows[400]["inheritance_fit"]["other_rows_in_gene"], ["1-300-A-G"])

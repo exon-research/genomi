@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...runtime.http_json import post_json
+from ..genes import reported_genes
 from .constants import (
     ASSOCIATION_CLINSIG,
     CONFLICTING_CLINSIG,
@@ -33,12 +34,7 @@ def _json_object(value: Any) -> dict[str, Any]:
 
 
 def _gene_symbols(gene_info: str) -> set[str]:
-    symbols: set[str] = set()
-    for token in gene_info.split("|"):
-        symbol = token.split(":", 1)[0].strip()
-        if symbol:
-            symbols.add(symbol.upper())
-    return symbols
+    return {gene.normalized_symbol for gene in reported_genes(gene_info) if gene.symbol}
 
 
 def _clinvar_raw_info_rsids(raw_info_json: str) -> list[str]:

@@ -122,7 +122,7 @@ def iter_clinvar_records_for_genes(
         _ensure_schema(connection)
         for row in connection.execute(
             f"""
-            select cg.gene_symbol as gene, cv.chrom, cv.pos, cv.ref, cv.alt,
+            select cg.gene_symbol as gene, cv.gene_info, cv.genome_build, cv.chrom, cv.pos, cv.ref, cv.alt,
                    cv.clinical_significance, {info} as raw_info_json
             from clinvar_variant_genes cg
             join clinvar_variants cv on cv.rowid = cg.variant_rowid

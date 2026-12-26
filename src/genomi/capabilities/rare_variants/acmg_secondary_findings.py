@@ -125,6 +125,8 @@ NOT_COVERED_BY_SCREEN = (
     "variants_without_a_clinvar_pathogenic_or_likely_pathogenic_classification",
     "variants_absent_from_the_installed_clinvar_release",
     "copy_number_and_structural_variants",
+    "ambiguous_gene_and_consequence_assignments",
+    "condition_specific_classification_and_transcript_relevance",
     "genes_outside_the_acmg_secondary_findings_list",
 )
 

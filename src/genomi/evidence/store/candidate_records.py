@@ -13,6 +13,7 @@ from .constants import (
     CONFLICTING_CLINSIG,
     DRUG_RESPONSE_CLINSIG,
     HIGH_REVIEW_STATUS,
+    LOW_PENETRANCE_CLINSIG,
     LOW_REVIEW_STATUS,
     VUS_CLINSIG,
 )
@@ -25,7 +26,6 @@ _RECORD_FIELDS = (
     "gene_info", "conditions", "condition_identifiers", "hgvs", "source_version",
 )
 _CLASSIFICATION_TAGS = {
-    "clinvar_p_lp": "clinvar_strict_p_lp",
     "clinvar_conflicting": "clinvar_conflicting",
     "clinvar_vus": "clinvar_vus",
     "clinvar_risk_association_protective": "clinvar_association_or_risk",
@@ -75,7 +75,9 @@ def _canonical_review(status: str) -> str:
 
 def _candidate_tags(records: list[Record]) -> list[str]:
     groups = {group for record in records for group in record["evidence_groups"]}
-    selected = [_CLASSIFICATION_TAGS[group] for group in groups]
+    selected = [_CLASSIFICATION_TAGS[group] for group in groups if group != "clinvar_p_lp"]
+    if _has_strict_pathogenic_component(Counter(r["clinical_significance"] or "" for r in records)):
+        selected.append("clinvar_strict_p_lp")
     if any(low_penetrance(record) for record in records):
         selected.append("clinvar_low_penetrance")
     # A high review of a lower-ranked classification cannot strengthen the
@@ -109,7 +111,7 @@ def _clinvar_triage_score(records: list[Record]) -> int:
 def _candidate_evidence_groups(clinical_significance: Counter[str]) -> list[str]:
     components = _clinical_significance_components(clinical_significance)
     groups: list[str] = []
-    if _has_strict_pathogenic_component(clinical_significance):
+    if _has_strict_pathogenic_component(clinical_significance) or _has_low_penetrance_component(components):
         groups.append("clinvar_p_lp")
     if CONFLICTING_CLINSIG in components:
         groups.append("clinvar_conflicting")
@@ -125,7 +127,7 @@ def _candidate_evidence_groups(clinical_significance: Counter[str]) -> list[str]
 
 
 def _has_low_penetrance_component(components: set[str]) -> bool:
-    return any("low_penetrance" in component.lower() for component in components)
+    return bool(components & LOW_PENETRANCE_CLINSIG)
 
 
 def _review_status_score(status: str) -> int:

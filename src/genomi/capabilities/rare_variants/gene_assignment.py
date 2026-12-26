@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from ...evidence.genes import GeneGroup, ReportedGene, ambiguous_symbols, valid_ncbi_gene_id
+from ...evidence.genes import GeneGroup, ReportedGene, ambiguous_symbols, distinct_reported_genes, reported_genes
 from ..phenotype import gene_context
 from . import gene_constraint
 from . import observed_variants as observed
@@ -21,40 +21,22 @@ SINGLE_COPY_X_LINKED = "single_copy_in_x_linked_gene"
 SINGLE_COPY_MIXED = "single_copy_in_gene_with_dominant_and_recessive_conditions"
 SINGLE_COPY_UNKNOWN = "single_copy_gene_inheritance_not_available"
 GENE_ASSIGNMENT_UNRESOLVED = "gene_assignment_unresolved"
-CARRIER = "single_copy_carrier_of_recessive_gene"
+SINGLE_COPY_RECESSIVE = "single_copy_in_recessive_gene"
 ZYGOSITY_UNRESOLVED = "zygosity_unresolved"
 INHERITANCE_FIT_ORDER = (
     (HOMOZYGOUS, SINGLE_COPY_DOMINANT, SINGLE_COPY_X_LINKED),
     (POSSIBLE_COMPOUND_HETEROZYGOTE,),
     (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN, GENE_ASSIGNMENT_UNRESOLVED, NON_DIPLOID),
-    (CARRIER,),
+    (SINGLE_COPY_RECESSIVE,),
     (ZYGOSITY_UNRESOLVED,),
 )
-
-
-def reported_genes(gene_info: str | None) -> list[ReportedGene]:
-    """GENEINFO separates a label from its GeneID at the last colon."""
-    genes = set()
-    for token in (gene_info or "").split("|"):
-        symbol, separator, suffix = token.strip().rpartition(":")
-        suffix = suffix.strip()
-        if not separator or (suffix not in {"", ".", "-"} and not suffix.removeprefix("-").isdecimal()):
-            symbol, suffix = token, ""
-        symbol = symbol.strip()
-        gene = ReportedGene("" if symbol == "." else symbol, valid_ncbi_gene_id(suffix))
-        if gene.symbol or gene.ncbi_gene_id:
-            genes.add(gene)
-    return sorted(genes, key=lambda gene: (not gene.symbol, gene))
 
 
 def _assign(row: JsonObject, genes: list[ReportedGene]) -> list[tuple[GeneGroup, JsonObject]]:
     if not genes:
         return []
     row["clinvar"]["reported_genes"] = [gene.evidence() for gene in genes]
-    # An extra spelling without an ID contributes no conflicting identifier
-    # when the very same label is explicitly identified in this record.
-    identified = {gene.normalized_symbol for gene in genes if gene.ncbi_gene_id}
-    distinct = [gene for gene in genes if gene.ncbi_gene_id or gene.normalized_symbol not in identified]
+    distinct = distinct_reported_genes(genes)
     if len({gene.identity for gene in distinct}) == 1:
         if distinct[0].symbol:
             row["gene"] = distinct[0].symbol
@@ -165,7 +147,7 @@ def _inheritance_fit(row: JsonObject, partners: list[str], modes: list[str] | No
     elif dominant:
         fit["state"] = SINGLE_COPY_DOMINANT
     elif recessive:
-        fit["state"] = CARRIER
+        fit["state"] = SINGLE_COPY_RECESSIVE
     elif modes and "x_linked" in modes:
         fit["state"] = SINGLE_COPY_X_LINKED
     else:

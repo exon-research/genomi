@@ -46,3 +46,25 @@ def ambiguous_symbols(genes: Iterable[ReportedGene]) -> set[str]:
         if gene.symbol and gene.ncbi_gene_id:
             ids_by_symbol[gene.normalized_symbol].add(gene.normalized_id)
     return {symbol for symbol, ids in ids_by_symbol.items() if len(ids) > 1}
+
+
+def reported_genes(gene_info: str | None) -> list[ReportedGene]:
+    """GENEINFO separates a label from its GeneID at the last colon."""
+    genes = set()
+    for token in (gene_info or "").split("|"):
+        symbol, separator, suffix = token.strip().rpartition(":")
+        suffix = suffix.strip()
+        if not separator or (suffix not in {"", ".", "-"} and not suffix.removeprefix("-").isdecimal()):
+            symbol, suffix = token, ""
+        symbol = symbol.strip()
+        gene = ReportedGene("" if symbol == "." else symbol, valid_ncbi_gene_id(suffix))
+        if gene.symbol or gene.ncbi_gene_id:
+            genes.add(gene)
+    return sorted(genes, key=lambda gene: (not gene.symbol, gene))
+
+
+def distinct_reported_genes(genes: list[ReportedGene]) -> list[ReportedGene]:
+    # An extra spelling without an ID contributes no conflicting identifier
+    # when the very same label is explicitly identified in this record.
+    identified = {gene.normalized_symbol for gene in genes if gene.ncbi_gene_id}
+    return [gene for gene in genes if gene.ncbi_gene_id or gene.normalized_symbol not in identified]

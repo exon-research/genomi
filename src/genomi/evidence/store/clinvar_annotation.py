@@ -89,9 +89,7 @@ def summarize_clinvar_matches(
             clinical_significance[significance] += 1
             review_status[clinvar.get("review_status") or "missing"] += 1
 
-            gene_info = clinvar.get("gene_info") or "missing"
-            for gene in gene_info.split("|"):
-                genes[gene.split(":", 1)[0]] += 1
+            genes.update(sorted(_gene_symbols(clinvar.get("gene_info") or "")) or ["missing"])
 
             if _has_strict_pathogenic_component(Counter({significance: 1})) and len(strict_pathogenic_examples) < example_limit:
                 strict_pathogenic_examples.append(item)

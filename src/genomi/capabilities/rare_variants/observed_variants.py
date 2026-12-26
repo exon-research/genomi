@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Any
 
 from ...active_genome_index.reference_coverage import reference_issue
+from ...evidence.store.constants import LOW_PENETRANCE_CLINSIG, STRICT_PATHOGENIC_CLINSIG
 from ...evidence.store.helpers import canonical_significance
 from ...runtime.parameters.observations import DEPTH, GQ
 
@@ -91,8 +92,8 @@ def _label_class(clinical_significance: str | None) -> str:
     # unassigned comma-separated vector cannot supply an ALT-specific label.
     if re.search(r",(?!_)", text):
         return OTHER_CLASSIFICATION
-    components = {part.partition(",_")[0] for part in re.split(r"[|/]", text) if part}
-    if components & {"Pathogenic", "Likely_pathogenic"}:
+    components = {part.strip() for part in re.split(r"[|/]", text) if part}
+    if components & (STRICT_PATHOGENIC_CLINSIG | LOW_PENETRANCE_CLINSIG):
         return PATHOGENIC
     if "Conflicting_classifications_of_pathogenicity" in components:
         return CONFLICTING
@@ -167,11 +168,6 @@ def rsids(record: JsonObject) -> list[str]:
     info = record["info"]
     values = [part for value in _info_values(info.get("RS")) for part in value.split("|")]
     return [f"rs{value.removeprefix('rs')}" for value in values if value and value != "."]
-
-
-def gene_symbols(gene_info: str | None) -> list[str]:
-    symbols = [token.split(":", 1)[0].strip().upper() for token in str(gene_info or "").split("|")]
-    return list(dict.fromkeys(symbol for symbol in symbols if symbol))
 
 
 def clinvar_allele(record: JsonObject) -> Allele:

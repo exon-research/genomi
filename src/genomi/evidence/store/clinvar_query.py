@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...coordinates import chromosome_aliases
+from .clinvar_index import current_gene_index
 from .connection import (
     _ensure_schema,
     _read_metadata,
@@ -482,20 +483,25 @@ def _gene_query_parts(
     genome_build: str,
 ) -> tuple[str, str, tuple[str, ...], str]:
     indexed_links = connection.execute("select 1 from clinvar_variant_genes limit 1").fetchone()
-    if indexed_links:
+    if indexed_links and current_gene_index(_read_metadata(connection)):
         return (
             "clinvar_variant_genes cg join clinvar_variants cv on cv.rowid = cg.variant_rowid",
             "cg.gene_symbol = ? and cg.genome_build = ? and cv.genome_build = ?",
             (gene, genome_build, genome_build),
             "gene_index",
         )
+    # When links are absent or stale, narrow the scan in SQL but resolve
+    # the actual symbol with the same parser used to build the index.
+    connection.create_function(
+        "clinvar_has_gene", 2, lambda text, query: query in _gene_symbols(text or ""), deterministic=True
+    )
     return (
         "clinvar_variants cv",
         """
         cv.genome_build = ?
-        and cv.gene_info is not null
-        and (cv.gene_info like ? or cv.gene_info like ?)
+        and instr(upper(cv.gene_info), ?) > 0
+        and clinvar_has_gene(cv.gene_info, ?)
         """,
-        (genome_build, f"{gene}:%", f"%|{gene}:%"),
+        (genome_build, gene, gene),
         "gene_info_scan",
     )

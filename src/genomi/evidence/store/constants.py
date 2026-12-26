@@ -9,11 +9,13 @@ from ...runtime.sqlite_support import (
 )
 
 CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v4"
-CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v18"
-CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v3"
+CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v19"
+CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v4"
+CLINVAR_GENE_INDEX_RULE_SET_VERSION = "clinvar-gene-index-v2"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
 CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v2"
 STRICT_PATHOGENIC_CLINSIG = {"Pathogenic", "Likely_pathogenic", "Pathogenic/Likely_pathogenic"}
+LOW_PENETRANCE_CLINSIG = {"Pathogenic,_low_penetrance", "Likely_pathogenic,_low_penetrance"}
 CONFLICTING_CLINSIG = "Conflicting_classifications_of_pathogenicity"
 VUS_CLINSIG = "Uncertain_significance"
 # ClinVar germline vocabulary: https://www.ncbi.nlm.nih.gov/clinvar/docs/clinsig/
@@ -103,7 +105,7 @@ CLINVAR_CANDIDATE_BUCKET_DESCRIPTIONS = dict(CLINVAR_CANDIDATE_BUCKETS)
 CANDIDATE_EVIDENCE_GROUPS = [
     (
         "clinvar_p_lp",
-        "ClinVar clinical significance contains Pathogenic, Likely_pathogenic, or Pathogenic/Likely_pathogenic.",
+        "ClinVar reports pathogenic or likely pathogenic evidence, including qualified low-penetrance assertions.",
     ),
     (
         "clinvar_conflicting",

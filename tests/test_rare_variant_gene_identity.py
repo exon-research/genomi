@@ -146,7 +146,7 @@ class RareVariantGeneIdentityTests(RareVariantTestCase):
         ])
         finding, = call_operation(SCREEN, {})["findings"]
         self.assertEqual(finding["gene"], "MUTYH")
-        self.assertEqual(finding["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+        self.assertEqual(finding["screen_copy_fit"], "single_copy_below_requirement")
 
     def test_each_records_own_labels_control_symbol_lookup_and_conflict_evidence(self):
         self._calls(100, 200, 300)

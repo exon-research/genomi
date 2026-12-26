@@ -169,6 +169,7 @@ class RareVariantRecordTests(RareVariantTestCase):
             "1 200 . A G . PASS . GT:DP:GQ 0/1:5:80",
             "1 300 . A G . PASS . GT:DP:GQ 1/1:30:80",
             "1 400 . A G . PASS . GT:DP:GQ 0/1:30:80",
+            "6 26092913 . G A . PASS . GT:DP:GQ 1/1:30:80",
         ))
         records = [
             _record(100, 11, "TTN", "missense_variant", review="practice_guideline", extra=";RS=101"),
@@ -179,7 +180,10 @@ class RareVariantRecordTests(RareVariantTestCase):
             _record(200, 21, "BRCA1", "nonsense", review=EXPERT),
             _record(200, 22, "MUTYH", "missense_variant", label="Likely_pathogenic"),
             _record(300, 31, "HFE", "nonsense", review=EXPERT, extra=";RS=301"),
-            _record(300, 32, "HFE", "missense_variant", extra=";RS=1800562"),
+            # A higher review on the wrong allele with this rsID must not win.
+            _record(300, 33, "HFE", "nonsense", review=EXPERT, extra=";RS=1800562"),
+            "6\t26092913\t32\tG\tA\t.\t.\tALLELEID=32;GENEINFO=HFE:3077;CLNSIG=Pathogenic;"
+            f"CLNREVSTAT={SINGLE};CLNDN=Trait_HFE;CLNHGVS=example.HFE;MC=SO:0|missense_variant;RS=1800562",
             _record(400, 41, "TTN", "missense_variant", review=EXPERT),
             _record(400, 42, "TTN", "nonsense", label="Uncertain_significance"),
             _record(400, 43, "HFE", "missense_variant", extra=";RS=401"),
@@ -195,7 +199,7 @@ class RareVariantRecordTests(RareVariantTestCase):
                  ("MUTYH", "14", "rs104", ["missense_variant"]),
                  ("TTN", "12", "rs102", ["frameshift_variant"])],
             )
-            self.assertEqual(result["findings"][1]["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+            self.assertEqual(result["findings"][1]["screen_copy_fit"], "single_copy_below_requirement")
             self.assertEqual(
                 [(r["gene"], r["clinvar"]["clinvar_id"], r["reason"]) for r in result["unresolved_matches"]],
                 [("BRCA1", "21", "low_depth"), ("MUTYH", "22", "low_depth")],
@@ -225,12 +229,12 @@ class RareVariantRecordTests(RareVariantTestCase):
             triage = call_operation(TRIAGE, {})
             candidate, = triage["candidates"]
             self.assertEqual(candidate["row_id"], "chr1-100-A-G")
-            self.assertEqual(candidate["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+            self.assertEqual(candidate["inheritance_fit"]["state"], "single_copy_in_recessive_gene")
             self.assertEqual(candidate["rarity"]["max_allele_frequency"], 0.005)
             self.assertEqual(triage["evidence_envelope"]["coverage"]["variant_alleles_with_a_clinvar_record"], 1)
             screen = call_operation(SCREEN, {})
             finding, = screen["findings"]
-            self.assertEqual(finding["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+            self.assertEqual(finding["screen_copy_fit"], "single_copy_below_requirement")
             self.assertEqual(_gene(screen, "MUTYH")["listed_clinvar_variant_count"], 1)
             self.assertEqual(candidate["variant"], finding["variant"])
             self.assertEqual(candidate["consequence"], finding["consequence"])

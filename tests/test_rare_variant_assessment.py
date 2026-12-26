@@ -76,7 +76,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         ))
         triage = call_operation(TRIAGE, {})
         rows = {row["variant"]["pos"]: row for row in triage["candidates"]}
-        self.assertEqual(rows[100]["inheritance_fit"]["state"], "single_copy_carrier_of_recessive_gene")
+        self.assertEqual(rows[100]["inheritance_fit"]["state"], "single_copy_in_recessive_gene")
         self.assertEqual(rows[300]["genotype"]["observed_genotypes"], ["A/A", "G/G"])
         self.assertEqual(rows[300]["genotype"]["genotype"], "1/1")
         for pos, issue, confidence in [
@@ -100,7 +100,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         self.assertEqual(_gene(screen, "MUTYH")["assessed_variant_count"], 1)
         self.assertEqual(len(screen["unresolved_matches"]), 4)
         only, = screen["findings"]
-        self.assertEqual(only["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+        self.assertEqual(only["screen_copy_fit"], "single_copy_below_requirement")
         self.assertEqual(only["genotype"], rows[100]["genotype"])
 
         relaxed = call_operation(TRIAGE, {"min_depth": 9})
@@ -108,7 +108,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         self.assertEqual(eligible[100]["inheritance_fit"]["other_rows_in_gene"], ["1-400-A-G"])
         self.assertEqual(eligible[400]["inheritance_fit"]["other_rows_in_gene"], ["1-100-A-G"])
         paired = call_operation(SCREEN, {"min_depth": 9})
-        self.assertEqual([row["acmg_reporting_fit"] for row in paired["findings"]],
+        self.assertEqual([row["screen_copy_fit"] for row in paired["findings"]],
                          ["two_variants_in_gene_phase_unknown"] * 2)
 
     def test_explicit_reference_mismatch_cannot_assess_an_snv(self):
@@ -141,7 +141,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         self.assertEqual(gene["not_assessed_reasons"], {"array_does_not_assay_this_allele": 3})
         only, = screen["findings"]
         self.assertEqual(only["row_id"], "1-500-A-G")
-        self.assertEqual(only["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
+        self.assertEqual(only["screen_copy_fit"], "single_copy_below_requirement")
         triage = call_operation(TRIAGE, {})
         coverage = triage["evidence_envelope"]["coverage"]
         self.assertEqual(coverage["array_genotypes_read"], 5)
@@ -170,15 +170,15 @@ class RareVariantAssessmentTests(RareVariantTestCase):
                 findings = {f["variant"]["pos"]: f for f in screen["findings"]}
                 self.assertEqual(findings[100]["genotype"]["ploidy"], 1)
                 self.assertEqual(findings[100]["genotype"]["alt_allele_count"], 1)
-                self.assertEqual(findings[100]["acmg_reporting_fit"], "reporting_rule_unresolved_for_ploidy")
-                self.assertEqual(findings[200]["acmg_reporting_fit"], "single_copy_carrier_below_reporting_rule")
-                self.assertEqual(findings[300]["acmg_reporting_fit"], "meets_reporting_rule")
-                self.assertEqual(findings[400]["acmg_reporting_fit"], "meets_reporting_rule")
-                self.assertEqual(_gene(screen, "MUTYH")["screen_state"], "listed_variant_observed_reporting_fit_unresolved")
+                self.assertEqual(findings[100]["screen_copy_fit"], "copy_requirement_unresolved_for_ploidy")
+                self.assertEqual(findings[200]["screen_copy_fit"], "single_copy_below_requirement")
+                self.assertEqual(findings[300]["screen_copy_fit"], "copy_requirement_met")
+                self.assertEqual(findings[400]["screen_copy_fit"], "copy_requirement_met")
+                self.assertEqual(_gene(screen, "MUTYH")["screen_state"], "listed_variant_observed_copy_fit_unresolved")
                 counts = screen["evidence_envelope"]["observations"]
-                self.assertEqual(counts["variants_meeting_or_possibly_meeting_reporting_rule"], 2)
-                self.assertEqual(counts["carrier_variants_below_reporting_rule"], 1)
-                self.assertEqual(counts["variants_with_unresolved_reporting_fit"], 1)
+                self.assertEqual(counts["variants_meeting_copy_requirement"], 2)
+                self.assertEqual(counts["single_copy_variants_below_requirement"], 1)
+                self.assertEqual(counts["variants_with_unresolved_copy_requirement"], 1)
 
     def test_mixed_triploid_call_and_true_homozygote_are_distinct(self):
         self._install_clinvar([_target(pos) for pos in (100, 200, 300)])
@@ -199,8 +199,8 @@ class RareVariantAssessmentTests(RareVariantTestCase):
                              (ploidy, copies, zygosity))
             self.assertEqual(rows[pos]["inheritance_fit"]["state"], fit)
         screen = call_operation(SCREEN, {})
-        self.assertEqual([f["acmg_reporting_fit"] for f in screen["findings"]],
-                         ["reporting_rule_unresolved_for_ploidy"] * 2 + ["meets_reporting_rule"])
+        self.assertEqual([f["screen_copy_fit"] for f in screen["findings"]],
+                         ["copy_requirement_unresolved_for_ploidy"] * 2 + ["copy_requirement_met"])
 
     def test_followup_reuses_quality_phenotype_and_frequency_filters(self):
         self._install_clinvar()

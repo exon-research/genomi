@@ -31,6 +31,35 @@ from tests.support.capabilities.external_layers import (
 
 
 class ExternalClinvarContextTests(EvidenceImportTestBase):
+    def test_gene_lookup_observes_the_same_identity_before_and_after_index_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "genes.vcf"
+            db = Path(tmp) / "genes.sqlite"
+            source.write_text(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "1\t100\t1\tA\tG\t.\t.\tGENEINFO=LOC:ALPHA:555|SECOND:32;CLNSIG=Pathogenic\n"
+                "1\t101\t2\tC\tT\t.\t.\tGENEINFO=LOC:102;CLNSIG=Likely_pathogenic\n"
+            )
+            import_clinvar_vcf(source, db, source_version="fixture")
+
+            def observed(gene: str) -> list[int]:
+                summary = fetch_gene_evidence(gene, db)["clinvar_gene"]
+                return [row["pos"] for row in summary["compact_records"]]
+
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+            self.assertEqual(build_clinvar_gene_index(db)["gene_links"], 3)
+            with connect_sqlite(db) as connection:
+                connection.execute("update clinvar_variant_genes set gene_symbol='LOC' where gene_symbol='LOC:ALPHA'")
+                connection.execute("update metadata set value='{}' where key='clinvar_gene_index'")
+                connection.commit()
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(build_clinvar_gene_index(db)["status"], "completed")
+            self.assertEqual(build_clinvar_gene_index(db)["status"], "cached")
+            self.assertEqual(observed("LOC"), [101])
+            self.assertEqual(observed("LOC:ALPHA"), [100])
+
     def test_clinvar_match_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "evidence.sqlite"

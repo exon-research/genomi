@@ -418,6 +418,18 @@ class SnapshotScopeTests(EvidenceUpdateTestCase):
 
 
 class ClassificationComparisonTests(EvidenceUpdateTestCase):
+    def test_decreased_penetrance_changes_the_label_without_losing_pathogenic_evidence(self):
+        for label in ("Pathogenic", "Likely_pathogenic"):
+            original = {"clinvar_id": "1", "clinical_significance": label, "review_status": SINGLE_SUBMITTER}
+            qualified = {**original, "clinical_significance": label + ",_low_penetrance"}
+            result = clinvar_changes.compare_classifications({"1": original}, {"1": qualified}, limit=5)
+            self.assertEqual(result["change_counts"]["reclassified"], 1)
+            self.assertEqual(result["pathogenic_classification_change_count"], 0)
+            self.assertEqual(result["change_counts_by_evidence_group"]["reclassified"], [
+                {"from": "clinvar_p_lp", "to": "clinvar_p_lp", "count": 1}
+            ])
+            self.assertEqual(result["reclassified"][0]["to"]["clinical_significance"], qualified["clinical_significance"])
+
     def test_renamed_conflicting_term_is_the_same_classification(self) -> None:
         earlier = {
             "1": {
