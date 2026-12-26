@@ -151,6 +151,7 @@ def _agi_query_records(params: JsonObject) -> JsonObject:
     from ...active_genome_index.reader import RegionRecordLimit
     from ...active_genome_index.record_queries import MAX_RECORDS, query_records
     from ...active_genome_index.source_intake.dispatch import SUPPORTED_VARIANT_CALLSET_FORMATS
+    from ...active_genome_index.source_intake.vcf import vcf_build_confirmed
     from .validation import require_params_in_input_schema
 
     require_params_in_input_schema("active_genome_index.query_records", params)
@@ -174,6 +175,11 @@ def _agi_query_records(params: JsonObject) -> JsonObject:
         if not reader.genome_build or reader.genome_build == "auto":
             raise OperationError("needs_input", "A BED mask requires an index with a known genome build.")
         require_agi_build(mask["genome_build"], reader.genome_build)
+        if params.get("genome_build") in (None, "", "auto") and not vcf_build_confirmed(reader):
+            raise OperationError(
+                "needs_input", "Confirm the sample genome_build before applying a BED mask to an assumed assembly.",
+                details={"required": ["genome_build"]},
+            )
     try:
         result = query_records(reader, params["regions"], _optional_path(mask, "bed") if mask else None)
     except RegionRecordLimit as exc:

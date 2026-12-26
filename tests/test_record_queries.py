@@ -106,6 +106,23 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(last["mask_covered_bases"], 6)
         self.assertEqual(last["records"][0]["mask_covered_bases"], 7)
 
+    def test_mask_assembly_cannot_silently_confirm_an_ambiguous_sample(self):
+        src = self.genomi_home / "unknown.vcf"
+        src.write_text(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        )
+        self.tool("genomi.parse_source", source=str(src), auto_reference_fasta=False)
+        bed = self.genomi_home / "assumed.bed"
+        bed.write_text("1\t0\t1\n")
+        query = dict(regions=["1:1"], mask={"bed": str(bed), "genome_build": "GRCh38"})
+        with pytest.raises(OperationError) as error:
+            call_operation(OP, query)
+        self.assertEqual(error.value.code, "needs_input")
+        result = self.tool(OP, genome_build="GRCh38", **query)
+        self.assertEqual(result["regions"][0]["mask_overlap"], "full")
+
     def test_input_and_scope_errors_never_look_like_empty_results(self):
         track = self.genomi_home / "bad.bed"
         track.write_text("chr2\t130\t100\n")
