@@ -298,3 +298,69 @@ def test_explicit_contig_limits_and_suspect_index_pair(tmp_path):
         pass
     with Callsets({"a": path}, genome_build="hg38", allow_older_index=True) as approved:
         assert approved.inputs["a"]["index_older_than_vcf"]
+
+
+@pytest.mark.parametrize("placeholder", ["<NON_REF>", "<*>"])
+def test_mixed_reference_blocks_are_specific_to_one_sample(tmp_path, placeholder):
+    f = indexed(
+        tmp_path,
+        "joint",
+        [
+            f"1 10 . A G,{placeholder} . PASS END=40 GT:LEN 0/0:21 0/1:. 0/0:.",
+            f"1 100 . G A,{placeholder} . PASS . GT:LEN 0/0:7 0/1:. 0/0:.",
+        ],
+        names=("A", "B", "C"),
+    )
+    samples = {x: x for x in "ABC"}
+    with Callsets(
+        dict.fromkeys(samples, f), genome_build="GRCh38", samples=samples
+    ) as calls:
+        start = calls.query(1, 10)
+        assert [s["records"][0]["end"] for s in start.values()] == [30, 10, 10]
+        assert start["A"]["records"][0]["span_basis"] == "vcf_reference_block"
+        assert start["C"]["records"][0]["span_basis"] == "reference_anchor_only"
+        overlapping = calls.query(1, 30)
+        assert [bool(s["records"]) for s in overlapping.values()] == [
+            True,
+            False,
+            False,
+        ]
+        assert calls.query(1, 31)["A"]["records"] == []
+        assert calls.query(1, 100)["A"]["records"][0]["end"] == 106
+
+
+@pytest.mark.parametrize("info", ["END=30", "END=30;SVLEN=20,20"])
+def test_legacy_copy_number_ids_remain_visible_past_the_anchor(tmp_path, info):
+    f = indexed(
+        tmp_path,
+        "cn",
+        [f"1 10 . A <CN0>,<CN3> . PASS {info} GT 1/2 2/2 0/0"],
+        names=("A", "B", "C"),
+    )
+    samples = {x: x for x in "ABC"}
+    with Callsets(
+        dict.fromkeys(samples, f), samples=samples, genome_build="GRCh38"
+    ) as calls:
+        results = calls.query(1, 25)
+        assert [bool(s["records"]) for s in results.values()] == [True, True, False]
+        assert results["A"]["records"][0]["allele_counts"] == [0, 1, 1]
+        assert calls.query(1, 31)["B"]["records"] == []
+
+
+@pytest.mark.parametrize("replace", ["vcf", "index"])
+def test_buffered_alleles_check_source_pair_on_resume(tmp_path, replace):
+    f = indexed(
+        tmp_path, "old", ["1 1 . A G,T . PASS . GT 0/2", "1 2 . T C . PASS . GT 1/1"]
+    )
+    new = indexed(
+        tmp_path, "new", ["1 1 . A G,T . PASS . GT 0/1", "1 2 . T C . PASS . GT 0/0"]
+    )
+    with Callsets({"a": f}, genome_build="GRCh38") as calls:
+        stream = calls.iter_alleles(1)
+        assert next(stream)["alt"] == "G"
+        if replace == "vcf":
+            new.replace(f)
+        else:
+            Path(str(new) + ".tbi").replace(Path(str(f) + ".tbi"))
+        with pytest.raises(ValueError, match="changed"):
+            next(stream)

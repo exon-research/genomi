@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .observations import is_non_ref_placeholder
 from .sample_fields import allele_cardinality, format_keys, parse_sample
 
 _MISSING = -1
@@ -50,8 +51,16 @@ class GenotypeBatch:
 
     @property
     def called(self) -> np.ndarray:
-        """Complete GT at any ploidy, independent of FILTER and FORMAT/FT."""
-        return (self.gt[:, :, 0] >= 0) & ~(self.gt == _MISSING).any(axis=2)
+        """Resolved GT at any ploidy, independent of FILTER and FORMAT/FT."""
+        complete = (self.gt[:, :, 0] >= 0) & ~(self.gt == _MISSING).any(axis=2)
+        # A gVCF placeholder preserves the raw ALT index but cannot establish
+        # a particular allele. Match the single-sample observation policy.
+        for i, alt in enumerate(self.alt):
+            if "<" in alt:
+                for ix, token in enumerate(alt.split(","), 1):
+                    if is_non_ref_placeholder(token):
+                        complete[i] &= ~(self.gt[i] == ix).any(axis=1)
+        return complete
 
     @property
     def phased(self) -> np.ndarray:
@@ -61,8 +70,8 @@ class GenotypeBatch:
     def dosage(self, allele: int = 1) -> np.ndarray:
         """Count copies of this allele index per record and sample.
 
-        Return NaN where GT is absent, incomplete or the index does not exist
-        on that row. Includes filtered and symbolic calls as recorded.
+        Return NaN for absent or incomplete GT, a called gVCF placeholder,
+        or an absent index on that row. Preserve filtered and symbolic calls.
         """
         if (
             isinstance(allele, (bool, np.bool_))

@@ -71,6 +71,20 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(empty["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
         self.assertFalse(empty["evidence_envelope"]["negative_inference"]["allowed"])
 
+    def test_joint_reference_runs_and_copy_number_spans_survive_import(self):
+        src = vcf(
+            self.genomi_home / "joint.vcf",
+            "1 10 . A G,<*> . PASS END=35 GT:LEN 0/0:21",
+            "1 40 . A G,<NON_REF> . PASS . GT:LEN 0/0:11",
+            "1 60 . A <CN0>,<CN3> . PASS END=80;SVLEN=20,20 GT 1/2",
+        )["path"]
+        self.tool("genomi.parse_source", source=src, genome_build="GRCh38", auto_reference_fasta=False)
+        groups = self.tool(OP, regions=["1:30", "1:31", "1:50", "1:51", "1:75", "1:81"])["regions"]
+        self.assertEqual([[row["end"] for row in g["records"]] for g in groups],
+                         [[30], [], [50], [], [80], []])
+        self.assertEqual(groups[0]["records"][0]["span_basis"], "vcf_reference_block")
+        self.assertEqual(groups[4]["records"][0]["allele_counts"], [0, 1, 1])
+
     def test_symbolic_reference_consumption_and_retained_format_fields(self):
         src = vcf(
             self.genomi_home / "structural.vcf",

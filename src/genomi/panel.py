@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, closing
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Self
 from weakref import WeakSet
@@ -20,19 +21,24 @@ _MAX = 2**31 - 1
 
 def _region(chrom: str | int | None, start: int, end: int | None):
     stop = _MAX if end is None else end
-    if not all(type(x) is int for x in (start, stop)) or not 1 <= start <= stop <= _MAX:
+    if not all(
+        isinstance(x, Integral) and not isinstance(x, bool) for x in (start, stop)
+    ):
+        raise ValueError("Use one-based inclusive integer coordinates.")
+    start, stop = int(start), int(stop)
+    if not 1 <= start <= stop <= _MAX:
         raise ValueError("Use one-based inclusive integer coordinates.")
     if chrom is None and (start != 1 or end is not None):
         raise ValueError("Provide a chromosome with coordinate limits.")
     if chrom is not None and (
         isinstance(chrom, bool)
-        or not isinstance(chrom, (str, int))
+        or not isinstance(chrom, (str, Integral))
         or not str(chrom).strip()
         or any(c.isspace() for c in str(chrom))
         or str(chrom) in {".", "chr"}
     ):
         raise ValueError("Supply a chromosome name.")
-    return stop
+    return start, stop
 
 
 def _records(
@@ -179,19 +185,23 @@ class GenotypePanel:
         allele or omitted first separator). Check batch.called, batch.phased,
         batch.ploidy, batch.filters and batch.field("FT") as appropriate.
         batch.dosage(i) counts the VCF allele at index i, with NaN for an
-        incomplete or absent GT or an absent allele index. Allele indices
+        incomplete GT, an absent index or a called placeholder. Allele indices
         are local to each record. batch.alt is the original ALT column.
         """
         reader = self._open()
-        if type(batch_size) is not int or batch_size < 1:
+        if (
+            not isinstance(batch_size, Integral)
+            or isinstance(batch_size, bool)
+            or batch_size < 1
+        ):
             raise ValueError("batch_size must be a positive integer.")
-        stop = _region(chrom, start, end)
+        start, stop = _region(chrom, start, end)
         reader.check()
         names = self.contigs if chrom is None else reader.aliases(str(chrom))
         for name in names:
             if reader is not self._open():
                 raise RuntimeError("Reopen the scan in this GenotypePanel context.")
-            stream = self._scan(reader, name, start, stop, batch_size)
+            stream = self._scan(reader, name, start, stop, int(batch_size))
             self._streams.add(stream)
             try:
                 yield from stream

@@ -220,3 +220,95 @@ def test_recheck_index_and_vcf(cohort):
             f.write(b"change")
         with pytest.raises(ValueError, match="changed"):
             next(p.batches())
+
+
+def test_numpy_positions_feed_back_into_join_and_query(cohort):
+    from genomi import Callsets
+
+    with (
+        GenotypePanel(cohort, genome_build="GRCh38") as p,
+        Callsets(
+            {"sample": cohort}, samples={"sample": "A"}, genome_build="GRCh38"
+        ) as calls,
+    ):
+        b = next(p.batches(np.int64(2), batch_size=np.uint32(3)))
+        pos = b.pos[0]
+        observed = next(p.batches(b.chrom, pos, pos))
+        assert observed.pos.tolist() == [10]
+        assert calls.query(b.chrom, pos)["sample"]["records"][0]["genotype"] == "1|2"
+        scan = next(calls.iter_alleles(np.uint64(2), pos, pos))
+        assert scan["pos"] == 10
+        site = {"chrom": b.chrom, "pos": pos, "ref": b.ref[0], "alt": "C"}
+        joined = next(calls.join_sites([site]))
+        assert joined["samples"]["sample"]["records"][0]["allele_counts"] == [0, 1, 1]
+
+
+def test_utf8_header_and_observations(tmp_path):
+    from genomi import Callsets
+
+    path = indexed(
+        tmp_path,
+        "unicode",
+        ["1 4 β C G . PASS NOTE=λ GT 0/1"],
+        names=("样本",),
+        build='GRCh38\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Génotype">',
+    )
+    with GenotypePanel(path, genome_build="GRCh38") as panel:
+        b = next(panel.batches())
+        assert b.samples == ("样本",)
+        assert b.ids.tolist() == ["β"]
+        assert b.info.tolist() == ["NOTE=λ"]
+    with Callsets({"a": path}, genome_build="GRCh38") as calls:
+        r = calls.query(1, 4)["a"]["records"][0]
+        assert (r["id"], r["info_raw"]) == ("β", "NOTE=λ")
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        "##assembly=GCF_000001405.40",
+        "##genome_build=GRCh38",
+        "##genome_build=GCA_000001405.15",
+        "##assembly=file:///tmp/GRCh37.alt.fa\n##genome_build=hg38",
+    ],
+)
+def test_explicit_assembly_without_a_recognized_reference(tmp_path, meta):
+    path = indexed(
+        tmp_path, "build", ["1 4 . C G . PASS . GT 0/1"], build="unknown.fa\n" + meta
+    )
+    with GenotypePanel(path, genome_build="GRCh38") as panel:
+        assert panel.header_build == "GRCh38"
+    with pytest.raises(ValueError), GenotypePanel(path, genome_build="GRCh37"):
+        pass
+
+
+@pytest.mark.parametrize(
+    "label", ["GCF_000001405.41", "GCA_999999999.2", "GCF_000001405.25"]
+)
+def test_incompatible_or_unknown_assembly(tmp_path, label):
+    path = indexed(
+        tmp_path,
+        "build",
+        ["1 4 . C G . PASS . GT 0/1"],
+        build="unknown.fa\n##assembly=" + label,
+    )
+    with pytest.raises(ValueError), GenotypePanel(path, genome_build="GRCh38"):
+        pass
+
+
+def test_preserve_raw_placeholders_without_assigning_dosage(tmp_path):
+    f = indexed(
+        tmp_path,
+        "blocks",
+        [
+            "1 91 . A C,<NON_REF> . PASS . GT 0/2 0/0",
+            "1 93 . C <*> . PASS . GT:DP 0/0:1 1/1:2",
+            "1 97 . C * . PASS . GT 1/1 0/1",
+        ],
+        names=("A", "B"),
+    )
+    with GenotypePanel(f, genome_build="GRCh38") as p:
+        (b,) = p.batches()
+    assert b.gt[0, 0].tolist() == [0, 2]
+    assert b.called.tolist() == [[False, True], [True, False], [True, True]]
+    np.testing.assert_equal(b.dosage(), [[np.nan, 0], [0, np.nan], [2, 1]])

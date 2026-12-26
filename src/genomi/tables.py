@@ -18,6 +18,7 @@ import json
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
+from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Self
@@ -89,6 +90,8 @@ class EvidenceTable:
 def _cell(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        value = int(value)
     if not isinstance(value, (str, int, float)) or any(c in str(value) for c in "\t\r\n\0"):
         raise ValueError("Site cells must be single-line TSV scalars or None.")
     return str(value)

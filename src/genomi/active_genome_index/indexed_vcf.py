@@ -68,12 +68,15 @@ class IndexedVCF:
                 "before setting allow_older_index=True."
             )
         self.reader = stack.enter_context(
-            pysam.TabixFile(os.fspath(self.path), index=os.fspath(self.index))
+            pysam.TabixFile(
+                os.fspath(self.path), index=os.fspath(self.index), encoding="utf-8"
+            )
         )
         header = list(self.reader.header)
         self.header_build = infer_genome_build_from_metadata(header)
         require_agi_build(self.header_build, build)
-        check_table_build(header, build)
+        declared = check_table_build(header, build)
+        self.header_build = self.header_build or declared
         self.samples = _samples(header)
         self.width = 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)

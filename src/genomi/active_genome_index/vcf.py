@@ -103,11 +103,15 @@ class VcfRecord:
     @property
     def end(self) -> int:
         fallback = reference_end(self.pos, self.ref, self.alt, self.info)
-        if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
-            return fallback
+        if "LEN" in self.format and is_non_ref_placeholder(self.alt):
+            return self._block_end() or fallback
+        return fallback
+
+    def _block_end(self) -> int | None:
+        """Use FORMAT/LEN only for this sample's explicit reference block."""
         length = parse_sample(self.format, self.sample).get("LEN")
         if length in (None, "", "."):
-            return fallback
+            return None
         count = _optional_int(length)
         if count is None or count <= 0 or self.pos + count - 1 >= 2**31:
             raise ValueError("A reference block requires a positive FORMAT/LEN in coordinate range")
@@ -118,9 +122,13 @@ class VcfRecord:
         end = self.end
         kind, alleles = vcf_call(self.ref, self.alt, genotype)
         if kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(self.alt):
-            # Variant joins can compare a padded allele even at zero copies.
-            # A personal reference block, however, certifies only the anchor.
-            end = self.pos + (len(self.ref) - 1 if include_literal_ref else 0)
+            # In a joint VCF a sample-specific block may share a row with
+            # another sample's variant. INFO/END alone can refer to that variant.
+            block = self._block_end() if "LEN" in self.format and any(
+                is_non_ref_placeholder(a) for a in self.alts
+            ) else None
+            # Variant joins still compare padded alleles at zero copies.
+            end = block or self.pos + (len(self.ref) - 1 if include_literal_ref else 0)
         elif kind == RECORD_KIND_VARIANT_CALL and "," in self.alt and "<" in self.alt:
             # END can be the maximum across ALT alleles or samples. A called
             # SNV must not inherit a neighboring uncalled deletion's span.
@@ -229,9 +237,8 @@ def reference_end(
     elif (lengths or selected is not None) and "<" in alt:
         # A symbolic deletion consumes sequence after its anchor. An insertion does not.
         for i, allele in enumerate(alt.split(",")):
-            if allele.startswith("<") and allele.endswith(">") and allele[1:-1].split(":", 1)[0] in {
-                "DEL", "DUP", "INV", "CNV",
-            }:
+            # Some panels declare a separate symbolic ID per copy number.
+            if re.fullmatch(r"<(?:DEL|DUP|INV|CNV|CN[0-9]+)(?::[^>]+)?>", allele):
                 if selected is not None and i + 1 not in selected:
                     continue
                 if lengths and i >= len(lengths):

@@ -1675,8 +1675,9 @@ establish a genotype.
   Absent slots are −2. Ploidy counts the encoded slots, including dots.
   With no GT in FORMAT all slots are absent and ploidy is zero.
 - `dosage(i)` counts copies for a specific index, including symbolic entries.
-  A missing or incomplete GT or an index absent from that row yields NaN.
-  `called` tests completeness only. Check site filters and sample FT separately.
+  A missing or incomplete GT, a called placeholder such as `<NON_REF>`,
+  or an index absent from the row yields NaN. `called` requires a resolved
+  genotype. Check site filters and sample FT separately.
 - `phase` has the same shape as `gt`. It stores 1 for a pipe, 0 for a slash,
   −1 for an omitted first indicator and −2 for padding. `phased` marks
   multi-copy calls with only phased separators. Check `called` and phase sets

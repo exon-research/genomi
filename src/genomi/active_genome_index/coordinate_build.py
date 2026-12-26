@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 
 from ..runtime.liftover import normalize_build
-from ..runtime.static_dependencies import infer_genome_build_from_metadata
+from ..runtime.static_dependencies import infer_genome_build_from_metadata, is_assembly_url
 
 
 class AgiBuildMismatch(ValueError):
@@ -33,12 +33,17 @@ _REFERENCE = re.compile(r"^#+\s*reference(?:Info)?\s*[:=]\s*(.*)$", re.I)
 _TRACK_BUILD = re.compile(r'(?:^|\s)db\s*=\s*(?:"([^"]*)"|(\S+))', re.I)
 
 
-def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = False) -> None:
+def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = False) -> str | None:
     """Validate explicit coordinate metadata in TSV comments or BED tracks."""
     fields = {"genome_build": set(), "hmpos_build": set()}
+    inferred = None
     for line in lines:
+        if is_assembly_url(line):
+            continue
         if ref := _REFERENCE.match(line):
-            require_agi_build(infer_genome_build_from_metadata(["##reference=" + ref[1]]), build)
+            reference = infer_genome_build_from_metadata(["##reference=" + ref[1]])
+            require_agi_build(reference, build)
+            inferred = inferred or reference
         if match := _DECLARATION.match(line):
             key = match[1].lower().replace(" ", "_").replace("-", "_")
             if key in {"assembly", "genome"}:
@@ -48,7 +53,7 @@ def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = Fa
             for db in _TRACK_BUILD.finditer(line):
                 fields["genome_build"].add(db[1] or db[2] or "")
     if not any(fields.values()):
-        return
+        return inferred
     names = fields["hmpos_build" if harmonized else "genome_build"]
     if not names:
         raise ValueError("Missing assembly for the selected coordinate columns.")
@@ -56,7 +61,14 @@ def check_table_build(lines: Iterable[str], build: str, *, harmonized: bool = Fa
         try:
             # Patch releases retain primary assembly coordinates.
             patch = re.fullmatch(r"(GRCh3[78])(?:\.?p[0-9]+|d[0-9]+|dh|lite)", label, re.I)
-            declared = normalize_build(patch[1] if patch else label)
+            if re.fullmatch(r"GC[AF]_[0-9]+\.[0-9]+", label, re.I):
+                declared = infer_genome_build_from_metadata(["##assembly=" + label])
+                if declared is None:
+                    raise ValueError("Unknown assembly accession.")
+            else:
+                declared = normalize_build(patch[1] if patch else label)
         except ValueError as exc:
             raise ValueError("Unsupported assembly in table header.") from exc
         require_agi_build(declared, build)
+        inferred = declared
+    return inferred

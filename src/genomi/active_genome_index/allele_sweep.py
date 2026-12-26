@@ -99,6 +99,10 @@ def sweep(
                     else "trimmed"
                 )
             samples[label] = group
+        # A consumer can stop after any result. Check even a buffered row
+        # after resuming, before returning it from a replaced VCF or index.
+        for reader in readers.values():
+            reader.check()
         yield {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "samples": samples}
     for reader in readers.values():
         reader.check()

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .interval_mask import IntervalMask, read_mask
-from .observations import called_indices
+from .observations import called_indices, is_non_ref_placeholder
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
 from .vcf import alt_is_reference_only, parse_region
 
@@ -41,10 +41,12 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
         result["record_offset"] = row["offset"]
     result["allele_counts"] = copies
     # An index can compact adjacent reference blocks with identical metrics.
-    # A hom-ref call at an ALT site covers the anchor only, even with INFO/END.
+    # INFO/END alone cannot establish reference coverage at a mixed ALT site.
     if row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
         if alt_is_reference_only(row["alt"] or ""):
             result["span_basis"] = "indexed_reference_run" if "offset" in row else "vcf_reference_block"
+        elif any(map(is_non_ref_placeholder, row["alts"])) and row["sample"].get("LEN") not in (None, "", "."):
+            result["span_basis"] = "vcf_reference_block"
         else:
             result["span_basis"] = "literal_ref_allele" if row["end"] > row["pos"] else "reference_anchor_only"
     if mask:

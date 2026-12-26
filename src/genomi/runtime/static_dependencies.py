@@ -111,10 +111,17 @@ def _infer_genome_build_from_header(header: VcfHeader) -> str | None:
     return infer_genome_build_from_metadata(header.meta)
 
 
+def is_assembly_url(line: str) -> bool:
+    """A VCF assembly URL locates alternate contig sequences for breakpoints."""
+    return bool(re.match(r'^##assembly=\s*"?[a-z][a-z0-9+.-]*://', line, re.I))
+
+
 def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
     """Require concordance across reference names and primary sequence lengths."""
     builds = set()
     for line in lines:
+        if is_assembly_url(line):
+            continue
         if line.startswith(("##reference=", "##referenceInfo=", "##assembly=")):
             label = line.partition("=")[2]
         elif line.startswith("##contig=<"):
