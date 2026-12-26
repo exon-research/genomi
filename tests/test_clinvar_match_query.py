@@ -36,6 +36,7 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                     significance = change
                 # First 25 refer to one allele. The final two sample calls fail quality.
                 label = "Beta_Spectrum-2|Other" if i == 57 else "Alpha_Spectrum"
+                label = {3: "Alpha_Spectrum%3B_type_2", 4: r"Alpha_Spectrum\x2c_type_2"}.get(i, label)
                 symbol = "DEMO2" if i == 2 else "DEMO"
                 handle.write(
                     f"2\t{max(25, i)}\t{1000 + i}\tA\tG\t.\t.\tALLELEID={3000 + i};CLNSIG={significance};"
@@ -131,6 +132,13 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 self.assertEqual(result["page"]["total"], 0)
                 self.assertEqual(result["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
                 self.assertFalse(result["evidence_envelope"]["negative_inference"]["allowed"])
+
+    def test_search_escaped_punctuation_preserves_source_text(self):
+        result = self.tool(QUERY, condition_terms=["alpha spectrum type 2"])
+        self.assertEqual(
+            {row["clinvar"]["conditions"] for row in result["match_records"]},
+            {"Alpha_Spectrum%3B_type_2", r"Alpha_Spectrum\x2c_type_2"},
+        )
 
     def test_continuation_is_bound_to_filters_session_and_release_bytes(self):
         first = self.tool(QUERY, genes=["demo"])

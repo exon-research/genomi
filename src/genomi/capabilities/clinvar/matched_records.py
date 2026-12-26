@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from ...evidence.envelope import SCOPED_ANSWER_ONLY, empty_consulted_scope, evidence_present
 from ...evidence.genes import reported_genes
@@ -29,6 +30,10 @@ class InvalidMatchCursor(ValueError):
 
 
 def _words(value: str) -> str:
+    # Decode escaped punctuation inside one concept for search only.
+    # The response retains the original condition label and its delimiters.
+    if "%" in value or "\\x" in value:
+        value = unquote(re.sub(r"\\x([a-fA-F0-9]{2})", r"%\1", value))
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
