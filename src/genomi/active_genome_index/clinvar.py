@@ -275,27 +275,10 @@ def count_selected_clinvar_non_pass_records(
     return int(row["skipped_non_pass"] or 0)
 
 
-def selected_clinvar_chrom_style(
-    connection: sqlite3.Connection,
-    *,
-    pass_only: bool,
-    max_records: int | None,
-    cross_build: bool = False,
-) -> str:
-    selection_params: tuple[Any, ...] = (
-        () if cross_build else ((max_records,) if max_records is not None else ())
-    )
-    row = connection.execute(
-        f"""
-        {selected_clinvar_match_records_cte_sql(pass_only=pass_only, max_records=max_records, cross_build=cross_build)}
-        select
-            coalesce(sum(case when chrom like 'chr%' then 1 else 0 end), 0) as chr_rows,
-            count(*) as total_rows
-        from selected_records
-        """,
-        selection_params,
-    ).fetchone()
-    return _chrom_style_from_counts(int(row["chr_rows"]), int(row["total_rows"]))
+def staged_clinvar_chromosomes(connection: sqlite3.Connection, *, cross_build: bool) -> list[str]:
+    """Read the staged locus index once. Row limits and call filters still apply in the match query."""
+    table = "lifted_selected_records" if cross_build else "selected_active_genome_index_records"
+    return [row[0] for row in connection.execute(f"select distinct chrom from temp.{table}")]
 
 
 def populate_lifted_clinvar_match_records_table(
@@ -419,16 +402,6 @@ def _clinvar_agi_records_cte_sql(*, max_records: int | None) -> str:
         sql += " limit ?"
     sql += ")"
     return sql
-
-
-def _chrom_style_from_counts(chr_rows: int, total_rows: int) -> str:
-    if total_rows <= 0:
-        return "empty"
-    if chr_rows <= 0:
-        return "bare"
-    if chr_rows == total_rows:
-        return "chr"
-    return "mixed"
 
 
 def _ensure_ready_for_clinvar_match(connection: sqlite3.Connection, alias: str, agi_path: Path) -> None:

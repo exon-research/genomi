@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 from ...clinvar_match_model import match_basis_sql_expression
+from ...coordinates import chromosome_aliases
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
 )
@@ -27,7 +28,6 @@ from .connection import (
     _clinvar_cache_identity,
     _clinvar_snapshot,
     _ensure_schema,
-    _read_metadata,
     connect_evidence,
 )
 from .clinvar_query import (
@@ -420,28 +420,12 @@ def _write_clinvar_active_genome_index_direct_matches(
     cross_build: bool = False,
     sample_build: str | None = None,
 ) -> dict[str, int]:
-    source_selects: list[str] = []
-    sample_chrom_style = reader.selected_clinvar_chrom_style(
-        connection,
-        pass_only=pass_only,
-        max_records=max_records,
-        cross_build=cross_build,
-    )
-    clinvar_chrom_style = _clinvar_table_chrom_style(connection, genome_build)
-    if clinvar_chrom_style != "empty":
-        for mode in _chrom_match_modes(sample_chrom_style, clinvar_chrom_style):
-            chrom_expression = _chrom_match_expression(mode)
-            extra_where = "cv.chrom <> r.chrom" if mode == "complement" else None
-            source_selects.append(
-                _clinvar_index_direct_select_sql(
-                    chrom_expression=chrom_expression,
-                    extra_where=extra_where,
-                    cross_build=cross_build,
-                )
-            )
-    if not source_selects:
+    # Resolve spelling once per contig, not per allele. A mixed release may
+    # contain multiple valid spellings of one contig, each with distinct evidence.
+    chromosomes = reader.staged_clinvar_chromosomes(connection, cross_build=cross_build)
+    if not _stage_chromosome_matches(connection, chromosomes, genome_build):
         return {"matched_alleles": 0, "written_records": 0}
-    joined_sql = "\nunion all\n".join(source_selects)
+    joined_sql = _clinvar_index_direct_select_sql(cross_build=cross_build)
     if cross_build:
         # The cross-build CTE reads from a pre-populated temp table that
         # ignores pass_only / max_records; those were already applied while
@@ -449,7 +433,7 @@ def _write_clinvar_active_genome_index_direct_matches(
         selection_params: tuple[Any, ...] = ()
     else:
         selection_params = (max_records,) if max_records is not None else ()
-    params = (*selection_params, *([genome_build] * len(source_selects)))
+    params = (*selection_params, genome_build)
     # Materialization normally needs every matching record. Rank within
     # each observed allele only when the caller requested a sample.
     order = "imported_at desc, clinvar_id, allele_id, chrom, ref, alt, clinvar_info_json"
@@ -487,60 +471,31 @@ def _write_clinvar_active_genome_index_direct_matches(
         )
 
 
-def _clinvar_table_chrom_style(connection: sqlite3.Connection, genome_build: str) -> str:
-    metadata = _read_metadata(connection)
-    if counts := metadata.get("clinvar_counts"):
-        if genome_build != metadata["clinvar_genome_build"]:
-            return "empty"
-        return _chrom_style_from_counts(counts["chr_rows"], counts["alleles"])
-    row = connection.execute(
-        """
-        select
-            coalesce(sum(case when chrom like 'chr%' then 1 else 0 end), 0) as chr_rows,
-            count(*) as total_rows
-        from clinvar_variants
-        where genome_build = ?
-        """,
-        (genome_build,),
-    ).fetchone()
-    return _chrom_style_from_counts(int(row["chr_rows"]), int(row["total_rows"]))
+def _stage_chromosome_matches(
+    connection: sqlite3.Connection, chromosomes: list[str], genome_build: str,
+) -> bool:
+    """Retain only aliases present in this library, with one row per spelling pair."""
+    connection.execute("drop table if exists temp.clinvar_chromosome_matches")
+    connection.execute(
+        """create temp table clinvar_chromosome_matches (
+               sample text not null, reference text not null, primary key (sample, reference)
+           ) without rowid"""
+    )
+    aliases = [(chrom, alias) for chrom in chromosomes for alias in chromosome_aliases(chrom)]
+    connection.executemany(
+        """insert into temp.clinvar_chromosome_matches
+           select ?, ? where exists (
+               select 1 from clinvar_variants where chrom = ? and genome_build = ?
+           )""",
+        ((chrom, alias, alias, genome_build) for chrom, alias in aliases),
+    )
+    return connection.execute("select 1 from temp.clinvar_chromosome_matches limit 1").fetchone() is not None
 
 
-def _chrom_style_from_counts(chr_rows: int, total_rows: int) -> str:
-    if total_rows <= 0:
-        return "empty"
-    if chr_rows <= 0:
-        return "bare"
-    if chr_rows == total_rows:
-        return "chr"
-    return "mixed"
-
-
-def _chrom_match_modes(sample_chrom_style: str, clinvar_chrom_style: str) -> list[str]:
-    if sample_chrom_style in ("empty", "mixed") or clinvar_chrom_style == "mixed":
-        return ["original", "complement"]
-    if sample_chrom_style == clinvar_chrom_style:
-        return ["original"]
-    return ["complement"]
-
-
-def _chrom_match_expression(mode: str) -> str:
-    if mode == "original":
-        return "r.chrom"
-    if mode == "complement":
-        return "case when substr(r.chrom, 1, 3) = 'chr' then substr(r.chrom, 4) else 'chr' || r.chrom end"
-    raise ValueError(f"unknown chromosome match mode: {mode}")
-
-
-def _clinvar_index_direct_select_sql(
-    *,
-    chrom_expression: str,
-    extra_where: str | None = None,
-    cross_build: bool = False,
-) -> str:
+def _clinvar_index_direct_select_sql(*, cross_build: bool = False) -> str:
     match_basis = match_basis_sql_expression("r.clinvar_match_mode", cross_build=cross_build)
-    where = f"""
-              and cv.chrom = {chrom_expression}
+    where = """
+              and cv.chrom = names.reference
               and cv.pos = r.pos
               and cv.alt = r.clinvar_match_alt
               and (
@@ -551,8 +506,6 @@ def _clinvar_index_direct_select_sql(
               )
               and cv.genome_build = ?
         """
-    if extra_where is not None:
-        where += f" and {extra_where}"
     if cross_build:
         # In cross-build mode r.chrom / r.pos are the lifted coords (used by
         # the JOIN); the sample's native coords ride along on
@@ -614,6 +567,7 @@ def _clinvar_index_direct_select_sql(
                 cv.imported_at as imported_at
                 {lifted_columns_select}
             from selected_records r
+            join temp.clinvar_chromosome_matches names on names.sample = r.chrom
             cross join clinvar_variants as cv
             where 1 = 1
               {where}

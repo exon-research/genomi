@@ -452,23 +452,11 @@ class ActiveGenomeIndexReader:
             max_records=max_records,
         )
 
-    def selected_clinvar_chrom_style(
-        self,
-        connection: sqlite3.Connection,
-        *,
-        pass_only: bool,
-        max_records: int | None,
-        cross_build: bool = False,
-    ) -> str:
-        """Classify chromosome naming for the staged AGI ClinVar rows."""
-        from .clinvar import selected_clinvar_chrom_style
+    def staged_clinvar_chromosomes(self, connection: sqlite3.Connection, *, cross_build: bool) -> list[str]:
+        """Identify chromosome spellings in the selected build's staged loci."""
+        from .clinvar import staged_clinvar_chromosomes
 
-        return selected_clinvar_chrom_style(
-            connection,
-            pass_only=pass_only,
-            max_records=max_records,
-            cross_build=cross_build,
-        )
+        return staged_clinvar_chromosomes(connection, cross_build=cross_build)
 
     def populate_lifted_clinvar_match_records_table(
         self,
