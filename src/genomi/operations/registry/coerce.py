@@ -279,7 +279,9 @@ def defaults_applied_for_call(operation_name: str, params: JsonObject | None = N
 
 
 def _pgx_include_active(params: JsonObject) -> bool:
-    return bool(params.get("db") or params.get("agi_path") or (
+    if "include_active_genome_index" in params:
+        return _bool(params, "include_active_genome_index", False)
+    return bool(params.get("agi_path") or params.get("agi_id") or (
         runtime_context.agi_access_approved() and runtime_context.active_agi_record() is not None
     ))
 
@@ -340,9 +342,10 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
     if operation_name == "pharmacogenomics.review_medication" and parameter == "include_active_genome_index":
         return _pgx_include_active(params)
     if operation_name == "pharmacogenomics.review_medication" and parameter == "genome_build":
-        if not any(params.get(key) for key in ("db", "matches", "agi_path", "include_known_active_genome_indexes")):
-            if not params.get("include_active_genome_index", _pgx_include_active(params)):
-                return "GRCh38"
+        if not _pgx_include_active(params) and (
+            "include_active_genome_index" in params or not params.get("include_known_active_genome_indexes")
+        ):
+            return "GRCh38"
     if operation_name == "journal.append_entry":
         if parameter == "scope":
             from ...capabilities.journal import journal

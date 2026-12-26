@@ -59,7 +59,6 @@ from .record_research import (  # noqa: F401
 )
 from .stored_research import (  # noqa: F401
     _compact_stored_research_record,
-    _dedupe_stored_research,
     _stored_research_context,
     _stored_research_stores,
     _stored_research_targets,

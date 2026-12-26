@@ -113,8 +113,9 @@
           },
           "include_active_genome_index": {
             "type": "boolean",
+            "description": "Set false to skip sample lookups and profile-owned notes, even with a database path.",
             "x_genomi_default": {
-              "rule": "true when explicit/private active genome context is available; otherwise false",
+              "rule": "true when an approved active genome is available, otherwise false",
               "source": "contextual_default",
               "possible_values": [
                 false,

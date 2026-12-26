@@ -177,7 +177,7 @@ def _present_pgx_medication_review(result: JsonObject) -> JsonObject:
         ),
         "public_evidence": _compact_public_evidence(public_evidence),
         "sample_evidence": _compact_sample_evidence(sample_evidence),
-        "medication_review_matrix": _compact_pgx_matrix(result.get("medication_review_matrix")),
+        "medication_review_matrix": _compact_pgx_matrix(result.get("medication_review_matrix"), result.get("evidence_matrix")),
         "answer_support": _compact_answer_support(answer_support),
         "unanswered_answer_components": result.get("unanswered_answer_components") or [],
     })
@@ -520,10 +520,21 @@ _PGX_MATRIX_ROW_FIELDS = (
 )
 
 
-def _compact_pgx_matrix(value: object) -> JsonObject | None:
+def _compact_pgx_matrix(value: object, evidence_matrix: object) -> JsonObject | None:
     if not isinstance(value, dict):
         return None
     rows = [row for row in value.get("rows") or [] if isinstance(row, dict)]
+    # Stored records are already bounded by the review limit. Keep one citation
+    # per referenced ID, without copying local artifacts or capture metadata.
+    stored_ids = {key for row in rows for key in row.get("stored_research_evidence_ids") or []}
+    sources = {}
+    for item in _select(evidence_matrix, ("items",)).get("items") or []:
+        if not isinstance(item, dict) or item.get("evidence_id") not in stored_ids:
+            continue
+        citation = _select(item.get("source"), ("title", "url", "type", "store"))
+        sources[item["evidence_id"]] = _compact_shallow_scalar_dict(
+            {key: text for key, text in citation.items() if isinstance(text, str)}
+        )
     return _drop_none(
         {
             "policy_id": value.get("policy_id"),
@@ -536,7 +547,8 @@ def _compact_pgx_matrix(value: object) -> JsonObject | None:
             # What a personal reading of any row still requires; the review sets it
             # once for all rows.
             "clinical_boundary": next((row["clinical_boundary"] for row in rows if row.get("clinical_boundary")), None),
-            "rows": [_stated_fields(_select(row, _PGX_MATRIX_ROW_FIELDS)) for row in rows],
+            "stored_research_sources": sources or None,
+            "rows": [_compact_generic_value(_stated_fields(_select(row, _PGX_MATRIX_ROW_FIELDS))) for row in rows],
         }
     )
 

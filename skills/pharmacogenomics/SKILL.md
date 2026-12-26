@@ -48,7 +48,10 @@ or pharmacogene sample evidence.
 
 1. Use `pharmacogenomics.review_medication` for ordinary medication questions.
    It combines ClinPGx, FDA PGx tables, PGxDB, stored reviewed research, and
-   optional selected sample evidence in one bounded review.
+   optional selected sample evidence in one bounded review. Set
+   `include_active_genome_index=false` for a public review, including
+   when passing a database path. Personal notes require the approved
+   profile and its registered evidence store.
 2. Inspect `evidence_envelope`, `medication_review_matrix`,
    `evidence_matrix`, `target_inventory`, `answer_support`, and
    `unanswered_answer_components` before answering. Treat each

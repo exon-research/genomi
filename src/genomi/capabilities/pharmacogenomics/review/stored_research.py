@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
+from ....evidence.store.research_scope import latest_findings
 from ...research import intent_research
 from ._common import JsonObject, _compact_selected_fields, _dedupe, _normalize_gene
 
@@ -57,11 +57,12 @@ def _stored_research_context(
                 warnings.append({"store": store["scope"], "target": target, "message": str(exc)})
                 continue
             queries.append({**query, "count": int(result.get("count") or 0)})
-            for record in result.get("records") or []:
-                compact = _compact_stored_research_record(record, store=store["scope"])
-                if compact:
-                    records.append(compact)
-    records = _dedupe_stored_research(records)[: max(1, min(limit, 25))]
+            records.extend(result.get("records") or [])
+    records = [
+        compact
+        for record in latest_findings(records)
+        if (compact := _compact_stored_research_record(record))
+    ][: max(1, min(limit, 25))]
     return {
         "status": "completed" if records else "no_stored_pgx_research",
         "query_count": len(queries),
@@ -106,7 +107,7 @@ def _stored_research_targets(*, drug: str | None, gene: str | None, genes: list[
     return targets
 
 
-def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonObject:
+def _compact_stored_research_record(record: JsonObject) -> JsonObject:
     finding = record.get("finding") if isinstance(record.get("finding"), dict) else {}
     source = record.get("source") if isinstance(record.get("source"), dict) else {}
     target = record.get("target") if isinstance(record.get("target"), dict) else {}
@@ -114,7 +115,7 @@ def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonOb
     if not text:
         return {}
     return {
-        "store": store,
+        "store": record["scope"],
         "target": _compact_selected_fields(target, ("type", "drug", "gene", "topic", "genome_build")),
         "source": _compact_selected_fields(
             source,
@@ -124,23 +125,3 @@ def _compact_stored_research_record(record: JsonObject, *, store: str) -> JsonOb
         "captured_by": record.get("captured_by"),
         "captured_at": record.get("captured_at"),
     }
-
-
-def _dedupe_stored_research(records: list[JsonObject]) -> list[JsonObject]:
-    seen = set()
-    deduped = []
-    for record in records:
-        key = json.dumps(
-            {
-                "store": record.get("store"),
-                "target": record.get("target"),
-                "source": record.get("source"),
-                "finding": record.get("finding"),
-            },
-            sort_keys=True,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(record)
-    return deduped
