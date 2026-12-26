@@ -52,7 +52,15 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - Each allele contributes at most one candidate. A qualifying ClinVar record
   must be non-benign and either change the protein or carry a pathogenic
   assertion. The row uses the strongest qualifying classification, then review
-  status. Its gene, consequence and assertion come from that same record.
+  status. Its reported genes, consequences and assertion come from that
+  same record.
+- A row has a `gene` only when the record names one distinct gene. With
+  several genes, `gene_assignment` is `unresolved_multiple_clinvar_genes`.
+  `overlapping_genes` maps each reported symbol to its available GenCC
+  inheritance modes, HPO matches and gnomAD constraint metrics. These
+  annotations describe each gene. ClinVar's consequence terms apply to the
+  record as a whole. Gene order does not link a term to a gene.
+  This also applies to common pathogenic assertions.
 - If any reported frequency for that exact allele reaches
   `max_population_frequency`, the allele is excluded. This includes reports
   on benign records and stored global population frequencies. Where several
@@ -62,7 +70,7 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   `coverage.excluded_allele_counts` gives counts by reason. Common pathogenic
   variants remain visible in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
-  - `variant`, `gene`, and `genotype`. Resolved genotypes include `ploidy`
+  - `variant` and `genotype`. Resolved genotypes include `ploidy`
     and `alt_allele_count` from the call. A weak, incomplete or conflicting
     call retains the reported genotype with its `issue` and unresolved
     zygosity. Array calls lack sequencing quality metrics.
@@ -74,23 +82,25 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   - `consequence`: ClinVar's molecular consequence and its class
     (`loss_of_function`, `protein_altering`, `other`).
   - `clinvar`: classification, review status, and `review_stars` (0-4).
-  - `gene_constraint`: pLI, LOEUF, and missense Z when `gnomad-gene-constraint`
-    is installed.
+  - For a single reported gene, `gene_constraint` gives pLI, LOEUF and
+    missense Z when available. `phenotype_match` lists which supplied
+    `hpo_ids` the HPO annotations associate with that gene.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
     `single_copy_carrier_of_recessive_gene` is carrier status.
     `possible_compound_heterozygote_phase_unknown` requires distinct resolved
-    diploid heterozygotes in one gene. `other_rows_in_gene` names up to 20
-    eligible partners. `other_row_count` gives the total when there are more.
+    diploid heterozygotes each assigned to the same single gene.
+    `other_rows_in_gene` names up to 20 eligible partners.
+    `other_row_count` gives the total when there are more.
     `two_copies_homozygous` is two copies of the same variant.
-    `non_diploid_call` and `zygosity_unresolved` do not establish a pair
-    or carrier status.
-  - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
-    for the row's gene.
+    For a diploid heterozygote with several overlapping genes, the state is
+    `gene_assignment_unresolved`. This state, `non_diploid_call` and
+    `zygosity_unresolved` do not establish a pair or carrier status.
   - `predicted_effect`: a computational prediction when a predictor is
     connected; `coverage.predicted_effect` says whether one is.
 - `review_tier` groups rows by the kind of evidence they have, strongest
-  first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
-  is a reading order, not a probability.
+  first. `row_order` lists the tiers and the ordering keys inside a tier.
+  `rank` indicates reading order. Annotations in `overlapping_genes` do not
+  affect ranking or count toward `genes_with_more_than_one_candidate`.
 - To expand a limited list, run `list_remaining_candidates` from
   `evidence_envelope.next_actions` in the same approved context. Its parameters
   keep the original frequency cutoff, phenotype terms and quality thresholds.
@@ -138,12 +148,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 ## Answering
 
 Present candidates as a short list of rows worth a closer look, each with the
-evidence that put it there and what is missing. Say "carrier" for a single
-copy in a recessive gene. Never describe two variants in one gene as affecting
-both copies unless phase is established outside Genomi. A row with a ClinVar
-pathogenic assertion, and any secondary finding, needs confirmation by a
-clinical-grade test before anyone acts on it; say so, and say it more firmly
-when `call_confidence` is not `confident`.
+evidence that put it there and what is missing. In triage, say "carrier" only
+for `single_copy_carrier_of_recessive_gene`. Never describe two variants in one
+gene as affecting both copies unless phase is established outside Genomi.
+Any ClinVar pathogenic assertion or secondary finding needs confirmation by
+a clinical-grade test before anyone acts on it. Emphasize this when
+`call_confidence` is not `confident`.
 
 When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted

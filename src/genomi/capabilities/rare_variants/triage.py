@@ -58,12 +58,13 @@ SINGLE_COPY_DOMINANT = "single_copy_in_dominant_gene"
 SINGLE_COPY_X_LINKED = "single_copy_in_x_linked_gene"
 SINGLE_COPY_MIXED = "single_copy_in_gene_with_dominant_and_recessive_conditions"
 SINGLE_COPY_UNKNOWN = "single_copy_gene_inheritance_not_available"
+GENE_ASSIGNMENT_UNRESOLVED = "gene_assignment_unresolved"
 CARRIER = "single_copy_carrier_of_recessive_gene"
 ZYGOSITY_UNRESOLVED = "zygosity_unresolved"
 _INHERITANCE_FIT_ORDER = (
     (HOMOZYGOUS, SINGLE_COPY_DOMINANT, SINGLE_COPY_X_LINKED),
     (POSSIBLE_COMPOUND_HETEROZYGOTE,),
-    (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN, NON_DIPLOID),
+    (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN, GENE_ASSIGNMENT_UNRESOLVED, NON_DIPLOID),
     (CARRIER,),
     (ZYGOSITY_UNRESOLVED,),
 )
@@ -148,31 +149,12 @@ def triage_candidates(
     for row in reviewed:
         row["genotype"] = genotypes[allele_by_row_id[row["row_id"]]]
 
-    genes = sorted({row["gene"] for row in candidates if row.get("gene")})
-    constraint = gene_constraint.constraint_by_gene(genes)
-    inheritance_modes = gene_context.inheritance_modes_by_gene(genes)
-    matched_hpo_ids = gene_context.matched_hpo_ids_by_gene(genes, hpo_ids) if hpo_ids else {}
+    optional_libraries = _annotate_genes(candidates, common_listed, hpo_ids)
     effects = predicted_effect.predicted_effects_for_alleles(
         sorted(allele_by_row_id[row["row_id"]] for row in candidates), genome_build=clinvar_build
     )
 
-    partners: dict[str, list[str]] = {}
     for row in candidates:
-        if row.get("gene") and observed.diploid_heterozygote(row["genotype"]):
-            partners.setdefault(row["gene"], []).append(row["row_id"])
-    for row in candidates:
-        gene = row.get("gene")
-        if constraint and gene in constraint:
-            row["gene_constraint"] = constraint[gene]
-        row["inheritance_fit"] = _inheritance_fit(row, partners.get(gene, []), (inheritance_modes or {}).get(gene))
-        if hpo_ids and matched_hpo_ids is not None:
-            matched = matched_hpo_ids.get(gene, [])
-            row["phenotype_match"] = {
-                "matched_hpo_ids": matched,
-                "matched_count": len(matched),
-                "supplied_count": len(hpo_ids),
-                "source": "HPO gene annotations",
-            }
         effect = (effects or {}).get(allele_by_row_id[row["row_id"]])
         if effect:
             row["predicted_effect"] = dict(effect)
@@ -253,6 +235,8 @@ def triage_candidates(
             guidance.append("pathogenic_assertion_observed:recommend_clinical_confirmation_before_acting")
         else:
             guidance.append("no_reviewed_pathogenic_assertion_among_candidates:present_rows_as_leads_not_findings")
+        if any("overlapping_genes" in row for row in listed + common_listed):
+            guidance.append("multiple_overlapping_genes:do_not_assign_the_consequence_to_a_specific_gene")
         if any(row["inheritance_fit"]["state"] == POSSIBLE_COMPOUND_HETEROZYGOTE for row in listed):
             guidance.append("two_variants_in_one_gene_phase_unknown:do_not_state_both_gene_copies_affected")
         if any(row["rarity"]["state"] == FREQUENCY_NOT_REPORTED for row in listed):
@@ -279,14 +263,8 @@ def triage_candidates(
             next_actions=next_actions,
             **envelope_fields,
         )
-    optional_libraries = [
-        (gene_constraint.LIBRARY_ID, "gnomad_gene_constraint", constraint),
-        ("gencc", "gencc", inheritance_modes),
-    ]
-    if hpo_ids:
-        optional_libraries.append(("hpo", "hpo_gene_annotations", matched_hpo_ids))
-    for library, source, answer in optional_libraries:
-        if answer is None:
+    for library, source, available in optional_libraries:
+        if not available:
             _env.note_missing_library(envelope, library_manager.status(library))
         else:
             envelope["coverage"]["libraries"].append({"library": library, "state": "installed"})
@@ -343,6 +321,12 @@ def _select_candidates(
             if consequence.get("class") not in {observed.LOSS_OF_FUNCTION, observed.PROTEIN_ALTERING}:
                 rejected[allele] = "no_protein_altering_consequence_and_no_pathogenic_assertion"
                 continue
+        # The last tie-break compares the entire match, including GENEINFO.
+        # Permuting its tokens must not select a different record for this allele.
+        gene_info = record.get("gene_info") or ""
+        if "|" in gene_info:
+            ordered = "|".join(sorted(gene_info.split("|")))
+            match = {**match, "clinvar": {**record, "gene_info": ordered}}
         best[allele] = observed.preferred_match(best.get(allele), match)
     excluded = Counter(reason for allele, reason in rejected.items() if allele not in best)
     return best, excluded, build
@@ -352,12 +336,14 @@ def _evidence_row(
     match: JsonObject, reports: list[JsonObject], stored_frequencies: list[JsonObject], max_population_frequency: float
 ) -> JsonObject:
     identity = observed.variant_identity(match)
-    genes = observed.gene_symbols(match["clinvar"].get("gene_info"))
+    genes = [gene for gene in observed.gene_symbols(match["clinvar"].get("gene_info")) if gene != "."]
     row: JsonObject = {"row_id": observed.row_id(identity), "variant": identity}
-    if genes:
-        row["gene"] = genes[0]
-    if len(genes) > 1:
-        row["overlapping_genes"] = genes[1:]
+    if len(genes) == 1:
+        row["gene"], = genes
+    elif genes:
+        # The record lists molecular consequences and genes independently.
+        row["gene_assignment"] = "unresolved_multiple_clinvar_genes"
+        row["overlapping_genes"] = {gene: {} for gene in genes}
     row["rarity"] = _rarity(
         [
             *observed.clinvar_reported_frequencies(reports),
@@ -387,6 +373,60 @@ def _rarity(frequencies: list[JsonObject], max_population_frequency: float) -> J
     }
 
 
+def _annotate_genes(
+    candidates: list[JsonObject], common: list[JsonObject], hpo_ids: list[str]
+) -> list[tuple[str, str, bool]]:
+    """Keep overlap annotations separate from the evidence used to rank or pair alleles."""
+
+    overlaps = [
+        (gene, context)
+        for row in candidates + common
+        for gene, context in row.get("overlapping_genes", {}).items()
+    ]
+    targets = [(row["gene"], row) for row in candidates if "gene" in row] + overlaps
+    genes = sorted({gene for gene, _ in targets})
+    constraint = gene_constraint.constraint_by_gene(genes)
+    inheritance_modes = gene_context.inheritance_modes_by_gene(genes)
+    matched_hpo_ids = gene_context.matched_hpo_ids_by_gene(genes, hpo_ids) if hpo_ids else {}
+
+    for gene, target in targets:
+        if constraint and gene in constraint:
+            target["gene_constraint"] = constraint[gene]
+        if hpo_ids and matched_hpo_ids is not None:
+            matched = matched_hpo_ids.get(gene, [])
+            target["phenotype_match"] = {
+                "matched_hpo_ids": matched,
+                "matched_count": len(matched),
+                "supplied_count": len(hpo_ids),
+                "source": "HPO gene annotations",
+            }
+    modes_by_gene = inheritance_modes or {}
+    for gene, context in overlaps:
+        _add_inheritance_evidence(context, modes_by_gene.get(gene))
+
+    partners: dict[str, list[str]] = {}
+    for row in candidates:
+        if row.get("gene") and observed.diploid_heterozygote(row["genotype"]):
+            partners.setdefault(row["gene"], []).append(row["row_id"])
+    for row in candidates:
+        gene = row.get("gene")
+        row["inheritance_fit"] = _inheritance_fit(row, partners.get(gene, []), modes_by_gene.get(gene))
+
+    optional_libraries = [
+        (gene_constraint.LIBRARY_ID, "gnomad_gene_constraint", constraint is not None),
+        ("gencc", "gencc", inheritance_modes is not None),
+    ]
+    if hpo_ids:
+        optional_libraries.append(("hpo", "hpo_gene_annotations", matched_hpo_ids is not None))
+    return optional_libraries
+
+
+def _add_inheritance_evidence(target: JsonObject, modes: list[str] | None) -> None:
+    if modes:
+        target["gene_inheritance_modes"] = modes
+        target["inheritance_source"] = "GenCC"
+
+
 def _inheritance_fit(row: JsonObject, partners: list[str], modes: list[str] | None) -> JsonObject:
     genotype = row["genotype"]
     dominant = bool(modes) and bool({"autosomal_dominant", "semidominant"}.intersection(modes))
@@ -398,6 +438,8 @@ def _inheritance_fit(row: JsonObject, partners: list[str], modes: list[str] | No
         fit["state"] = NON_DIPLOID
     elif genotype["zygosity"] == "homozygous":
         fit["state"] = HOMOZYGOUS
+    elif "overlapping_genes" in row:
+        fit["state"] = GENE_ASSIGNMENT_UNRESOLVED
     elif len(partners) > 1:
         others = [key for key in partners[:PARTNER_ROW_LIMIT + 1] if key != row["row_id"]]
         fit.update({"state": POSSIBLE_COMPOUND_HETEROZYGOTE, "phase": "unknown",
@@ -414,9 +456,7 @@ def _inheritance_fit(row: JsonObject, partners: list[str], modes: list[str] | No
         fit["state"] = SINGLE_COPY_X_LINKED
     else:
         fit["state"] = SINGLE_COPY_UNKNOWN
-    if modes:
-        fit["gene_inheritance_modes"] = modes
-        fit["inheritance_source"] = "GenCC"
+    _add_inheritance_evidence(fit, modes)
     return fit
 
 
