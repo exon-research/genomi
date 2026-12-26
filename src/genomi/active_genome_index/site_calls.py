@@ -15,7 +15,7 @@ from functools import lru_cache
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from .anchor_calls import AnchorCall, phase_set, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, phase_set
 from .event_masks import EventMasks
 from .observations import normalize_allele
 from .intervals import covering_sql, panel_span_join
@@ -175,7 +175,7 @@ def classify_site_calls(
         finally:
             connection.execute("drop table if exists _agi_site_call_sites")
     for (index, _sample), group in duplicates.items():
-        if reconcile_calls(group) is None:
+        if calls_conflict(group):
             conflicts.add(index)
     # A spanning deletion cannot produce an interior call or support
     # reference inference from an overlapping block.

@@ -133,6 +133,48 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             match["sample_call"]["record_offset"], records[0]["record_offset"]
         )
 
+    def test_shifted_substitution_keeps_passing_conflicts_at_both_anchors(self):
+        samples = []
+        release = []
+        for pos, alt, gt, ft in (
+            (100, "A", "1/1", "PASS"),
+            (200, "G", "0/0", "PASS"),
+            (300, "G", "0/1", "PASS"),
+            (400, "A", "1/1", "LowDP"),
+            (500, "G", "0/0", "LowDP"),
+        ):
+            samples.append((pos, "ATC", "AGC", "1/1", "PASS"))
+            samples.append((pos + 1, "T", alt, gt, ft))
+            release.append((pos + 1, "T", "G", pos))
+        self.prepare(samples, release)
+        result = self.tool(QUERY, include_trimmed_sample_alleles=True)
+        rows = {
+            row["sample_call"]["pos"]: row.get("locus_issue")
+            for row in result["match_records"]
+            if row["match_basis"] == "trimmed_sample_allele"
+        }
+        self.assertEqual(
+            rows,
+            {
+                100: "conflicting_genotypes",
+                200: "conflicting_genotypes",
+                300: "conflicting_genotypes",
+                400: None,
+                500: None,
+            },
+        )
+
+    def test_two_equivalent_padded_calls_stay_distinct_without_claiming_a_conflict(self):
+        self.prepare(
+            [(100, "GCA", "ACA", "1/1", "PASS"), (100, "GC", "AC", "1/1", "PASS")],
+            [(100, "G", "A", 12)],
+        )
+        rows = self.tool(QUERY, include_trimmed_sample_alleles=True)["match_records"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["sample_call"]["ref"] for row in rows}, {"GCA", "GC"})
+        self.assertEqual({row["sample_padding"]["right_bases"] for row in rows}, {1, 2})
+        self.assertTrue(all(row.get("locus_issue") is None for row in rows))
+
     def test_liftover_cannot_silently_drop_the_requested_comparison(self):
         self.prepare(
             [(201, "CG", "CA", "0/1", "PASS")], [(202, "G", "A", 12)], build="GRCh37"

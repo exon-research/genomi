@@ -27,6 +27,39 @@ def phase_set(genotype: str, sample: dict[str, str]) -> str | None:
     return None if value == "." else value
 
 
+def calls_conflict(calls: list[AnchorCall]) -> bool:
+    """Compare GTs at one anchor without treating matching padding as a conflict.
+
+    When REF lengths differ, require identical whole genotypes after extending
+    each carried allele with known unchanged bases. This check cannot supply
+    a merged genotype or infer phase, and never fills unsequenced bases.
+    """
+    if reconcile_calls(calls) is not None:
+        return False
+    refs = {call.ref for call in calls if call.ref}
+    if len(refs) < 2:
+        return True
+    ref = max(refs, key=len)
+    if set(ref) - set("ACGT"):
+        return True
+    expected = None
+    phased = {}
+    for call in calls:
+        if not call.ref or not ref.startswith(call.ref) or not call.bases:
+            return True
+        suffix = ref[len(call.ref):]
+        if any(not base or set(base) - set("ACGT") for base in call.bases):
+            return True
+        bases = tuple(base + suffix for base in call.bases)
+        if call.phase_set is not None and phased.setdefault(call.phase_set, bases) != bases:
+            return True
+        genotype = sorted(bases)
+        if expected is not None and expected != genotype:
+            return True
+        expected = genotype
+    return False
+
+
 def reconcile_calls(calls: list[AnchorCall]) -> tuple[str, ...] | None:
     """Return the unphased genotype, or abstain on incompatible observations.
 

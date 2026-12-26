@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from ...active_genome_index.filtering import is_passing_call
 from ...clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE as MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
     MATCH_BASIS_EXACT_ALLELE as MATCH_BASIS_EXACT_ALLELE,
@@ -245,18 +246,21 @@ def _write_clinvar_match_rows(
             inferred_clinvar_allele=inferred_clinvar_allele,
             liftover=liftover,
         )
+        shifted_issue = None
         if row["match_basis"] == MATCH_BASIS_TRIMMED_SAMPLE:
-            # Resolve conflicts and support at the actual indexed observation,
-            # not at the shortened reference record's potentially shifted anchor.
+            # Keep the raw call as the evidence. A second observation can
+            # disagree at a shifted anchor without covering the original POS.
             allele = sample_variant
             left = int(row["pos"]) - int(allele["pos"])
+            if left:
+                shifted_issue = _shifted_locus_issue(panel, row)
             payload["match_provenance"]["sample_padding"] = {
                 "left_bases": left,
                 "right_bases": len(allele["ref"]) - len(row["ref"]) - left,
             }
         else:
             allele = candidate_allele_from_match(payload, sample_variant)
-        if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"]):
+        if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"]) or shifted_issue:
             payload["match_provenance"]["locus_issue"] = issue
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
         written_records += 1
@@ -265,6 +269,23 @@ def _write_clinvar_match_rows(
         "matched_alleles": len(matched_batch_ids),
         "written_records": written_records,
     }
+
+
+def _shifted_locus_issue(panel: LocusResolver, row: sqlite3.Row) -> str | None:
+    """A single padded genotype need not project all its other ALTs to a base."""
+    support = panel.resolve_locus_genotype(row["sample_chrom"], row["pos"], row["ref"], row["alt"])
+    site = support["sample_observation"]
+    if site.get("alt_allele_count"):
+        return None
+    if support.get("matched_records_truncated"):
+        return site.get("site_status") or "locus_records_truncated"
+    passing = [
+        r for r in support["matched_records"]
+        if r.get("sample_index") == row["sample_index"] and is_passing_call(r.get("filter"), r.get("sample"))
+    ]
+    if len(passing) > 1:
+        return site.get("site_status") or "unresolved_sample_call"
+    return None
 
 
 def _copy_prefixed_record_field(sample: dict[str, Any], record: dict[str, Any], prefix: str, field: str) -> None:

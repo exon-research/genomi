@@ -163,3 +163,43 @@ def test_only_measured_eligible_rows_can_contribute_to_a_merged_call(read_calls,
     assert weak["support_status"] in {"weak", "unknown"}
     assert weak["site_observation"]["allele_bases"] == ["A", "G"]
     assert weak["accepted_report_evidence_classes"] == []
+
+
+@pytest.mark.parametrize("inner,gt", [
+    ("G", "0/0"), ("A", "1/1"), ("G", "1/1"), ("G", "0|1"),
+])
+def test_projected_substitution_checks_explicit_anchor_calls(read_calls, inner, gt):
+    reader = read_calls((100, "ATC", "AGC", "1|0:24:44:28"), (101, "T", inner, f"{gt}:25:70:28"))
+    assert_conflict(reader.resolve_locus_genotype("1", 101, "T", "G"))
+
+
+def test_zero_copy_neighbor_does_not_conflict_with_an_independent_base(read_calls):
+    reader = read_calls((100, "ATC", "AGC", "0/1:24:44:28"), (101, "T", "G", "0/0:25:70:28"))
+    other = reader.resolve_locus_genotype("1", 102, "C", "A")
+    assert other["sample_observation"]["alt_allele_count"] == 0
+
+
+@pytest.mark.parametrize("first,second", [
+    (("GCA", "ACA"), ("GC", "AC")),
+    (("GC", "AC"), ("G", "A")),
+    (("GCT", "GT"), ("GC", "G")),
+    (("GCT", "GACT"), ("G", "GA")),
+])
+def test_compatibly_padded_aliases_do_not_rewrite_called_copies(read_calls, first, second):
+    reader = read_calls((100, *first, "0/1:30:70:."), (100, *second, "1/0:20:70:."))
+    assert reader.classify_site_calls([("1", 100)])[0]["state"] == "called"
+    for ref, alt in (first, second):
+        support = reader.resolve_locus_genotype("1", 100, ref, alt)
+        assert support["support_status"] == "supported"
+        assert sorted(support["sample_observation"]["allele_bases"]) == sorted([ref, alt])
+        assert support["sample_observation"]["alt_allele_count"] == 1
+
+
+@pytest.mark.parametrize("ref,alt,gt", [
+    ("G", "A", "0/0"), ("G", "A", "1/1"), ("G", "A", "1|0"),
+    ("GC", "TC", "0/1"), ("GT", "AT", "0/1"), ("T", "A", "0/1"),
+])
+def test_different_references_never_repair_a_contradiction(read_calls, ref, alt, gt):
+    reader = read_calls((100, "GCA", "ACA", "0|1:30:70:7"), (100, ref, alt, f"{gt}:20:70:7"))
+    assert reader.classify_site_calls([("1", 100)])[0]["state"] == "conflicting_calls"
+    assert_conflict(reader.resolve_locus_genotype("1", 100, "GCA", "ACA"))

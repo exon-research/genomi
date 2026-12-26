@@ -9,7 +9,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
 from .allele_depths import allele_depth_evidence
-from .anchor_calls import AnchorCall, phase_set, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, phase_set, reconcile_calls
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -135,7 +135,7 @@ def resolve_locus_genotype_from_records(
             # Even an unmeasured passing GT can contradict a claim. Only
             # independently qualified variants can contribute new copies.
             calls = [call for _, call in observations]
-            if reconcile_calls(calls) is None:
+            if calls_conflict(calls):
                 return _conflicting_calls(records, calls)
             eligible = [
                 call for row, call in observations if row.get("is_variant")
@@ -181,6 +181,12 @@ def resolve_locus_genotype_from_records(
             and int(other["pos"]) < pos <= int(other["end"])
             for other in records
         ):
+            # Distinguish contradictory substitutions from an overlap whose
+            # lengths, copy number or phase cannot be resolved.
+            if len(ref) == len(alt) == 1:
+                conflict = _projection_conflict(records, record, pos, ref, substitutions_only=True)
+                if conflict:
+                    return conflict
             return _unresolved_complex_projection(
                 record, records,
                 _site_observation(
@@ -383,11 +389,15 @@ def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -
 
 def _projection_conflict(
     records: list[dict[str, Any]], selected: dict[str, Any], pos: int, ref: str,
+    *, substitutions_only: bool = False,
 ) -> dict[str, Any] | None:
     """Independent overlapping substitutions must agree on the whole projected GT."""
     calls = []
     for row in records:
-        if (not row.get("is_variant") or row.get("sample_index") != selected.get("sample_index")
+        # PASS 0/0 is stored as a reference block. Only the explicit anchor
+        # has a known REF base without an external sequence.
+        anchored_ref = row.get("pos") == pos and is_reference_block_record(row)
+        if (not (row.get("is_variant") or anchored_ref) or row.get("sample_index") != selected.get("sample_index")
                 or not row["pos"] <= pos <= row["end"]
                 or not is_passing_call(row.get("filter"), row.get("sample"))):
             continue
@@ -397,6 +407,8 @@ def _projection_conflict(
         bases = _project_genotype_bases_at_locus(
             row["genotype"], row["ref"], row["alts"], record_pos=row["pos"], target_pos=pos
         )
+        if substitutions_only and "-" in bases:
+            return None
         if not bases:
             return _unresolved_complex_projection(
                 row, records,
