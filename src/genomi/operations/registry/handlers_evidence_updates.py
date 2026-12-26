@@ -6,7 +6,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, Ac
 from ...capabilities.evidence_updates import operations as evidence_update_operations
 from ...capabilities.evidence_updates import snapshot_store
 from ...runtime.paths import CLINVAR_MATCHES_NAME
-from .agi_access import open_agi, resolve_agi_record
+from .agi_access import approved_agi_record, open_agi
 from .coerce import _int, _optional_str, _path, _str, _with_context
 from .errors import JsonObject, OperationError
 
@@ -58,7 +58,7 @@ def _approved_genome_reading_inputs(
 
     reader = open_agi(need=need, action=action, params=params)
     reader.ensure_ready()
-    agi_record = resolve_agi_record(params, require_approved=True) or {}
+    agi_record = approved_agi_record(params, reader)
     agi_work_dir = agi_record.get("work_dir")
     if not agi_work_dir:
         raise OperationError(
@@ -67,7 +67,7 @@ def _approved_genome_reading_inputs(
         )
     # ClinVar is read from this genome's own evidence store and the installed library only.
     resolved = _with_context(
-        {key: params[key] for key in ("agi_path", "agi_id") if params.get(key)},
+        {"agi_id": agi_record["agi_id"]},
         db=True,
         matches=True,
         genome_build=True,
@@ -75,6 +75,7 @@ def _approved_genome_reading_inputs(
     )
     return reader, {
         "store": snapshot_store.store_path(agi_work_dir),
+        "agi_id": agi_record["agi_id"],
         "agi_snapshot_id": reader.verified_snapshot_id or agi_record.get("agi_snapshot_id"),
         "evidence_db": _path(resolved, "db"),
         "matches": Path(str(resolved.get("matches") or Path(str(agi_work_dir)) / CLINVAR_MATCHES_NAME)),

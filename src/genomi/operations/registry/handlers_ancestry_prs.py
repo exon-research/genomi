@@ -22,7 +22,7 @@ from ...capabilities.prs.term_export import TermExport, TermExportError
 from ...capabilities.prs.term_paging import InvalidTermCursor, validate_cursor
 from ...evidence import envelope as evidence_envelope
 from ...runtime.libraries import manager as library_manager
-from .agi_access import approved_agi_id, open_agi
+from .agi_access import approved_agi_record, open_agi
 from .coerce import (
     _bool,
     _int,
@@ -65,7 +65,7 @@ def _ancestry_check_sample_overlap(params: JsonObject) -> JsonObject:
         return missing
     return ancestry_overlap.check_sample_overlap(
         agi_reader,
-        agi_id=approved_agi_id(params, agi_reader),
+        agi_id=approved_agi_record(params, agi_reader)["agi_id"],
         genome_build=genome_build,
     )
 
@@ -289,7 +289,7 @@ def _score_publication(params: JsonObject, agi_reader: ActiveGenomeIndexReader):
         targets = session_read_targets()
         if targets:
             raise outside_read_targets(targets)
-        approved_agi_id(params, agi_reader)
+        approved_agi_record(params, agi_reader)
         yield
 
 
@@ -313,7 +313,7 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
         )
         return prs_scorer.check_score_overlap(
             agi_reader,
-            agi_id=approved_agi_id(params, agi_reader),
+            agi_id=approved_agi_record(params, agi_reader)["agi_id"],
             term_status=term_status,
             order_by=order_by,
             offset=offset,
@@ -341,7 +341,7 @@ def _prs_calculate_score(params: JsonObject) -> JsonObject:
     agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="calculating a polygenic score from local Active Genome Index artifacts", params=params)
     return prs_scorer.calculate_score(
         agi_reader,
-        agi_id=approved_agi_id(params, agi_reader),
+        agi_id=approved_agi_record(params, agi_reader)["agi_id"],
         pgs_id=_optional_str(params, "pgs_id"),
         score_dir=_optional_path(params, "score_dir"),
         genome_build=_private_build(agi_reader, params),

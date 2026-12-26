@@ -166,6 +166,38 @@ class LongitudinalResearchTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
         self.assertEqual(result["tracked_sources"], ["clinvar"])
 
+    def test_saved_comparison_tracks_profile_and_baseline_across_later_readings(self):
+        other = self.parse(fx.OTHER_GENOME)
+        first = self.tool(fx.COMPARE, agi_path=self.agi["agi_path"])
+        record, = first["evidence_envelope"]["next_actions"]
+        self.assertEqual(record["operation"], fx.RECORD)
+        baseline = self.tool(record["operation"], **record["params"])
+        compare, = (a for a in baseline["evidence_envelope"]["next_actions"] if a["operation"] == fx.COMPARE)
+        self.assertEqual(compare["params"], {
+            "source": "clinvar", "agi_id": self.agi["agi_id"],
+            "finding_snapshot_id": baseline["finding_snapshot"]["finding_snapshot_id"],
+        })
+        self.install_later_release()
+        page = self.tool(fx.COMPARE, **compare["params"], min_depth=21, limit=1)
+        following, = page["evidence_envelope"]["next_actions"]
+        page2 = self.tool(following["operation"], **following["params"])
+        self.assertEqual(page2["earlier_snapshot"], page["earlier_snapshot"])
+        self.assertEqual(page2["current_call_thresholds"]["min_depth"], 21)
+        self.assertEqual(page2["reclassified"][0]["clinvar_id"], "9002000")
+        save_new, = page2["evidence_envelope"]["next_actions"]
+        updated = self.tool(save_new["operation"], **save_new["params"])
+        self.assertEqual(updated["finding_snapshot"]["library_version"], "2026-02-02")
+        self.assertEqual(self.tool(fx.COMPARE)["comparison_state"], "no_earlier_snapshot")
+        self.assertEqual(self.tool(fx.COMPARE, agi_id=other["agi_id"])["comparison_state"], "no_earlier_snapshot")
+        self.assertEqual(self.tool(fx.COMPARE, agi_id=self.agi["agi_id"])["comparison_state"],
+                         "library_unchanged_since_snapshot")
+        against_first = self.tool(compare["operation"], **compare["params"])
+        self.assertEqual(against_first["earlier_snapshot"]["library_version"], "2026-01-05")
+        self.assertEqual(against_first["comparison_state"], "changes_found")
+        self.tool("active_genome_index.revoke_access", agi_id=self.agi["agi_id"])
+        denied = self.tool(save_new["operation"], error=True, **save_new["params"])
+        self.assertEqual(denied["error"], "active_genome_index_approval_required")
+
     def test_bound_continuation(self):
         self.tool(fx.RECORD)
         self.install_later_release()

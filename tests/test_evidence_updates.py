@@ -167,7 +167,8 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
         self.assertEqual(envelope["coverage"]["libraries"], [{"library": "clinvar-grch38", "state": "installed"}])
         self.assertEqual(
             envelope["next_actions"],
-            [{"action": "record_finding_snapshot", "operation": RECORD, "params": {"source": "clinvar"}}],
+            [{"action": "record_finding_snapshot", "operation": RECORD,
+              "params": {"source": "clinvar", "agi_id": runtime_context.active_agi_record()["agi_id"]}}],
         )
 
     def test_compare_before_any_snapshot_is_its_own_state(self) -> None:
@@ -259,15 +260,10 @@ class ClinVarRefreshComparisonTests(EvidenceUpdateTestCase):
 
         self.assertEqual(latest["comparison_state"], "library_unchanged_since_snapshot")
         self.assertEqual([snapshot["finding_snapshot_id"] for snapshot in latest["other_finding_snapshots"]], [older_id])
-        self.assertIn(
-            {
-                "action": "compare_finding_snapshot",
-                "operation": COMPARE,
-                "params": {"source": "clinvar", "finding_snapshot_id": older_id},
-            },
-            latest["evidence_envelope"]["next_actions"],
-        )
-        against_older = call_operation(COMPARE, {"finding_snapshot_id": older_id})
+        comparison, = (a for a in latest["evidence_envelope"]["next_actions"] if a["operation"] == COMPARE)
+        self.assertEqual(comparison["params"]["finding_snapshot_id"], older_id)
+        self.assertEqual(comparison["params"]["agi_id"], runtime_context.active_agi_record()["agi_id"])
+        against_older = call_operation(comparison["operation"], comparison["params"])
         self.assertEqual(against_older["comparison_state"], "changes_found")
         self.assertEqual(against_older["earlier_snapshot"]["library_version"], "2026-01-05")
         self.assertEqual(against_older["current_reading"]["library_version"], "2026-02-02")

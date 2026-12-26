@@ -7,17 +7,15 @@ from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
-from ...runtime.libraries import manager as library_manager
 from ..clinvar.carried_classifications import read_carried_classifications, release_date
-from . import clinvar_changes, snapshot_store
+from . import actions, clinvar_changes, snapshot_store
+from .actions import COMPARE_OPERATION, RECORD_OPERATION
 from .comparison_scope import comparison_gap, page_position
 from .sample_support import attach_current_support, call_thresholds
 
 JsonObject = dict[str, Any]
 
 CAPABILITY_ID = "evidence-updates"
-RECORD_OPERATION = "evidence_updates.record_finding_snapshot"
-COMPARE_OPERATION = "evidence_updates.compare_finding_snapshot"
 
 CLINVAR_SOURCE = "clinvar"
 TRACKED_SOURCES = (CLINVAR_SOURCE,)
@@ -55,6 +53,7 @@ def record_finding_snapshot(
     reader: ActiveGenomeIndexReader,
     *,
     source: str,
+    agi_id: str,
     store: Path,
     agi_snapshot_id: str | None,
     evidence_db: Path,
@@ -104,7 +103,7 @@ def record_finding_snapshot(
     envelope_fields = context.envelope_fields(
         reading,
         observations={"snapshot_state": snapshot_state, "finding_count": len(classifications)},
-        next_actions=[_refresh_action(reading["library"]), _compare_action(source)],
+        next_actions=[actions.refresh_library(reading["library"]), actions.compare(agi_id, source, snapshot["finding_snapshot_id"])],
     )
     if classifications:
         result["evidence_envelope"] = _env.evidence_present(
@@ -124,6 +123,7 @@ def compare_finding_snapshot(
     reader: ActiveGenomeIndexReader,
     *,
     source: str,
+    agi_id: str,
     store: Path,
     agi_snapshot_id: str | None,
     evidence_db: Path,
@@ -165,7 +165,7 @@ def compare_finding_snapshot(
             **context.envelope_fields(
                 reading,
                 observations={"comparison_state": NO_EARLIER_SNAPSHOT},
-                next_actions=[_record_action(source)],
+                next_actions=[actions.record(agi_id, source)],
             ),
         )
         return result
@@ -199,8 +199,8 @@ def compare_finding_snapshot(
                 reading,
                 observations={"comparison_state": LIBRARY_UNCHANGED},
                 next_actions=[
-                    _refresh_action(reading["library"]),
-                    *_compare_older_version_actions(source, reading, other_snapshots),
+                    actions.refresh_library(reading["library"]),
+                    *actions.previous_release(agi_id, source, reading, other_snapshots, limit),
                 ],
             ),
         )
@@ -222,16 +222,11 @@ def compare_finding_snapshot(
     changed = sum(counts[kind] for kind in clinvar_changes.CHANGE_KINDS)
     next_actions = []
     if comparison["truncated_change_lists"]:
-        next_actions.append({
-            "action": "read_next_change_page",
-            "operation": COMPARE_OPERATION,
-            "params": {
-                "source": source, "finding_snapshot_id": snapshot_id, "limit": limit,
-                "cursor": next_cursor or position()[1], **call_thresholds(),
-            },
-        })
+        next_actions.append(actions.compare(
+            agi_id, source, snapshot_id, limit=limit, cursor=next_cursor or position()[1],
+        ))
     elif changed:
-        next_actions.append(_record_action(source))
+        next_actions.append(actions.record(agi_id, source))
     agi_changed = earlier.get("agi_snapshot_id") != agi_snapshot_id
     comparison_state = CHANGES_FOUND if changed else NO_CHANGES_FOUND
     result = context.result(
@@ -244,12 +239,9 @@ def compare_finding_snapshot(
     )
     envelope_fields = context.envelope_fields(
         reading,
-        observations={
-            "comparison_state": comparison_state,
-            "changed_finding_count": changed,
-            "pathogenic_classification_change_count": comparison["pathogenic_classification_change_count"],
-            "active_genome_index_changed_since_snapshot": agi_changed,
-        },
+        # The comparison state, sample change and classification counts
+        # already have dedicated result fields. Only the total is derived.
+        observations={"changed_finding_count": changed},
         next_actions=next_actions,
     )
     guidance = []
@@ -306,7 +298,7 @@ class _CallContext:
             evidence_envelope=_env.not_assessed(
                 reason=reason,
                 guidance=["incomparable_reading:verify_release_and_allele_identity_before_comparing"],
-                **self.envelope_fields(reading, observations=observations, next_actions=[_refresh_action(reading["library"])]),
+                **self.envelope_fields(reading, observations=observations, next_actions=[actions.refresh_library(reading["library"])]),
             ),
         )
 
@@ -392,7 +384,7 @@ def _current_reading(
             **context.envelope_fields(
                 reading,
                 observations={"status": "library_version_unavailable"},
-                next_actions=[_refresh_action(reading["library"])],
+                next_actions=[actions.refresh_library(reading["library"])],
             ),
         )
         return result
@@ -421,36 +413,3 @@ def _same_reading(snapshot: JsonObject, reading: JsonObject, agi_snapshot_id: st
 
 def _snapshot_facts(snapshot: JsonObject) -> JsonObject:
     return {key: snapshot[key] for key in _SNAPSHOT_FACTS if snapshot.get(key) is not None}
-
-
-def _refresh_action(library: str) -> JsonObject:
-    return {
-        "action": "refresh_library",
-        "library": library,
-        "operation": "genomi.install",
-        "params": {"libraries": library},
-        "install_command": library_manager.install_command([library]),
-    }
-
-
-def _record_action(source: str) -> JsonObject:
-    return {"action": "record_finding_snapshot", "operation": RECORD_OPERATION, "params": {"source": source}}
-
-
-def _compare_older_version_actions(source: str, reading: JsonObject, snapshots: list[JsonObject]) -> list[JsonObject]:
-    """Compare against the most recent snapshot read from a different library version, when one is recorded."""
-
-    for snapshot in snapshots:
-        if (snapshot["library"], snapshot["library_version"]) != (reading["library"], reading["library_version"]):
-            return [
-                {
-                    "action": "compare_finding_snapshot",
-                    "operation": COMPARE_OPERATION,
-                    "params": {"source": source, "finding_snapshot_id": snapshot["finding_snapshot_id"]},
-                }
-            ]
-    return []
-
-
-def _compare_action(source: str) -> JsonObject:
-    return {"action": "compare_finding_snapshot", "operation": COMPARE_OPERATION, "params": {"source": source}}

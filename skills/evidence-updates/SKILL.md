@@ -29,9 +29,11 @@ condition.
    baseline belongs to the approved genome and is removed with it.
 2. With user approval, refresh the build-specific library through
    `genomi.install` using `clinvar-grch38` or `clinvar-grch37`.
-3. Use `evidence_updates.compare_finding_snapshot`. The latest baseline is
-   selected by default. Comparing leaves it intact. Record again only when
-   ready to move the baseline forward.
+3. The comparison action on a recorded baseline names its genome and
+   `finding_snapshot_id`. A fresh `evidence_updates.compare_finding_snapshot`
+   request without a baseline ID selects the latest reading for that genome.
+   Comparing leaves it intact. Record again only when ready to move the
+   baseline forward.
 
 A comparison needs one sample and a complete parse. An untracked source,
 missing library, unavailable release date or inconsistent record identity
@@ -88,7 +90,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: Before the user refreshes the ClinVar library, or after reporting a comparison, so the next refresh has a baseline to compare against.
 
-**Params**: `agi_path` (path, session); `source` (string, default clinvar).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar).
 
 **Not for**: Reporting what changed (`evidence_updates.compare_finding_snapshot`). Listing or triaging ClinVar candidates (`clinvar.scan_candidates`).
 
@@ -100,7 +102,7 @@ A changed sample revision can also affect matches.
 
 **Use when**: The user asks what changed for them since last time, or whether a ClinVar update reclassified any variant they carry.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `agi_id` (string, session); `agi_path` (path, session); `source` (string, default clinvar); `finding_snapshot_id` (string); `limit` (integer [1, 100] = 25); `cursor` (string).
 
 **Not for**: A first read of the genome (`clinvar.scan_candidates`, `health_markers.scan_markers`). Changes in medication guidance or health-marker evidence, which are not tracked across versions.
 

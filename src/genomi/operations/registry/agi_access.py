@@ -235,15 +235,15 @@ def open_agi(
     )
 
 
-def approved_agi_id(params: JsonObject, agi_reader: ActiveGenomeIndexReader) -> str:
-    """Identify the approved reader's target without disclosing its local path."""
+def approved_agi_record(params: JsonObject, agi_reader: ActiveGenomeIndexReader) -> JsonObject:
+    """Bind profile identifiers and auxiliary stores to the revision just opened."""
     run = resolve_agi_record(params, require_approved=True)
     if not run:
         raise _approval_error("following up on personal evidence")
     snapshot = agi_reader.verified_snapshot_id or agi_reader.readiness.get("agi_snapshot_id")
     if not snapshot or run.get("agi_snapshot_id") != snapshot:
         raise OperationError("invalid_params", "The genome changed. Start a new review.")
-    return run["agi_id"]
+    return run
 
 
 def require_artifact_access(params: JsonObject) -> None:

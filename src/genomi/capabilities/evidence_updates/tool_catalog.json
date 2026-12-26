@@ -29,6 +29,10 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -55,6 +59,7 @@
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path"
       ],
       "optional_libraries": [
@@ -83,6 +88,10 @@
         ],
         "type": "object",
         "properties": {
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "agi_path": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
@@ -132,6 +141,7 @@
         "evidence_envelope"
       ],
       "context_optional": [
+        "agi_id",
         "agi_path"
       ],
       "optional_libraries": [
