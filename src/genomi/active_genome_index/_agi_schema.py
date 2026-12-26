@@ -15,9 +15,8 @@ from .agi_info import merge_info_blocks, pack_info
 from .vcf import alt_is_reference_only
 from .vcf import VcfHeader
 from .vcf import VcfRecord
-from .observations import vcf_call
 from .identity import mint_agi_snapshot_identity
-from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
+from .record_kinds import RECORD_KIND_VARIANT_CALL
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -497,12 +496,8 @@ class _ReferenceRunCoalescer:
 
 def _record_row(record: VcfRecord) -> tuple[Any, ...]:
     genotype, depth, genotype_quality = record.metrics
-    end, info_genes = record.end, record.info_genes
-    record_kind, observed_alleles = vcf_call(record.ref, record.alt, genotype)
-    # An uncarried structural ALT can supply a long INFO/END. That is the
-    # event span, not independent reference evidence across its interior.
-    if record_kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(record.alt):
-        end = record.pos
+    end, record_kind, observed_alleles = record.observed_span(genotype)
+    info_genes = record.info_genes
     is_variant = record_kind == RECORD_KIND_VARIANT_CALL
     # Reference blocks — the bulk of a WGS gVCF — carry no genes, so skip the
     # json.dumps round-trip for the empty list with a shared literal.

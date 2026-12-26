@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections import Counter
 from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .interval_mask import IntervalMask, read_mask
 from .observations import called_indices
-from .reader import ActiveGenomeIndexReader
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
 from .vcf import alt_is_reference_only, parse_region
+
+if TYPE_CHECKING:
+    from .reader import ActiveGenomeIndexReader
 
 JsonObject = dict[str, Any]
 MAX_RECORDS = 5000
@@ -32,7 +34,8 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
         "chrom", "pos", "end", "id", "ref", "alts", "qual", "filter", "record_kind", "genotype",
         "sample", "info_raw", "format",
     )}
-    result["record_offset"] = row["offset"]
+    if "offset" in row:
+        result["record_offset"] = row["offset"]
     result["allele_counts"] = (
         [copies[i] for i in range(len(row["alts"]) + 1)]
         if indices and row["record_kind"] != RECORD_KIND_NO_CALL else None
@@ -40,9 +43,10 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
     # An index can compact adjacent reference blocks with identical metrics.
     # A hom-ref call at an ALT site covers the anchor only, even with INFO/END.
     if row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
-        result["span_basis"] = (
-            "indexed_reference_run" if alt_is_reference_only(row["alt"] or "") else "reference_anchor_only"
-        )
+        if alt_is_reference_only(row["alt"] or ""):
+            result["span_basis"] = "indexed_reference_run" if "offset" in row else "vcf_reference_block"
+        else:
+            result["span_basis"] = "reference_anchor_only"
     if mask:
         result.update(mask.coverage(*_span(row)))
     return result

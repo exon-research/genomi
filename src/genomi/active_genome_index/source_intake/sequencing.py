@@ -29,7 +29,7 @@ from ..import_space import SpaceLimit, _RESERVE, remaining
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
-from .text_io import archive_member_names, open_archive_member_raw, open_genomic_binary
+from ..text_io import archive_member_names, open_archive_member_raw, open_genomic_binary
 from .vcf import _parse_vcf_active_genome_index
 
 

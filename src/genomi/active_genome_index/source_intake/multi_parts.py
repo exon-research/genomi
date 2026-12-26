@@ -17,7 +17,7 @@ from .arrays import _CONSUMER_ARRAY_SPECS, _build_consumer_array_active_genome_i
 from .bundle_files import BundleFiles
 from .genome_bundle import _build_genome_bundle_active_genome_index, _read_manifest
 from .multi_plan import Member
-from .text_io import open_genomic_binary
+from ..text_io import open_genomic_binary
 from .sample_identity import SampleEvidence, fingerprint_from_agi, validate_samples
 from .vcf_stream import VcfStream
 from ..vcf import read_stream_header

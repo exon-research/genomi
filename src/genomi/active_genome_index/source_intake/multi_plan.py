@@ -14,7 +14,7 @@ from ...runtime.static_dependencies import _BUILD_REFERENCE_TOKENS, _BUILD_BY_CH
 from ..identity import source_content_sha256
 from .arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 from .detection import SourceDetection, detect_source
-from .text_io import archive_member_names, open_genomic_binary, _member_is_junk
+from ..text_io import archive_member_names, open_genomic_binary, _member_is_junk
 
 
 @dataclass(repr=False)

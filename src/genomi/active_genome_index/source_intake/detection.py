@@ -26,7 +26,7 @@ from pathlib import Path
 
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
 from ..reference_quality import sequencing_header
-from .text_io import archive_member_names, open_genomic_binary, select_archive_member
+from ..text_io import archive_member_names, open_genomic_binary, select_archive_member
 
 # How much decompressed payload we decode to classify. Comfortably covers a WGS
 # VCF header (contig + INFO/FORMAT lines) plus the first hundreds of records, so

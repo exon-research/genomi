@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from ..runtime.static_dependencies import infer_genome_build_from_metadata
 from .coordinate_build import check_table_build, require_agi_build
-from .source_intake.text_io import open_genomic_binary
+from .text_io import open_genomic_binary
 from .vcf import reference_end
 
 _VCF = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")

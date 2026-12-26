@@ -16,7 +16,7 @@ from ..vcf import parse_sample
 from .extension import store_identity
 from .multi_alignment import iter_depth_tiles
 from .multi_plan import record_role
-from .text_io import open_genomic_binary
+from ..text_io import open_genomic_binary
 
 
 def _identity_tables(db):

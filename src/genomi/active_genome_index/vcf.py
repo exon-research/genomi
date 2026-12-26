@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from .observations import is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
-from .record_kinds import RECORD_KIND_VARIANT_CALL
+from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .sample_fields import allele_cardinality, parse_sample, sample_metrics
 
 VCF_COLUMNS = [
@@ -112,6 +112,14 @@ class VcfRecord:
         if count is None or count <= 0 or self.pos + count - 1 >= 2**31:
             raise ValueError("A reference block requires a positive FORMAT/LEN in coordinate range")
         return self.pos + count - 1
+
+    def observed_span(self, genotype: str | None) -> tuple[int, str, list[str]]:
+        """An uncarried structural ALT cannot establish a reference run across the event."""
+        end = self.end
+        kind, alleles = vcf_call(self.ref, self.alt, genotype)
+        if kind == RECORD_KIND_REFERENCE_BLOCK and not alt_is_reference_only(self.alt):
+            end = self.pos
+        return end, kind, alleles
 
     @property
     def is_variant(self) -> bool:

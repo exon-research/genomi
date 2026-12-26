@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 from genomi.active_genome_index.source_intake import detect_source
-from genomi.active_genome_index.source_intake.text_io import _effective_array_build
+from genomi.active_genome_index.text_io import _effective_array_build
 
 _ANCESTRY_TXT = (
     "#AncestryDNA raw data download\n"

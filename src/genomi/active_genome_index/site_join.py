@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..coordinates import trim_allele
-from ..runtime.row_export import RowWriter
 from .interval_mask import read_mask
-from .reader import ActiveGenomeIndexReader
 from .record_queries import MAX_RECORDS, record_group
 from .site_table import Site, SiteTable
+
+if TYPE_CHECKING:
+    from .reader import ActiveGenomeIndexReader
+    from ..runtime.row_export import RowWriter
 
 JsonObject = dict[str, Any]
 _BASES = frozenset("ACGT")
@@ -27,7 +29,7 @@ def _alleles(pos: int, ref: str, alts: list[str]):
         yield i, allele, trim_allele(*allele) or allele
 
 
-def _links(site: Site, row: JsonObject) -> list[JsonObject]:
+def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
     """One link per matching ALT pair. A link by itself says nothing about carriage."""
     left, right = site.pos, row["pos"]
     ref1, ref2 = site.ref.upper(), (row["ref"] or "").upper()
@@ -79,7 +81,7 @@ def join_sites(
                 entry = record_group(span, group, mask)
                 if "ref" in sites.columns.names:
                     for row in entry["records"]:
-                        row["allele_links"] = _links(site, row)
+                        row["allele_links"] = allele_links(site, row)
             writer.write({
                 "site_number": total,
                 "site": dict(zip(sites.columns.header, site.fields, strict=True)),

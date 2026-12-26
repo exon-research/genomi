@@ -94,26 +94,31 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
-def _write_sites(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+def _site_rows(rows: Iterable[Mapping[str, Any]]) -> Iterator[list[str]]:
     names: list[str] = []
-    with path.open("x", encoding="utf-8", newline="") as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        for row in rows:
-            if not isinstance(row, Mapping) or not row:
-                raise ValueError("Each site must be a nonempty mapping.")
-            if not names:
-                names = list(row)
-                if not all(isinstance(k, str) and k for k in names):
-                    raise ValueError("Site column names must be nonempty strings.")
-                stream.write("\t".join(map(_cell, names)) + "\n")
-            if row.keys() != set(names):
-                raise ValueError("Each site must have the same columns.")
-            cells = [_cell(row[k]) for k in names]
-            if cells[0].startswith("#"):
-                raise ValueError("The first site field cannot start with a comment marker.")
-            stream.write("\t".join(cells) + "\n")
+    for row in rows:
+        if not isinstance(row, Mapping) or not row:
+            raise ValueError("Each site must be a nonempty mapping.")
+        if not names:
+            names = list(row)
+            if not all(isinstance(k, str) and k for k in names):
+                raise ValueError("Site column names must be nonempty strings.")
+            yield list(map(_cell, names))
+        if row.keys() != set(names):
+            raise ValueError("Each site must have the same columns.")
+        cells = [_cell(row[k]) for k in names]
+        if cells[0].startswith("#"):
+            raise ValueError("The first site field cannot start with a comment marker.")
+        yield cells
     if not names:
         raise ValueError("Provide at least one site.")
+
+
+def _write_sites(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    with path.open("x", encoding="utf-8", newline="") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        for cells in _site_rows(rows):
+            stream.write("\t".join(cells) + "\n")
 
 
 def _local(name: str, params: Result) -> Result:

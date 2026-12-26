@@ -37,7 +37,7 @@ from .detection import (
     SourceDetection,
     detect_source,
 )
-from .text_io import _clean_array_chrom, _effective_array_build, _open_text_source
+from ..text_io import _clean_array_chrom, _effective_array_build, _open_text_source
 
 
 def _array_record_stats(*, total: int, called: int, no_call: int, rsid_count: int) -> JsonObject:

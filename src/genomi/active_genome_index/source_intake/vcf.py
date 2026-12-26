@@ -34,7 +34,7 @@ from ..identity import read_agi_snapshot_identity, source_content_sha256
 from .agi_store import JsonObject, _init_source_evidence_db
 from .detection import SourceDetection
 from .reference import installed_reference_fasta
-from .text_io import _compression_of, _read_head, open_genomic_binary
+from ..text_io import _compression_of, _read_head, open_genomic_binary
 
 
 def vcf_build_confirmed(reader: ActiveGenomeIndexReader) -> bool:

@@ -45,7 +45,7 @@ def _read_vcf_header_for_build_inference(vcf: str | Path) -> VcfHeader | None:
     except Exception:
         pass
     try:
-        from ..active_genome_index.source_intake.text_io import open_genomic_binary
+        from ..active_genome_index.text_io import open_genomic_binary
 
         meta: list[str] = []
         with open_genomic_binary(Path(vcf)) as handle:
