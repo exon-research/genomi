@@ -10,6 +10,8 @@
       "entry_operations": [
         "genomi.install",
         "genomi.describe_context",
+        "genomi.list_resources",
+        "genomi.invoke",
         "genomi.check_background_job",
         "genomi.parse_source"
       ],
@@ -414,7 +416,7 @@
         "local_artifact_metadata",
         "public_catalog_metadata"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "genomi.search_indexes": {
       "capability": "genomi",

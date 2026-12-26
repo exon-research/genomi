@@ -167,6 +167,10 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             for query in ("sample records", "genomic intervals", "unfiltered gVCF observations", "phase sets"):
                 self.assertIn("active_genome_index.query_records", search(query))
             self.assertIn("genomi.list_resources", search("focused skills"))
+            region = search("regions")["active_genome_index.query_records"]
+            self.assertIn("regions", region["matching_parameters"])
+            record = search("sample records")["active_genome_index.query_records"]
+            self.assertIn("sample", record["title"])
             self.assertIn("active_genome_index.inspect_reads", search("BAM reads"))
             self.assertTrue(search("append_entry")["journal.append_entry"]["direct_only"])
             self.assertEqual(search("overlap no_such_parameter_42"), {})

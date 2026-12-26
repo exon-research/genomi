@@ -59,6 +59,17 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
         self.assertIn("active_genome_index.summarize", ns_names)
         self.assertIn("active_genome_index.classify_callset_qc", ns_names)
 
+    def test_cli_discovery_accepts_public_selectors_and_rejects_empty_filters(self):
+        parser = build_parser()
+        for option in ("--capability", "--namespace"):
+            discovery = parser.parse_args(["tools", option, "genomi"])
+            self.assertIn("genomi.list_resources", {t["name"] for t in discovery.func(discovery)["tools"]})
+            for blank in ("", " "):
+                with self.subTest(selector=option, blank=blank), self.assertRaises(OperationError) as err:
+                    invalid = parser.parse_args(["tools", option, blank])
+                    invalid.func(invalid)
+                self.assertEqual(err.exception.code, "invalid_params")
+
     def test_direct_tools_are_not_dispatched_through_invoke(self):
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
         with mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"), \

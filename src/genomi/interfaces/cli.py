@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     tools_parser = subparsers.add_parser("tools", help="List Genomi operation tools for agents and MCP clients.")
     tools_parser.add_argument("--capability", help="Limit discovery to one capability, such as pharmacogenomics or gwas-catalog.")
-    tools_parser.add_argument("--namespace", help="Debug/audit filter for one operation namespace, such as runtime or active_genome_index.")
+    tools_parser.add_argument("--namespace", help="Debug/audit filter for one operation namespace, such as genomi or active_genome_index.")
     tools_parser.add_argument("--operation", help="Inspect one qualified tool and its focused skill.")
     tools_parser.set_defaults(func=_cmd_tools)
 

@@ -69,8 +69,7 @@ def _input_labels(schema: JsonObject) -> Iterator[str]:
 
 def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
     meta = tool["annotations"]
-    title = tool["title"].removeprefix("Using Genomi to ")
-    header = " ".join((tool["name"], title, meta["toolCapability"], tool["description"]))
+    header = " ".join((tool["name"], meta["toolCapability"], tool["description"]))
     remaining = {term for term in terms if term not in header.casefold()}
     if not remaining:
         return {}
@@ -94,7 +93,12 @@ def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
         if output.casefold() in remaining:
             found.setdefault("matching_outputs", []).append(output)
             covered.add(output.casefold())
-    return found if covered == remaining else None
+    if missing := remaining - covered:
+        title = tool["title"].removeprefix("Using Genomi to ").casefold()
+        if not all(term in title for term in missing):
+            return None
+        found["title"] = tool["title"]
+    return found
 
 
 def match_operations(operations: list[Operation], query: str) -> JsonObject:
@@ -115,7 +119,7 @@ def match_operations(operations: list[Operation], query: str) -> JsonObject:
     # Never truncate or rank the set. Broad searches act as a directory.
     if len(matches) > 12:
         for item in matches.values():
-            for key in ("description", "matching_parameters", "matching_sources", "matching_outputs"):
+            for key in ("description", "title", "matching_parameters", "matching_sources", "matching_outputs"):
                 item.pop(key, None)
     return {"operation_matches": matches}
 
@@ -259,7 +263,7 @@ def selector_corrections(value: str) -> list[JsonObject]:
 def select_operations(
     operations: list[Operation], capability: str | None, namespace: str | None
 ) -> list[Operation]:
-    if capability in (None, "") and namespace in (None, ""):
+    if capability is None and namespace is None:
         return [
             operation
             for operation in operations
@@ -269,7 +273,7 @@ def select_operations(
         ("capability", capability, CAPABILITY_ORDER),
         ("namespace", namespace, NAMESPACE_ORDER),
     ):
-        if value not in (None, "") and value not in choices:
+        if value is not None and value not in choices:
             actions = selector_corrections(value) if isinstance(value, str) else []
             raise OperationError(
                 "invalid_params",
