@@ -61,6 +61,11 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                     names = {t["name"] for t in focused["tools"]}
                     self.assertTrue(entry["entry_operations"])
                     self.assertTrue(set(entry["entry_operations"]) <= names)
+                    self.assertEqual(
+                        set(entry["entry_operations"]),
+                        {t["name"] for t in focused["tools"]
+                         if t["annotations"]["discoveryRole"] == "entry_tool"},
+                    )
                 namespaces.update(entry["namespaces"])
         self.assertEqual(namespaces, set(NAMESPACE_ORDER))
 
@@ -159,6 +164,8 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             record = hit["active_genome_index.classify_region_callability"]
             self.assertIn("min_depth", record["matching_parameters"])
             self.assertTrue(record["description"])
+            self.assertIn("active_genome_index.query_records", search("sample records"))
+            self.assertIn("active_genome_index.inspect_reads", search("BAM reads"))
             self.assertTrue(search("append_entry")["journal.append_entry"]["direct_only"])
             self.assertEqual(search("overlap no_such_parameter_42"), {})
             broad = search(".")
@@ -166,6 +173,76 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             self.assertLess(len(json.dumps(broad).encode()), 12_000)
             worker.assert_not_called()
             inventory.assert_not_called()
+
+    def test_schema_only_hosts_see_the_discovery_selectors_and_can_recover(self):
+        result = _request("tools/list")["result"]
+        listing = next(t for t in result["tools"] if t["name"] == "genomi.list_resources")
+        selectors = listing["inputSchema"]["properties"]["tools"]["properties"]
+        self.assertEqual(selectors["capability"]["enum"], list(result["capability_index"]))
+        self.assertEqual(selectors["namespace"]["enum"], list(NAMESPACE_ORDER))
+        for key, value, target in (
+            ("capability", "prs", "polygenic-score"),
+            ("namespace", "variant-evidence", "variant-evidence"),
+            ("namespace", "ancestry.project_pca", "ancestry"),
+        ):
+            with self.subTest(key=key, value=value):
+                error = _call("genomi.list_resources", {"tools": {key: value}})
+                (fix,) = error["evidence_envelope"]["next_actions"]
+                self.assertEqual(fix["params"], {"capability": target})
+                recovered = _call("genomi.list_resources", {"tools": fix["params"]}, failed=False)
+                self.assertTrue(recovered["toolset_disclosure"]["tools"])
+
+    def test_starters_cover_distinct_evidence_types_before_expansion(self):
+        index = _request("tools/list")["result"]["capability_index"]
+        for job, capability in (
+            ("active_genome_index.inspect_reads", "active-genome-index"),
+            ("active_genome_index.query_records", "active-genome-index"),
+            ("clinvar.match_variants", "clinvar"),
+            ("variant.find_gene_variants", "variant-evidence"),
+            ("prs.check_score_overlap", "polygenic-score"),
+            ("ancestry.project_pca", "ancestry"),
+            ("functional_genomics.query_geo", "functional-genomics"),
+        ):
+            with self.subTest(job=job):
+                self.assertIn(job, index[capability]["entry_operations"])
+
+    def test_search_traces_each_match_to_its_declared_contract(self):
+        with (
+            mock.patch("genomi.runtime.resources.list_resources") as inventory,
+            mock.patch("genomi.runtime.skill_assets.skill_document_path") as assets,
+            mock.patch.object(background_jobs, "start_operation_job") as worker,
+        ):
+            for query, name, reason, field in (
+                ("CPIC", "pharmacogenomics.fetch_clinpgx",
+                 "matching_parameters", "guideline_source"),
+                ("carrier", "phenotype.plan_risk_investigation",
+                 "matching_parameters", "investigation_type"),
+                ("CellMarker", "cell_type.retrieve_markers",
+                 "matching_parameters", "source"),
+                ("MSigDB Hallmark", "pathway.retrieve_members",
+                 "matching_parameters", "source"),
+                ("openFDA", "research.fetch_source_records",
+                 "matching_parameters", "source"),
+                ("VCF confidence", "active_genome_index.query_records",
+                 "matching_parameters", "mask"),
+                ("alleles alt min_depth", "active_genome_index.classify_genotype_support",
+                 "matching_parameters", "min_depth"),
+                ("PRS score_terms_export", "prs.check_score_overlap",
+                 "matching_outputs", "score_terms_export"),
+                ("nearest_reference_groups 1000g", "ancestry.project_pca",
+                 "matching_outputs", "nearest_reference_groups"),
+                ("nearest_reference_groups 1000g", "ancestry.project_pca",
+                 "matching_sources", "ancestry-1000g-30x-grch38"),
+                ("ncbi_geo_ftp", "functional_genomics.query_geo",
+                 "matching_sources", "ncbi_geo_ftp"),
+            ):
+                with self.subTest(query=query):
+                    result = _call("genomi.list_resources", {"tools": {"match": query}}, failed=False)
+                    matches = result["toolset_disclosure"]["operation_matches"]
+                    self.assertIn(field, matches[name][reason])
+            inventory.assert_not_called()
+            assets.assert_not_called()
+            worker.assert_not_called()
 
     def test_invalid_tool_selectors_return_structured_failures(self):
         for options in (

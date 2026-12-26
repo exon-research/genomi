@@ -45,6 +45,16 @@ def _repair_actions(
     missing: list[str],
     issues: list[JsonObject],
 ) -> list[JsonObject]:
+    if operation.name == "genomi.list_resources" and len(issues) == 1:
+        from .discovery import selector_corrections
+
+        issue = issues[0]
+        if issue["constraint"] == "enum" and issue["path"] in (
+            ["tools", "capability"], ["tools", "namespace"]
+        ):
+            value = params["tools"][issue["path"][1]]
+            if isinstance(value, str) and (actions := selector_corrections(value)):
+                return actions
     actions = []
     if missing:
         if "source" in missing and "genome_source_file" in operation.requires:

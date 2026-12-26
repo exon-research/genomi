@@ -1204,9 +1204,10 @@ Use the smallest investigation that answers the question.
 
 Call default tools directly. Discover focused tools with `genomi.list_resources`.
 
-- `{"tools":{"match":"overlap"}}` finds names and descriptions across capabilities.
-  All terms must occur in the catalog text or parameter names. Broad results
-  omit descriptions. Refine with another keyword.
+- `{"tools":{"match":"overlap"}}` searches names, titles, descriptions, input
+  fields, choices and sources. Try a format or source such as `BAM` or `CPIC`.
+  All terms must match. You can also search for an exact output identifier.
+  Broad results list names and capabilities. Refine with another keyword.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
   definition and focused skill for a known name. Read it before dispatch.
 - `{"tools":{}}` lists capabilities. Select one with `{"tools":{"capability":"ancestry"}}`
@@ -1233,6 +1234,10 @@ Check term hits and misses. Expansions and entities are search hints.
   the path and any stated build. A request about "my genome" permits a
   context check. Get explicit current-session approval to search imports
   or read a previous index. Record it with `active_genome_index.approve_access`.
+- On an approved index, `active_genome_index.query_records` returns overlapping
+  VCF or gVCF records for a list of regions, with optional BED coverage.
+  For evidence about an exact allele use `active_genome_index.classify_genotype_support`.
+  For retained or archived reads see `active_genome_index.inspect_reads`.
 - For open DNA questions read `skills/genomic-inquiry/SKILL.md`. For broad
   personal review see `skills/health-markers/SKILL.md` for curated markers
   and ClinVar.

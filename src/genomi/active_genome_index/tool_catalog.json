@@ -2,12 +2,17 @@
   "capabilities": {
     "active-genome-index": {
       "title": "Active Genome Index Intake and Scans",
-      "start_when": "The user supplies a genome source or asks about selected Active Genome Index evidence.",
+      "start_when": "Index a genome, inspect sample records or reads, or check genotype support and region callability.",
       "skill_documents": [
         "skills/active-genome-index/SKILL.md"
       ],
       "entry_operations": [
-        "active_genome_index.summarize"
+        "active_genome_index.summarize",
+        "active_genome_index.classify_callset_qc",
+        "active_genome_index.query_records",
+        "active_genome_index.classify_genotype_support",
+        "active_genome_index.classify_region_callability",
+        "active_genome_index.inspect_reads"
       ],
       "operations": [
         "active_genome_index.approve_access",
@@ -173,12 +178,12 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "active_genome_index.query_records": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Query unfiltered VCF or gVCF observations across genomic intervals. Retrieve indexed records with phase, allele counts and optional BED coverage.",
+      "description": "Retrieve indexed VCF or gVCF genotypes across intervals, including filtered records, phase sets, allele counts and optional BED coverage.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -255,7 +260,7 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "active_genome_index.classify_genotype_support": {
       "capability": "active-genome-index",
@@ -403,7 +408,7 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "active_genome_index.classify_region_callability": {
       "capability": "active-genome-index",
@@ -476,7 +481,7 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "active_genome_index.approve_access": {
       "capability": "active-genome-index",
@@ -1479,7 +1484,7 @@
     "active_genome_index.inspect_reads": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Inspect retained target reads, bounded exceptional read starts, or archived alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
+      "description": "Inspect retained target reads, exceptional read starts or archived BAM/CRAM alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
@@ -1531,7 +1536,7 @@
         "local_artifact_metadata",
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "active_genome_index.reanalyze": {
       "capability": "active-genome-index",

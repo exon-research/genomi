@@ -204,7 +204,7 @@ class GenomiRuntimeCatalogTests(GenomiRuntimeTestCase):
         self.assertTrue(all(tool["annotations"]["toolCapability"] == "pharmacogenomics" for tool in pgx_tools))
         self.assertEqual(
             {tool["name"] for tool in pgx_tools if tool["annotations"]["discoveryRole"] == "entry_tool"},
-            {"pharmacogenomics.review_medication"},
+            {"pharmacogenomics.review_medication", "pharmacogenomics.run_pharmcat"},
         )
 
         sequence_names = {tool["name"] for tool in list_operations(capability="sequence")}

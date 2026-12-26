@@ -7,7 +7,8 @@
         "skills/variant-evidence/SKILL.md"
       ],
       "entry_operations": [
-        "variant.resolve"
+        "variant.resolve",
+        "variant.find_gene_variants"
       ],
       "operations": [
         "variant.gather_gene_context",
@@ -105,7 +106,7 @@
         "gencode-grch37"
       ],
       "library_check_operation": "genomi.check_libraries",
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "variant.resolve": {
       "capability": "variant-evidence",

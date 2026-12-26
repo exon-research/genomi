@@ -7,7 +7,8 @@
         "skills/functional-genomics/SKILL.md"
       ],
       "entry_operations": [
-        "functional_genomics.compare_gene_perturbation"
+        "functional_genomics.compare_gene_perturbation",
+        "functional_genomics.query_geo"
       ],
       "operations": [
         "functional_genomics.compare_gene_perturbation",
@@ -125,7 +126,7 @@
       "data_access": [
         "selected_public_targets"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "functional_genomics.import_perturbation_table": {
       "capability": "functional-genomics",

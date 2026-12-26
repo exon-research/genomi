@@ -13,7 +13,9 @@
       "library_check_operation": "genomi.check_libraries",
       "entry_operations": [
         "ancestry.list_reference_panels",
-        "ancestry.estimate_population_context"
+        "ancestry.estimate_population_context",
+        "ancestry.check_sample_overlap",
+        "ancestry.project_pca"
       ],
       "operations": [
         "ancestry.build_source_context",
@@ -103,7 +105,7 @@
         "ancestry-1000g-30x-grch37"
       ],
       "library_check_operation": "genomi.check_libraries",
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "ancestry.project_pca": {
       "capability": "ancestry",
@@ -162,7 +164,7 @@
         "ancestry-1000g-30x-grch37"
       ],
       "library_check_operation": "genomi.check_libraries",
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "ancestry.estimate_population_context": {
       "capability": "ancestry",

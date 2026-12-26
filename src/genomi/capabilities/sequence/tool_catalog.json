@@ -7,7 +7,8 @@
         "skills/sequence/SKILL.md"
       ],
       "entry_operations": [
-        "sequence.analyze"
+        "sequence.analyze",
+        "sequence.translate"
       ],
       "operations": [
         "sequence.analyze",
@@ -220,7 +221,7 @@
       "data_access": [
         "operation_parameters"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "sequence.find_orfs": {
       "capability": "sequence",

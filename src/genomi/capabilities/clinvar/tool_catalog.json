@@ -7,7 +7,8 @@
         "skills/clinvar/SKILL.md"
       ],
       "entry_operations": [
-        "clinvar.scan_candidates"
+        "clinvar.scan_candidates",
+        "clinvar.match_variants"
       ],
       "optional_libraries": [
         "clinvar-grch38",
@@ -79,7 +80,7 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "clinvar.scan_candidates": {
       "capability": "clinvar",

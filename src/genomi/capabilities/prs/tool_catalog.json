@@ -8,7 +8,9 @@
       ],
       "entry_operations": [
         "prs.search_scores",
-        "prs.calculate_score"
+        "prs.calculate_score",
+        "prs.import_scoring_file",
+        "prs.check_score_overlap"
       ],
       "operations": [
         "prs.build_source_context",
@@ -184,7 +186,7 @@
         "public_catalog_metadata",
         "local_public_score_cache"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "prs.import_reference_genotypes": {
       "capability": "polygenic-score",
@@ -364,7 +366,7 @@
         "active_genome_index",
         "local_public_score_cache"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "prs.calculate_score": {
       "capability": "polygenic-score",

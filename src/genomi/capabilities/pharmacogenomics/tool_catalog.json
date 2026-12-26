@@ -7,7 +7,8 @@
         "skills/pharmacogenomics/SKILL.md"
       ],
       "entry_operations": [
-        "pharmacogenomics.review_medication"
+        "pharmacogenomics.review_medication",
+        "pharmacogenomics.run_pharmcat"
       ],
       "operations": [
         "pharmacogenomics.check_pharmcat",
@@ -482,7 +483,7 @@
       "data_access": [
         "active_genome_index"
       ],
-      "discovery_role": "focused_tool"
+      "discovery_role": "entry_tool"
     },
     "pharmacogenomics.check_pharmcat": {
       "capability": "pharmacogenomics",

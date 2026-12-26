@@ -7,6 +7,7 @@ may dispatch an operation or expand its skill documents.
 from __future__ import annotations
 
 import difflib
+from collections.abc import Iterator
 
 from ...runtime import skill_assets
 from .catalog_meta import (
@@ -45,34 +46,71 @@ def capability_index() -> JsonObject:
     }
 
 
+def _input_labels(schema: JsonObject) -> Iterator[str]:
+    """Public names, documented meanings and literal choices of a parameter."""
+    yield schema.get("description", "")
+    yield from (item for item in schema.get("enum", []) if isinstance(item, str))
+    if isinstance(schema.get("const"), str):
+        yield schema["const"]
+    for name, prop in schema.get("properties", {}).items():
+        yield name
+        yield from _input_labels(prop)
+    if isinstance(schema.get("items"), dict):
+        yield from _input_labels(schema["items"])
+    for group in ("oneOf", "anyOf", "allOf"):
+        for child in schema.get(group, []):
+            yield from _input_labels(child)
+
+
+def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
+    meta = tool["annotations"]
+    header = " ".join((tool["name"], tool["title"], meta["toolCapability"], tool["description"]))
+    remaining = {term for term in terms if term not in header.casefold()}
+    if not remaining:
+        return {}
+
+    # Return the top-level argument the caller can actually pass. Source
+    # identifiers come from declarations, never the local inventory.
+    found: JsonObject = {}
+    covered = set()
+    for name, schema in tool["inputSchema"].get("properties", {}).items():
+        text = " ".join((name, *_input_labels(schema))).casefold()
+        if hits := {t for t in remaining if t in text}:
+            found.setdefault("matching_parameters", []).append(name)
+            covered.update(hits)
+    deps = meta.get("dependencyContract", {})
+    for source in [*deps.get("installedLibraries", []), *meta["externalIO"]]:
+        if hits := {t for t in remaining if t in source.casefold()}:
+            found.setdefault("matching_sources", []).append(source)
+            covered.update(hits)
+    # Exact output IDs avoid flooding noun searches with generic fields.
+    for output in meta["produces"]:
+        if output.casefold() in remaining:
+            found.setdefault("matching_outputs", []).append(output)
+            covered.add(output.casefold())
+    return found if covered == remaining else None
+
+
 def match_operations(operations: list[Operation], query: str) -> JsonObject:
     """Filter public definitions literally. No execution, ranking or skill reads."""
     terms = set(query.casefold().split())
     matches = {}
     for op in sorted(operations, key=lambda item: item.name):
-        capability = _operation_capability(op)
-        description = op.description or ""
-        text = f"{op.name} {capability} {description}".casefold()
-        remaining = {term for term in terms if term not in text}
-        parameters = (op.input_schema or {}).get("properties", {})
-        fields = [
-            field for field in parameters
-            if any(term in field.casefold() for term in remaining)
-        ]
-        if remaining and not all(
-            any(term in field.casefold() for field in fields) for term in remaining
-        ):
+        reasons = _match_contract(op.tool_definition(), terms)
+        if reasons is None:
             continue
+        capability = _operation_capability(op)
         matches[op.name] = {
             "capability": capability,
-            "description": description,
+            "description": op.description or "",
             **({"direct_only": True} if capability in DIRECT_CAPABILITIES else {}),
-            **({"matching_parameters": fields} if fields else {}),
+            **reasons,
         }
     # Never truncate or rank the set. Broad searches act as a directory.
     if len(matches) > 12:
         for item in matches.values():
-            del item["description"]
+            for key in ("description", "matching_parameters", "matching_sources", "matching_outputs"):
+                item.pop(key, None)
     return {"operation_matches": matches}
 
 
@@ -207,6 +245,11 @@ def _discovery_actions(names: list[str]) -> list[JsonObject]:
     ]
 
 
+def selector_corrections(value: str) -> list[JsonObject]:
+    """Resolve misplaced namespaces, capability IDs and operation names."""
+    return _discovery_actions(_identifier_matches(value))
+
+
 def select_operations(
     operations: list[Operation], capability: str | None, namespace: str | None
 ) -> list[Operation]:
@@ -221,12 +264,12 @@ def select_operations(
         ("namespace", namespace, NAMESPACE_ORDER),
     ):
         if value not in (None, "") and value not in choices:
-            matches = _identifier_matches(value) if isinstance(value, str) else []
+            actions = selector_corrections(value) if isinstance(value, str) else []
             raise OperationError(
                 "invalid_params",
                 f"{key} must be one of: {', '.join(choices)}",
-                details={"next_actions": _discovery_actions(matches)}
-                if matches
+                details={"next_actions": actions}
+                if actions
                 else {"capability_index": capability_index()},
             )
     selected = [
