@@ -13,12 +13,15 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
 from ...evidence.store import clinvar_records
 from ...runtime.libraries import manager as library_manager
+from ...runtime.parameters.observations import DEPTH, GQ
 from ..phenotype import gene_context
 from . import gene_constraint, predicted_effect
 from . import observed_variants as observed
+from .assessability import matched_genotypes
 
 JsonObject = dict[str, Any]
 
@@ -26,6 +29,7 @@ CAPABILITY_ID = "rare-variants"
 TRIAGE_OPERATION = "rare_variants.triage_candidates"
 MAX_ALLOWED_POPULATION_FREQUENCY = 0.05
 COMMON_PATHOGENIC_ROW_LIMIT = 25
+PARTNER_ROW_LIMIT = 20
 
 TIER_PATHOGENIC_WITH_CRITERIA = "pathogenic_assertion_with_review_criteria"
 TIER_PATHOGENIC_WEAK = "pathogenic_assertion_without_criteria_or_conflicting"
@@ -48,7 +52,7 @@ FREQUENCY_NOT_REPORTED = "frequency_not_reported"
 AT_OR_ABOVE_THRESHOLD = "at_or_above_frequency_threshold"
 
 HOMOZYGOUS = "two_copies_homozygous"
-HEMIZYGOUS = "single_allele_call_hemizygous"
+NON_DIPLOID = "non_diploid_call"
 POSSIBLE_COMPOUND_HETEROZYGOTE = "possible_compound_heterozygote_phase_unknown"
 SINGLE_COPY_DOMINANT = "single_copy_in_dominant_gene"
 SINGLE_COPY_X_LINKED = "single_copy_in_x_linked_gene"
@@ -57,9 +61,9 @@ SINGLE_COPY_UNKNOWN = "single_copy_gene_inheritance_not_available"
 CARRIER = "single_copy_carrier_of_recessive_gene"
 ZYGOSITY_UNRESOLVED = "zygosity_unresolved"
 _INHERITANCE_FIT_ORDER = (
-    (HOMOZYGOUS, HEMIZYGOUS, SINGLE_COPY_DOMINANT, SINGLE_COPY_X_LINKED),
+    (HOMOZYGOUS, SINGLE_COPY_DOMINANT, SINGLE_COPY_X_LINKED),
     (POSSIBLE_COMPOUND_HETEROZYGOTE,),
-    (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN),
+    (SINGLE_COPY_MIXED, SINGLE_COPY_UNKNOWN, NON_DIPLOID),
     (CARRIER,),
     (ZYGOSITY_UNRESOLVED,),
 )
@@ -68,6 +72,7 @@ _CALL_CONFIDENCE_ORDER = (
     observed.QUALITY_NOT_REPORTED,
     observed.ARRAY_GENOTYPE,
     observed.LOW_QUALITY_CALL,
+    observed.UNRESOLVED_CALL,
 )
 _PREDICTED_CLASS_ORDER = {predicted_effect.DAMAGING: 0, predicted_effect.AMBIGUOUS: 1, predicted_effect.TOLERATED: 2}
 _HPO_ID = re.compile(r"HP:\d{7}")
@@ -97,11 +102,11 @@ def out_of_scope_hpo_ids(hpo_ids: list[str]) -> JsonObject | None:
 
 def triage_candidates(
     *,
+    agi_reader: ActiveGenomeIndexReader,
     matches_path: Path,
     evidence_db: Path,
     match_stats: JsonObject,
     genome_build: str,
-    agi_callset_scope: str,
     hpo_ids: list[str],
     max_population_frequency: float,
     limit: int,
@@ -109,6 +114,7 @@ def triage_candidates(
     """Build the ranked candidate rows from one genome's materialized ClinVar matches."""
 
     hpo_ids = list(dict.fromkeys(value.strip().upper() for value in hpo_ids))
+    agi_callset_scope = agi_reader.callset_scope()
     release = clinvar_records.imported_clinvar_release(evidence_db)
     # Most matched alleles are benign; they are counted and dropped as the file is read.
     matches: list[JsonObject] = []
@@ -149,27 +155,38 @@ def triage_candidates(
             excluded["population_frequency_at_or_above_threshold"] += 1
             if clinvar_class == observed.PATHOGENIC:
                 common_pathogenic.append(row)
+                allele_by_row_id[row["row_id"]] = allele
             continue
         allele_by_row_id[row["row_id"]] = allele
         candidates.append(row)
+
+    common_pathogenic.sort(key=lambda row: _position_key(row["variant"]))
+    common_listed = common_pathogenic[:COMMON_PATHOGENIC_ROW_LIMIT]
+    # Resolve all candidates before ranking or pairing them, including
+    # partners beyond the display limit and the separate common-allele list.
+    reviewed = candidates + common_listed
+    selected = {allele_by_row_id[row["row_id"]] for row in reviewed}
+    genotypes = matched_genotypes(agi_reader, {allele: best[allele] for allele in sorted(selected)})
+    for row in reviewed:
+        row["genotype"] = genotypes[allele_by_row_id[row["row_id"]]]
 
     genes = sorted({row["gene"] for row in candidates if row.get("gene")})
     constraint = gene_constraint.constraint_by_gene(genes)
     inheritance_modes = gene_context.inheritance_modes_by_gene(genes)
     matched_hpo_ids = gene_context.matched_hpo_ids_by_gene(genes, hpo_ids) if hpo_ids else {}
     effects = predicted_effect.predicted_effects_for_alleles(
-        sorted(allele_by_row_id.values()), genome_build=clinvar_build
+        sorted(allele_by_row_id[row["row_id"]] for row in candidates), genome_build=clinvar_build
     )
 
-    rows_by_gene: dict[str, list[JsonObject]] = {}
+    partners: dict[str, list[str]] = {}
     for row in candidates:
-        if row.get("gene"):
-            rows_by_gene.setdefault(row["gene"], []).append(row)
+        if row.get("gene") and observed.diploid_heterozygote(row["genotype"]):
+            partners.setdefault(row["gene"], []).append(row["row_id"])
     for row in candidates:
         gene = row.get("gene")
         if constraint and gene in constraint:
             row["gene_constraint"] = constraint[gene]
-        row["inheritance_fit"] = _inheritance_fit(row, rows_by_gene.get(gene, [row]), (inheritance_modes or {}).get(gene))
+        row["inheritance_fit"] = _inheritance_fit(row, partners.get(gene, []), (inheritance_modes or {}).get(gene))
         if hpo_ids and matched_hpo_ids is not None:
             matched = matched_hpo_ids.get(gene, [])
             row["phenotype_match"] = {
@@ -186,7 +203,6 @@ def triage_candidates(
     candidates.sort(key=_ranking_key)
     for rank, row in enumerate(candidates, start=1):
         row["rank"] = rank
-    common_pathogenic.sort(key=lambda row: _position_key(row["variant"]))
     listed = candidates[: max(0, limit)]
 
     result: JsonObject = {
@@ -195,34 +211,14 @@ def triage_candidates(
         "coverage_state": "data_returned" if candidates or common_pathogenic else "in_scope_empty",
         "genome_build": genome_build,
         "candidates": listed,
-        "pathogenic_assertions_above_frequency_threshold": common_pathogenic[:COMMON_PATHOGENIC_ROW_LIMIT],
+        "pathogenic_assertions_above_frequency_threshold": common_listed,
         "row_order": {"review_tiers": list(REVIEW_TIERS), "order_within_tier": list(ORDER_WITHIN_TIER)},
     }
-    queried = int(match_stats.get("queried_alleles") or 0)
     coverage = _env._coverage(
         libraries=[{"library": f"clinvar-{clinvar_build.lower()}", "state": "installed", "release": release["release"]}],
         consulted_sources=["active_genome_index", "clinvar"],
     )
-    coverage["genome_source_scope"] = agi_callset_scope
-    if agi_callset_scope == "array_positions":
-        # An array reads a fixed set of positions; a rare variant it has no probe for is never seen.
-        coverage.update(
-            {
-                "candidate_restriction": "array_genotypes_carrying_an_allele_with_a_clinvar_record",
-                "array_positions_compared": queried,
-                "alleles_with_a_clinvar_record": matched_allele_count,
-            }
-        )
-    else:
-        coverage.update(
-            {
-                "candidate_restriction": "variant_alleles_with_a_clinvar_record",
-                "variant_alleles_compared": queried,
-                "variant_alleles_with_a_clinvar_record": matched_allele_count,
-                "variant_alleles_without_a_clinvar_record_not_assessed": max(queried - matched_allele_count, 0),
-                "variant_records_not_passing_filter_not_compared": int(match_stats.get("skipped_non_pass_records") or 0),
-            }
-        )
+    coverage.update(_match_coverage(agi_callset_scope, match_stats, matched_allele_count))
     coverage.update(
         {
             "excluded_allele_counts": dict(excluded),
@@ -238,12 +234,19 @@ def triage_candidates(
         }
     )
     tier_counts = Counter(row["review_tier"] for row in candidates)
+    criteria = {
+        "min_depth": DEPTH.value(),
+        "min_genotype_quality": GQ.value(),
+        "max_population_frequency": max_population_frequency,
+        "hpo_ids": hpo_ids,
+    }
+    gene_counts = Counter(row["gene"] for row in candidates if row.get("gene"))
+    unresolved = Counter(row["genotype"]["issue"] for row in candidates if "issue" in row["genotype"])
     envelope_fields: JsonObject = {
         "operation": TRIAGE_OPERATION,
         "query_scope": {
             "genome_build": genome_build,
-            "max_population_frequency": max_population_frequency,
-            "hpo_ids": hpo_ids,
+            **criteria,
             "limit": limit,
         },
         "personal_context": _env._personal_context(uses_personal_dna=True, source="active_genome_index"),
@@ -253,7 +256,8 @@ def triage_candidates(
             "listed_candidate_count": len(listed),
             "candidates_beyond_limit": len(candidates) - len(listed),
             "review_tier_counts": {tier: tier_counts[tier] for tier in REVIEW_TIERS if tier_counts[tier]},
-            "genes_with_more_than_one_candidate": sum(1 for rows in rows_by_gene.values() if len(rows) > 1),
+            "genes_with_more_than_one_candidate": sum(count > 1 for count in gene_counts.values()),
+            "unresolved_candidate_genotypes": dict(unresolved),
             "pathogenic_assertions_above_frequency_threshold_count": len(common_pathogenic),
         },
     }
@@ -282,11 +286,14 @@ def triage_candidates(
                     "params_from": "candidates[].variant",
                 }
             )
-        if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed):
+        if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed + common_listed):
             guidance.append("unconfirmed_genotype:recommend_clinical_test_before_acting")
+        if unresolved or any("issue" in row["genotype"] for row in common_listed):
+            guidance.append("unresolved_genotype:do_not_infer_inheritance_or_carrier_status")
         if len(candidates) > len(listed):
             next_actions.append(
-                {"action": "list_remaining_candidates", "operation": TRIAGE_OPERATION, "params": {"limit": len(candidates)}}
+                {"action": "list_remaining_candidates", "operation": TRIAGE_OPERATION,
+                 "params": {**criteria, "limit": len(candidates)}}
             )
         envelope = _env.evidence_present(
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION if pathogenic_observed else _env.SCOPED_ANSWER_ONLY,
@@ -310,6 +317,34 @@ def triage_candidates(
     return result
 
 
+def _match_coverage(agi_scope: str, stats: JsonObject, distinct_matches: int) -> JsonObject:
+    """Compare like units. Multiple observations can match one ClinVar allele."""
+    unmapped = stats["lift_dropped_alleles"]
+    compared = stats["queried_alleles"] - unmapped
+    matched = stats["matched_alleles"]
+    coverage: JsonObject = {"genome_source_scope": agi_scope}
+    if unmapped:
+        coverage["alleles_not_mapped_to_clinvar_build"] = unmapped
+    if distinct_matches != matched:
+        coverage["distinct_alleles_with_a_clinvar_record"] = distinct_matches
+    if agi_scope == "array_positions":
+        coverage.update(
+            candidate_restriction="array_genotypes_carrying_an_allele_with_a_clinvar_record",
+            array_genotypes_read=stats["scanned_records"],
+            array_alleles_compared=compared,
+            alleles_with_a_clinvar_record=matched,
+        )
+    else:
+        coverage.update(
+            candidate_restriction="variant_alleles_with_a_clinvar_record",
+            variant_alleles_compared=compared,
+            variant_alleles_with_a_clinvar_record=matched,
+            variant_alleles_without_a_clinvar_record_not_assessed=compared - matched,
+            variant_records_not_passing_filter_not_compared=stats["skipped_non_pass_records"],
+        )
+    return coverage
+
+
 def _evidence_row(
     match: JsonObject, info: JsonObject, stored_frequencies: list[JsonObject], max_population_frequency: float
 ) -> JsonObject:
@@ -320,7 +355,6 @@ def _evidence_row(
         row["gene"] = genes[0]
     if len(genes) > 1:
         row["overlapping_genes"] = genes[1:]
-    row["genotype"] = observed.genotype_evidence(match)
     row["rarity"] = _rarity(
         [
             *observed.clinvar_reported_frequencies(info),
@@ -350,20 +384,23 @@ def _rarity(frequencies: list[JsonObject], max_population_frequency: float) -> J
     }
 
 
-def _inheritance_fit(row: JsonObject, rows_in_gene: list[JsonObject], modes: list[str] | None) -> JsonObject:
-    zygosity = row["genotype"]["zygosity"]
-    others = [other["row_id"] for other in rows_in_gene if other is not row]
+def _inheritance_fit(row: JsonObject, partners: list[str], modes: list[str] | None) -> JsonObject:
+    genotype = row["genotype"]
     dominant = bool(modes) and bool({"autosomal_dominant", "semidominant"}.intersection(modes))
     recessive = bool(modes) and "autosomal_recessive" in modes
     fit: JsonObject = {}
-    if zygosity == "homozygous":
-        fit["state"] = HOMOZYGOUS
-    elif zygosity == "hemizygous":
-        fit["state"] = HEMIZYGOUS
-    elif zygosity != "heterozygous":
+    if genotype["zygosity"] == "unresolved":
         fit["state"] = ZYGOSITY_UNRESOLVED
-    elif others:
-        fit.update({"state": POSSIBLE_COMPOUND_HETEROZYGOTE, "phase": "unknown", "other_rows_in_gene": others})
+    elif genotype["ploidy"] != 2:
+        fit["state"] = NON_DIPLOID
+    elif genotype["zygosity"] == "homozygous":
+        fit["state"] = HOMOZYGOUS
+    elif len(partners) > 1:
+        others = [key for key in partners[:PARTNER_ROW_LIMIT + 1] if key != row["row_id"]]
+        fit.update({"state": POSSIBLE_COMPOUND_HETEROZYGOTE, "phase": "unknown",
+                    "other_rows_in_gene": others[:PARTNER_ROW_LIMIT]})
+        if len(partners) - 1 > PARTNER_ROW_LIMIT:
+            fit["other_row_count"] = len(partners) - 1
     elif dominant and recessive:
         fit["state"] = SINGLE_COPY_MIXED
     elif dominant:

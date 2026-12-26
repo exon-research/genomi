@@ -102,12 +102,12 @@ class RareVariantTestCase(GenomiRuntimeTestCase):
         os.chdir(self._work_tmp.name)
         self.addCleanup(os.chdir, previous)
 
-    def _install_clinvar(self) -> None:
+    def _install_clinvar(self, rows: list[str] | None = None) -> None:
         path = genomi_data_root() / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
         path.parent.mkdir(parents=True, exist_ok=True)
         header = ["##fileformat=VCFv4.2", "##fileDate=2026-01-01", "##source=ClinVar", "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"]
         with gzip.open(path, "wt", encoding="utf-8") as handle:
-            handle.write("\n".join(header + CLINVAR_ROWS) + "\n")
+            handle.write("\n".join(header + (CLINVAR_ROWS if rows is None else rows)) + "\n")
 
     def _install_gene_libraries(self) -> None:
         root = genomi_data_root() / "resources"
@@ -279,10 +279,12 @@ class RareVariantTriageTests(RareVariantTestCase):
         observations = result["evidence_envelope"]["observations"]
         self.assertEqual(observations["candidate_count"], 7)
         self.assertEqual(observations["candidates_beyond_limit"], 5)
-        self.assertIn(
-            {"action": "list_remaining_candidates", "operation": "rare_variants.triage_candidates", "params": {"limit": 7}},
-            result["evidence_envelope"]["next_actions"],
-        )
+        action = next(item for item in result["evidence_envelope"]["next_actions"]
+                      if item["action"] == "list_remaining_candidates")
+        self.assertEqual(action["params"]["limit"], 7)
+        expanded = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
+        self.assertEqual(expanded["candidates"][:2], result["candidates"])
+        self.assertEqual(len(expanded["candidates"]), 7)
 
     def test_connected_predictor_is_shown_on_the_row_and_orders_within_a_tier(self) -> None:
         self._install_clinvar()

@@ -43,15 +43,20 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   record, because consequence and classification are read from ClinVar.
   `coverage.candidate_restriction` states this, and
   `coverage.variant_alleles_without_a_clinvar_record_not_assessed` counts what
-  was left out: novel and private variants are not triaged. For an array
-  source, only positions on the array were read.
+  was left out. Novel and private variants are outside the triage. Coverage
+  counts allele observations. Repeated matches can contribute to one
+  candidate. For an array, `array_genotypes_read` counts called probes
+  and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
 - A row is kept when no reported allele frequency reaches
   `max_population_frequency` and it either changes the protein or carries a
   ClinVar pathogenic assertion. `coverage.excluded_allele_counts` says what was
   dropped and why. ClinVar pathogenic variants dropped only for being common
   are listed in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
-  - `variant`, `gene`, and `genotype` (`zygosity`, `call_confidence`).
+  - `variant`, `gene`, and `genotype`. Resolved genotypes include `ploidy`
+    and `alt_allele_count` from the call. A weak, incomplete or conflicting
+    call retains the reported genotype with its `issue` and unresolved
+    zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
     `frequency_not_reported` when no installed source reports one. An
     unreported frequency is not evidence of rarity; fetch it with
@@ -64,10 +69,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     is installed.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
     `single_copy_carrier_of_recessive_gene` is carrier status.
-    `possible_compound_heterozygote_phase_unknown` means two different
-    candidate variants sit in one gene and nothing shows whether they are on
-    the same or opposite copies; `other_rows_in_gene` names the partner rows.
+    `possible_compound_heterozygote_phase_unknown` requires distinct resolved
+    diploid heterozygotes in one gene. `other_rows_in_gene` names up to 20
+    eligible partners. `other_row_count` gives the total when there are more.
     `two_copies_homozygous` is two copies of the same variant.
+    `non_diploid_call` and `zygosity_unresolved` do not establish a pair
+    or carrier status.
   - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
     for the row's gene.
   - `predicted_effect`: a computational prediction when a predictor is
@@ -75,6 +82,9 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - `review_tier` groups rows by the kind of evidence they have, strongest
   first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
   is a reading order, not a probability.
+- To expand a limited list, run `list_remaining_candidates` from
+  `evidence_envelope.next_actions` in the same approved context. Its parameters
+  keep the original frequency cutoff, phenotype terms and quality thresholds.
 - `gencc`, `hpo`, and `gnomad-gene-constraint` are optional. When one is not
   installed, `coverage.libraries` marks it `missing` and the rows lack that
   field; the missing field says nothing about the gene.
@@ -90,13 +100,18 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 - `findings` lists the listed variants this genome carries, each with its
   ClinVar evidence, genotype, and `acmg_reporting_fit`:
   `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,
-  `single_copy_carrier_below_reporting_rule`, or `zygosity_unresolved`.
+  `single_copy_carrier_below_reporting_rule`, or
+  `reporting_rule_unresolved_for_ploidy`. A non-diploid observation can
+  establish the presence of the allele while leaving a two-copy rule
+  unresolved. `unresolved_matches` retains calls that could not establish
+  presence, with the reason for each.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
   assessed from a confident direct match or sufficient evidence across the
-  full reference span. A gap, overlapping variant or no-call blocks reference
-  inference. Defaults require depth ≥10 and genotype quality ≥20 where
+  full reference span. A gap, overlapping variant, incompatible reference
+  base, incompatible array probe or no-call blocks reference inference.
+  Defaults require depth ≥10 and genotype quality ≥20 where
   applicable. `limited_reference_block_depth` means otherwise qualifying
   reference blocks have a minimum of 8–9. This is an unassessed subset.
   The minimum does not measure depth at each target. Other reasons distinguish

@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from ...active_genome_index.reference_coverage import reference_issue
 from ...runtime.parameters.observations import DEPTH, GQ
 
 JsonObject = dict[str, Any]
@@ -33,6 +34,8 @@ CONFIDENT_CALL = "confident"
 LOW_QUALITY_CALL = "low_quality"
 QUALITY_NOT_REPORTED = "quality_not_reported"
 ARRAY_GENOTYPE = "array_genotype_unconfirmed"
+UNRESOLVED_CALL = "unresolved"
+_CONFLICT_DISPLAY_LIMIT = 8
 
 _LOSS_OF_FUNCTION_TERMS = frozenset(
     {
@@ -162,46 +165,56 @@ def clinvar_evidence(record: JsonObject, info: JsonObject) -> JsonObject:
     return evidence
 
 
-def genotype_evidence(match: JsonObject) -> JsonObject:
-    """Copies of the matched allele in this genome and how well the call is supported."""
+def quality_issue(sample: JsonObject) -> str | None:
+    if sample.get("record_kind") in _ARRAY_RECORD_KINDS:
+        return None
+    return reference_issue(sample, min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
 
+
+def genotype_evidence(match: JsonObject, support: JsonObject, issue: str | None) -> JsonObject:
+    """Keep the matched GT for review, but infer copies only from a resolved allele."""
     sample = match["sample_variant"]
-    observed = [str(allele) for allele in sample.get("observed_alleles") or []]
-    sample_alt = str(sample.get("alt") or ".")
-    allele = sample_alt if sample_alt != "." else str(match["clinvar"]["alt"])
-    copies = observed.count(allele)
-    if len(observed) == 1 and copies == 1:
-        zygosity = "hemizygous"
-    elif copies >= 2:
-        zygosity = "homozygous"
-    elif copies == 1:
-        zygosity = "heterozygous"
+    site = support["site_observation"]
+    # The resolver can choose a different eligible duplicate. Keep GT and
+    # metrics together, including when two observations disagree.
+    if site.get("alt_allele_count"):
+        observation = support["sample_observation"]
+        is_array = site["record_type"] == "consumer_array"
     else:
-        zygosity = "unresolved"
-    is_array = str(sample.get("record_kind")) in _ARRAY_RECORD_KINDS
-    depth = sample.get("depth")
-    genotype_quality = sample.get("genotype_quality")
-    if is_array:
-        call_confidence = ARRAY_GENOTYPE
-    elif (depth is not None and depth < DEPTH.value()) or (
-        genotype_quality is not None and genotype_quality < GQ.value()
-    ):
-        call_confidence = LOW_QUALITY_CALL
-    elif depth is None or genotype_quality is None:
-        call_confidence = QUALITY_NOT_REPORTED
-    else:
-        call_confidence = CONFIDENT_CALL
-    evidence: JsonObject = {
-        "zygosity": zygosity,
-        "genotype": sample.get("genotype"),
-        "call_source": "consumer_array" if is_array else "sequencing_variant_call",
-        "call_confidence": call_confidence,
+        observation = sample
+        is_array = sample.get("record_kind") in _ARRAY_RECORD_KINDS
+    evidence = {
+        key: observation[key] for key in ("genotype", "depth", "genotype_quality")
+        if observation.get(key) is not None
     }
-    if depth is not None:
-        evidence["depth"] = depth
-    if genotype_quality is not None:
-        evidence["genotype_quality"] = genotype_quality
+    evidence["call_source"] = "consumer_array" if is_array else "sequencing_variant_call"
+    if issue:
+        if issue in {"low_depth", "low_genotype_quality", "filtered"}:
+            confidence = LOW_QUALITY_CALL
+        elif issue in {"missing_depth", "missing_genotype_quality"}:
+            confidence = QUALITY_NOT_REPORTED
+        else:
+            confidence = UNRESOLVED_CALL
+        evidence.update(zygosity="unresolved", call_confidence=confidence, issue=issue)
+        if conflicts := site.get("observed_genotypes"):
+            evidence["observed_genotypes"] = conflicts[:_CONFLICT_DISPLAY_LIMIT]
+            if len(conflicts) > _CONFLICT_DISPLAY_LIMIT:
+                evidence["observed_genotype_count"] = len(conflicts)
+        return evidence
+    copies = site["alt_allele_count"]
+    ploidy = len(site["allele_bases"])
+    zygosity = "homozygous" if copies == ploidy else "heterozygous"
+    evidence.update(
+        call_confidence=ARRAY_GENOTYPE if is_array else CONFIDENT_CALL,
+        ploidy=ploidy,
+        alt_allele_count=copies,
+        zygosity="haploid" if ploidy == 1 else zygosity,
+    )
     return evidence
+
+
+def diploid_heterozygote(genotype: JsonObject) -> bool:
+    return genotype.get("ploidy") == 2 and genotype["zygosity"] == "heterozygous"
 
 
 def variant_identity(match: JsonObject, info: JsonObject) -> JsonObject:
@@ -239,7 +252,7 @@ def best_matches_by_allele(matches: Iterable[JsonObject], info_by_allele: dict[A
         rank = (
             _CLASSIFICATION_ORDER.index(classification(record.get("clinical_significance"), info_by_allele.get(allele, {}))),
             -review_stars(record.get("review_status")),
-            genotype_evidence(match)["call_confidence"] != CONFIDENT_CALL,
+            quality_issue(match["sample_variant"]) is not None,
         )
         if allele not in best or rank < best[allele][0]:
             best[allele] = (rank, match)

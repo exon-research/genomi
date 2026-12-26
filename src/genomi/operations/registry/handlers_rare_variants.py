@@ -39,11 +39,11 @@ def _rare_variants_triage_candidates(params: JsonObject) -> JsonObject:
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     return triage.triage_candidates(
+        agi_reader=agi_reader,
         matches_path=Path(str(materialized["output"])),
         evidence_db=_path(resolved, "db"),
         match_stats=materialized["stats"],
         genome_build=_str(resolved, "genome_build", "GRCh38"),
-        agi_callset_scope=agi_reader.callset_scope(),
         hpo_ids=hpo_ids,
         max_population_frequency=max_population_frequency,
         limit=limit,

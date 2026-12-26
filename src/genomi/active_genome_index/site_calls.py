@@ -105,7 +105,9 @@ def classify_site_calls(
 
     A covering deletion or discordant observed alleles block assessment.
     Genotypes must satisfy the requested quality floors. Arrays report
-    direct genotypes without sequencing metrics.
+    direct genotypes without sequencing metrics. An explicit reference
+    anchor supplies its REF for allele checks. A block's interior does not
+    inherit the base at its start.
     """
 
     calls: dict[int, str] = {}
@@ -130,7 +132,7 @@ def classify_site_calls(
             blocks = block_policy(connection)
             for query in (
                 f"""
-                select s.site_index, 0 as interior, {_COLUMNS}
+                select s.site_index, 0 as interior, r.ref as anchor_ref, {_COLUMNS}
                 from _agi_site_call_sites s
                 cross join records r on r.chrom = s.chrom and r.pos = s.pos
                 """,
@@ -148,6 +150,8 @@ def classify_site_calls(
                         row, blocks, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
                         min_block_depth=min_block_depth,
                     )
+                    if not row["interior"] and row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
+                        candidate["anchor_ref"] = row["anchor_ref"]
                     state = candidate["state"]
                     if state == SITE_CALLED and not row["interior"] and row["observed_alleles"]:
                         alleles = row["observed_alleles"]
