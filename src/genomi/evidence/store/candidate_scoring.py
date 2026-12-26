@@ -20,6 +20,7 @@ from .constants import (
     DEFAULT_CANDIDATE_EVIDENCE_GROUPS,
     candidate_evidence_group_choices,
 )
+from .candidate_calls import sample_identifiers
 from .helpers import (
     _optional_int_value,
     _ordered_unique,
@@ -518,7 +519,7 @@ def _candidate_group_row(candidate: dict[str, Any], group: str) -> dict[str, Any
         "variant": "{chrom}-{pos}-{ref}-{alt}".format(
             chrom=variant.get("chrom"), pos=variant.get("pos"), ref=variant.get("ref"), alt=variant.get("alt")
         ),
-        "rsid": candidate["variant"].get("id"),
+        **sample_identifiers(candidate["variant"]),
         "clinvar_ids": _ordered_unique(record["clinvar_id"] for record in selected if record["clinvar_id"]),
         "match_basis": primary if primary in bases else min(bases),
         **{key: candidate["variant"][key] for key in ("observed_alleles", "filter", "depth", "genotype_quality")

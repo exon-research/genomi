@@ -6,9 +6,11 @@ import json
 from collections import Counter
 from typing import Any
 
+from ...active_genome_index.anchor_calls import AnchorCall, reconcile_calls
 from ...active_genome_index.array_genotypes import called_genotype_tokens
-from ...active_genome_index.filtering import is_passing_call
+from ...active_genome_index.filtering import call_sort_key
 from ...active_genome_index.observations import observed_alleles_from_vcf_genotype
+from ...coordinates import is_rsid
 from ...runtime.parameters.observations import DEPTH, GQ
 from .clinvar_match_provenance import match_basis_from_record
 from .helpers import _optional_int_value
@@ -38,12 +40,12 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
 
     # Stable ties, including different QUAL, FORMAT or source annotations.
     ordered = [calls[key] for key in sorted(calls)]
-    ordered.sort(key=_call_preference, reverse=True)
+    ordered.sort(key=_call_preference)
     samples = [item["sample_variant"] for item in ordered]
     identities = {(row.get("sample_index"), row.get("sample_name")) for row in samples}
     if len(identities) > 1:
         state = "multiple_samples"
-    elif "conflicting_genotypes" in issues or len({tuple(sorted(_observed_copies(row))) for row in samples}) > 1:
+    elif "conflicting_genotypes" in issues or not _compatible_calls(samples):
         state = "discordant"
     elif issues:
         state = "unresolved"
@@ -85,16 +87,48 @@ def _observed_copies(sample: Record) -> tuple[str, ...]:
     return tuple(str(base).upper() for base in copies)
 
 
-def _call_preference(item: Record) -> tuple[bool, bool, int, int]:
+def _source_alts(sample: Record) -> tuple[str, ...]:
+    raw = sample.get("agi_record_alt") or sample.get("source_record_alt") or sample.get("alt")
+    return tuple(str(raw).split(",")) if raw else ()
+
+
+def sample_identifiers(sample: Record) -> Record:
+    """Preserve a VCF label without assuming every ID is a dbSNP accession."""
+    fields: Record = {}
+    label = sample.get("id")
+    if label and label != ".":
+        rsids = {v for v in str(label).split(";") if is_rsid(v)}
+        if len(rsids) == 1:
+            fields["rsid"] = next(iter(rsids))
+        if fields.get("rsid") != label:
+            fields["sample_record_id"] = label
+    alts = _source_alts(sample)
+    if sample.get("genotype") and len(alts) > 1:
+        fields["genotype_alts"] = list(alts)
+    return fields
+
+
+def _compatible_calls(samples: list[Record]) -> bool:
+    # The index already checks shared phase sets and observations outside
+    # this allele join. Retain its veto above. Within the join, a zero on a
+    # split row need not mean reference at a different alternate.
+    calls = [AnchorCall(_observed_copies(s), s.get("ref"), _source_alts(s), None) for s in samples]
+    if len({tuple(sorted(c.bases)) for c in calls}) == 1:
+        return True
+    return all(c.bases and c.ref and c.alts for c in calls) and reconcile_calls(calls) is not None
+
+
+def _call_preference(item: Record) -> tuple:
     sample = item["sample_variant"]
-    depth = _optional_int_value(sample.get("depth"))
-    quality = _optional_int_value(sample.get("genotype_quality"))
-    return (
-        is_passing_call(sample.get("filter") or ".", {"FT": sample.get("genotype_filter")}),
-        depth is not None and depth >= DEPTH.value() and quality is not None and quality >= GQ.value(),
-        quality if quality is not None else -1,
-        depth if depth is not None else -1,
-    )
+    record = {
+        **sample,
+        "filter": sample.get("filter") or ".",
+        "sample": {"FT": sample.get("genotype_filter")},
+        "alts": _source_alts(sample),
+        "depth": _optional_int_value(sample.get("depth")),
+        "genotype_quality": _optional_int_value(sample.get("genotype_quality")),
+    }
+    return call_sort_key(record, min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
 
 
 def _call_summary(item: Record) -> Record:

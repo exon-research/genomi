@@ -7,10 +7,10 @@ first. Ensembl serves one build per host; each host is its own library.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from typing import Any
 
+from ...coordinates import is_rsid as is_rsid
 from ...evidence import envelope as _env
 from ...runtime.http_json import fetch_json_with_trace
 from ...runtime.libraries import manager as library_manager
@@ -21,14 +21,9 @@ JsonObject = dict[str, Any]
 FETCH_RSID_COORDINATES_OPERATION = "variant.fetch_rsid_coordinates"
 LIBRARY_BY_GENOME_BUILD = {"GRCh38": "ensembl-variation", "GRCh37": "ensembl-variation-grch37"}
 
-_RSID_RE = re.compile(r"rs[1-9][0-9]*")
 _PRIMARY_CHROMOSOMES = frozenset([*(str(number) for number in range(1, 23)), "X", "Y", "MT"])
 _BASES = frozenset("ACGT")
 _NOT_FOUND = object()
-
-
-def is_rsid(value: str) -> bool:
-    return _RSID_RE.fullmatch(value) is not None
 
 
 def fetch_rsid_coordinates(

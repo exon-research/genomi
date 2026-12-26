@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Any
 
 from ...evidence.store.constants import CANDIDATE_EVIDENCE_GROUPS
-from ..clinvar.carried_classifications import canonical_significance, evidence_groups
+from ..clinvar.carried_classifications import canonical_significance, evidence_groups, observed_genotypes
 from .conditions import IDENTIFIERS, changed_conditions, identifier_coverage
 
 JsonObject = dict[str, Any]
@@ -24,8 +24,8 @@ PATHOGENIC_GROUP = "clinvar_p_lp"
 UNGROUPED = "other_classification"
 
 _GROUP_ORDER = {group: index for index, (group, _description) in enumerate(CANDIDATE_EVIDENCE_GROUPS)}
-_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "allele_id", "match_basis",
-                    "sample_call_state", "locus_issues", "genotype_alts", *_CONTEXT_FIELDS)
+_IDENTITY_FIELDS = ("clinvar_id", "chrom", "pos", "ref", "alt", "rsid", "sample_record_id", "allele_id", "match_basis",
+                    "sample_call_state", "locus_issues", "genotype_alts", "observed_genotypes", *_CONTEXT_FIELDS)
 
 
 def compare_classifications(
@@ -94,7 +94,10 @@ def _review(record: JsonObject) -> str:
 
 def _changed_context(before: JsonObject, after: JsonObject) -> list[str]:
     changed = changed_conditions(before, after)
-    changed.extend(field for field in ("genes", "genotype") if before.get(field) != after.get(field))
+    if before.get("genes") != after.get("genes"):
+        changed.append("genes")
+    if observed_genotypes(before) != observed_genotypes(after):
+        changed.append("genotype")
     return changed
 
 
@@ -112,10 +115,11 @@ def _change(identity: JsonObject, *, before: JsonObject | None = None, to: JsonO
             change["from"][field] = before.get(field)
             change["to"][field] = to.get(field)
             if field == "genotype":
-                change.pop("genotype_alts", None)
-                for side, source in (("from", before), ("to", to)):
-                    if "genotype_alts" in source:
-                        change[side]["genotype_alts"] = source["genotype_alts"]
+                for detail in ("genotype_alts", "observed_genotypes"):
+                    change.pop(detail, None)
+                    for side, source in (("from", before), ("to", to)):
+                        if detail in source:
+                            change[side][detail] = source[detail]
     if str(identity.get("clinvar_id", "")).isdigit():
         change["variation_url"] = f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{identity['clinvar_id']}/"
     return change

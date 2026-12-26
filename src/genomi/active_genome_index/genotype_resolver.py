@@ -18,7 +18,7 @@ from .array_genotypes import (
     is_array_genotype_record,
 )
 from .event_masks import CONFLICT, EventMasks
-from .filtering import is_passing_call
+from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
 from .reference_coverage import reference_issue
@@ -159,14 +159,9 @@ def resolve_locus_genotype_from_records(
         )
 
     def preferred_call(rows: list[dict[str, Any]]) -> dict[str, Any]:
-        # Contradictory calls have already stopped resolution. Among concordant
-        # calls, extra depth cannot compensate for quality below the user's floor.
-        eligible = [
-            r for r in rows
-            if r.get("depth") is not None and r.get("genotype_quality") is not None
-            and _weak_call_reason(r, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None
-        ]
-        return _best_record(eligible or rows)
+        return min(rows, key=lambda row: call_sort_key(
+            row, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
+        ))
 
     exact_alt_records = [
         record
@@ -833,20 +828,7 @@ def _compact_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _best_record(records: list[dict[str, Any]]) -> dict[str, Any]:
-    return sorted(
-        records,
-        key=lambda item: (
-            not is_passing_call(item.get("filter"), item.get("sample")),
-            -int(item.get("depth") or 0),
-            -int(item.get("genotype_quality") or 0),
-            int(item.get("sample_index") or 0),
-            int(item.get("pos") or 0),
-            str(item.get("ref") or ""),
-            tuple(item.get("alts") or ()),
-            str(item.get("genotype") or ""),
-            str(item.get("id") or ""),
-        ),
-    )[0]
+    return min(records, key=call_sort_key)
 
 
 def _classify_array_record(

@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
-from ...evidence.store.candidate_calls import resolve_sample_calls
+from ...active_genome_index.observations import format_observed_genotype, observed_alleles_from_vcf_genotype
+from ...evidence.store.candidate_calls import resolve_sample_calls, sample_identifiers
 from ...evidence.store.candidate_records import _candidate_evidence_groups
 from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
 from ...runtime.libraries import manager as library_manager
@@ -120,18 +121,37 @@ def _variation_key(clinvar: JsonObject) -> str:
     return f"{clinvar.get('chrom')}-{clinvar.get('pos')}-{clinvar.get('ref')}-{clinvar.get('alt')}"
 
 
+def observed_genotypes(record: JsonObject) -> list[str]:
+    """Compare allele copies, retaining any explicit phase and ALT index mapping."""
+    if record.get("observed_genotypes"):
+        return record["observed_genotypes"]
+    gt = record.get("genotype")
+    if not gt:
+        return []
+    alts = ",".join(record.get("genotype_alts") or []) or record.get("alt")
+    copies = observed_alleles_from_vcf_genotype(record.get("ref"), alts, gt)
+    if not copies:
+        return [gt]  # Array letters or an old snapshot without its full ALT key.
+    return [format_observed_genotype(gt, copies) if "|" in gt else "/".join(sorted(copies))]
+
+
 def _sample_reading(matches: list[JsonObject]) -> JsonObject:
     sample, provenance = resolve_sample_calls(matches)
-    result = {"match_basis": provenance["primary_match_basis"]}
-    if sample.get("id") not in (None, ".", ""):
-        result["rsid"] = sample["id"]
+    result: JsonObject = {"match_basis": provenance["primary_match_basis"], **sample_identifiers(sample)}
     if sample.get("genotype"):
         result["genotype"] = sample["genotype"]
-        # Preserve the mapping for GT indices. The matched ALT may be only
-        # one entry in a longer source vector.
-        alts = sample.get("agi_record_alt") or sample.get("source_record_alt")
-        if alts and "," in alts:
-            result["genotype_alts"] = alts.split(",")
+    if provenance.get("sample_call_state") == "concordant":
+        # Preserve the complete set of observed calls for history. A stricter
+        # quality floor may select a different row to display for this allele.
+        observations = {
+            gt for call in provenance["sample_calls"]
+            for gt in observed_genotypes({
+                "genotype": call.get("genotype"), "ref": sample.get("ref"),
+                "alt": call.get("agi_record_alt") or call.get("source_record_alt") or sample.get("alt"),
+            })
+        }
+        if observations:
+            result["observed_genotypes"] = sorted(observations)
     if state := provenance.get("sample_call_state"):
         result["sample_call_state"] = state
     if "locus_issues" in provenance:
