@@ -65,6 +65,14 @@ class MultipleSamples(ValueError):
         super().__init__("Personal findings require a single sample.")
 
 
+class RegionRecordLimit(ValueError):
+    """A set of intervals cannot be returned completely within its row budget."""
+
+    def __init__(self, region_index: int, limit: int):
+        self.region_index = region_index
+        super().__init__(f"Region {region_index + 1} exceeds the {limit} total records. Split or narrow the regions.")
+
+
 class ActiveGenomeIndexNeed(Enum):
     """The class of AGI data a caller needs — governs the readiness gate and
     whether a result is stamped ``reference_pending``.
@@ -320,17 +328,24 @@ class ActiveGenomeIndexReader:
         variants_only: bool = False,
         pass_only: bool = False,
         limit: int = 200,
+        complete_within: int | None = None,
     ) -> list[list[JsonObject]]:
-        """Read one group per closed interval in input order, with independent limits."""
+        """Apply a per-region limit or require complete results within a shared budget."""
         with self.connect() as connection:
             sequencing_blocks = block_policy(connection)
-            return [
-                read_region(
+            groups = []
+            remaining = complete_within
+            for i, (chrom, start, end) in enumerate(intervals):
+                rows = read_region(
                     connection, chrom, start, end, variants_only=variants_only, pass_only=pass_only,
-                    limit=limit, sequencing_blocks=sequencing_blocks,
+                    limit=limit if remaining is None else remaining + 1, sequencing_blocks=sequencing_blocks,
                 )
-                for chrom, start, end in intervals
-            ]
+                if remaining is not None:
+                    if len(rows) > remaining:
+                        raise RegionRecordLimit(i, complete_within)
+                    remaining -= len(rows)
+                groups.append(rows)
+            return groups
 
     def coverage(self, chrom: str, start: int, end: int, *, limit: int = 200) -> dict[str, Any]:
         self.ensure_ready()

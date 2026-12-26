@@ -1958,6 +1958,7 @@ tools:
   - active_genome_index.clear_default_user
   - active_genome_index.summarize
   - active_genome_index.classify_callset_qc
+  - active_genome_index.query_records
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - active_genome_index.clear_selection
@@ -2052,6 +2053,18 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 
 **Params**: `forget_active_genome_indexes` (boolean, default false).
+
+### active_genome_index.query_records
+
+**Use when**: You need the sample records behind a set of loci or intervals to apply your own research criteria.
+
+**Params**: `regions` (array of string, required); `mask` (object); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default auto, session).
+
+**Example prompts**: Which calls overlap these intervals, and what do their phase and read-depth fields show?
+
+**Result semantics**: Pass `{"regions":["1:401","2:700-750"]}` for one single-sample VCF or gVCF. Coordinates are 1-based and inclusive. `regions` preserves input order, repeats and empty groups. Each group contains every overlapping `records` entry in coordinate order, including filtered calls, no-calls, and reference blocks. Use `record_offset` with `agi_snapshot_id` to identify repeated observations. `sample` holds FORMAT values such as GT, PS and AD as strings. `allele_counts` follows REF then each ALT in order. A null count vector means the genotype was unresolved. Counts describe the call before quality checks.
+
+Supply `"mask":{"bed":"confidence.bed.gz","genome_build":"GRCh38"}` to measure the union of BED intervals on that assembly. `mask_covered_bases` and `mask_overlap` apply separately to the requested region and to each entire record. Mask overlap alone cannot establish a reference genotype. Split large requests at 500 regions or 5,000 overlaps.
 
 ### active_genome_index.classify_genotype_support
 
@@ -4374,7 +4387,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (path); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (string); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 

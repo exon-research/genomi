@@ -1,0 +1,137 @@
+"""Verify complete overlapping observations and caller-supplied interval masks."""
+
+import gzip
+import hashlib
+import random
+from unittest.mock import patch
+
+import pytest
+
+from genomi.active_genome_index.interval_mask import read_mask
+from genomi.operations import OperationError, call_operation
+from genomi.runtime import context
+from tests.support.runtime.genomi import GenomiRuntimeTestCase
+from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+from tests.test_multi_intake import vcf
+
+OP = "active_genome_index.query_records"
+
+
+class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.genomi_home.mkdir(parents=True, exist_ok=True)
+        source = vcf(
+            self.genomi_home / "windows.vcf",
+            "chr1 95 del GCTCTGC G . PASS . GT:PS:AD 0|1:95:12,17",
+            "chr1 100 rs123 G T,C . PASS . GT:PS:AD 2|1:95:0,17,12",
+            "chr1 100 rs123 G T,C . PASS . GT:PS:AD 2|1:110:0,19,9",
+            "chr1 102 low A C 5 q10 . GT 0/1",
+            "chr1 103 . T G . . . GT ./.",
+            "chr1 104 . G <NON_REF> . PASS END=110 GT 0/0",
+            "chr1 111 . T A . PASS . GT ./1",
+            "chr1 112 . T C . PASS . GT 1",
+            *(f"chr1 201 rs{i} G A . PASS . GT 0/1" for i in range(48)),
+        )["path"]
+        self.tool("genomi.parse_source", source=source, genome_build="GRCh38", auto_reference_fasta=False)
+
+    def test_inclusive_spans_repeats_allele_order_and_source_classes(self):
+        q = self.tool(OP, regions=["1:100", "chr1:102-112", "1:100", "1:113", "1:108"])
+        first, second, repeat, empty, last = q["regions"]
+        self.assertEqual(first, repeat)
+        self.assertEqual(q["agi_snapshot_id"], context.active_agi_record()["agi_snapshot_id"])
+        self.assertEqual(q["evidence_envelope"]["answer_readiness"], "scoped_answer_only")
+        self.assertFalse(q["evidence_envelope"]["negative_inference"]["allowed"])
+        self.assertEqual(q["record_overlaps"], 12)
+        self.assertEqual(empty["coverage_state"], "in_scope_empty")
+        self.assertEqual(empty["records"], [])
+        self.assertEqual([row["pos"] for row in first["records"]], [95, 100, 100])
+        a, b, c = first["records"]
+        self.assertEqual(a["end"], 101)
+        self.assertEqual((b["genotype"], b["alts"], b["allele_counts"]), ("2|1", ["T", "C"], [0, 1, 1]))
+        self.assertEqual(b["sample"], {"GT": "2|1", "PS": "95", "AD": "0,17,12"})
+        self.assertEqual(c["sample"]["PS"], "110")
+        self.assertLess(b["record_offset"], c["record_offset"])
+        low, missing, block, partial, haploid = second["records"]
+        self.assertEqual((low["filter"], low["allele_counts"]), ("q10", [1, 1]))
+        self.assertIsNone(missing["allele_counts"])
+        self.assertIsNone(partial["allele_counts"])
+        self.assertEqual(haploid["allele_counts"], [0, 1])
+        self.assertEqual(last["records"], [block])
+        self.assertEqual((block["record_kind"], block["info_raw"]), ("reference_block", "END=110"))
+
+    def test_every_row_survives_host_presentation_and_empty_has_no_negative_inference(self):
+        result = self.tool(OP, regions=["chr1:201"] * 30)
+        self.assertEqual(result["record_overlaps"], 1440)
+        expected = [f"rs{i}" for i in range(48)]
+        self.assertEqual([[r["id"] for r in e["records"]] for e in result["regions"]], [expected] * 30)
+        empty = self.tool(OP, regions=["1:113-122"])
+        self.assertEqual(empty["coverage_state"], "in_scope_empty")
+        self.assertEqual(empty["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
+        self.assertFalse(empty["evidence_envelope"]["negative_inference"]["allowed"])
+
+    def test_mask_union_is_evaluated_separately_on_each_full_record(self):
+        track = self.genomi_home / "confidence.bed.gz"
+        content = b"#mask\nchr1\t99\t101\tx\n1\t96\t99\nchr1\t97\t101\n1\t102\t110\n"
+        track.write_bytes(gzip.compress(content))
+        params = {"regions": ["1:100", "1:102", "1:105-111"], "mask": {"bed": str(track), "genome_build": "hg38"}}
+        result = self.tool(OP, **params)
+        self.assertEqual(result["mask"]["uncompressed_sha256"], hashlib.sha256(content).hexdigest())
+        self.assertEqual(result["evidence_envelope"]["coverage"]["consulted_sources"],
+                         ["active_genome_index", "supplied_bed_mask"])
+        first, second, last = result["regions"]
+        self.assertEqual([e["mask_overlap"] for e in result["regions"]], ["full", "none", "partial"])
+        self.assertEqual(first["records"][0]["mask_overlap"], "partial")
+        self.assertEqual(first["records"][0]["mask_covered_bases"], 5)
+        self.assertEqual(second["records"][0]["mask_covered_bases"], 0)
+        self.assertEqual(last["mask_covered_bases"], 6)
+        self.assertEqual(last["records"][0]["mask_covered_bases"], 7)
+
+    def test_input_and_scope_errors_never_look_like_empty_results(self):
+        track = self.genomi_home / "bad.bed"
+        track.write_text("chr2\t130\t100\n")
+        for query, code in [
+            ({"regions": []}, "invalid_params"),
+            ({"regions": ["1:0"]}, "needs_input"),
+            ({"regions": ["1:200-190"]}, "needs_input"),
+            ({"regions": ["1:111"] * 501}, "invalid_params"),
+            ({"regions": ["1:201"] * 105}, "invalid_params"),
+            ({"regions": ["1:100"], "genome_build": "GRCh37"}, "out_of_scope_for_input"),
+            ({"regions": ["1:100"], "mask": {"bed": str(track)}}, "invalid_params"),
+            ({"regions": ["1:100"], "mask": {"bed": str(track), "genome_build": "hg19"}}, "out_of_scope_for_input"),
+            ({"regions": ["1:100"], "mask": {"bed": str(track), "genome_build": "hg38"}}, "needs_input"),
+        ]:
+            with self.subTest(code=code), pytest.raises(OperationError) as err:
+                call_operation(OP, query)
+            self.assertEqual(err.value.code, code)
+
+    def test_revision_stays_bound_across_profile_switch_and_revoke(self):
+        original = context.active_agi_record()["agi_id"]
+        alt = vcf(self.genomi_home / "second.vcf", "chr1 100 . A G . PASS . GT 0/1")["path"]
+        self.tool("genomi.parse_source", source=alt, genome_build="GRCh38", auto_reference_fasta=False)
+        self.assertEqual(self.tool(OP, regions=["1:100"])["record_overlaps"], 1)
+        self.assertEqual(self.tool(OP, agi_id=original, regions=["1:100"])["record_overlaps"], 3)
+        self.tool("active_genome_index.revoke_access", agi_id=original)
+        with pytest.raises(OperationError):
+            call_operation(OP, {"agi_id": original, "regions": ["1:100"]})
+
+    def test_shared_limit_accepts_exact_capacity_including_subsequent_empty_regions(self):
+        with patch("genomi.active_genome_index.record_queries.MAX_RECORDS", 3):
+            result = self.tool(OP, regions=["1:100", "1:113"])
+            self.assertEqual([len(e["records"]) for e in result["regions"]], [3, 0])
+            with pytest.raises(OperationError) as err:
+                call_operation(OP, {"regions": ["1:100", "1:113", "1:102"]})
+            self.assertEqual(err.value.details["region_index"], 2)
+
+
+def test_unsorted_mask_matches_explicit_base_sets_on_disjoint_queries(tmp_path):
+    rng = random.Random(5171)
+    intervals = [(start, start + rng.randint(1, 9)) for start in rng.sample(range(300), 55)]
+    bases = {n for start, end in intervals for n in range(start + 1, end + 1)}
+    bed = tmp_path / "test.bed"
+    bed.write_text("".join(f"chrM\t{s}\t{e}\t.\n" for s, e in intervals))
+    spans = [("MT", n, n + rng.randrange(10)) for n in range(1, 320, 6)]
+    mask = read_mask(bed, spans)
+    for chrom, start, end in spans:
+        expected = len(bases.intersection(range(start, end + 1)))
+        assert mask.coverage(chrom, start, end)["mask_covered_bases"] == expected

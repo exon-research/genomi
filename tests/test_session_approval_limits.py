@@ -62,6 +62,8 @@ def test_approval_for_named_variants_reads_only_those_variants(genome):
     # Reads of the whole genome are refused, directly and through genomi.invoke.
     for name, params in (
         ("active_genome_index.summarize", {}),
+        ("active_genome_index.query_records", {"regions": ["1:23"]}),
+        ("genomi.invoke", {"tool": "active_genome_index.query_records", "params": {"regions": ["1:23"]}}),
         ("genomi.invoke", {"tool": "active_genome_index.summarize", "params": {}}),
         ("variant.find_gene_variants", {"genes": ["BRCA2", "TP53"]}),
         ("active_genome_index.export_backup", {"agi_snapshot_id": "agi-snapshot-sha256-" + "0" * 64, "destination": "out.agi", "confirmed_by_user": True}),

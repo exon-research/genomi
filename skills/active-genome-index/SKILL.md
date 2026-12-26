@@ -17,6 +17,7 @@ tools:
   - active_genome_index.clear_default_user
   - active_genome_index.summarize
   - active_genome_index.classify_callset_qc
+  - active_genome_index.query_records
   - active_genome_index.classify_genotype_support
   - active_genome_index.classify_region_callability
   - active_genome_index.clear_selection
@@ -111,6 +112,18 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 
 **Params**: `forget_active_genome_indexes` (boolean, default false).
+
+### active_genome_index.query_records
+
+**Use when**: You need the sample records behind a set of loci or intervals to apply your own research criteria.
+
+**Params**: `regions` (array of string, required); `mask` (object); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default auto, session).
+
+**Example prompts**: Which calls overlap these intervals, and what do their phase and read-depth fields show?
+
+**Result semantics**: Pass `{"regions":["1:401","2:700-750"]}` for one single-sample VCF or gVCF. Coordinates are 1-based and inclusive. `regions` preserves input order, repeats and empty groups. Each group contains every overlapping `records` entry in coordinate order, including filtered calls, no-calls, and reference blocks. Use `record_offset` with `agi_snapshot_id` to identify repeated observations. `sample` holds FORMAT values such as GT, PS and AD as strings. `allele_counts` follows REF then each ALT in order. A null count vector means the genotype was unresolved. Counts describe the call before quality checks.
+
+Supply `"mask":{"bed":"confidence.bed.gz","genome_build":"GRCh38"}` to measure the union of BED intervals on that assembly. `mask_covered_bases` and `mask_overlap` apply separately to the requested region and to each entire record. Mask overlap alone cannot establish a reference genotype. Split large requests at 500 regions or 5,000 overlaps.
 
 ### active_genome_index.classify_genotype_support
 

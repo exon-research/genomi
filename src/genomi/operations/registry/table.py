@@ -71,6 +71,7 @@ OPERATIONS: list[Operation] = [
     Operation('active_genome_index.build_reference_pass', 'handlers_vcf_variant._agi_build_reference_pass'),
     Operation('active_genome_index.summarize', 'handlers_vcf_variant._agi_summary'),
     Operation('active_genome_index.classify_callset_qc', 'handlers_vcf_variant._agi_qc', agi_need=_AGI_REFERENCE),
+    Operation('active_genome_index.query_records', 'handlers_vcf_variant._agi_query_records', agi_need=_AGI_REFERENCE),
     Operation('active_genome_index.classify_genotype_support', 'handlers_vcf_variant._agi_genotype_support', agi_need=_AGI_REFERENCE),
     Operation('active_genome_index.classify_region_callability', 'handlers_vcf_variant._agi_callability', agi_need=_AGI_REFERENCE),
     Operation('variant.resolve', 'handlers_vcf_variant._variant_lookup'),

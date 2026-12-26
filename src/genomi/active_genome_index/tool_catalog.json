@@ -29,6 +29,7 @@
         "active_genome_index.migrate",
         "active_genome_index.move_originals",
         "active_genome_index.prepare_transfer",
+        "active_genome_index.query_records",
         "active_genome_index.reanalyze",
         "active_genome_index.remove",
         "active_genome_index.rename_user",
@@ -168,6 +169,88 @@
       "privacy_scope": "local_private",
       "operation_scope": "write",
       "mutating": true,
+      "external_io": [],
+      "data_access": [
+        "active_genome_index"
+      ],
+      "discovery_role": "focused_tool"
+    },
+    "active_genome_index.query_records": {
+      "capability": "active-genome-index",
+      "namespace": "active_genome_index",
+      "description": "Query overlapping VCF or gVCF records across regions in one genome, including phase, allele counts, filtered calls and optional BED coverage.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "regions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "description": "1-based closed CHROM:POS or CHROM:START-END strings in request order. Up to 5,000 record overlaps per call.",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^[^\\s:]+:[0-9]{1,10}(-[0-9]{1,10})?$"
+            }
+          },
+          "mask": {
+            "type": "object",
+            "description": "Optional local BED3 or BED3+ confidence mask, zero-based half-open, on the same assembly.",
+            "properties": {
+              "bed": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "genome_build": {
+                "type": "string",
+                "enum": [
+                  "GRCh37",
+                  "GRCh38",
+                  "hg19",
+                  "hg38"
+                ]
+              }
+            },
+            "required": [
+              "bed",
+              "genome_build"
+            ],
+            "additionalProperties": false
+          },
+          "agi_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agi_path": {
+            "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "genome_build": {
+            "$ref": "#/schema_fragments/properties/genome_build_auto_contextual"
+          }
+        },
+        "required": [
+          "regions"
+        ],
+        "additionalProperties": false
+      },
+      "skill": "skills/active-genome-index/SKILL.md",
+      "area": "active_genome_index",
+      "requires": [
+        "approved_active_genome_index",
+        "regions"
+      ],
+      "produces": [
+        "unfiltered_sample_records",
+        "interval_coverage"
+      ],
+      "context_optional": [
+        "agi_id",
+        "agi_path",
+        "genome_build"
+      ],
+      "privacy_scope": "local_private",
+      "operation_scope": "read",
+      "mutating": false,
       "external_io": [],
       "data_access": [
         "active_genome_index"

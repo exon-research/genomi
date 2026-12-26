@@ -266,7 +266,7 @@
     "prs.check_score_overlap": {
       "capability": "polygenic-score",
       "namespace": "prs",
-      "description": "Audit coverage and inspect matched, missing or excluded score terms in an approved Active Genome Index.",
+      "description": "Audit coverage and inspect or export score terms for an approved Active Genome Index.",
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [
@@ -291,7 +291,8 @@
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
           "output": {
-            "$ref": "#/schema_fragments/properties/local_path"
+            "type": "string",
+            "description": "Save all selected terms to a new private local JSON file. Omit cursor and offset. Only the preview is paged."
           },
           "term_status": {
             "type": "string",

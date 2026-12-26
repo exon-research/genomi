@@ -1,0 +1,75 @@
+"""Unfiltered, complete observations for callers applying their own evidence policy."""
+
+from __future__ import annotations
+
+from collections import Counter
+from itertools import chain
+from pathlib import Path
+from typing import Any
+
+from .interval_mask import IntervalMask, read_mask
+from .observations import called_indices
+from .reader import ActiveGenomeIndexReader
+from .record_kinds import RECORD_KIND_NO_CALL
+from .vcf import parse_region
+
+JsonObject = dict[str, Any]
+MAX_RECORDS = 5000
+
+
+def _span(row: JsonObject) -> tuple[str, int, int]:
+    return row["chrom"], row["pos"], row["end"]
+
+
+def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
+    # Counts address the unmodified REF, ALT1, ... vector, including uncalled
+    # slots. Never turn a partial call or placeholder into zero observed copies.
+    indices = called_indices(row["genotype"] or "", row["alts"])
+    copies = Counter(indices)
+    result = {k: row[k] for k in (
+        "chrom", "pos", "end", "id", "ref", "alts", "qual", "filter", "record_kind", "genotype",
+        "sample", "info_raw", "format",
+    )}
+    result["record_offset"] = row["offset"]
+    result["allele_counts"] = (
+        [copies[i] for i in range(len(row["alts"]) + 1)]
+        if indices and row["record_kind"] != RECORD_KIND_NO_CALL else None
+    )
+    if mask:
+        result.update(mask.coverage(*_span(row)))
+    return result
+
+
+def query_records(
+    reader: ActiveGenomeIndexReader, regions: list[str], mask_path: Path | None,
+) -> JsonObject:
+    intervals = [parse_region(region) for region in regions]
+    if any(end > 2**31 - 1 for _, _, end in intervals):
+        raise ValueError("Region coordinates must fit within a signed 32-bit integer.")
+    groups = reader.for_personal_evidence().query_regions(intervals, complete_within=MAX_RECORDS)
+    mask = None
+    if mask_path:
+        spans = (_span(row) for rows in groups for row in rows)
+        mask = read_mask(mask_path, chain(intervals, spans))
+    entries = []
+    for coords, group in zip(intervals, groups, strict=True):
+        chrom, start, end = coords
+        entry = {
+            "chrom": chrom, "start": start, "end": end,
+            "coverage_state": "data_returned" if group else "in_scope_empty",
+            "records": [_observation(row, mask) for row in group],
+        }
+        if mask:
+            entry.update(mask.coverage(*coords))
+        entries.append(entry)
+    hits = sum(map(len, groups))
+    result = {
+        "status": "completed",
+        "coverage_state": "data_returned" if hits else "in_scope_empty",
+        "region_count": len(entries),
+        "record_overlaps": hits,
+        "regions": entries,
+    }
+    if mask:
+        result["mask"] = {"uncompressed_sha256": mask.digest, "genome_build": reader.genome_build}
+    return result
