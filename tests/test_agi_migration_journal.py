@@ -89,3 +89,34 @@ def test_recovery_preserves_published_revision_and_journal_standing(tmp_path, mo
     kept = entries()[observation["entry_id"]]
     assert kept["genome_snapshot"]["is_current"] is not changed
     assert kept["entry_id"] == observation["entry_id"]
+
+
+@pytest.mark.parametrize("scope", ["genome", "session"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_new_decision_cannot_reuse_a_citation_after_its_measurements_change(tmp_path, scope, changed):
+    old = registered_snapshot(tmp_path, version=12, edit=earlier_measurement if changed else None)
+    seed = note(scope=scope, evidence_links=[ran("variant.resolve", rsid="rs20")])
+    summary = note(scope=scope, entry_type="summary", content="First review.", cited_entry_ids=[seed["entry_id"]])
+    assert migrate(old)["migration"] == "migrated"
+    by_id = {x["entry_id"]: x for x in call_operation("journal.search_entries", {"scope": scope})["entries"]}
+    for prior in (seed, summary):
+        assert bool(by_id[prior["entry_id"]].get("review_reasons")) is changed
+    request = dict(scope=scope, entry_type="decision", content="Consider follow-up.", cited_entry_ids=[summary["entry_id"]])
+    if changed:
+        with pytest.raises(OperationError) as failure:
+            note(**request)
+        assert failure.value.code == "supported_claim_without_genomi_evidence_or_citation"
+    else:
+        assert note(**request)["decision_status"] == "supported"
+
+
+def test_session_evidence_cannot_authorize_decisions_without_its_genome(tmp_path):
+    registered_snapshot(tmp_path, version=13)
+    linked = note(scope="session", evidence_links=[ran("variant.resolve", rsid="rs20")])
+    context.revoke_agi_access()
+    prior, = call_operation("journal.search_entries", {"scope": "session"})["entries"]
+    assert prior["review_reasons"] == ["private_evidence_unavailable"]
+    assert prior["evidence_links"][0]["private_evidence_omitted"] is True
+    with pytest.raises(OperationError) as failure:
+        note(scope="session", entry_type="decision", cited_entry_ids=[linked["entry_id"]])
+    assert failure.value.code == "supported_claim_without_genomi_evidence_or_citation"

@@ -175,7 +175,9 @@ def append_entry(
                 "warnings": [],
                 "already_recorded": True,
             }
-        rests = any(identifies_genomi_result(link) for link in normalized_links) or rest_on_genomi_evidence(connection, cited)
+        rests = any(identifies_genomi_result(link) for link in normalized_links) or rest_on_genomi_evidence(
+            connection, cited, current=current
+        )
         if normalized_status == "supported" and not (rests and normalized_type in CLAIM_LIKE_ENTRY_TYPES):
             raise JournalError(
                 "supported_claim_without_genomi_evidence_or_citation",
@@ -220,7 +222,7 @@ def append_entry(
             ),
         )
         for link in normalized_links:
-            _insert_link(connection, entry_id, link, now)
+            _insert_link(connection, entry_id, link, now, scope=selected_scope)
         record_citations(connection, entry_id, notebook["notebook_id"], cited)
         if selected_scope == "genome":
             # Record the snapshot behind the result even if selection changes after insertion.
@@ -284,7 +286,7 @@ def _append_to_existing_entry(
                 "observation" if amended["entry_type"] == "clinician_question" else amended["entry_type"],
                 [_optional_text(amendment_content), _optional_text(rationale), *_host_written_fields(None, None, None, evidence_links)],
                 rests_on_genomi_evidence=any(identifies_genomi_result(link) for link in evidence_links)
-                or rest_on_genomi_evidence(connection, [entry_id]),
+                or rest_on_genomi_evidence(connection, [entry_id], current=_current_agi_snapshots(connection, selected_scope)),
             )
         if has_amendment:
             amendment_id = _new_id("amendment")
@@ -311,7 +313,7 @@ def _append_to_existing_entry(
                 "created_at": now,
             }
         for link in evidence_links:
-            _insert_link(connection, entry_id, link, now)
+            _insert_link(connection, entry_id, link, now, scope=selected_scope)
         connection.execute("update journal_entries set updated_at = ? where entry_id = ?", (now, entry_id))
         entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
         notebook = _notebook_for_entry(connection, entry_id)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import sqlite3
 
 from ....runtime.context import load_registry
@@ -75,6 +75,7 @@ def snapshot_copies(connection: sqlite3.Connection, agi_id: str) -> list[JsonObj
 class JournalSnapshots:
     same_source: frozenset[str] = frozenset()
     same_measurements: frozenset[str] = frozenset()
+    session_review: dict[str, str] = field(default_factory=dict)
 
     def current(self, connection: sqlite3.Connection, entry_id: str, snapshot: str) -> bool:
         if snapshot in self.same_measurements:
@@ -112,3 +113,26 @@ def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> Jou
         return frozenset(found)
 
     return JournalSnapshots(related(same_measurements=False), related(same_measurements=True))
+
+
+def session_snapshots(connection: sqlite3.Connection, scope_id: str, approved: JsonObject | None) -> JournalSnapshots:
+    """A session can cite different genomes. Check each private receipt without exposing its identity."""
+    current = current_snapshots(connection, approved).same_measurements if approved else frozenset()
+    review = {}
+    for entry, agi_id, snapshot in connection.execute(
+        """select j.entry_id, g.agi_id, s.agi_snapshot_id
+           from notebooks n join journal_entries j using (notebook_id)
+           join journal_evidence_links l using (entry_id)
+           join journal_link_genomes g using (link_id)
+           left join journal_session_link_snapshots s using (link_id)
+           where n.scope = 'session' and n.scope_id = ? and l.input_digest is not null""",
+        (scope_id,),
+    ):
+        if not approved or agi_id != approved.get("agi_id"):
+            review[entry] = "private_evidence_unavailable"
+        elif snapshot is None:
+            # A historical session may have identified a genome without recording a revision.
+            review.setdefault(entry, "private_evidence_snapshot_unverified")
+        elif snapshot not in current:
+            review.setdefault(entry, "recorded_against_earlier_genome_snapshot")
+    return JournalSnapshots(session_review=review)

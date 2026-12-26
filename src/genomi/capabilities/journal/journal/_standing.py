@@ -134,7 +134,19 @@ def _entry_operations(connection: sqlite3.Connection, entry_id: str, *, genomi: 
     }
 
 
-def rest_on_genomi_evidence(connection: sqlite3.Connection, cited_entry_ids: list[str]) -> bool:
+def _revision_review(connection: sqlite3.Connection, entry_id: str, current: JournalSnapshots) -> str | None:
+    snapshot = _snapshot_id(connection, entry_id)
+    if snapshot and not current.current(connection, entry_id, snapshot):
+        return "recorded_against_earlier_genome_snapshot"
+    return current.session_review.get(entry_id)
+
+
+def rest_on_genomi_evidence(
+    connection: sqlite3.Connection,
+    cited_entry_ids: list[str],
+    *,
+    current: JournalSnapshots | None = None,
+) -> bool:
     """Whether a cited finding, or a finding it rests on, links a call Genomi completed.
 
     Only findings lend their standing: an observation or a claim that is not recorded as unsupported.
@@ -151,6 +163,9 @@ def rest_on_genomi_evidence(connection: sqlite3.Connection, cited_entry_ids: lis
             "select entry_type, decision_status from journal_entries where entry_id = ?", (entry_id,)
         ).fetchone()
         if row is None or row["entry_type"] not in CLAIM_LIKE_ENTRY_TYPES or row["decision_status"] == "unsupported":
+            continue
+        # History retains the original attribution. A new decision must have current support.
+        if current is not None and _revision_review(connection, entry_id, current):
             continue
         if _entry_operations(connection, entry_id, genomi=True):
             return True
@@ -281,10 +296,8 @@ def _review_reasons(
     Read as something another entry rests on, an entry's unsettled decision status counts too.
     """
     def own(of_entry_id: str, *, cited: bool) -> list[str]:
-        snapshot = _snapshot_id(connection, of_entry_id)
-        stale = []
-        if snapshot and not current_agi_snapshots.current(connection, of_entry_id, snapshot):
-            stale.append("recorded_against_earlier_genome_snapshot")
+        review = _revision_review(connection, of_entry_id, current_agi_snapshots)
+        stale = [review] if review else []
         reasons = _own_reasons(connection, of_entry_id)
         if not cited:
             return [*stale, *reasons]

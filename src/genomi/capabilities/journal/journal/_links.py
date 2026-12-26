@@ -36,7 +36,7 @@ def _include_private_evidence() -> bool:
     return runtime_context.agi_access_approved() and agi_access.session_read_targets() is None
 
 
-def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str) -> None:
+def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str, *, scope: str) -> None:
     if link.get("read_agi_snapshot_id"):
         from ....runtime.context.session_calls import approved_call_scope
 
@@ -72,6 +72,11 @@ def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject
         # Evidence about a genome is shown again only while that genome is the approved one.
         genome = link.get("read_agi_id") or (runtime_context.active_accessible_agi_record() or {}).get("agi_id")
         connection.execute("insert into journal_link_genomes(link_id, agi_id) values (?, ?)", (link_id, str(genome)))
+        if scope == "session" and link.get("read_agi_snapshot_id"):
+            connection.execute(
+                "insert into journal_session_link_snapshots(link_id, agi_snapshot_id) values (?, ?)",
+                (link_id, link["read_agi_snapshot_id"]),
+            )
 
 
 def _link_response(link: JsonObject, *, include_private_evidence: bool) -> JsonObject:
