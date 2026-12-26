@@ -146,7 +146,10 @@ reports and plans remain usable. The original decisions and links stay in
 the journal. Each private result retains the revision it read, including a
 result added to a note later. A note can belong to the active revision and
 still show `private_evidence_from_different_snapshot` for a later attachment.
-Check `review_reasons` before relying on it. For new decisions, run the call
+An older result with no record of the revision it read carries
+`private_evidence_snapshot_unverified` in either journal. A current entry
+alone cannot verify that result. Check `review_reasons` before relying on it.
+For new decisions, run the call
 again and write a new finding if the prior result came from a different
 revision or an older journal lacks the revision for that result.
 

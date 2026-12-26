@@ -229,3 +229,44 @@ def test_a_later_attachment_keeps_its_revision_when_a_file_is_reverted(chat):
                         decision_status="supported", evidence_links=[RS42])["entry"]
     assert write(entry_type="decision", decision_status="supported",
                  cited_entry_ids=[replacement["entry_id"]])["entry"]["decision_status"] == "supported"
+
+
+def test_an_entry_pin_cannot_verify_its_unversioned_private_call(chat):
+    from genomi.capabilities.journal.journal import _links
+    from tests.support.journal_links import ran
+
+    parse("case.vcf", "Owner")
+    call_operation(RS42["operation"], RS42["params"])
+    completed = _links._completed_call
+
+    def without_revision(*args):
+        receipt = completed(*args)
+        receipt.pop("read_agi_snapshot_id")
+        return receipt
+
+    with chat.context() as previous:
+        previous.setattr(_links, "_completed_call", without_revision)
+        finding = write(evidence_links=[RS42], decision_status="supported")["entry"]
+        brief = write(entry_type="summary", content="Review the first call.",
+                      cited_entry_ids=[finding["entry_id"]])["entry"]
+    report = write(entry_type="patient_report", content="I received a file.")["entry"]
+    reviewed = ran("gwas.compare_variant_associations", phenotype="LDL cholesterol", variants=["rs7412"])
+    public = write(content="The public data were reviewed.", evidence_links=[reviewed])["entry"]
+    items = {e["entry_id"]: e for e in call_operation("journal.search_entries", {"scope": "genome"})["entries"]}
+    original = items[finding["entry_id"]]
+    assert original["genome_snapshot"]["is_current"]
+    assert original["decision_status"] == "supported"
+    assert original["evidence_links"] == finding["evidence_links"]
+    assert original["review_reasons"] == ["private_evidence_snapshot_unverified"]
+    assert items[brief["entry_id"]]["review_reasons"] == ["cited_entry_private_evidence_snapshot_unverified"]
+    assert all("review_reasons" not in items[e["entry_id"]] for e in (report, public))
+    for prior in (finding, brief):
+        assert refusal(entry_type="decision", decision_status="supported", cited_entry_ids=[prior["entry_id"]]) == (
+            "supported_claim_without_genomi_evidence_or_citation"
+        )
+
+    call_operation(RS42["operation"], RS42["params"])
+    checked = write(content="Checked again.", evidence_links=[RS42])["entry"]
+    assert "review_reasons" not in checked
+    assert write(entry_type="decision", decision_status="supported",
+                 cited_entry_ids=[checked["entry_id"]])["entry"]["decision_status"] == "supported"

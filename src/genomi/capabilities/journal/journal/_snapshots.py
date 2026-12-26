@@ -115,16 +115,20 @@ def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> Jou
     current = related(same_measurements=True)
     # The entry can be current even though a private result appended to it
     # was recorded from another delivery of the same person's file.
-    review = {
-        entry: "private_evidence_from_different_snapshot"
-        for entry, snapshot in connection.execute(
-            """select l.entry_id, s.agi_snapshot_id from journal_evidence_links l
-               join journal_session_link_snapshots s using (link_id)
-               join journal_entry_genome_snapshots e using (entry_id)
-               where l.input_digest is not null"""
-        )
-        if snapshot not in current
-    }
+    review = {}
+    for entry, snapshot in connection.execute(
+        """select l.entry_id, s.agi_snapshot_id from journal_evidence_links l
+           join journal_link_genomes g using (link_id)
+           join journal_entry_genome_snapshots e using (entry_id)
+           left join journal_session_link_snapshots s using (link_id)
+           where l.input_digest is not null"""
+    ):
+        if snapshot is None:
+            # The entry pin describes when the author wrote the note. It
+            # cannot attest to the revision used by an earlier private call.
+            review.setdefault(entry, "private_evidence_snapshot_unverified")
+        elif snapshot not in current:
+            review[entry] = "private_evidence_from_different_snapshot"
     return JournalSnapshots(related(same_measurements=False), current, review)
 
 
