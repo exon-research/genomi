@@ -21,6 +21,7 @@ from ...evidence import (
 from ...evidence.candidate_evidence import envelope_from_evidence_view
 from ...evidence.investigation import prepare_investigation_packet
 from ...evidence.sources import evidence_source_catalog
+from ...evidence.store.research import ResearchPriority
 from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...runtime.handoff import attach_evidence_context, evidence_context
 from ...runtime.paths import (
@@ -687,6 +688,7 @@ def query_reviewed_research(
     scope: str | None = None,
     research_agi_id: str | None = None,
     limit: int = 20,
+    priority: ResearchPriority | None = None,
 ) -> dict[str, Any]:
     payload = query_research_findings(
         evidence_db,
@@ -703,6 +705,7 @@ def query_reviewed_research(
         scope=scope,
         research_agi_id=research_agi_id,
         limit=limit,
+        priority=priority,
     )
     payload["workflow_area"] = WORKFLOW_AREA_ID
     payload["evidence_context"] = evidence_context(

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
 from genomi.capabilities.pharmacogenomics import clinpgx, pgx_star, pgxdb
 from genomi.capabilities.pharmacogenomics.review import review_medication_interaction
-from genomi.capabilities.research.intent_research import record_reviewed_research
+from genomi.capabilities.research.intent_research import query_reviewed_research, record_reviewed_research
 from genomi.capabilities.variant import variant_lookup
 from genomi.evidence.store.connection import _upsert_metadata, connect_evidence
 from genomi.interfaces.presentation import present_result
@@ -29,6 +29,7 @@ def _invoke(**params: object) -> dict:
 
 def _note(
     db: Path, title: str, *, scope: str = "shared", owner: str | None = None, sample_call: bool = False,
+    accessed_at: str | None = None,
 ) -> None:
     sample_call = sample_call or scope == "private"
     record_reviewed_research(
@@ -38,6 +39,7 @@ def _note(
             "source": {
                 "title": title,
                 "url": f"https://example.invalid/{title}",
+                "accessed_at": accessed_at,
                 "type": "sample_pharmacogenomic_call" if sample_call else "guideline",
                 "artifact_metadata": {"db": str(db), "raw": ["discard"] * 100},
             },
@@ -123,6 +125,41 @@ class MedicationReviewScopeTests(PGxMedicationReviewTestBase):
                 self.assertEqual(result["sample_evidence"]["sample_context_requested"], active)
                 self.assertEqual(result["evidence_matrix"]["role_counts"], {"medication_source_evidence": 1})
                 self.assertEqual(result["answer_support"]["stored_sample_pgx_summaries"], [])
+
+    def test_review_prioritizes_evidence_before_each_target_limit(self) -> None:
+        owner = self._select_genome()
+        _note(self.db, "source", accessed_at="2000-01-01")
+        _note(self.db, "owned", scope="private", owner=owner, accessed_at="2001-01-01")
+        _note(self.db, "other", scope="private", owner="other-profile", accessed_at="2020-01-01")
+        for index in range(10):
+            _note(self.db, f"example-{index}", sample_call=True, accessed_at=f"201{index}-01-01")
+
+        for active in (False, True):
+            with self.subTest(active=active):
+                result = _invoke(db=str(self.db), include_active_genome_index=active, limit=25)
+                records = result["public_evidence"]["stored_research"]["records"]
+                expected = ["owned", "source"] if active else ["source"]
+                self.assertEqual([row["source"]["title"] for row in records[:len(expected)]], expected)
+                self.assertEqual(records[len(expected)]["source"]["title"], "example-9")
+                self.assertEqual(result["public_evidence"]["stored_source_evidence_count"], 1)
+                self.assertEqual(result["sample_evidence"]["stored_sample_evidence_count"], int(active))
+
+        ordinary = query_reviewed_research(self.db, "drug", drug="examplemed", scope="shared", limit=1)
+        self.assertEqual([row["source"]["title"] for row in ordinary["records"]], ["example-9"])
+
+    def test_review_prioritizes_evidence_across_stores_before_final_limit(self) -> None:
+        owner = self._select_genome()
+        _note(self.db, "example", sample_call=True)
+        _note(self.db, "owned", scope="private", owner=owner)
+        shared = self.root / "public.sqlite"
+        _note(shared, "source")
+        for active, expected in ((False, {"source"}), (True, {"source", "owned"})):
+            with self.subTest(active=active):
+                result = _invoke(
+                    db=str(self.db), shared_db=str(shared), include_active_genome_index=active, limit=len(expected),
+                )
+                self.assertEqual(_titles(result), expected)
+                self.assertEqual(result["public_evidence"]["stored_research"]["record_count"], len(expected))
 
     def test_mcp_joins_only_the_approved_owner_at_the_registered_path(self) -> None:
         owner = self._select_genome()

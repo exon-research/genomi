@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from ...runtime.parameters.evidence import EXPANSION_WEIGHT
@@ -27,6 +28,9 @@ from .connection import (
     connect_evidence,
 )
 
+# Optional ordering for a capability querying its own target. Only the scope
+# and finding/source types of matching rows are needed to establish priority.
+ResearchPriority = Callable[[str, str | None, str | None], int]
 
 
 def record_research_findings(
@@ -99,6 +103,7 @@ def query_research_findings(
     scope: str | None = None,
     research_agi_id: str | None = None,
     limit: int = 20,
+    priority: ResearchPriority | None = None,
 ) -> dict[str, Any]:
     target = _normalize_research_target(
         {
@@ -123,6 +128,10 @@ def query_research_findings(
     params.append(limit)
     with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
+        order_by = "source_accessed_at desc, captured_at desc, source_title"
+        if priority is not None:
+            connection.create_function("research_priority", 3, priority, deterministic=True)
+            order_by = "research_priority(research_scope, finding_type, source_type) desc, " + order_by
         rows = [
             _public_research_record(dict(row))
             for row in connection.execute(
@@ -134,7 +143,7 @@ def query_research_findings(
                        finding_type, captured_by, captured_at, raw_json
                 from research_findings
                 where {where}
-                order by source_accessed_at desc, captured_at desc, source_title
+                order by {order_by}
                 limit ?
                 """,
                 params,
