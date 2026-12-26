@@ -18,6 +18,7 @@ from ...evidence.store.clinvar_records import imported_clinvar_release, iter_cli
 from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION
 from ...evidence.store.helpers import _clinvar_rsids, _gene_symbols
 from .carried_classifications import variation_link
+from .static_annotation.cache import library_name_for_clinvar
 
 JsonObject = dict[str, Any]
 OPERATION = "clinvar.query_matches"
@@ -156,8 +157,15 @@ def query_matches(
     custom_db: bool,
 ) -> JsonObject:
     """Read a bounded page from the same verified match generation as its coverage."""
-    path = Path(materialized["output"])
     source = materialized["clinvar_evidence"]
+    if not source.get("record_count") or source.get("max_records") is not None:
+        return {
+            "status": "source_unavailable",
+            "reason": "incomplete_clinvar_release",
+            "library": library_name_for_clinvar(source["genome_build"]),
+            "operation": OPERATION,
+        }
+    path = Path(materialized["output"])
     stats = materialized["stats"]
     rows = []
     offset = total = count = 0

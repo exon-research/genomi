@@ -5,8 +5,9 @@ import json
 import os
 from unittest.mock import patch
 
-from genomi.evidence import init_evidence_db
+from genomi.evidence import import_clinvar_vcf, init_evidence_db
 from genomi.runtime import context
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 
@@ -189,6 +190,44 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertEqual(self.tool(QUERY, error=True, **invalid)["error"], "invalid_params")
+
+    def test_capped_reference_blocks_both_present_and_omitted_records_until_reimport(self):
+        source = self.library.rename(self.genomi_home / "local.vcf.gz")
+        db = self.genomi_home / "custom.sqlite"
+        import_clinvar_vcf(source, db, max_records=1)
+        for variation_id in ("1001", "1057"):
+            with self.subTest(variation_id=variation_id):
+                blocked = self.tool(QUERY, db=str(db), variation_ids=[variation_id])
+                self.assertEqual(blocked["status"], "source_unavailable")
+                self.assertEqual(blocked["reason"], "incomplete_clinvar_release")
+                self.assertEqual(blocked["library"], "clinvar-grch38")
+                envelope = blocked["evidence_envelope"]
+                self.assertEqual(envelope["operation"], QUERY)
+                self.assertEqual(envelope["finding_state"], "not_assessed")
+                self.assertEqual(envelope["answer_readiness"], "cannot_answer_yet")
+                self.assertFalse(envelope["negative_inference"]["allowed"])
+
+        import_clinvar_vcf(source, db, force=True)
+        result = self.tool(QUERY, db=str(db), variation_ids=["1001", "1057"])
+        self.assertEqual(result["coverage_state"], "data_returned")
+        self.assertEqual([row["clinvar"]["clinvar_id"] for row in result["match_records"]], ["1001", "1057"])
+
+    def test_uncapped_local_import_allows_empty_scope_with_or_without_limit_metadata(self):
+        source = self.library.rename(self.genomi_home / "local.vcf.gz")
+        db = self.genomi_home / "custom.sqlite"
+        import_clinvar_vcf(source, db)
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    with connect_sqlite(db) as connection:
+                        connection.execute("delete from metadata where key = 'clinvar_max_records'")
+                empty = self.tool(QUERY, db=str(db), variation_ids=["1058"])
+                self.assertEqual(empty["coverage_state"], "in_scope_empty")
+                self.assertEqual(empty["page"]["total"], 0)
+                envelope = empty["evidence_envelope"]
+                self.assertEqual(envelope["coverage"]["matched_rows"], 57)
+                self.assertEqual(envelope["finding_state"], "not_observed_in_consulted_scope")
+                self.assertFalse(envelope["negative_inference"]["allowed"])
 
     def test_missing_release_is_distinct_from_a_consulted_empty_scope(self):
         self.library.unlink()
