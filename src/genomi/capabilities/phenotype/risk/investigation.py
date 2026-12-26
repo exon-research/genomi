@@ -10,6 +10,7 @@ from ....evidence.candidate_evidence import (
     evidence_view,
 )
 from ....evidence.store.candidate_groups import missing_interpretation_gates
+from ....evidence.store.sample_scope import SampleEvidenceScope
 from ....evidence.task_profiles import RARE_DISEASE_CANCER_RISK_INVESTIGATION
 from ....runtime.handoff import evidence_context
 
@@ -45,6 +46,7 @@ def prepare_risk_investigation(
     condition: str | None = None,
     topic: str | None = None,
     matches: str | Path | None = None,
+    research_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     limit: int = 25,
     search_stored_research: bool = True,
@@ -81,9 +83,12 @@ def prepare_risk_investigation(
         return _materialization_incomplete_response(target, mode=mode, genome_build=genome_build)
 
     context_scope = "active_genome_index_selected" if matches_path is not None else "public_only"
+    if matches_path is None:
+        research_scope = SampleEvidenceScope()
     stored_research = (
         _stored_research_context(
             evidence_db_path,
+            scope=None if research_scope.private_store else "shared",
             genes=normalized_genes,
             condition=normalized_condition,
             topic=normalized_topic,
@@ -98,6 +103,7 @@ def prepare_risk_investigation(
         evidence_db_path,
         normalized_genes,
         matches_path=matches_path,
+        research_scope=research_scope,
         genome_build=genome_build,
         limit=bounded_limit,
     )

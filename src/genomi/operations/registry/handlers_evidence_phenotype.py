@@ -13,13 +13,13 @@ from ...runtime.paths import shared_evidence_db_path
 from . import clinvar_library_gap
 from .agi_access import require_session_access
 from .coerce import (
-    _default_genome_build_from_approved_agi,
     _bool,
     _int,
     _list_dict,
     _list_str,
     _optional_path,
     _path,
+    _risk_include_active,
     _str,
     _with_context,
 )
@@ -89,12 +89,11 @@ def _evidence_gather_gene(params: JsonObject) -> JsonObject:
 
 def _risk_investigate(params: JsonObject) -> JsonObject:
     operation = "phenotype.plan_risk_investigation"
-    include_active = _bool(params, "include_active_genome_index", False) or params.get("matches") not in (None, "")
-    if include_active:
+    if _risk_include_active(params):
         require_session_access("reading parsed Active Genome Index artifacts for risk investigation")
         with gather_context(
             params, operation=operation, need=ActiveGenomeIndexNeed.VARIANT, require_agi=True,
-        ) as (resolved, _, gap):
+        ) as (resolved, scope, gap):
             if not resolved.get("matches"):
                 raise OperationError(
                     "missing_context",
@@ -102,17 +101,18 @@ def _risk_investigate(params: JsonObject) -> JsonObject:
                 )
             if gap:
                 return gap
-            return _risk_context(resolved)
+            return _risk_context(resolved, scope)
     resolved = dict(params)
     if not resolved.get("db"):
         resolved["db"] = str(shared_evidence_db_path())
-    resolved.setdefault("genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
-    if gap := clinvar_library_gap.stale_context(resolved, operation=operation, sample_scope=SampleEvidenceScope()):
+    resolved.setdefault("genome_build", "GRCh38")
+    scope = SampleEvidenceScope()
+    if gap := clinvar_library_gap.stale_context(resolved, operation=operation, sample_scope=scope):
         return gap
-    return _risk_context(resolved)
+    return _risk_context(resolved, scope)
 
 
-def _risk_context(resolved: JsonObject) -> JsonObject:
+def _risk_context(resolved: JsonObject, research_scope: SampleEvidenceScope) -> JsonObject:
     approved_agi = runtime_context.active_agi_record()
     return intent_research.risk_investigation_context(
         _path(resolved, "db"),
@@ -123,6 +123,7 @@ def _risk_context(resolved: JsonObject) -> JsonObject:
         condition=resolved.get("condition"),
         topic=resolved.get("topic"),
         matches=_optional_path(resolved, "matches"),
+        research_scope=research_scope,
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         limit=_int(resolved, "limit", 25),
         search_stored_research=_bool(resolved, "search_stored_research", True),

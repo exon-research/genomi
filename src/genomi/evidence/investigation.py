@@ -22,6 +22,7 @@ def prepare_investigation_packet(
     alt: str | None = None,
     genome_build: str = "GRCh38",
     source_id: str | None = None,
+    scope: str | None = "shared",
     limit: int = 20,
 ) -> dict[str, Any]:
     """Build a target-centric evidence packet for the agent after it has inferred intent."""
@@ -37,11 +38,14 @@ def prepare_investigation_packet(
         ref=ref,
         alt=alt,
         genome_build=genome_build,
+        scope=scope,
         limit=limit,
     )
     source_catalog = evidence_source_catalog(target_type=target_type, source_id=source_id)
     target = _target_from_query(stored_research["query"])
-    available_operations = _available_operations(target, evidence_db=Path(evidence_db))
+    available_operations = _available_operations(
+        target, evidence_db=Path(evidence_db), scope=stored_research["query"]["scope"],
+    )
     return {
         "purpose": (
             "Target-centric packet for an agent that has already inferred the user's intent. "
@@ -62,12 +66,13 @@ def _target_from_query(query: dict[str, Any]) -> dict[str, Any]:
     return {key: query.get(key) for key in keys if query.get(key) is not None}
 
 
-def _available_operations(target: dict[str, Any], *, evidence_db: Path) -> list[dict[str, Any]]:
+def _available_operations(target: dict[str, Any], *, evidence_db: Path, scope: str | None) -> list[dict[str, Any]]:
+    read_scope = {"scope": scope} if scope else {}
     actions: list[dict[str, Any]] = [
         {
             "name": "query stored reviewed research",
             "tool": "research.query",
-            "params": _query_research_params(target, evidence_db=evidence_db),
+            "params": {**_query_research_params(target, evidence_db=evidence_db), **read_scope},
             "relevance": "stored reviewed evidence for this target",
         },
         {
@@ -79,7 +84,7 @@ def _available_operations(target: dict[str, Any], *, evidence_db: Path) -> list[
         {
             "name": "search stored reviewed research",
             "tool": "research.search",
-            "params": {"db": str(evidence_db), "query": _target_search_text(target)},
+            "params": {"db": str(evidence_db), "query": _target_search_text(target), **read_scope},
             "relevance": "nearby stored reviewed evidence",
         },
         {

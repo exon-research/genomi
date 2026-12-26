@@ -299,6 +299,10 @@ def _approved_research_db(params: JsonObject) -> bool:
     return bool(params.get("db")) and not _standalone_research_db(params)
 
 
+def _risk_include_active(params: JsonObject) -> bool:
+    return _bool(params, "include_active_genome_index", False) or params.get("matches") not in (None, "")
+
+
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
     if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":
         if not params.get("matches") and _standalone_research_db(params):
@@ -306,11 +310,17 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
     if operation_name == "research.query" and parameter == "genome_build":
         if params.get("scope") != "private" or _standalone_research_db(params):
             return "GRCh38"
+    if operation_name == "research.build_target_packet" and parameter == "genome_build":
+        if not _approved_research_db(params):
+            return "GRCh38"
     if operation_name == "variant.resolve" and parameter == "include_active_genome_index":
         named_agi = params.get("agi_id")
         return runtime_context.agi_access_approved() and not bool(named_agi)
-    if operation_name == "phenotype.plan_risk_investigation" and parameter == "include_active_genome_index":
-        return params.get("matches") not in (None, "")
+    if operation_name == "phenotype.plan_risk_investigation":
+        if parameter == "include_active_genome_index":
+            return _risk_include_active(params)
+        if parameter == "genome_build" and not _risk_include_active(params):
+            return "GRCh38"
     if operation_name == "pharmacogenomics.review_medication" and parameter == "include_active_genome_index":
         return _pgx_include_active(params)
     if operation_name == "pharmacogenomics.review_medication" and parameter == "genome_build":

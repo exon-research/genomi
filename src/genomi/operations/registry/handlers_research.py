@@ -6,7 +6,7 @@ from ...runtime import context as runtime_context
 from ...runtime.paths import shared_evidence_db_path
 from .agi_access import require_session_access
 from .coerce import (
-    _bool, _int, _optional_path, _path, _require_context_value,
+    _approved_research_db, _bool, _int, _optional_path, _path, _require_context_value,
     _standalone_research_db, _str, _target_kwargs, _with_context,
 )
 from .errors import JsonObject, OperationError
@@ -34,11 +34,13 @@ def _fetch_source_records(params: JsonObject) -> JsonObject:
 
 
 def _evidence_packet(params: JsonObject) -> JsonObject:
-    resolved = _with_context(params, db=True, genome_build=True)
+    selected = _approved_research_db(params)
+    resolved = _with_context(params, db=True, genome_build=True, allow_shared_db_without_vcf=not selected)
     return intent_research.evidence_packet(
         _path(resolved, "db"),
         _str(resolved, "target_type"),
         **_target_kwargs(resolved),
+        scope=None if selected else "shared",
         source_id=resolved.get("source_id"),
         limit=_int(resolved, "limit", 20),
     )
