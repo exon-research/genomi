@@ -156,7 +156,7 @@ def _agi_query_records(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("active_genome_index.query_records", params)
     reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="reading sample records", params=params)
     run = approved_agi_record(params, reader)
-    if run.get("agi_source_format") not in SUPPORTED_VARIANT_CALLSET_FORMATS:
+    if run.get("agi_source_format") not in SUPPORTED_VARIANT_CALLSET_FORMATS or len(reader.header().samples) != 1:
         raise OperationError(
             "out_of_scope_for_input", "Select a single-sample VCF or gVCF index.",
             details={"coverage_state": "out_of_scope_for_input"},

@@ -80,6 +80,7 @@ SOURCE_FORMAT_MATRIX_OPERATIONS = frozenset(
         "active_genome_index.summarize",
         "active_genome_index.classify_callset_qc",
         "active_genome_index.classify_genotype_support",
+        "active_genome_index.query_records",
         "active_genome_index.classify_region_callability",
         "ancestry.check_sample_overlap",
         "ancestry.estimate_population_context",

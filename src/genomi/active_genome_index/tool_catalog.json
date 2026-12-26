@@ -178,7 +178,7 @@
     "active_genome_index.query_records": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Query overlapping VCF or gVCF records across regions in one genome, including phase, allele counts, filtered calls and optional BED coverage.",
+      "description": "Query unfiltered VCF or gVCF observations across genomic intervals. Retrieve indexed records with phase, allele counts and optional BED coverage.",
       "input_schema": {
         "type": "object",
         "properties": {

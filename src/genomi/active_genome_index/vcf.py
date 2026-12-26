@@ -106,7 +106,21 @@ class VcfRecord:
         return self.sample_end(end if end is not None else self.pos + max(len(self.ref), 1) - 1)
 
     def sample_end(self, fallback: int) -> int:
-        """VCF 4.5 `5.5 gives a sample's reference LEN precedence over INFO/END."""
+        """Honor reference LEN and infer the span of symbolic events without END."""
+        if "<" in self.alt and "SVLEN=" in self.info:
+            info = parse_info(self.info)
+            if _optional_int(str(info.get("END", ""))) is None:
+                # VCF 4.5 section 3. The padding base precedes the affected
+                # segment. Insertion length does not consume reference bases.
+                lengths = str(info.get("SVLEN", "")).split(",")
+                for allele, length in zip(self.alt.split(","), lengths, strict=False):
+                    if not (allele.startswith("<") and allele.endswith(">")):
+                        continue
+                    kind = allele[1:-1].split(":", 1)[0]
+                    if kind in {"DEL", "DUP", "INV", "CNV"} and (bases := _optional_int(length)):
+                        if not -(2**31) < bases < 2**31:
+                            raise ValueError("SVLEN must be a valid VCF integer")
+                        fallback = max(fallback, self.pos + abs(bases))
         if "LEN" not in self.format or not is_non_ref_placeholder(self.alt):
             return fallback
         length = parse_sample(self.format, self.sample).get("LEN")
@@ -619,6 +633,8 @@ def _validate_columns(columns: list[str]) -> None:
     if columns[: len(VCF_COLUMNS)] != VCF_COLUMNS:
         raise ValueError(f"Unsupported VCF columns: expected {VCF_COLUMNS}, got {columns[:len(VCF_COLUMNS)]}")
     samples = columns[len(VCF_COLUMNS):]
+    if not samples:
+        raise ValueError("VCF sample count must be positive when FORMAT is present")
     if any(not name.strip() for name in samples) or len(set(samples)) != len(samples):
         raise ValueError("VCF sample names must be nonempty and unique")
 

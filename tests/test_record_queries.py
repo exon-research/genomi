@@ -58,6 +58,7 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertIsNone(partial["allele_counts"])
         self.assertEqual(haploid["allele_counts"], [0, 1])
         self.assertEqual(last["records"], [block])
+        self.assertEqual(block["span_basis"], "indexed_reference_run")
         self.assertEqual((block["record_kind"], block["info_raw"]), ("reference_block", "END=110"))
 
     def test_every_row_survives_host_presentation_and_empty_has_no_negative_inference(self):
@@ -69,6 +70,24 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(empty["coverage_state"], "in_scope_empty")
         self.assertEqual(empty["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
         self.assertFalse(empty["evidence_envelope"]["negative_inference"]["allowed"])
+
+    def test_symbolic_reference_consumption_and_retained_format_fields(self):
+        src = vcf(
+            self.genomi_home / "structural.vcf",
+            "1 10 . A <DEL> . PASS SVLEN=-20 GT:DB:RAW 0/1:1:9",
+            "1 40 . A <INS> . PASS SVLEN=20 GT 0/1",
+            "1 70 . T <DUP:TANDEM>,<INV> . PASS SVLEN=10,15 GT 1/2",
+            "1 90 . G <DEL> . PASS END=110;SVLEN=20 GT 0/0",
+            "1 120 . T <CNV> . PASS SVLEN=6 GT 0/1",
+            "1 130 . G G[2:100[ . PASS SVLEN=50 GT 0/1",
+        )["path"]
+        self.tool("genomi.parse_source", source=src, genome_build="GRCh38", auto_reference_fasta=False)
+        spans = ["1:30", "1:31", "1:41", "1:85", "1:86", "1:90", "1:91", "1:126", "1:131"]
+        groups = self.tool(OP, regions=spans)["regions"]
+        self.assertEqual([[row["end"] for row in g["records"]] for g in groups],
+                         [[30], [], [], [85], [], [90], [], [126], []])
+        self.assertEqual(groups[0]["records"][0]["sample"], {"GT": "0/1", "DB": "1", "RAW": "9"})
+        self.assertEqual(groups[5]["records"][0]["span_basis"], "reference_anchor_only")
 
     def test_mask_union_is_evaluated_separately_on_each_full_record(self):
         track = self.genomi_home / "confidence.bed.gz"
@@ -135,3 +154,11 @@ def test_unsorted_mask_matches_explicit_base_sets_on_disjoint_queries(tmp_path):
     for chrom, start, end in spans:
         expected = len(bases.intersection(range(start, end + 1)))
         assert mask.coverage(chrom, start, end)["mask_covered_bases"] == expected
+
+
+@pytest.mark.parametrize("line", ["chr1\t10\t\t20\n", "chr1\t\t10\t20\n", "\t10\t20\t25\n"])
+def test_bed_name_cannot_substitute_for_a_missing_coordinate(tmp_path, line):
+    path = tmp_path / "partial.bed"
+    path.write_text(line)
+    with pytest.raises(ValueError, match="Invalid BED interval"):
+        read_mask(path, [("1", 13, 13)])

@@ -6,10 +6,10 @@ import gzip
 import hashlib
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import accumulate
 from pathlib import Path
-from collections.abc import Iterable
 
 from ..coordinates import chromosome_aliases
 
@@ -73,10 +73,11 @@ def read_mask(path: Path, targets: Iterable[tuple[str, int, int]]) -> IntervalMa
     with (path.open("rb") if path.suffix.lower() == ".bed" else gzip.open(path, "rb")) as stream:
         for number, line in enumerate(stream, 1):
             digest.update(line)
-            fields = line.split(None, 3)
-            if not fields or fields[0].startswith(b"#") or fields[0] in (b"track", b"browser"):
+            if not line.strip() or line.lstrip().startswith((b"#", b"track ", b"browser ")):
                 continue
-            if (len(fields) < 3 or not fields[1].isdigit() or not fields[2].isdigit()
+            # Preserve empty BED fields. A numeric name cannot replace a missing coordinate.
+            fields = line.rstrip(b"\r\n").split(b"\t", 3) if b"\t" in line else line.split(None, 3)
+            if (len(fields) < 3 or not fields[0] or not fields[1].isdigit() or not fields[2].isdigit()
                     or max(len(fields[1]), len(fields[2])) > 19 or int(fields[1]) >= int(fields[2])):
                 raise ValueError(f"Invalid BED interval on line {number}. Use nonempty zero-based half-open spans.")
             key = _contig(fields[0].decode("utf-8"))

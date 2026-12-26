@@ -12,7 +12,7 @@ from genomi.capabilities.analytical_grounding.analytical_grounding.library impor
     analytical_library_path,
 )
 from genomi.evidence import build_clinvar_gene_index, build_clinvar_rsid_index, import_clinvar_vcf
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 
 from tests.support.active_genome_index.contract_cases import (
     LOCUS_CONTRACTS,
@@ -455,6 +455,16 @@ class ActiveGenomeIndexDownstreamContractTests(
         stats = summary["active_genome_index"]["stats"]
         for key, expected in contract.expected_record_stats.items():
             self.assertEqual(stats[key], expected, f"{contract.case_id}:{key}")
+
+        regions = {"regions": ["1:100", "1:200"], "genome_build": "GRCh37"}
+        if contract.expected_format in {"vcf", "gvcf"}:
+            grouped = call_operation("active_genome_index.query_records", regions)
+            self.assertEqual([g["records"][0]["genotype"] for g in grouped["regions"]],
+                             [locus["vcf_gt"] for locus in LOCUS_MODEL[:2]])
+        else:
+            with self.assertRaises(OperationError) as blocked:
+                call_operation("active_genome_index.query_records", regions)
+            self.assertEqual(blocked.exception.code, "out_of_scope_for_input")
 
         callset_qc = call_operation(
             "active_genome_index.classify_callset_qc",

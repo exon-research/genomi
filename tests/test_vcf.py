@@ -189,6 +189,7 @@ class IndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "callset.vcf"
             for labels, values, reason in (
+                ("", "", "sample count"),
                 ("", "\t0/0\t1/1", "sample count"),
                 ("\tA", "\t0/0\t1/1", "sample count"),
                 ("\tA\tB", "\t0/0", "sample count"),

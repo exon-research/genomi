@@ -10,8 +10,8 @@ from typing import Any
 from .interval_mask import IntervalMask, read_mask
 from .observations import called_indices
 from .reader import ActiveGenomeIndexReader
-from .record_kinds import RECORD_KIND_NO_CALL
-from .vcf import parse_region
+from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
+from .vcf import alt_is_reference_only, parse_region
 
 JsonObject = dict[str, Any]
 MAX_RECORDS = 5000
@@ -35,6 +35,12 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
         [copies[i] for i in range(len(row["alts"]) + 1)]
         if indices and row["record_kind"] != RECORD_KIND_NO_CALL else None
     )
+    # An index can compact adjacent reference blocks with identical metrics.
+    # A hom-ref call at an ALT site covers the anchor only, even with INFO/END.
+    if row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
+        result["span_basis"] = (
+            "indexed_reference_run" if alt_is_reference_only(row["alt"] or "") else "reference_anchor_only"
+        )
     if mask:
         result.update(mask.coverage(*_span(row)))
     return result
@@ -66,6 +72,7 @@ def query_records(
     result = {
         "status": "completed",
         "coverage_state": "data_returned" if hits else "in_scope_empty",
+        "record_scope": "indexed_sample_observations",
         "region_count": len(entries),
         "record_overlaps": hits,
         "regions": entries,

@@ -900,6 +900,14 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
             if _leading_phase_call(key, item):
                 compact[str(key)] = item
                 continue
+            if key == "sample" and isinstance(item, dict) and isinstance(value.get("format"), list):
+                # FORMAT identifiers such as DB or RAW denote sample fields.
+                # Keep their values while applying the normal path redaction.
+                compact[key] = {
+                    tag: val if _leading_phase_call(tag, val) else _compact_scalar_value(val)
+                    for tag, val in item.items() if tag in value["format"] and isinstance(val, str)
+                }
+                continue
             if _omit_key(str(key)) or _is_local_path_value(item):
                 continue
             # Gene records and their annotation conflicts are source evidence.
