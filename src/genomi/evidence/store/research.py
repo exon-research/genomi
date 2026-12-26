@@ -699,6 +699,7 @@ def _research_evidence_for_variant(
     *,
     genome_build: str,
     gene_symbols: list[str],
+    scope: str | None = None,
 ) -> dict[str, Any]:
     exact_variant = query_research_findings(
         evidence_db,
@@ -708,6 +709,7 @@ def _research_evidence_for_variant(
         ref=ref,
         alt=alt,
         genome_build=genome_build,
+        scope=scope,
         limit=20,
     )
     genes = {
@@ -716,6 +718,7 @@ def _research_evidence_for_variant(
             "gene",
             gene=gene,
             genome_build=genome_build,
+            scope=scope,
             limit=20,
         )
         for gene in gene_symbols

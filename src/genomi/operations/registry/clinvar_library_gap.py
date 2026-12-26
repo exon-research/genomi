@@ -10,14 +10,19 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...evidence import envelope as _env
+from ...evidence.store.clinvar_files import match_manifest
 from ...evidence.store.clinvar_release import clinvar_library_for_build, installed_release, stored_release
-from ...runtime.external import file_metadata, read_manifest
+from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION
+from ...evidence.store.sample_scope import SampleEvidenceScope
+from ...runtime.external import file_metadata
 from ...runtime.libraries import manager as library_manager
-from .agi_access import resolve_agi_record
 from .errors import JsonObject
 
 
-def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_build: str) -> JsonObject:
+def with_clinvar_library_state(
+    result: JsonObject, *, operation: str, genome_build: str,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
+) -> JsonObject:
     """State a missing ClinVar library on a result that gathers stored ClinVar context.
 
     A result holding evidence from its other sources keeps that evidence and
@@ -26,20 +31,24 @@ def with_clinvar_library_state(result: JsonObject, *, operation: str, genome_bui
 
     sources = result.get("sources") or {}
     imported_build = str(sources.get("clinvar_genome_build") or "")
-    if sources.get("clinvar_source") and clinvar_library_for_build(imported_build) == clinvar_library_for_build(
+    imported = sources.get("clinvar_source") and clinvar_library_for_build(imported_build) == clinvar_library_for_build(
         genome_build
-    ):
-        return result
-    library = missing_clinvar_library(genome_build)
-    if library is None:
-        return result
-    envelope = _env.derive_default_envelope(operation, result)
-    if envelope.get("finding_state") == "evidence_present":
-        result["evidence_envelope"] = envelope
-        return note_missing_clinvar_library(result, library)
-    return blocked_by_missing_clinvar_library(
-        result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
     )
+    library = None if imported else missing_clinvar_library(genome_build)
+    result["evidence_envelope"] = _env.derive_default_envelope(operation, result)
+    if library:
+        if result["evidence_envelope"]["finding_state"] == "evidence_present":
+            note_missing_clinvar_library(result, library)
+        else:
+            blocked_by_missing_clinvar_library(
+                result, operation=operation, query_scope=dict(result.get("query") or {}), library=library
+            )
+    if not sample_scope.public_only:
+        result["agi_snapshot_id"] = sample_scope.agi_snapshot_id
+        result["evidence_envelope"]["personal_context"] = _env._personal_context(
+            uses_personal_dna=True, source="active_genome_index",
+        )
+    return result
 
 
 def missing_clinvar_library(genome_build: str) -> JsonObject | None:
@@ -83,8 +92,10 @@ def note_missing_clinvar_library(result: JsonObject, library: JsonObject) -> Jso
     return result
 
 
-def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
-    """Keep a prior match file or evidence database from standing in for an installed release."""
+def stale_context(
+    resolved: JsonObject, *, operation: str, sample_scope: SampleEvidenceScope,
+) -> JsonObject | None:
+    """Require matches from the verified snapshot and the installed ClinVar release."""
     build = str(resolved.get("genome_build") or "GRCh38")
     installed = installed_release(build)
     digest = library_manager.installed_clinvar_digest(build)
@@ -97,22 +108,44 @@ def stale_context(resolved: JsonObject, *, operation: str) -> JsonObject | None:
             versions.add(release.version)
             incomplete = release.stale(installed, digest)
     if matches and matches.is_file():
-        manifest = read_manifest(f"{matches}.genomi-manifest.json")
-        agi_record = resolve_agi_record(resolved, require_approved=True) or {}
-        if manifest:
-            evidence = manifest.get("clinvar_evidence") or {}
-            versions.add(evidence.get("source_version"))
-            if digest and evidence.get("source_sha256") and evidence.get("genome_build") == build:
-                incomplete |= evidence["source_sha256"] != digest
-            incomplete |= manifest.get("output_metadata") != file_metadata(matches)
-            if agi_path := agi_record.get("agi_path"):
-                incomplete |= manifest.get("input_active_genome_index") != file_metadata(agi_path)
-        elif agi_record:
+        try:
+            manifest = match_manifest(matches)
+        except (OSError, ValueError):
+            manifest = {}
+        if (
+            sample_scope.public_only
+            or manifest.get("rule_set_version") != CLINVAR_MATCH_RULE_SET_VERSION
+            or manifest.get("sample_input_id") != sample_scope.agi_snapshot_id
+            or manifest.get("input_active_genome_index") != file_metadata(sample_scope.agi_path)
+            or manifest.get("genome_build") != build
+            or not isinstance(manifest.get("clinvar_evidence"), dict)
+        ):
             incomplete = True
+        else:
+            evidence = manifest["clinvar_evidence"]
+            # A lifted match uses the release on the library assembly. A
+            # missing digest must not silently disable an available check.
+            cache_build = manifest.get("cache_genome_build")
+            source_version = evidence.get("source_version")
+            if (
+                cache_build not in ("GRCh37", "GRCh38")
+                or evidence.get("genome_build") != cache_build
+                or (source_version is not None and not isinstance(source_version, str))
+            ):
+                incomplete = True
+            else:
+                expected = installed if cache_build == build else installed_release(cache_build)
+                required_digest = digest if cache_build == build else library_manager.installed_clinvar_digest(cache_build)
+                if expected and source_version != expected:
+                    incomplete = True
+                if required_digest and evidence.get("source_sha256") != required_digest:
+                    incomplete = True
+                if cache_build == build:
+                    versions.add(source_version)
     stale = sorted(v for v in versions if v and installed and v != installed)
     if not stale and not incomplete:
         return None
-    personal = bool(matches)
+    personal = not sample_scope.public_only
     return {
         "status": "materialization_incomplete",
         "evidence_envelope": _env.not_assessed(

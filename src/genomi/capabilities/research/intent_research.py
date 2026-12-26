@@ -21,6 +21,7 @@ from ...evidence import (
 from ...evidence.candidate_evidence import envelope_from_evidence_view
 from ...evidence.investigation import prepare_investigation_packet
 from ...evidence.sources import evidence_source_catalog
+from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...runtime.handoff import attach_evidence_context, evidence_context
 from ...runtime.paths import (
     enclosing_work_dir,
@@ -163,6 +164,7 @@ def gather_allele_context(
     alt: str,
     *,
     matches: str | Path | None = None,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     population_source: str | None = None,
     population: str | None = None,
@@ -176,7 +178,8 @@ def gather_allele_context(
         pos,
         ref,
         alt,
-        matches_path=matches,
+        matches_path=matches if not sample_scope.public_only else None,
+        sample_scope=sample_scope,
         genome_build=genome_build,
         population_source=population_source,
         population=population,
@@ -197,6 +200,7 @@ def gather_gene_context(
     gene: str,
     *,
     matches: str | Path | None = None,
+    sample_scope: SampleEvidenceScope = SampleEvidenceScope(),
     genome_build: str = "GRCh38",
     clinvar_limit: int = 50,
     sample_limit: int = 50,
@@ -204,7 +208,8 @@ def gather_gene_context(
     payload = fetch_gene_evidence(
         gene,
         evidence_db,
-        matches_path=matches,
+        matches_path=matches if not sample_scope.public_only else None,
+        sample_scope=sample_scope,
         genome_build=genome_build,
         clinvar_limit=clinvar_limit,
         sample_limit=sample_limit,

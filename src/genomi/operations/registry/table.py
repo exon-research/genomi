@@ -257,8 +257,8 @@ OPERATIONS: list[Operation] = [
     Operation('gnomad.fetch_population_frequency', _population_fetch),
     Operation('research.list_sources', lambda p: intent_research.source_catalog(target_type=p.get("target_type"), source_id=p.get("source_id"))),
     Operation('research.build_target_packet', _evidence_packet),
-    Operation('variant.gather_allele_context', _evidence_gather_allele),
-    Operation('variant.gather_gene_context', _evidence_gather_gene),
+    Operation('variant.gather_allele_context', _evidence_gather_allele, agi_need=_AGI_REFERENCE),
+    Operation('variant.gather_gene_context', _evidence_gather_gene, agi_need=_AGI_VARIANT),
     Operation('phenotype.plan_risk_investigation', _risk_investigate),
     Operation('phenotype.normalize_terms', _phenotype_normalize),
     Operation('pathway.retrieve_members', _pathway_retrieve_member_genes),
@@ -369,6 +369,7 @@ def _stamp_reference_pending_if_due(name: str, params: JsonObject, result: objec
         operation is None
         or operation.agi_need != _AGI_REFERENCE
         or not isinstance(result, dict)
+        or (name == "variant.gather_allele_context" and not result.get("agi_snapshot_id"))
         or result.get("coverage_state") == "out_of_scope_for_input"
         or "reference_pending" in result
     ):

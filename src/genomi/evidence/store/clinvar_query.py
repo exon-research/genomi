@@ -17,6 +17,7 @@ from .helpers import (
     _has_strict_pathogenic_component,
     _json_object,
 )
+from .sample_scope import SampleEvidenceScope, sample_filter
 
 
 def query_clinvar(
@@ -56,22 +57,24 @@ def query_sample_qc(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "sample_qc")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         rows = [
             _sample_qc_row(row)
             for row in connection.execute(
-                """
+                f"""
                 select sample_id, agi_path, genome_build, input_type, has_reference_blocks,
                        has_depth, has_genotype_quality, absence_claims_allowed,
                        summary_json, evidence_boundaries_json, created_at
                 from sample_qc
-                where genome_build = ?
+                where genome_build = ?{clause}
                 order by created_at desc
                 limit ?
                 """,
-                (genome_build, limit),
+                (genome_build, *values, limit),
             )
         ]
     return {
@@ -94,24 +97,26 @@ def query_genotype_support(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "genotype_support")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
         placeholders = ", ".join("?" for _ in chrom_values)
         rows = [
-            _genotype_support_row(row)
+            _genotype_support_row(row, include_thresholds=True)
             for row in connection.execute(
                 f"""
                 select agi_path, chrom, pos, ref, alt, genome_build, support_status,
                        evidence_class, genotype, zygosity, depth, genotype_quality,
                        filter, raw_json, created_at
                 from genotype_support
-                where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?
+                where chrom in ({placeholders}) and pos = ? and ref = ? and alt = ? and genome_build = ?{clause}
                 order by created_at desc, chrom, rowid
                 limit ?
                 """,
-                (*chrom_values, pos, ref, alt, genome_build, limit),
+                (*chrom_values, pos, ref, alt, genome_build, *values, limit),
             )
         ]
     return {
@@ -136,7 +141,9 @@ def query_region_callability_for_locus(
     *,
     genome_build: str = "GRCh38",
     limit: int = 10,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
+    clause, values = sample_filter(sample_scope, "region_callability")
     with connect_evidence(evidence_db, attach_shared=False) as connection:
         _ensure_schema(connection)
         chrom_values = chromosome_aliases(chrom)
@@ -149,11 +156,11 @@ def query_region_callability_for_locus(
                        covered_fraction, can_support_negative_claim, evidence_class,
                        raw_json, created_at
                 from region_callability
-                where chrom in ({placeholders}) and start <= ? and end >= ? and genome_build = ?
-                order by can_support_negative_claim desc, (end - start) asc, created_at desc
+                where chrom in ({placeholders}) and start <= ? and end >= ? and genome_build = ?{clause}
+                order by created_at desc, rowid desc
                 limit ?
                 """,
-                (*chrom_values, pos, pos, genome_build, limit),
+                (*chrom_values, pos, pos, genome_build, *values, limit),
             )
         ]
     return {
@@ -258,7 +265,7 @@ def _sample_qc_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _genotype_support_row(row: sqlite3.Row) -> dict[str, Any]:
+def _genotype_support_row(row: sqlite3.Row, *, include_thresholds: bool = False) -> dict[str, Any]:
     raw = _json_object(row["raw_json"])
     accepted = raw.get("accepted_report_evidence_classes")
     if not isinstance(accepted, list):
@@ -275,6 +282,7 @@ def _genotype_support_row(row: sqlite3.Row) -> dict[str, Any]:
         "support_status": row["support_status"],
         "evidence_class": row["evidence_class"],
         "accepted_report_evidence_classes": accepted,
+        **({"quality_thresholds": raw["quality_thresholds"]} if include_thresholds and raw.get("quality_thresholds") else {}),
         "sample_observation": raw.get("sample_observation")
         or {
             "genotype": row["genotype"],
@@ -305,6 +313,7 @@ def _region_callability_row(row: sqlite3.Row) -> dict[str, Any]:
         "callability_status": row["callability_status"],
         "covered_fraction": row["covered_fraction"],
         "can_support_negative_or_reference_claim": bool(row["can_support_negative_claim"]),
+        "quality_thresholds": raw.get("quality_thresholds"),
         "evidence_class": row["evidence_class"],
         "accepted_report_evidence_classes": accepted,
         "evidence_boundaries": raw.get("evidence_boundaries"),

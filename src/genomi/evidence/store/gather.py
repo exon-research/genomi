@@ -30,6 +30,7 @@ from .research import (
     _research_evidence_for_variant,
     query_research_findings,
 )
+from .sample_scope import SampleEvidenceScope
 
 
 def gather_variant_evidence(
@@ -40,6 +41,7 @@ def gather_variant_evidence(
     alt: str,
     *,
     matches_path: str | Path | None = None,
+    sample_scope: SampleEvidenceScope | None = None,
     genome_build: str = "GRCh38",
     population_source: str | None = None,
     population: str | None = None,
@@ -81,7 +83,7 @@ def gather_variant_evidence(
             Path(matches_path),
             limit=sample_limit,
         )
-    sample_qc = query_sample_qc(evidence_db, genome_build=genome_build, limit=5)
+    sample_qc = query_sample_qc(evidence_db, genome_build=genome_build, limit=5, sample_scope=sample_scope)
     genotype_support = query_genotype_support(
         evidence_db,
         chrom,
@@ -90,6 +92,7 @@ def gather_variant_evidence(
         alt,
         genome_build=genome_build,
         limit=10,
+        sample_scope=sample_scope,
     )
     region_callability = query_region_callability_for_locus(
         evidence_db,
@@ -97,6 +100,7 @@ def gather_variant_evidence(
         pos,
         genome_build=genome_build,
         limit=10,
+        sample_scope=sample_scope,
     )
 
     gene_symbols = sorted(
@@ -114,6 +118,7 @@ def gather_variant_evidence(
         alt,
         genome_build=genome_build,
         gene_symbols=gene_symbols,
+        scope="shared" if sample_scope and sample_scope.public_only else None,
     )
     return {
         "action": {
@@ -193,6 +198,7 @@ def fetch_gene_evidence(
     evidence_db: str | Path,
     *,
     matches_path: str | Path | None = None,
+    sample_scope: SampleEvidenceScope | None = None,
     genome_build: str = "GRCh38",
     clinvar_limit: int = 50,
     sample_limit: int = 50,
@@ -227,6 +233,7 @@ def fetch_gene_evidence(
         "gene",
         gene=normalized_gene,
         genome_build=genome_build,
+        scope="shared" if sample_scope and sample_scope.public_only else None,
         limit=clinvar_limit,
     )
 

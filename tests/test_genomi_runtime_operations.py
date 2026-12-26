@@ -43,6 +43,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             "active_genome_index.classify_callset_qc",
             "active_genome_index.classify_genotype_support",
             "active_genome_index.classify_region_callability",
+            "variant.gather_allele_context",
             "ancestry.check_sample_overlap",
             "ancestry.project_pca",
             "ancestry.estimate_population_context",
@@ -72,6 +73,7 @@ class GenomiRuntimeOperationsTests(GenomiRuntimeTestCase):
             actual_variant,
             {
                 "variant.find_gene_variants",
+                "variant.gather_gene_context",
                 "clinvar.match_variants",
                 "clinvar.scan_candidates",
                 "rare_variants.triage_candidates",

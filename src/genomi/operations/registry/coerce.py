@@ -295,6 +295,9 @@ def _standalone_research_db(params: JsonObject) -> bool:
 
 
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
+    if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":
+        if not params.get("matches") and _standalone_research_db(params):
+            return "GRCh38"
     if operation_name == "research.query" and parameter == "genome_build":
         if params.get("scope") != "private" or _standalone_research_db(params):
             return "GRCh38"

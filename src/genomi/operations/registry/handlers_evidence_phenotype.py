@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from pathlib import Path
-
+from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.analytical_grounding import analytical_grounding
 from ...capabilities.gwas import gwas
 from ...capabilities.phenotype import gene_identification, phenotype, targets
 from ...capabilities.research import intent_research
+from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...retrieval import semantic as retrieval_semantic
 from ...runtime import context as runtime_context
 from ...runtime.libraries import manager as library_manager
@@ -24,6 +24,7 @@ from .coerce import (
     _with_context,
 )
 from .errors import JsonObject, OperationError
+from .gather_context import gather_context
 
 
 def _population_fetch(params: JsonObject) -> JsonObject:
@@ -46,69 +47,72 @@ def _population_fetch(params: JsonObject) -> JsonObject:
 
 
 def _evidence_gather_allele(params: JsonObject) -> JsonObject:
-    resolved = _with_context(params, db=True, matches=True, genome_build=True)
-    genome_build = _str(resolved, "genome_build", "GRCh38")
-    if gap := clinvar_library_gap.stale_context(resolved, operation="variant.gather_allele_context"):
-        return gap
-    result = intent_research.gather_allele_context(
-        _path(resolved, "db"),
-        _str(resolved, "chrom"),
-        _int(resolved, "pos"),
-        _str(resolved, "ref"),
-        _str(resolved, "alt"),
-        matches=_clinvar_matches_artifact(params, resolved),
-        genome_build=genome_build,
-        population_source=resolved.get("population_source"),
-        population=resolved.get("population"),
-    )
-    return clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_allele_context", genome_build=genome_build)
+    operation = "variant.gather_allele_context"
+    with gather_context(params, operation=operation, need=ActiveGenomeIndexNeed.REFERENCE) as (resolved, scope, gap):
+        if gap:
+            return gap
+        genome_build = _str(resolved, "genome_build", "GRCh38")
+        result = intent_research.gather_allele_context(
+            _path(resolved, "db"),
+            _str(resolved, "chrom"),
+            _int(resolved, "pos"),
+            _str(resolved, "ref"),
+            _str(resolved, "alt"),
+            matches=_optional_path(resolved, "matches"),
+            sample_scope=scope,
+            genome_build=genome_build,
+            population_source=resolved.get("population_source"),
+            population=resolved.get("population"),
+        )
+        return clinvar_library_gap.with_clinvar_library_state(
+            result, operation=operation, genome_build=genome_build, sample_scope=scope,
+        )
 
 
 def _evidence_gather_gene(params: JsonObject) -> JsonObject:
-    resolved = _with_context(params, db=True, matches=True, genome_build=True)
-    genome_build = _str(resolved, "genome_build", "GRCh38")
-    if gap := clinvar_library_gap.stale_context(resolved, operation="variant.gather_gene_context"):
-        return gap
-    result = intent_research.gather_gene_context(
-        _path(resolved, "db"),
-        _str(resolved, "gene"),
-        matches=_clinvar_matches_artifact(params, resolved),
-        genome_build=genome_build,
-    )
-    return clinvar_library_gap.with_clinvar_library_state(result, operation="variant.gather_gene_context", genome_build=genome_build)
-
-
-def _clinvar_matches_artifact(params: JsonObject, resolved: JsonObject) -> Path | None:
-    """The ClinVar matches artifact to read sample matches from.
-
-    A path the host names must exist. The selected genome's own artifact is
-    absent until a ClinVar scan has materialized it; that is a coverage state
-    of the result, not a failed call.
-    """
-
-    matches = _optional_path(resolved, "matches")
-    if matches is None or params.get("matches") not in (None, "") or matches.exists():
-        return matches
-    return None
+    operation = "variant.gather_gene_context"
+    with gather_context(params, operation=operation, need=ActiveGenomeIndexNeed.VARIANT) as (resolved, scope, gap):
+        if gap:
+            return gap
+        genome_build = _str(resolved, "genome_build", "GRCh38")
+        result = intent_research.gather_gene_context(
+            _path(resolved, "db"),
+            _str(resolved, "gene"),
+            matches=_optional_path(resolved, "matches"),
+            sample_scope=scope,
+            genome_build=genome_build,
+        )
+        return clinvar_library_gap.with_clinvar_library_state(
+            result, operation=operation, genome_build=genome_build, sample_scope=scope,
+        )
 
 
 def _risk_investigate(params: JsonObject) -> JsonObject:
+    operation = "phenotype.plan_risk_investigation"
     include_active = _bool(params, "include_active_genome_index", False) or params.get("matches") not in (None, "")
     if include_active:
         require_session_access("reading parsed Active Genome Index artifacts for risk investigation")
-        resolved = _with_context(params, db=True, matches=True, genome_build=True)
-        if resolved.get("matches") in (None, ""):
-            raise OperationError(
-                "missing_context",
-                "Provide matches or select an Active Genome Index with ClinVar matches before using active genome evidence for risk investigation.",
-            )
-    else:
-        resolved = dict(params)
-        if not resolved.get("db"):
-            resolved["db"] = str(shared_evidence_db_path())
-        resolved.setdefault("genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
-    if gap := clinvar_library_gap.stale_context(resolved, operation="phenotype.plan_risk_investigation"):
+        with gather_context(
+            params, operation=operation, need=ActiveGenomeIndexNeed.VARIANT, require_agi=True,
+        ) as (resolved, _, gap):
+            if not resolved.get("matches"):
+                raise OperationError(
+                    "missing_context",
+                    "Provide matches or select an Active Genome Index with ClinVar matches before using active genome evidence for risk investigation.",
+                )
+            if gap:
+                return gap
+            return _risk_context(resolved)
+    resolved = dict(params)
+    if not resolved.get("db"):
+        resolved["db"] = str(shared_evidence_db_path())
+    resolved.setdefault("genome_build", _default_genome_build_from_approved_agi(params) or "GRCh38")
+    if gap := clinvar_library_gap.stale_context(resolved, operation=operation, sample_scope=SampleEvidenceScope()):
         return gap
+    return _risk_context(resolved)
+
+
+def _risk_context(resolved: JsonObject) -> JsonObject:
     approved_agi = runtime_context.active_agi_record()
     return intent_research.risk_investigation_context(
         _path(resolved, "db"),
