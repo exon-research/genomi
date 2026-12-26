@@ -10,7 +10,13 @@ from .agi_access import agi_access_approved
 from .agi_originals import original_digests
 from .agi_registry import _register_agi_revision, require_registered_agi_revision
 from .normalize import AGI_ACCESS_KEY, JsonObject, _normalize_agi_record, _now
-from .storage import context_authority_lock, load_context, load_registry, save_context_and_registry
+from .storage import (
+    agi_revision_unpublished,
+    context_authority_lock,
+    load_context,
+    load_registry,
+    save_context_and_registry,
+)
 
 
 def _target(agi_snapshot_id, context, registry):
@@ -77,7 +83,7 @@ def migrate_agi(agi_snapshot_id: str) -> JsonObject:
             if staged is None:
                 return {"status": "completed", "migration": "already_current", "agi_snapshot_id": agi_snapshot_id}
             publish, counts = staged
-            with publish() as revision:
+            with publish(unpublished=agi_revision_unpublished) as revision:
                 updated = _normalize_agi_record({
                     **run, **revision,
                     "genome_build": run.get("genome_build") or revision["genome_build"],
@@ -85,9 +91,9 @@ def migrate_agi(agi_snapshot_id: str) -> JsonObject:
                     "updated_at": _now(),
                 })
                 _register_agi_revision(registry, updated)
-            registry["agis"][run["agi_id"]] = updated
-            context["agis"][run["agi_id"]] = updated
-            save_context_and_registry(context, registry)
+                registry["agis"][run["agi_id"]] = updated
+                context["agis"][run["agi_id"]] = updated
+                save_context_and_registry(context, registry)
             return {
                 "status": "completed", "migration": "migrated",
                 "previous_agi_snapshot_id": agi_snapshot_id,

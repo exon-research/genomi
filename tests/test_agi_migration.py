@@ -14,6 +14,7 @@ from genomi.active_genome_index.revisions import compute_agi_artifact_sha256
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
 from genomi.runtime import background_jobs, context
+from genomi.runtime.context import storage
 from genomi.runtime.context.agi_migration import schedule_agi_migrations
 from tests.support.active_genome_index.migration_fixtures import ANNOTATION, registered_group, registered_snapshot
 
@@ -223,6 +224,26 @@ def test_failed_registry_pin_releases_only_the_uncommitted_output(tmp_path, monk
     assert migrate(old)["status"] == "blocked"
     assert context.load_registry() == before
     assert list(Path(old["agi_path"]).parent.glob("*.sqlite")) == [Path(old["agi_path"])]
+
+
+def test_failed_installation_before_commit_removes_only_new_artifact(tmp_path, monkeypatch):
+    old = registered_snapshot(tmp_path)
+    before = context.load_registry()
+    original = Path(old["agi_path"])
+    write = storage.atomic_write_private_json
+
+    def refuse_intent(path, *args, **kwargs):
+        if path == storage._authority_transaction_path(None):
+            raise OSError("insufficient space")
+        return write(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "atomic_write_private_json", refuse_intent)
+        assert migrate(old)["reason"] == "agi_storage_unavailable"
+    assert context.load_registry() == before
+    assert set(original.parent.glob("*.sqlite")) == {original}
+    assert migrate(old)["migration"] == "migrated"
+    assert set(original.parent.glob("*.sqlite")) == {original, Path(context.active_agi_record()["agi_path"])}
 
 
 @pytest.mark.parametrize("include_reference", [True, False])

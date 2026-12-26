@@ -288,6 +288,15 @@ def _save_context_at_path_locked(
     return context
 
 
+def agi_revision_unpublished(agi_snapshot_id: str) -> bool:
+    """Under the authority lock, a pending commit or a persisted pin owns the artifact."""
+    try:
+        _authority_transaction_path(None).lstat()
+    except FileNotFoundError:
+        return agi_snapshot_id not in load_registry()["agi_revisions"]
+    return False
+
+
 def discard_unpublished_project(agi_id, home):
     """Under the authority lock retire only this call's uncommitted new project."""
     import shutil

@@ -161,7 +161,7 @@ def staged_agi_migration(agi_run):
             digest = compute_agi_artifact_sha256(staged)
 
             @contextmanager
-            def publish():
+            def publish(*, unpublished):
                 if _check_artifact(agi_path) != before:
                     raise MigrationBlocked("agi_revision_changed")
                 revision = publish_staged_group(staged, build, updated["agi_snapshot_id"])
@@ -171,9 +171,9 @@ def staged_agi_migration(agi_run):
                         "agi_artifact_sha256": digest, "agi_schema_version": updated["schema_version"],
                     }
                 except BaseException:
-                    # The registry transaction has not started yet. Remove only
-                    # the new link still owned by this private stage.
-                    if revision.exists() and revision.samefile(staged):
+                    # A recoverable registration may already depend on this link.
+                    # Roll back only our own stage before durable intent.
+                    if revision.exists() and revision.samefile(staged) and unpublished(updated["agi_snapshot_id"]):
                         revision.unlink()
                     raise
 
