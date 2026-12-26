@@ -190,13 +190,15 @@ def manifest_digest(items, build, reference_digest, *, base_snapshot=None, read_
     key = [build, reference_digest, [m.key() for m in items]]
     if base_snapshot:
         key.append(base_snapshot)
-    if read_panel:
-        # Manifests are reserialized with sorted keys when originals move.
-        key.append({k: read_panel[k] for k in ("cftr", "secondary_findings", "clinvar")})
-        if "projection" in read_panel:
-            key[-1]["projection"] = read_panel["projection"]
-        if len(read_panel) != len(key[-1]):
+    if read_panel is not None:
+        # Moving originals reserializes the manifest. Keep the stored field order
+        # stable and bind every declared method, including how sites were selected.
+        required = ("cftr", "secondary_findings", "clinvar")
+        fields = (*required, "projection", "selection")
+        if (not isinstance(read_panel, dict) or not set(required) <= read_panel.keys()
+                or read_panel.keys() - fields):
             raise ValueError("invalid_read_panel_key")
+        key.append({name: read_panel[name] for name in fields if name in read_panel})
     return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
 
 

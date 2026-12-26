@@ -192,6 +192,30 @@ def test_alignment_and_read_pair_relocation(tmp_path):
     assert reference.exists() and bam.exists()
 
 
+@pytest.mark.skipif(not all(shutil.which(t) for t in ("samtools", "bcftools")), reason="alignment tools")
+def test_read_panel_identity_survives_reordering_and_binds_the_selection_method(tmp_path):
+    reference, bam, _ = alignments(tmp_path)
+    files = group(*delivery(), {"path": str(bam)})
+    publish(files, reference_fasta=str(reference))
+    manifest = Path(context.active_agi_record()["agi_intake_source_path"])
+    data = json.loads(manifest.read_text())
+    panel = data["read_panel"]
+    assert panel["selection"] == "record_specific_alleles"
+    expected = load_multi_source(manifest)
+    data["read_panel"] = dict(reversed(list(panel.items())))
+    manifest.write_text(json.dumps(data))
+    assert load_multi_source(manifest) == expected
+
+    data["read_panel"]["selection"] = "different_method"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="manifest_identity_changed"):
+        load_multi_source(manifest)
+    data["read_panel"] = {**panel, "unregistered_method": "future"}
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="invalid_read_panel_key"):
+        load_multi_source(manifest)
+
+
 def _export_cases():
     from tests.support.active_genome_index.contract_fixtures import ActiveGenomeIndexContractFixtureMixin
     return ActiveGenomeIndexContractFixtureMixin()._source_cases()
