@@ -210,6 +210,7 @@ def _query_clinvar_exact_rows(
     limit: int | None,
     include_info: bool = False,
 ) -> list[sqlite3.Row]:
+    ref, alt = normalize_allele(ref), normalize_allele(alt)
     chrom_values = chromosome_aliases(chrom)
     chrom_placeholders = ", ".join("?" for _chrom in chrom_values)
     info = ", raw_info_json as clinvar_info_json" if include_info else ""

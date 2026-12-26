@@ -11,7 +11,7 @@ from ...active_genome_index.active_genome_index import (
 )
 from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.identity import source_content_sha256
-from ...active_genome_index.observations import observed_alleles_from_vcf_genotype
+from ...active_genome_index.observations import normalize_allele, observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
 from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
@@ -79,7 +79,7 @@ def match_clinvar_variants(
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
     with connect_evidence(evidence_db) as connection:
         require_output_outside_store(output_path, connection)
-        _ensure_schema(connection)
+        _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar",
@@ -153,16 +153,16 @@ def match_clinvar_variants(
                     sample_fields.get("GT"),
                 )
                 source_record["observed_alleles"] = observed_alleles
-                sample_contexts.append(
-                    (sample_record, sample_fields, source_record, {allele.upper() for allele in observed_alleles})
-                )
+                sample_contexts.append((sample_record, sample_fields, source_record, set(observed_alleles)))
             if pass_only and sample_records and not sample_contexts:
                 skipped_non_pass += 1
                 continue
-            for alt in record["alt"].split(","):
+            ref = normalize_allele(record["ref"])
+            for raw_alt in record["alt"].split(","):
+                alt = normalize_allele(raw_alt)
                 if alt in ("", "."):
                     continue
-                carrying_samples = [context for context in sample_contexts if alt.upper() in context[3]]
+                carrying_samples = [context for context in sample_contexts if alt in context[3]]
                 if not carrying_samples:
                     continue
                 queried_alleles += 1
@@ -181,7 +181,7 @@ def match_clinvar_variants(
                     connection,
                     chrom=query_chrom,
                     pos=query_pos,
-                    ref=record["ref"],
+                    ref=ref,
                     alt=alt,
                     genome_build=cache_build,
                     limit=max_evidence_per_allele,
@@ -208,7 +208,7 @@ def match_clinvar_variants(
                             "id": _none_if_dot(record["id"]),
                             "sample_index": sample_record.get("sample_index"),
                             "sample_name": sample_record.get("sample_name"),
-                            "ref": record["ref"],
+                            "ref": ref,
                             "alt": alt,
                             "qual": _none_if_dot(record["qual"]),
                             "filter": record["filter"],
@@ -295,7 +295,7 @@ def match_clinvar_variants_from_active_genome_index(
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
     with connect_evidence(evidence_db) as connection:
         require_output_outside_store(output_path, connection)
-        _ensure_schema(connection)
+        _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",

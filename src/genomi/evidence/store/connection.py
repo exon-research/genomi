@@ -171,11 +171,13 @@ def _local_clinvar_import(connection: sqlite3.Connection) -> bool:
     return _metadata_key_exists(connection, "clinvar_source")
 
 
-def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
+def _install_linked_shared_views(connection: sqlite3.Connection, *, materialize_clinvar: bool = False) -> None:
     managed = clinvar_binding.install_attached_views(connection)
+    local_clinvar = _local_clinvar_import(connection)
+    if local_clinvar and not managed:
+        clinvar_binding.prepare_import(connection, "main", materialize=materialize_clinvar)
     if not _has_attached_shared_evidence(connection):
         return
-    local_clinvar = _local_clinvar_import(connection)
     for table in SHARED_EVIDENCE_TABLES:
         if not _attached_table_exists(connection, table):
             continue
@@ -183,8 +185,10 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
             # All three tables must come from a single release: variant_rowid
             # is meaningful only within the database that produced it.
             if not (managed or local_clinvar):
+                if table == "clinvar_variants" and _attached_table_exists(connection, "metadata"):
+                    clinvar_binding.prepare_import(connection, SHARED_EVIDENCE_ALIAS, materialize=materialize_clinvar)
                 connection.execute(
-                    f"create temp view {table} as select rowid, * from {SHARED_EVIDENCE_ALIAS}.{table}"
+                    f"create temp view if not exists {table} as select rowid, * from {SHARED_EVIDENCE_ALIAS}.{table}"
                 )
             continue
         connection.execute(
@@ -314,10 +318,10 @@ def _clinvar_snapshot(path: Path, expected: dict[str, Any]) -> Iterator[sqlite3.
         yield connection
 
 
-def _ensure_schema(connection: sqlite3.Connection) -> None:
+def _ensure_schema(connection: sqlite3.Connection, *, materialize_clinvar: bool = False) -> None:
     _drop_linked_shared_views(connection)
     if _schema_is_current(connection):
-        _install_linked_shared_views(connection)
+        _install_linked_shared_views(connection, materialize_clinvar=materialize_clinvar)
         return
     _drop_noncurrent_private_sample_context_tables(connection)
     connection.executescript(
@@ -429,7 +433,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     _ensure_research_finding_columns(connection)
     if _metadata_key_exists(connection, "schema_version"):
         connection.execute("delete from main.metadata where key = 'schema_version'")
-    _install_linked_shared_views(connection)
+    _install_linked_shared_views(connection, materialize_clinvar=materialize_clinvar)
 
 
 def _schema_is_current(connection: sqlite3.Connection) -> bool:
@@ -542,8 +546,9 @@ def _clinvar_import_cache(
     inserted = int(row["records"])
     if inserted == 0:
         return None
+    upgraded = clinvar_binding.prepare_import(connection, "main", materialize=True)
     return {
-        "status": "cached",
+        "status": "completed" if upgraded else "cached",
         "evidence_db": str(evidence_db),
         "source": str(clinvar_vcf),
         "source_version": source_version,

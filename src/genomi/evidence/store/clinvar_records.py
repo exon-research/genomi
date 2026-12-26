@@ -13,6 +13,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.observations import normalize_allele
 from ...coordinates import chromosome_aliases
 from ...runtime.liftover import build_spellings
 from ..gnomad_dataset import API_PROVENANCE_SQL, GNOMAD_API, compatible_frequency_sql
@@ -67,7 +68,9 @@ def clinvar_info_for_alleles(
         return info_by_allele
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
-        _stage_alleles(connection, wanted)
+        # Preserve the caller's allele keys while probing the canonical index.
+        probes = ((chrom, pos, normalize_allele(ref), normalize_allele(alt)) for chrom, pos, ref, alt in wanted)
+        _stage_alleles(connection, probes)
         try:
             for row in connection.execute(
                 """
@@ -183,7 +186,7 @@ def stored_global_population_frequencies(
     return rows_by_allele
 
 
-def _stage_alleles(connection: sqlite3.Connection, alleles: list[Allele]) -> None:
+def _stage_alleles(connection: sqlite3.Connection, alleles: Iterable[Allele]) -> None:
     connection.execute("drop table if exists temp._clinvar_record_alleles")
     connection.execute(
         """

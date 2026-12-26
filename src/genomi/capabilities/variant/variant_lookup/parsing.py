@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any
 
+from ....active_genome_index.observations import normalize_allele
 from ....active_genome_index.vcf import parse_region
 
 JsonObject = dict[str, Any]
@@ -279,7 +280,7 @@ def _chrom_aliases(chrom: str) -> list[str]:
 
 
 def _clean_allele(value: Any) -> str:
-    return str(value).strip().upper()
+    return normalize_allele(str(value).strip())
 
 
 def _int_or_none(value: Any) -> int | None:

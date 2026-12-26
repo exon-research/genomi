@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.observations import normalize_allele
 from ...coordinates import chromosome_aliases
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import shared_evidence_db_path
@@ -52,7 +53,7 @@ def gather_variant_evidence(
     population_limit: int = 20,
     sample_limit: int = 20,
 ) -> dict[str, Any]:
-    ref, alt = ref.upper(), alt.upper()
+    ref, alt = normalize_allele(ref), normalize_allele(alt)
     clinvar = query_clinvar(
         evidence_db,
         chrom,

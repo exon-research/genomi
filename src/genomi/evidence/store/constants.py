@@ -8,7 +8,7 @@ from ...runtime.sqlite_support import (
     LONG_WRITE_BUSY_TIMEOUT_SECONDS,
 )
 
-CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v6"
+CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v7"
 CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v19"
 CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v4"
 CLINVAR_GENE_INDEX_RULE_SET_VERSION = "clinvar-gene-index-v2"

@@ -6,12 +6,39 @@ import json
 import sqlite3
 from typing import Any
 
+from ...active_genome_index.observations import normalize_allele
 from ...runtime.libraries import manager
 from .clinvar_index import index_metadata, install_index_views, validate_index
 from .constants import SHARED_EVIDENCE_ALIAS
 
 ALIAS = "public_clinvar"
 BINDING_KEY = "managed_clinvar"
+
+
+def prepare_import(db: sqlite3.Connection, schema: str, *, materialize: bool = False) -> bool:
+    """Project normalized keys for reads. Only import or matching may persist them."""
+    if not db.execute(f"""
+        select 1 from {schema}.metadata where key = 'clinvar_source'
+        and not exists (select 1 from {schema}.metadata where key = 'clinvar_normalized_sequences' and value = 'true')
+    """).fetchone():
+        return False
+    db.create_function("clinvar_allele", 1, normalize_allele, deterministic=True)
+    if materialize:
+        # Keep row IDs and their gene and rsID links in the caller's transaction.
+        db.execute(f"""
+            update {schema}.clinvar_variants set ref = clinvar_allele(ref), alt = clinvar_allele(alt)
+            where ref <> clinvar_allele(ref) or alt <> clinvar_allele(alt)
+        """)
+        db.execute(f"insert or replace into {schema}.metadata values ('clinvar_normalized_sequences', 'true')")
+    else:
+        db.execute(f"""
+            create temp view clinvar_variants as
+            select rowid, chrom, pos, clinvar_allele(ref) as ref, clinvar_allele(alt) as alt,
+                   genome_build, clinvar_id, allele_id, clinical_significance, review_status,
+                   conditions, gene_info, hgvs, raw_info_json, source_path, source_version, imported_at
+            from {schema}.clinvar_variants
+        """)
+    return True
 
 
 def binding_for(db: sqlite3.Connection, schema: str = "main") -> dict[str, Any] | None:

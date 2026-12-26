@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.observations import normalize_allele
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
 from ...runtime.sqlite_support import connect_readonly_sqlite, connect_sqlite
@@ -122,6 +123,7 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
 
         for chrom, pos, variant_id, ref, alts, _, _, raw in _public_records(source):
             scanned += 1
+            ref = normalize_allele(ref)
             info = parse_info(raw)
             payload = json.dumps(info).encode()
             gene_info = _string_value(info.get("GENEINFO"))
@@ -135,7 +137,7 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
                 alleles += 1
                 chr_rows += chrom.lower().startswith("chr")
                 rows.append((
-                    alleles, chrom, int(pos), ref, alt, _none_if_dot(variant_id),
+                    alleles, chrom, int(pos), ref, normalize_allele(alt), _none_if_dot(variant_id),
                     _string_value(info.get("ALLELEID")), label, _string_value(info.get("CLNHGVS")),
                 ))
                 gene_links.extend((gene, alleles) for gene in symbols)
@@ -162,6 +164,7 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
         metadata = {
             **facts,
             "clinvar_source_sha256": digest,
+            "clinvar_normalized_sequences": True,
             "clinvar_source_header": header,
             "clinvar_max_records": None,
             "clinvar_imported_at": imported_at,
@@ -189,6 +192,11 @@ def current_gene_index(metadata: dict[str, Any]) -> bool:
     """An older public release remains readable even when its derived links need rebuilding."""
     links = metadata.get("clinvar_gene_index")
     return isinstance(links, dict) and links.get("rule_set_version") == CLINVAR_GENE_INDEX_RULE_SET_VERSION
+
+
+def current_allele_index(metadata: dict[str, Any]) -> bool:
+    """A verified release can still serve reads while its exact keys await materialization."""
+    return metadata.get("clinvar_normalized_sequences") is True
 
 
 def validate_index(metadata: dict[str, Any], build: str, digest: str) -> bool:
@@ -224,6 +232,10 @@ def info_rows(payload: bytes) -> list[bytes]:
 
 def install_index_views(db: sqlite3.Connection, schema: str, metadata: dict[str, Any]) -> None:
     """Expose the canonical projection including row IDs without inflating INFO during ordinary queries."""
+    alleles = "a.ref, a.alt"
+    if not current_allele_index(metadata):
+        db.create_function("clinvar_allele", 1, normalize_allele, deterministic=True)
+        alleles = "clinvar_allele(a.ref) as ref, clinvar_allele(a.alt) as alt"
     unpack = lru_cache(maxsize=4)(info_rows)
     db.create_function("clinvar_info", 2, lambda payload, offset: unpack(payload)[offset].decode(), deterministic=True)
     build, path, version, timestamp = db.execute(
@@ -233,7 +245,7 @@ def install_index_views(db: sqlite3.Connection, schema: str, metadata: dict[str,
     ).fetchone()
     db.execute(f"""
         create temp view clinvar_variants as
-        select a.id as rowid, a.chrom, a.pos, a.ref, a.alt, {build} as genome_build,
+        select a.id as rowid, a.chrom, a.pos, {alleles}, {build} as genome_build,
                a.clinvar_id, a.allele_id, d.clinical_significance, d.review_status,
                d.conditions, d.gene_info, a.hgvs,
                (select clinvar_info(b.payload, (a.id - 1) % {_BLOCK_ROWS})

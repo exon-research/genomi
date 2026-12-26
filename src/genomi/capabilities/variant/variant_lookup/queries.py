@@ -263,6 +263,8 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
                     clinvar_binding.install_attached_views(connection)
                 elif not _table_exists(connection, table):
                     return []
+                elif table.startswith("clinvar_") and _table_exists(connection, "metadata"):
+                    clinvar_binding.prepare_import(connection, "main")
                 if table == "population_frequencies":
                     register_frequency_check(connection)
             rows = [dict(row) for row in connection.execute(sql, params)]

@@ -150,6 +150,8 @@ def stage_clinvar_match_records(
             where record_kind in ('{RECORD_KIND_VARIANT_CALL}', '{RECORD_KIND_ARRAY_CALL}')
         """
         connection.execute(sql)
+        # Intake already normalizes sequences. Preserve case in symbolic IDs
+        # and breakend contigs when selecting the ALT carried by this sample.
         connection.execute(
             """
             insert into temp.selected_active_genome_index_records (
@@ -164,20 +166,20 @@ def stage_clinvar_match_records(
                    r.genotype, r.depth, r.genotype_quality, r.record_kind, r.observed_alleles,
                    case
                        when instr(r.alt, ',') > 0
-                           then cast(r.record_rowid as text) || ':' || upper(observed.value)
+                           then cast(r.record_rowid as text) || ':' || observed.value
                        else cast(r.record_rowid as text)
                    end as clinvar_batch_id,
                    case
                        when instr(r.alt, ',') > 0 then ?
                        else ?
                    end as clinvar_match_mode,
-                   upper(observed.value) as clinvar_match_alt
+                   observed.value as clinvar_match_alt
             from temp.selected_active_genome_index_agi_records as r
             join json_each(r.observed_alleles) as observed
             where r.record_kind = ?
               and r.alt not in ('', '.')
-              and upper(observed.value) <> upper(r.ref)
-              and instr(',' || upper(r.alt) || ',', ',' || upper(observed.value) || ',') > 0
+              and observed.value <> r.ref
+              and instr(',' || r.alt || ',', ',' || observed.value || ',') > 0
             """,
             (
                 MATCH_BASIS_MULTIALLELIC_ALT,

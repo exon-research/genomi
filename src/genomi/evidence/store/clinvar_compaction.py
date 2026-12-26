@@ -17,7 +17,8 @@ from .connection import _drop_linked_shared_views, _ensure_schema, _schema_is_cu
 
 _IMPORT_KEYS = (
     "clinvar_source", "clinvar_source_header", "clinvar_source_version",
-    "clinvar_genome_build", "clinvar_max_records", "clinvar_gene_index", "clinvar_rsid_index",
+    "clinvar_genome_build", "clinvar_max_records", "clinvar_normalized_sequences",
+    "clinvar_gene_index", "clinvar_rsid_index",
 )
 _TABLES = {
     "clinvar_variants": (

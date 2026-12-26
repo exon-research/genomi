@@ -4,6 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
+from ...active_genome_index.observations import normalize_allele
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
 from ...runtime.libraries.transforms import file_lock
@@ -115,6 +116,7 @@ def _import_clinvar_vcf_unlocked(
         _upsert_metadata(connection, "clinvar_source_version", effective_source_version)
         _upsert_metadata(connection, "clinvar_genome_build", genome_build)
         _upsert_metadata(connection, "clinvar_max_records", max_records)
+        _upsert_metadata(connection, "clinvar_normalized_sequences", True)
 
         # Drop indexes before bulk insert so SQLite doesn't maintain the B-tree
         # per row. They are rebuilt after all data is loaded, which is much faster.
@@ -127,7 +129,7 @@ def _import_clinvar_vcf_unlocked(
             raw_info = json.dumps(info)
             chrom = record["chrom"]
             pos = int(record["pos"])
-            ref = record["ref"]
+            ref = normalize_allele(record["ref"])
             clinvar_id = _none_if_dot(record["id"])
             allele_id = _string_value(info.get("ALLELEID"))
             clnsig = _string_value(info.get("CLNSIG"))
@@ -141,7 +143,7 @@ def _import_clinvar_vcf_unlocked(
                         chrom,
                         pos,
                         ref,
-                        alt,
+                        normalize_allele(alt),
                         genome_build,
                         clinvar_id,
                         allele_id,
