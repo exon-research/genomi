@@ -37,6 +37,15 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 )
         self.tool("genomi.parse_source", source=str(vcf), genome_build=build)
 
+    def test_high_alt_index_is_resolvable_in_export_and_interactive_evidence(self):
+        alts = ["".join(a) for a in product("ACGT", repeat=4)]
+        self.prepare([(100, "C", ",".join(alts), "0|256", "PASS")], [(100, "C", alts[-1], 601)])
+        path = self.genomi_home / "observations.jsonl"
+        (record,) = self.tool(QUERY, output=str(path))["match_records"]
+        self.assertEqual(record["sample_call"]["genotype_alts"], alts)
+        self.assertEqual(record["sample_call"]["genotype"], "0|256")
+        self.assertEqual(record, json.loads(path.read_bytes()))
+
     def test_called_alt_only_and_exact_sibling_are_separate(self):
         self.prepare(
             [(201, "ACGT", "ATGT,A,AGGT", "1|2", "PASS")],

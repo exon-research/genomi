@@ -247,7 +247,9 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         import_clinvar_vcf(source, db, max_records=1)
         for variation_id in ("1001", "1057"):
             with self.subTest(variation_id=variation_id):
-                blocked = self.tool(QUERY, db=str(db), variation_ids=[variation_id])
+                output = self.genomi_home / "not-assessed.jsonl"
+                blocked = self.tool(QUERY, db=str(db), variation_ids=[variation_id], output=str(output))
+                self.assertFalse(output.exists())
                 self.assertEqual(blocked["status"], "source_unavailable")
                 self.assertEqual(blocked["reason"], "incomplete_clinvar_release")
                 self.assertEqual(blocked["library"], "clinvar-grch38")

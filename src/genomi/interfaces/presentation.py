@@ -900,6 +900,12 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
             if _leading_phase_call(key, item):
                 compact[str(key)] = item
                 continue
+            # Genotype numbers address every original allele slot. A truncated
+            # vector or an omission marker in place of an ALT changes its meaning.
+            if (key in {"genotype_alts", "alts", "allele_counts"} and isinstance(item, list)
+                    and "genotype" in value and all(isinstance(v, (int, str)) for v in item)):
+                compact[str(key)] = [_compact_scalar_value(v) for v in item]
+                continue
             if key == "sample" and isinstance(item, dict) and isinstance(value.get("format"), list):
                 # FORMAT identifiers such as DB or RAW denote sample fields.
                 # Keep their values while applying the normal path redaction.

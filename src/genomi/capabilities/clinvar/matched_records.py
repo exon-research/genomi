@@ -148,6 +148,19 @@ def _cursor(position: int, identity: list[Any]) -> str:
     return f"{position}-{hashlib.sha256(payload.encode()).hexdigest()}"
 
 
+def incomplete_release(materialized: JsonObject) -> JsonObject | None:
+    """Distinguish an incomplete source before opening any output, even for an empty selection."""
+    source = materialized["clinvar_evidence"]
+    if source.get("record_count") and source.get("max_records") is None:
+        return None
+    return {
+        "status": "source_unavailable",
+        "reason": "incomplete_clinvar_release",
+        "library": library_name_for_clinvar(source["genome_build"]),
+        "operation": OPERATION,
+    }
+
+
 def query_matches(
     materialized: JsonObject,
     selection: Selection,
@@ -163,13 +176,6 @@ def query_matches(
 ) -> JsonObject:
     """Read a bounded page from the same verified match generation as its coverage."""
     source = materialized["clinvar_evidence"]
-    if not source.get("record_count") or source.get("max_records") is not None:
-        return {
-            "status": "source_unavailable",
-            "reason": "incomplete_clinvar_release",
-            "library": library_name_for_clinvar(source["genome_build"]),
-            "operation": OPERATION,
-        }
     path = Path(materialized["output"])
     stats = materialized["stats"]
     rows = []
