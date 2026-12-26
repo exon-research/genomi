@@ -21,6 +21,15 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertEqual(imported["status"], "completed")
         self.assertEqual(imported["score_count"], 0)
 
+    def test_local_identifiers_do_not_initiate_catalog_requests(self) -> None:
+        with mock.patch.object(prs_pgs_catalog, "_fetch_json") as request:
+            for op in ("prs.fetch_score_metadata", "prs.search_scores", "prs.import_scoring_file"):
+                with self.subTest(operation=op):
+                    result = call_operation(op, {"pgs_id": "LOCAL_STUDY"})
+                    self.assertEqual(result["status"], "invalid_params")
+            request.assert_not_called()
+        self.assertTrue(prs_pgs_catalog.is_catalog_id(prs_pgs_catalog.normalize_pgs_id("13")))
+
     def test_score_metadata_names_each_source_field_once(self) -> None:
         source = {
             "id": "PGS000013",

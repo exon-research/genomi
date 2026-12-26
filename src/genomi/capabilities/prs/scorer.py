@@ -64,8 +64,7 @@ def check_score_overlap(
         ),
         "limitations": source_context.limitations(),
         "next_actions": actions.after_audit(
-            agi_id, collected, explicit_directory=bool(score_dir),
-            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+            agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         ),
     }
     result["evidence_envelope"] = _prs_envelope("prs.check_score_overlap", result, collected)
@@ -113,6 +112,7 @@ def calculate_score(
     reference = build_reference_distribution(
         agi_reader,
         score_manifest=collected["score_manifest"],
+        requires_score_dir=collected["requires_score_dir"],
         score_variants=collected["score_variants"],
         matched=collected["matched_variants"],
         missing=collected["missing_variants"],
@@ -130,8 +130,7 @@ def calculate_score(
         "interpretation": _interpretation(collected, score_result=score_result),
         "limitations": source_context.limitations(),
         "next_actions": actions.after_calculation(
-            agi_id, collected, reference, explicit_directory=bool(score_dir),
-            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+            agi_id, collected, reference, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         ),
     }
     if isinstance(reference.get("ask_user"), dict):
@@ -268,6 +267,7 @@ def collect_score_context(
         "status": "completed",
         "polygenic_score": score_summary,
         "score_manifest": manifest,
+        "requires_score_dir": cache["requires_score_dir"],
         "score_variants": score_variants,
         "sample_qc": sample_qc,
         "distinct_matched_position_count": accounting.distinct_matched_positions(matched),

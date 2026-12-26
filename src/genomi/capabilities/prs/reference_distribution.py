@@ -45,6 +45,7 @@ def build_reference_distribution(
     agi_reader: ActiveGenomeIndexReader,
     *,
     score_manifest: JsonObject,
+    requires_score_dir: bool,
     score_variants: list[JsonObject],
     matched: list[JsonObject],
     missing: list[JsonObject],
@@ -73,13 +74,13 @@ def build_reference_distribution(
             "reference_retrieval_variant_limit": panel_genotypes.VARIANT_LIMIT,
         }
     digest = reference_genotypes.variants_digest(score_variants)
-    cache_state = library_manager.prs_reference_genotypes_status(
-        score_id=score_id, genome_build=score_build, variants_digest=digest
-    )
+    panel = {
+        "score_id": score_id, "genome_build": score_build, "variants_digest": digest,
+        "requires_score_dir": requires_score_dir,
+    }
+    cache_state = library_manager.prs_reference_genotypes_status(**panel)
     if not cache_state["installed"]:
-        request = library_manager.prs_reference_genotypes_missing_request(
-            score_id=score_id, genome_build=score_build, variants_digest=digest
-        )
+        request = library_manager.prs_reference_genotypes_missing_request(**panel)
         return {
             "status": "requires_reference_genotypes",
             "missing_library": request["missing_library"],
@@ -106,11 +107,14 @@ def build_reference_distribution(
     cached = library_manager.load_prs_reference_genotypes(
         score_id=score_id,
         genome_build=score_build,
+        variants_digest=digest,
         variant_indexes=[int(item["variant_index"]) for item in matched],
     )
     compared = [item for item in matched if int(item["variant_index"]) in cached["dosages"]]
     compared_variants = _compared_variants(compared, matched, score_variants)
-    reference_panel = reference_genotypes.reference_summary(score_id, score_build)
+    reference_panel = reference_genotypes.reference_summary(
+        panel_genotypes.manifest(score_id, score_build, variants_digest=digest)
+    )
     if not compared:
         return {
             "status": "no_compared_variants",

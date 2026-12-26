@@ -266,8 +266,10 @@ def _prs_import_scoring_file(params: JsonObject) -> JsonObject:
 
 
 def _prs_import_reference_genotypes(params: JsonObject) -> JsonObject:
+    require_params_in_input_schema("prs.import_reference_genotypes", params)
     return prs_reference_genotypes.import_reference_genotypes(
-        pgs_id=_str(params, "pgs_id"),
+        pgs_id=_optional_str(params, "pgs_id"),
+        score_dir=_optional_path(params, "score_dir"),
         genome_build=_str(params, "genome_build", "GRCh38"),
     )
 

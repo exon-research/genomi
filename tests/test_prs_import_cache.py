@@ -110,21 +110,7 @@ class PolygenicScoreImportCacheTests(PolygenicScoreTestBase):
         self.assertTrue(imported["source_choice"]["fallback_used"])
         self.assertFalse(imported["source_choice"]["harmonized"])
         self.assertIn("PGS900001/GRCH37", imported["score_cache"]["score_dir"])
-        self.assertEqual(
-            imported["next_actions"],
-            [
-                {
-                    "action": "check_score_overlap",
-                    "operation": "prs.check_score_overlap",
-                    "score_dir": imported["score_cache"]["score_dir"],
-                },
-                {
-                    "action": "calculate_score",
-                    "operation": "prs.calculate_score",
-                    "score_dir": imported["score_cache"]["score_dir"],
-                },
-            ],
-        )
+        self.assertEqual(imported["next_actions"], [{"action": "select_approved_genome_to_check_score_overlap"}])
         self.assertFalse((self.genomi_home / "reference" / "prs" / "PGS900001" / "GRCH38").exists())
 
     def test_catalog_direct_fallback_pgs_id_lookup_uses_score_manifest_build(self) -> None:

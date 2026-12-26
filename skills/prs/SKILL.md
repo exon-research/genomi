@@ -7,6 +7,8 @@ description: >
 tools:
   - prs.search_scores
   - prs.fetch_score_metadata
+  - prs.import_scoring_file
+  - prs.import_reference_genotypes
   - prs.list_imported_scores
   - prs.check_score_overlap
   - prs.calculate_score
@@ -46,15 +48,16 @@ published scoring file to their genome.
    already supplies a PGS ID, use that ID directly.
 2. Use `prs.fetch_score_metadata` when the source publication, build, variant
    count, scoring-file URLs, licensing, or cohort/evaluation context matters.
-3. Use `prs.calculate_score` with the chosen `pgs_id` and the user's genome
-   source to get the raw weighted score, overlap QC, and the reference
-   distribution.
+3. Use `prs.calculate_score` with the approved genome and either the installed
+   `pgs_id` or a specific imported `score_dir` to get the raw weighted score,
+   overlap QC and reference distribution.
 4. When `reference_distribution.status` is `requires_reference_genotypes`,
-   surface `ask_user`; after approval call `prs.import_reference_genotypes`
-   with the same `pgs_id`, then calculate again. The import can run for
-   minutes; an `in_progress` result is polled with
-   `genomi.check_background_job`, and a repeated call resumes rather than
-   restarts.
+   surface `ask_user`. After approval, use the `prs.import_reference_genotypes`
+   action for that public score. Supply the original folder whenever
+   `required_params` lists `score_dir`, including on retries. Poll an
+   `in_progress` job with `genomi.check_background_job`. Once the import
+   succeeds, use `recalculate_after_install` on the original calculation to
+   keep the approved genome, sample build and comparison settings.
 5. Use `prs.check_score_overlap` when you only need readiness and QC without a
    calculated score.
 6. Use `prs.list_imported_scores` when the user asks what scores are already
@@ -264,9 +267,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 ### prs.import_reference_genotypes
 
-**Use when**: `prs.calculate_score` reports `requires_reference_genotypes` for a score and the user agrees to fetch the reference genotypes.
+**Use when**: The user approves fetching reference genotypes for a public score. Select the installed score by ID or supply its imported folder. If both are supplied, the ID must match the folder.
 
-**Params**: `pgs_id` (string, required); `genome_build` (string, default GRCh38, session).
+**Params**: `pgs_id` (string); `score_dir` (path); `genome_build` (string, default GRCh38). Input constraint: provide at least one of these requirement groups: pgs_id; score_dir.
 
 **Not for**: Reading Active Genome Index; only the score's public variant positions are requested. Scores above the retrieval limit, which are refused as out of scope.
 
@@ -278,7 +281,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: A score has been selected and needs to be materialized locally before overlap checking or scoring.
 
-**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38, session); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
+**Params**: `pgs_id` (string, session); `genome_build` (string, default GRCh38); `scoring_file` (path, session); `scoring_url` (string, session); `force` (boolean, default false).
 
 **Not for**: Reading Active Genome Index; import is public/local score materialization only. Interpreting the score as risk; use prs.calculate_score and preserve its limitations.
 

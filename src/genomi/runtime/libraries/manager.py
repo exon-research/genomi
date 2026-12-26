@@ -301,10 +301,12 @@ def prs_reference_genotypes_status(
     score_id: str,
     genome_build: str,
     variants_digest: str | None = None,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     return reference_genotypes.status(
-        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest, root=root
+        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest,
+        requires_score_dir=requires_score_dir, root=root,
     )
 
 
@@ -313,10 +315,12 @@ def prs_reference_genotypes_missing_request(
     score_id: str,
     genome_build: str,
     variants_digest: str | None = None,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     return reference_genotypes.missing_request(
-        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest, root=root
+        score_id=score_id, genome_build=genome_build, variants_digest=variants_digest,
+        requires_score_dir=requires_score_dir, root=root,
     )
 
 
@@ -326,6 +330,7 @@ def materialize_prs_reference_genotypes(
     genome_build: str,
     requests: list[reference_genotypes.VariantRequest],
     variants_digest: str,
+    requires_score_dir: bool = False,
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Fetch the panel genotypes one score still lacks. Resumes a partial cache."""
@@ -334,6 +339,7 @@ def materialize_prs_reference_genotypes(
         genome_build=genome_build,
         requests=requests,
         variants_digest=variants_digest,
+        requires_score_dir=requires_score_dir,
         root=root,
     )
 
@@ -343,10 +349,12 @@ def load_prs_reference_genotypes(
     score_id: str,
     genome_build: str,
     variant_indexes: list[int],
+    variants_digest: str | None = None,
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     return reference_genotypes.load_dosages(
-        score_id=score_id, genome_build=genome_build, variant_indexes=variant_indexes, root=root
+        score_id=score_id, genome_build=genome_build, variant_indexes=variant_indexes,
+        variants_digest=variants_digest, root=root,
     )
 
 
