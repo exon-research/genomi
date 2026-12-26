@@ -310,6 +310,10 @@ def _risk_include_active(params: JsonObject) -> bool:
 
 
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
+    if operation_name == "gnomad.fetch_population_frequency" and parameter == "dataset":
+        from ...evidence.gnomad_dataset import population_dataset
+
+        return population_dataset(_str(params, "genome_build", "GRCh38"))
     if operation_name == "prs.check_score_overlap" and parameter == "offset" and "cursor" in params:
         return _SKIP_DEFAULT
     if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":

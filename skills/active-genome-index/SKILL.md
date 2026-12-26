@@ -116,7 +116,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A user-specific interpretation depends on whether one exact allele is actually supported by Active Genome Index genotype/QC evidence.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `min_read_depth` (integer [1, 255] = 10); `min_reference_pairs` (integer [1, 128] = 5); `min_reads_per_direction` (integer [1, 255] = 2); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `reference_fasta` (path, session); `min_depth` (integer, default 10); `min_gq` (integer, default 20).
 
 **Example prompts**: Does this exact allele have enough support in my Active Genome Index?
 
@@ -126,7 +126,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: A negative, reference, absent-marker, or no-variant claim depends on whether the region was callable.
 
-**Params**: `region` (string, required); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
+**Params**: `region` (string, required); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `min_depth` (integer, default 10); `min_genotype_quality` (integer, default 20, at least 0); `min_covered_fraction` (number, default 0.95); `limit` (integer, default 5000).
 
 **Example prompts**: Can this region support saying a variant was absent?
 
@@ -136,7 +136,7 @@ When the person wants to approve each lookup that leaves this computer, pass `co
 
 **Use when**: Use before broad Active Genome Index claims when the agent needs callset shape, QC fields, and absence-claim boundaries.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `db` (path, session); `agi_id` (string, session); `agi_path` (path, session); `output` (path); `genome_build` (string, default auto, session); `scan_records` (integer, default 1000).
 
 ### active_genome_index.summarize
 

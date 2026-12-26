@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ..runtime.external import utc_now
+from .gnomad_dataset import population_dataset
 from .sources import evidence_source_catalog
 from .store import query_research_findings
 
@@ -124,7 +125,7 @@ def _available_operations(
             {
                 "name": "fetch missing gnomAD population evidence",
                 "tool": "gnomad.fetch_population_frequency",
-                "params": allele,
+                "params": {**allele, "dataset": population_dataset(allele["genome_build"])},
                 **store_input,
                 "relevance": "public population frequency lookup",
             }

@@ -27,7 +27,13 @@
           },
           "dataset": {
             "type": "string",
-            "default": "gnomad_r4"
+            "minLength": 1,
+            "description": "Uses gnomad_r4 for GRCh38 or gnomad_r2_1 for GRCh37 when omitted.",
+            "x_genomi_default": {
+              "source": "contextual_default",
+              "rule": "gnomad_r2_1 for GRCh37, gnomad_r4 for GRCh38",
+              "possible_values": ["gnomad_r2_1", "gnomad_r4"]
+            }
           },
           "genome_build": {
             "type": "string",

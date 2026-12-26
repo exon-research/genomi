@@ -14,6 +14,7 @@ from .constants import (
     GNOMAD_API_URL,
     GNOMAD_VARIANT_QUERY,
 )
+from ..gnomad_dataset import population_dataset
 from .helpers import (
     _gnomad_metadata_key,
     _gnomad_source_label,
@@ -312,11 +313,12 @@ def fetch_gnomad_variant(
     ref: str,
     alt: str,
     *,
-    dataset: str = "gnomad_r4",
+    dataset: str | None = None,
     genome_build: str = "GRCh38",
     api_url: str = GNOMAD_API_URL,
     force: bool = False,
 ) -> dict[str, Any]:
+    dataset = population_dataset(genome_build, dataset)
     evidence_db = Path(evidence_db)
     variant_id = f"{chrom}-{pos}-{ref}-{alt}"
     metadata_key = _gnomad_metadata_key(dataset, genome_build, variant_id)

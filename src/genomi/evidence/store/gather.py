@@ -6,6 +6,8 @@ from typing import Any
 
 from ...coordinates import chromosome_aliases
 from ...runtime.handoff import evidence_context
+from ...runtime.paths import shared_evidence_db_path
+from ..gnomad_dataset import population_dataset
 from .clinvar_query import (
     _clinvar_gene_summary,
     _sample_gene_matches,
@@ -192,6 +194,9 @@ def gather_variant_evidence(
             population_frequency,
             research_evidence,
             genotype_support,
+            genome_build=genome_build,
+            sample_scope=sample_scope,
+            requires_db=Path(evidence_db).resolve() != shared_evidence_db_path().resolve(),
         ),
     }
 
@@ -287,8 +292,19 @@ def _variant_evidence_options(
     population_frequency: dict[str, Any],
     research_evidence: dict[str, Any],
     genotype_support: dict[str, Any],
+    *,
+    genome_build: str,
+    sample_scope: SampleEvidenceScope | None,
+    requires_db: bool,
 ) -> list[dict[str, Any]]:
     options: list[dict[str, Any]] = []
+    locus = {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "genome_build": genome_build}
+    if sample_scope and sample_scope.agi_id and not sample_scope.public_only:
+        check = {"target": {**locus, "agi_id": sample_scope.agi_id}}
+    else:
+        # The locus is already in the query. A public read is not a request to
+        # classify a genotype on whichever profile happens to be active next.
+        check = {"missing_inputs": ["agi_id"]}
     support = (genotype_support or {}).get("latest")
     if support is None:
         options.append(
@@ -296,7 +312,7 @@ def _variant_evidence_options(
                 "component": "sample_genotype_support",
                 "state": "missing",
                 "available_operation": "active_genome_index.classify_genotype_support",
-                "target": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt},
+                **check,
                 "missing_evidence": "deterministic genotype-support status for the sample observation",
                 "evidence_context": evidence_context(
                     "static",
@@ -310,7 +326,7 @@ def _variant_evidence_options(
                 "component": "sample_genotype_support",
                 "state": str(support.get("support_status") or "limited"),
                 "available_operation": "active_genome_index.classify_genotype_support",
-                "target": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt},
+                **check,
                 "evidence_boundary": "Only support_status=supported contributes genotype_support_supported evidence.",
                 "current_support_status": support.get("support_status"),
                 "evidence_context": evidence_context(
@@ -325,7 +341,8 @@ def _variant_evidence_options(
                 "component": "public_population_frequency",
                 "state": "missing",
                 "available_operation": "gnomad.fetch_population_frequency",
-                "target": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt},
+                "target": {**locus, "dataset": population_dataset(genome_build)},
+                **({"required_params": ["db"]} if requires_db else {}),
                 "missing_evidence": "public population evidence for this exact normalized allele",
                 "evidence_context": evidence_context(
                     "static",

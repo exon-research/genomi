@@ -23,6 +23,48 @@ from tests.support.capabilities.external_layers import (
 
 
 class PopulationFrequencyTests(EvidenceImportTestBase):
+    def test_population_request_and_reported_defaults_use_the_same_assembly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            params = {
+                "chrom": "1", "pos": 50, "ref": "C", "alt": "T",
+                "db": str(Path(tmp) / "panel.sqlite"), "sync_shared": False,
+            }
+            for assembly, dataset, incompatible in (
+                ("GRCh37", "gnomad_r2_1", "gnomad_r4"),
+                ("GRCh38", "gnomad_r4", "gnomad_r2_1"),
+            ):
+                query = {**params, "genome_build": assembly}
+                with patch("genomi.evidence._post_graphql", return_value={"data": {"variant": None}}) as post:
+                    result = call_operation("gnomad.fetch_population_frequency", query)
+                    self.assertEqual(post.call_args.args[1]["variables"]["dataset"], dataset)
+                    self.assertEqual(result["dataset"], dataset)
+                    defaults = {row["parameter"]: row["value"] for row in result["defaults_applied"]}
+                    self.assertEqual(defaults["dataset"], dataset)
+                    with self.assertRaisesRegex(ValueError, "requires"):
+                        call_operation("gnomad.fetch_population_frequency", {**query, "dataset": incompatible})
+                    self.assertEqual(post.call_count, 1)
+
+    def test_incompatible_cached_api_rows_do_not_hide_valid_file_evidence(self):
+        locus = {"chrom": "1", "pos": 50, "ref": "C", "alt": "T"}
+        data = {"data": {"variant": {**locus, "exome": {"ac": 2, "an": 10}, "genome": None}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "panel.sqlite"
+            with patch("genomi.evidence._post_graphql", return_value=data):
+                fetch_static_population(db, **locus, genome_build="GRCh38", sync_shared=False)
+            with connect_sqlite(db) as conn:
+                conn.execute("update population_frequencies set genome_build='GRCh37'")
+                conn.commit()
+            self.assertEqual(query_population_frequency(db, **locus, genome_build="GRCh37")["count"], 0)
+            result = call_operation("variant.resolve", {
+                "db": str(db), "shared_db": str(db), **locus, "genome_build": "GRCh37", "include_active_genome_index": False,
+            })
+            self.assertNotIn("gnomad_r4_exome", json.dumps(result))
+            # A locally projected VCF may legitimately share the source name.
+            with connect_sqlite(db) as conn:
+                conn.execute("update population_frequencies set raw_info_json='{}'")
+                conn.commit()
+            self.assertEqual(query_population_frequency(db, **locus, genome_build="GRCh37")["count"], 1)
+
     def test_gnomad_population_batch_calculates_population_af(self) -> None:
         variant = {
             "variant_id": "1-10250-A-C",

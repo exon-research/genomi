@@ -28,8 +28,14 @@ from .gather_context import gather_context
 
 
 def _population_fetch(params: JsonObject) -> JsonObject:
-    resolved = _with_context(params, db=True, shared_db=True, genome_build=True)
     from ...capabilities.clinvar import static_annotation
+    from ...evidence.gnomad_dataset import population_dataset
+
+    try:
+        dataset = population_dataset(_str(params, "genome_build", "GRCh38"), params.get("dataset"))
+    except ValueError as exc:
+        raise OperationError("invalid_params", str(exc)) from exc
+    resolved = _with_context(params, db=True, shared_db=True, genome_build=True)
 
     return static_annotation.fetch_static_population(
         _path(resolved, "db"),
@@ -39,7 +45,7 @@ def _population_fetch(params: JsonObject) -> JsonObject:
         _str(resolved, "alt"),
         shared_evidence_db=_optional_path(resolved, "shared_db"),
         sync_shared=_bool(resolved, "sync_shared", True),
-        dataset=_str(resolved, "dataset", "gnomad_r4"),
+        dataset=dataset,
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         api_url=_str(resolved, "api_url", library_manager.api_base("gnomad")),
         force=False,

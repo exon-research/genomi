@@ -44,7 +44,11 @@ schema and returns the underlying tool's response with an added
 
 ## Boundaries
 
-- Variant-anchored only — query one allele at a time.
+- Supply the assembly of the exact allele. An omitted build defaults to
+  GRCh38 even when a personal profile is selected. The dataset defaults to
+  `gnomad_r2_1` for GRCh37 and `gnomad_r4` for GRCh38.
+- A coordinate on one assembly cannot be relabelled as another. Resolve a
+  conflict before querying. Known incompatible cached API rows are skipped.
 - Public population data only — does not read the user's Active Genome Index.
 - Cached after first fetch — subsequent queries for the same variant reuse the
   local evidence store.
@@ -62,7 +66,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The agent needs gnomAD allele frequency, MAF, or population-stratified counts for a specific variant (rsID, chrom/pos/ref/alt, or VCF locus).
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Not for**: Genome-wide rare-variant screening, ad-hoc curated annotations, anything not anchored to a specific variant.
 

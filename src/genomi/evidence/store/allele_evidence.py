@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...coordinates import chromosome_aliases
+from ..gnomad_dataset import compatible_frequency_sql
 from .clinvar_files import require_output_outside_store
 from .clinvar_query import _genotype_support_row
 from .connection import (
@@ -107,7 +108,7 @@ def read_allele_evidence(
 
 
 def _population_rows(conn: sqlite3.Connection, stores: list[str], evidence: AlleleEvidence, limit: int) -> None:
-    filters = ["p.genome_build = :build"]
+    filters = ["p.genome_build = :build", compatible_frequency_sql(evidence.genome_build)]
     args = {"build": evidence.genome_build, "source": evidence.population_source, "population": evidence.population, "limit": limit}
     if evidence.population_source is not None:
         filters.append("p.source = :source")
