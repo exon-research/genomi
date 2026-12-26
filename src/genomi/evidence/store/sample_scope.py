@@ -13,6 +13,12 @@ class SampleEvidenceScope:
 
     agi_path: Path | None = None
     agi_snapshot_id: str | None = None
+    approved_store: bool = False
+
+    @property
+    def private_store(self) -> bool:
+        """Access to a matches file is independent of the research database."""
+        return self.approved_store and not self.public_only
 
     @property
     def public_only(self) -> bool:
@@ -25,7 +31,7 @@ def sample_filter(
     """Low-level history queries omit the scope. Operations always supply it."""
     if scope is None:
         return "", ()
-    if scope.agi_path is None or not scope.agi_snapshot_id:
+    if not scope.private_store:
         return " and 0", ()
     # QC and callability use the immutable revision path as their primary key.
     # Genotype support also carries the snapshot ID and original file digest.

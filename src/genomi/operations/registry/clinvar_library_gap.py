@@ -35,7 +35,7 @@ def with_clinvar_library_state(
         genome_build
     )
     library = None if imported else missing_clinvar_library(genome_build)
-    result["evidence_envelope"] = _env.derive_default_envelope(operation, result)
+    result["evidence_envelope"] = _gather_envelope(operation, result, imported=bool(imported))
     if library:
         if result["evidence_envelope"]["finding_state"] == "evidence_present":
             note_missing_clinvar_library(result, library)
@@ -49,6 +49,29 @@ def with_clinvar_library_state(
             uses_personal_dna=True, source="active_genome_index",
         )
     return result
+
+
+def _gather_envelope(operation: str, result: JsonObject, *, imported: bool) -> JsonObject:
+    """Account for allele evidence nested by source, as for the gene-level result."""
+    curated = (result.get("curated_evidence") or {}).get("clinvar")
+    if not curated:
+        return _env.derive_default_envelope(operation, result)
+    # Project just the relevant sources into the common count reader.
+    # A database-wide QC result alone cannot establish an allele observation.
+    sample = result.get("private_sample_context") or {}
+    sources = {k: sample[k] for k in ("genotype_support", "region_callability") if k in sample}
+    envelope = _env.derive_default_envelope(operation, {**result, "clinvar": curated, **sources})
+    if imported:
+        if envelope["finding_state"] == "not_assessed":
+            envelope = _env.empty_consulted_scope(
+                operation=operation, query_scope=result["query"], observations={"clinvar.count": 0},
+            )
+        envelope["coverage"]["consulted_sources"].append("clinvar")
+    latest = (sample.get("genotype_support") or {}).get("latest")
+    if latest and latest.get("support_status") != "supported":
+        envelope["observations"]["support_status"] = latest.get("support_status")
+        envelope["guidance"].append("genotype_support_insufficient:withhold_personal_allele_claim")
+    return envelope
 
 
 def missing_clinvar_library(genome_build: str) -> JsonObject | None:

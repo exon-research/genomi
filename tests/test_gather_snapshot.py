@@ -14,6 +14,7 @@ from genomi.evidence import (
     query_sample_qc,
 )
 from genomi.evidence.store import gather
+from genomi.operations import call_operation
 from genomi.runtime import context
 from tests import test_evidence_updates as fx
 from tests.support.active_genome_index.migration_fixtures import registered_snapshot
@@ -199,3 +200,42 @@ class GatherSnapshotTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         matches.write_text(matches.read_text().replace("0/1", "1/1"))
         os.utime(matches, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         self.assertEqual(self.tool(GENE, gene="GENEA")["status"], "materialization_incomplete")
+
+    def test_imported_allele_and_gene_agree_on_release_and_evidence(self):
+        db = self.genomi_home / "standalone.sqlite"
+        import_clinvar_vcf(fx.EARLIER_RELEASE, db, genome_build="GRCh38", source_version="synthetic")
+        for operation, query in FOLLOWUPS[:2]:
+            result = self.tool(operation, db=str(db), **query)
+            self.assertEqual(result["sources"]["clinvar_source_version"], "synthetic")
+            self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
+            self.assertNotIn("agi_snapshot_id", result)
+        empty = self.tool(ALLELE, db=str(db), **LOCUS)
+        self.assertEqual(empty["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
+        self.assertFalse(empty["evidence_envelope"]["negative_inference"]["allowed"])
+
+    def test_valid_matches_cannot_authorize_other_stores_private_notes(self):
+        db = self.genomi_home / "standalone.sqlite"
+        self.install_earlier_release()
+        self.tool("genomi.parse_source", source=str(fx.GENOME))
+        self.tool("clinvar.match_variants")
+        active = context.active_agi_record()
+        matches = str(active["matches"])
+        for operation, query in FOLLOWUPS[:2]:
+            target = {"type": "gene" if operation == GENE else "variant", **query}
+            for store, label, scope in (
+                (db, "external-personal", "private"),
+                (db, "external-shared", "shared"),
+                (active["evidence_db"], "approved-personal", "private"),
+            ):
+                call_operation("research.record", {
+                    "db": str(store), "scope": scope, "sync_shared": False,
+                    "payload": {
+                        "target": target, "source": {"title": label, "url": f"https://example.test/{label}"},
+                        "finding": {"text": label},
+                    },
+                })
+            external = self.tool(operation, db=str(db), matches=matches, **query)
+            self.assertIn("external-shared", str(external["research_evidence"]))
+            self.assertNotIn("external-personal", str(external))
+            active_result = self.tool(operation, **query)
+            self.assertIn("approved-personal", str(active_result["research_evidence"]))

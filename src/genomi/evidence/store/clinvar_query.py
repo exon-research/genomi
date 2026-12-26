@@ -20,6 +20,13 @@ from .helpers import (
 from .sample_scope import SampleEvidenceScope, sample_filter
 
 
+def clinvar_sources(metadata: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: metadata.get(key)
+        for key in ("clinvar_source", "clinvar_source_version", "clinvar_genome_build")
+    }
+
+
 def query_clinvar(
     evidence_db: str | Path,
     chrom: str,
@@ -29,16 +36,28 @@ def query_clinvar(
     *,
     genome_build: str = "GRCh38",
     limit: int = 20,
+    include_sources: bool = False,
 ) -> dict[str, Any]:
     with connect_evidence(evidence_db, clinvar_build=genome_build) as connection:
         _ensure_schema(connection)
+        if include_sources:
+            if not connection.in_transaction:
+                connection.execute("begin")
+            sources = clinvar_sources(_read_metadata(connection))
         rows = [
             dict(row)
             for row in _query_clinvar_exact_rows(
-                connection, chrom=chrom, pos=pos, ref=ref, alt=alt, genome_build=genome_build, limit=limit
+                connection, chrom=chrom, pos=pos, ref=ref, alt=alt, genome_build=genome_build,
+                limit=limit + 1 if include_sources and limit >= 0 else limit,
             )
         ]
+    details = {}
+    if include_sources:
+        details = {"sources": sources, "truncated": limit >= 0 and len(rows) > limit}
+        if details["truncated"]:
+            rows.pop()
     return {
+        **details,
         "query": {
             "source": "clinvar",
             "chrom": chrom,

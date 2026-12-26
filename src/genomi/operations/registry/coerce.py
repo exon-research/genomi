@@ -294,6 +294,11 @@ def _standalone_research_db(params: JsonObject) -> bool:
     return registered is None or db.resolve() != registered.resolve()
 
 
+def _approved_research_db(params: JsonObject) -> bool:
+    """Only the selected, approved genome's own store can supply personal context."""
+    return bool(params.get("db")) and not _standalone_research_db(params)
+
+
 def _resolved_default_value(operation_name: str, parameter: str, params: JsonObject) -> object:
     if operation_name in {"variant.gather_allele_context", "variant.gather_gene_context"} and parameter == "genome_build":
         if not params.get("matches") and _standalone_research_db(params):

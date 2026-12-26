@@ -11,7 +11,7 @@ from ...evidence.store.clinvar_files import output_lock
 from ...evidence.store.sample_scope import SampleEvidenceScope
 from .agi_access import _approval_error, open_agi, resolve_agi_record
 from .clinvar_library_gap import stale_context
-from .coerce import _optional_path, _standalone_research_db, _with_context
+from .coerce import _approved_research_db, _optional_path, _standalone_research_db, _with_context
 from .errors import JsonObject
 
 
@@ -27,11 +27,14 @@ def gather_context(
             need=need, params=params, optional=not required,
             action="reading cached sample evidence",
         )
+    resolved = _with_context(params, db=True, matches=agi_reader is not None, genome_build=True)
     scope = SampleEvidenceScope()
     if agi_reader is not None:
         agi_reader.ensure_ready()
-        scope = SampleEvidenceScope(agi_reader.agi_path, agi_reader.verified_snapshot_id)
-    resolved = _with_context(params, db=True, matches=not scope.public_only, genome_build=True)
+        scope = SampleEvidenceScope(
+            agi_reader.agi_path, agi_reader.verified_snapshot_id,
+            approved_store=_approved_research_db(resolved),
+        )
     matches = _optional_path(resolved, "matches")
     # Hold the publisher's lock from manifest validation through consumption.
     # Optional matches are absent until a scan has been run. A caller-supplied

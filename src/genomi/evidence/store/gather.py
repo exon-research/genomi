@@ -9,6 +9,7 @@ from ...runtime.handoff import evidence_context
 from .clinvar_query import (
     _clinvar_gene_summary,
     _sample_gene_matches,
+    clinvar_sources,
     query_clinvar,
     query_genotype_support,
     query_region_callability_for_locus,
@@ -57,6 +58,7 @@ def gather_variant_evidence(
         alt,
         genome_build=genome_build,
         limit=clinvar_limit,
+        include_sources=True,
     )
     population_frequency = query_population_frequency(
         evidence_db,
@@ -118,7 +120,7 @@ def gather_variant_evidence(
         alt,
         genome_build=genome_build,
         gene_symbols=gene_symbols,
-        scope="shared" if sample_scope and sample_scope.public_only else None,
+        scope="shared" if sample_scope and not sample_scope.private_store else None,
     )
     return {
         "action": {
@@ -138,6 +140,7 @@ def gather_variant_evidence(
             "alt": alt,
             "genome_build": genome_build,
         },
+        "sources": clinvar.pop("sources"),
         "sample_observation": sample_matches,
         "private_sample_context": {
             "sample_qc": sample_qc,
@@ -233,7 +236,7 @@ def fetch_gene_evidence(
         "gene",
         gene=normalized_gene,
         genome_build=genome_build,
-        scope="shared" if sample_scope and sample_scope.public_only else None,
+        scope="shared" if sample_scope and not sample_scope.private_store else None,
         limit=clinvar_limit,
     )
 
@@ -255,9 +258,7 @@ def fetch_gene_evidence(
         "sources": {
             "evidence_db": str(evidence_db),
             "matches_path": str(matches_path) if matches_path is not None else None,
-            "clinvar_source": metadata.get("clinvar_source"),
-            "clinvar_source_version": metadata.get("clinvar_source_version"),
-            "clinvar_genome_build": metadata.get("clinvar_genome_build"),
+            **clinvar_sources(metadata),
         },
         "clinvar_gene": clinvar_summary,
         "sample_matches": sample_matches,
