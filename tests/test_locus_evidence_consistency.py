@@ -39,6 +39,23 @@ class CoordinateSupportTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 if status == "unknown":
                     self.assertEqual(support["accepted_report_evidence_classes"], [])
 
+    def test_distinct_records_with_the_same_genotype_keep_their_phase_and_depth(self):
+        vcf = self.genomi_home / "phase.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.3\n##reference=GRCh38\n##contig=<ID=3,length=50000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "3\t615\trs93;rs97\tG\tA\t.\tPASS\t.\tGT:PS:AD\t0|1:201:12,17\n"
+            "3\t615\trs93;rs97\tG\tA\t.\tPASS\t.\tGT:PS:AD\t0|1:310:20,14\n"
+        )
+        self.tool("genomi.parse_source", source=str(vcf), genome_build="GRCh38")
+        for query in ({"region": "chr3:615-616"}, {"rsid": "rs97"}, {"query": "rs93 rs97"}):
+            with self.subTest(query=query):
+                records = self.tool("variant.resolve", **query)["sample_context"]["matches"]
+                self.assertEqual(
+                    [(r["sample"]["PS"], r["sample"]["AD"]) for r in records],
+                    [("201", "12,17"), ("310", "20,14")],
+                )
+
     def test_eligible_duplicate_is_retained_in_either_order(self):
         for i, values in enumerate((("60:2", "21:50"), ("21:50", "60:2"))):
             vcf = self.genomi_home / f"duplicates-{i}.vcf"

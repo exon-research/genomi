@@ -189,9 +189,9 @@ def _sample_context(
                     warnings=warnings,
                 )
             )
-    deduped_matches = _dedupe_records(
-        matches, ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter")
-    )
+    # A single source observation can match several targets. Distinct rows
+    # with the same GT may disagree on phase, depth or other sample fields.
+    deduped_matches = _dedupe_records(matches, ("agi_id", "offset", "sample_index"))
     return (
         {
             "searched_active_genome_indexes": searched_active_genome_indexes,

@@ -11,7 +11,7 @@ from ....evidence.gnomad_dataset import compatible_frequency_sql, register_frequ
 from ....evidence.store import clinvar_binding, clinvar_index
 from ....runtime.liftover import build_spellings
 from ....runtime.sqlite_support import connect_readonly_sqlite
-from .parsing import _dedupe_records, _target_key
+from .parsing import _target_key
 
 JsonObject = dict[str, Any]
 
@@ -78,10 +78,7 @@ def _query_active_genome_index(
             rows = reader.query_region(chrom, int(start), int(end), pass_only=pass_only, limit=limit)
         else:
             return []
-        return _dedupe_records(
-            _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target),
-            ("agi_id", "chrom", "pos", "ref", "alt", "rsid", "genotype", "filter"),
-        )
+        return _enrich_active_genome_index_records(rows, run=run, selection=selection, target=target)
     except sqlite3.Error:
         warnings.append("active_genome_index_query_failed:sample_context_incomplete")
     return []
