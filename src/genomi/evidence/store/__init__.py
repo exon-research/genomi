@@ -134,8 +134,6 @@ from .clinvar_query import (
 )
 from .population import (
     _compact_population_record,
-    _count_population_rows_for_sources,
-    _delete_population_rows_for_sources,
     _gnomad_population_batch,
     _gnomad_population_row,
     _population_freshness_summary,
@@ -324,8 +322,6 @@ __all__ = [
     '_clinvar_table_chrom_style',
     '_clinvar_triage_score',
     '_compact_population_record',
-    '_count_population_rows_for_sources',
-    '_delete_population_rows_for_sources',
     '_drop_linked_shared_views',
     '_ensure_research_finding_columns',
     '_ensure_schema',

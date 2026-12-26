@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ..runtime.external import utc_now
-from .gnomad_dataset import population_dataset
+from .gnomad_dataset import population_lookup
 from .sources import evidence_source_catalog
 from .store import query_research_findings
 
@@ -121,15 +121,16 @@ def _available_operations(
                 "relevance": "exact variant evidence packet",
             },
         )
-        actions.append(
-            {
-                "name": "fetch missing gnomAD population evidence",
-                "tool": "gnomad.fetch_population_frequency",
-                "params": {**allele, "dataset": population_dataset(allele["genome_build"])},
-                **store_input,
-                "relevance": "public population frequency lookup",
-            }
-        )
+        if lookup := population_lookup(allele):
+            actions.append(
+                {
+                    "name": "fetch missing gnomAD population evidence",
+                    "tool": "gnomad.fetch_population_frequency",
+                    "params": lookup,
+                    **store_input,
+                    "relevance": "public population frequency lookup",
+                }
+            )
     elif target_type == "gene":
         actions.insert(
             0,

@@ -29,20 +29,18 @@ from .gather_context import gather_context
 
 def _population_fetch(params: JsonObject) -> JsonObject:
     from ...capabilities.clinvar import static_annotation
-    from ...evidence.gnomad_dataset import population_dataset
+    from ...evidence import envelope
+    from ...evidence.gnomad_dataset import canonical_allele, population_dataset
 
     try:
+        allele = canonical_allele(_str(params, "chrom"), _int(params, "pos"), _str(params, "ref"), _str(params, "alt"))
         dataset = population_dataset(_str(params, "genome_build", "GRCh38"), params.get("dataset"))
     except ValueError as exc:
         raise OperationError("invalid_params", str(exc)) from exc
     resolved = _with_context(params, db=True, shared_db=True, genome_build=True)
 
-    return static_annotation.fetch_static_population(
-        _path(resolved, "db"),
-        _str(resolved, "chrom"),
-        _int(resolved, "pos"),
-        _str(resolved, "ref"),
-        _str(resolved, "alt"),
+    result = static_annotation.fetch_static_population(
+        _path(resolved, "db"), *allele,
         shared_evidence_db=_optional_path(resolved, "shared_db"),
         sync_shared=_bool(resolved, "sync_shared", True),
         dataset=dataset,
@@ -50,6 +48,20 @@ def _population_fetch(params: JsonObject) -> JsonObject:
         api_url=_str(resolved, "api_url", library_manager.api_base("gnomad")),
         force=False,
     )
+    # A cached, explicit null has the same scope and meaning as the live response.
+    details = {
+        "operation": "gnomad.fetch_population_frequency",
+        "query_scope": {**result["query"], "dataset": dataset},
+        "observations": {"status": result["status"], **result["summary"]},
+        "coverage": envelope._coverage(consulted_sources=[dataset]),
+    }
+    if result["found"] is False:
+        result["evidence_envelope"] = envelope.empty_consulted_scope(**details)
+    elif result["found"] is True:
+        result["evidence_envelope"] = envelope.evidence_present(
+            **details, answer_readiness=envelope.SCOPED_ANSWER_ONLY,
+        )
+    return result
 
 
 def _evidence_gather_allele(params: JsonObject) -> JsonObject:

@@ -7,7 +7,7 @@ from typing import Any
 from ...coordinates import chromosome_aliases
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import shared_evidence_db_path
-from ..gnomad_dataset import population_dataset
+from ..gnomad_dataset import population_lookup
 from .clinvar_query import (
     _clinvar_gene_summary,
     _sample_gene_matches,
@@ -335,13 +335,14 @@ def _variant_evidence_options(
                 ),
             }
         )
-    if int(population_frequency.get("count") or 0) == 0:
+    lookup = population_lookup(locus, source=population_frequency.get("query", {}).get("population_source"))
+    if lookup and int(population_frequency.get("count") or 0) == 0:
         options.append(
             {
                 "component": "public_population_frequency",
                 "state": "missing",
                 "available_operation": "gnomad.fetch_population_frequency",
-                "target": {**locus, "dataset": population_dataset(genome_build)},
+                "target": lookup,
                 **({"required_params": ["db"]} if requires_db else {}),
                 "missing_evidence": "public population evidence for this exact normalized allele",
                 "evidence_context": evidence_context(
