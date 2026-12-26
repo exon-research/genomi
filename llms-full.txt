@@ -2986,6 +2986,10 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   `db` in `required_params`, reuse the original local database override.
 - Restart without a cursor when changing the selection or after a change to
   the approved genome, evidence or ClinVar release.
+- When a lookup identifies a single approved genome with stale evidence,
+  the `refresh_genome_matches` action supplies its `agi_id` and build in
+  `params`. Running `clinvar.match_variants` separately writes local matches
+  for that genome. Pick one profile before refreshing a multi-profile review.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
@@ -3006,7 +3010,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: After an Active Genome Index and the matching build-specific ClinVar library are available to materialize exact ClinVar/sample matches.
 
-**Params**: `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
+**Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default auto, session); `force` (boolean, default false).
 
 ### clinvar.scan_candidates
 
@@ -4246,6 +4250,10 @@ Do not treat a missing panel as evidence about the sample.
 - Marker-overlap quality is graded by the fraction of the loaded panel covered
   by usable sample dosages. There is no absolute marker-count floor.
 - Read `sample_qc.thresholds` for the active projection and grading cutoffs.
+  An allowed projection carries the approved index ID, build and cutoffs
+  in the `params` of its `ancestry.project_pca` action. A direct request
+  accepts one selector, `agi_id` or `agi_path`. Without either, it uses
+  the current selection.
   Defaults require 20% usable overlap for projection. Moderate and high
   overlap begin at 50% and 80%. Low overlap supports neighbor context only.
 - Use wording like: "The sample projects closest to the EUR reference cluster
@@ -4284,7 +4292,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The agent needs to know if a selected sample has enough overlap with the installed ancestry reference panel before projection.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Public panel metadata; use ancestry.list_reference_panels. Ethnicity or origin prediction; ancestry tools provide reference-panel similarity only.
 
@@ -4296,7 +4304,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user asks for ancestry or population context from their genome and has approved Active Genome Index use in this session.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Ethnicity prediction, determining origin, component percentages, haplogroups, local ancestry, or relative matching.
 
@@ -4322,7 +4330,7 @@ unexamined is a host-agent failure mode.
 
 **Use when**: The user or host agent needs PCA coordinates and nearest reference neighbors after scoped Active Genome Index access is approved.
 
-**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
+**Params**: `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `agi_id` (string, session); `agi_path` (path, session); `genome_build` (string, default GRCh38, session); `nearest_reference_count` (integer, default 10).
 
 **Not for**: Haplogroups, local ancestry, relative matching, component proportions, or identity/origin prediction.
 
@@ -4414,10 +4422,13 @@ total absolute coefficient weight covered by matched terms). Both include
 measured zero dosages. A few missing high-weight terms can matter even
 when most rows match. Neither fraction measures predictive accuracy.
 
-- When `sample_qc.calculation_allowed` is true, use the `prs.calculate_score`
-  action in `next_actions` with its `params`. If `required_params` lists
-  `score_dir`, add the original directory from the audit request. The action
-  applies to the full score regardless of the page or selection.
+- When `sample_qc.calculation_allowed` is true, the `prs.calculate_score`
+  action applies to the full score regardless of the page or selection.
+  To check a result, follow its `prs.check_score_overlap` action. Each
+  direction supplies the approved index ID, sample build and term settings
+  in `params`. If `required_params` lists `score_dir`, supply the same local
+  directory used in the original request. A new call uses the current
+  approved index and score file. Recheck both if either was replaced.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use
