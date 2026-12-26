@@ -6,10 +6,12 @@ from pathlib import Path
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed
 from ...capabilities.clinvar import static_annotation
 from ...capabilities.variant import effect_prediction, rsid_coordinates, variant_lookup
+from ...evidence.store.sample_scope import SampleEvidenceScope
 from ...runtime import context as runtime_context
 from . import clinvar_library_gap
-from .agi_access import open_agi
+from .agi_access import approved_agi_record, open_agi
 from .coerce import (
+    _approved_research_db,
     _bool,
     _default_genome_build_from_approved_agi,
     _float,
@@ -90,10 +92,20 @@ def _agi_summary(params: JsonObject) -> JsonObject:
     # Genome Index on demand, so they must not be blocked by a readiness gate.
     reader = open_agi(need=ActiveGenomeIndexNeed.NONE, action="reading Active Genome Index artifacts", params=params)
     resolved = _with_context(params, db=True, allow_shared_db_without_vcf=False)
+    snapshot = reader.verified_snapshot_id or reader.readiness.get("agi_snapshot_id")
+    scope = SampleEvidenceScope()
+    if snapshot:
+        scope = SampleEvidenceScope(
+            reader.agi_path, snapshot, approved_store=_approved_research_db(resolved),
+            agi_id=approved_agi_record(params, reader)["agi_id"],
+        )
     result = static_annotation.summarize_static_state_from_agi(
         reader.agi_path,
         evidence_db=_optional_path(resolved, "db"),
+        sample_scope=scope,
     )
+    if snapshot:
+        approved_agi_record(params, reader)
     if reader.agi_path.exists() and (evidence := reader.multi_evidence()):
         result["combined_evidence"] = evidence
     if reader.verified_snapshot_id:

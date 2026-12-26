@@ -64,7 +64,7 @@ def record_research_findings(
         _insert_research_batch(connection, [_research_record_to_row(record) for record in records])
         connection.commit()
 
-    inserted = len([finding_id for finding_id in finding_ids if finding_id not in existing_ids])
+    inserted = len(set(finding_ids) - existing_ids)
     return {
         "status": "completed",
         "evidence_db": str(evidence_db),
@@ -262,12 +262,13 @@ def _research_retrieval_document(record: dict[str, Any]) -> retrieval_hybrid.Ret
         "metadata": " ".join(str(record.get(key) or "") for key in ("captured_by", "captured_at")),
     }
     return retrieval_hybrid.RetrievalDocument(
-        doc_id=str(record.get("finding_id") or _record_digest(record)),
+        # A linked shared citation and a private note can have the same local ID.
+        doc_id=json.dumps([record["scope"], record.get("finding_id") or _record_digest(record)]),
         fields=fields,
         payload=record,
         facets={
             "target_type": [str(target.get("type") or record.get("target_type") or "")],
-            "scope": [str(record.get("research_scope") or "")],
+            "scope": [record["scope"]],
         },
     )
 
@@ -294,7 +295,10 @@ def _research_semantic_usage(
     terms = retrieval_semantic.search_terms(semantic)
     for index, text in enumerate(terms, start=1):
         stream = f"semantic:host_term:{index}"
-        matched = [hit.doc_id for hit in hits if any(str(detail.get("stream") or "") == stream for detail in hit.streams)]
+        matched = [
+            hit.payload["finding_id"] for hit in hits
+            if any(str(detail.get("stream") or "") == stream for detail in hit.streams)
+        ]
         if matched:
             term_matches.append(
                 {

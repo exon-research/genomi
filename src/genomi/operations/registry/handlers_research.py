@@ -59,12 +59,15 @@ def _research_context(
     scope = _str(params, "scope", "shared")
     if scope not in research_scope_choices():
         raise OperationError("invalid_params", "scope must be one of: " + ", ".join(research_scope_choices()))
+    # An explicitly selected profile database defaults to a combined read.
+    # Its coordinates follow the profile even without a scope argument.
+    combined = not recording and not params.get("scope") and _approved_research_db(params)
     resolved = _with_context(
         params,
         db=True,
         shared_db=recording,
         genome_build=genome_build or recording,
-        allow_shared_db_without_vcf=scope == "shared" or _standalone_research_db(params),
+        allow_shared_db_without_vcf=(scope == "shared" and not combined) or _standalone_research_db(params),
     )
     if scope == "private":
         if not resolved.get("db") and runtime_context.active_agi_record() is not None:

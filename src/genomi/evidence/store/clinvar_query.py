@@ -17,6 +17,7 @@ from .helpers import (
     _has_strict_pathogenic_component,
     _json_object,
 )
+from .research_scope import research_filter
 from .sample_scope import SampleEvidenceScope, sample_filter
 
 
@@ -224,7 +225,10 @@ def _query_clinvar_exact_rows(
     ).fetchall()
 
 
-def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
+def evidence_summary(
+    evidence_db: str | Path, *, sample_scope: SampleEvidenceScope | None = None,
+) -> dict[str, Any]:
+    """Count the evidence visible to one profile, or inventory the file for low-level callers."""
     with connect_evidence(evidence_db) as connection:
         _ensure_schema(connection)
         metadata = _read_metadata(connection)
@@ -235,10 +239,22 @@ def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
             clinvar_count = connection.execute("select count(*) from clinvar_variants").fetchone()[0]
             gene_link_count = connection.execute("select count(*) from clinvar_variant_genes").fetchone()[0]
         population_count = connection.execute("select count(*) as records from population_frequencies").fetchone()["records"]
-        research_count = connection.execute("select count(*) as records from research_findings").fetchone()["records"]
-        sample_qc_count = connection.execute("select count(*) as records from sample_qc").fetchone()["records"]
-        genotype_support_count = connection.execute("select count(*) as records from genotype_support").fetchone()["records"]
-        callability_count = connection.execute("select count(*) as records from region_callability").fetchone()["records"]
+        research_clause, values = "1", []
+        if sample_scope is not None:
+            # The last writer of a shared file may be a different (even revoked) profile.
+            # Only surface public library metadata here. The caller has the current index.
+            metadata = {key: value for key, value in metadata.items() if key.startswith("clinvar_") or key == "workflow_model"}
+            filters = sample_scope.research_params
+            research_clause, values = research_filter(filters["scope"], filters.get("research_agi_id"))
+        research_count = connection.execute(
+            f"select count(*) from research_findings where {research_clause}", values,
+        ).fetchone()[0]
+        sample_counts = {}
+        for table in ("sample_qc", "genotype_support", "region_callability"):
+            condition, bindings = sample_filter(sample_scope, table)
+            sample_counts[table] = connection.execute(
+                f"select count(*) from {table} where 1{condition}", bindings,
+            ).fetchone()[0]
         population_sources = [
             dict(row)
             for row in connection.execute(
@@ -258,9 +274,7 @@ def evidence_summary(evidence_db: str | Path) -> dict[str, Any]:
             "clinvar_variant_genes": gene_link_count,
             "population_frequencies": population_count,
             "research_findings": research_count,
-            "sample_qc": sample_qc_count,
-            "genotype_support": genotype_support_count,
-            "region_callability": callability_count,
+            **sample_counts,
         },
         "population_sources": population_sources,
     }

@@ -10,6 +10,7 @@ from genomi.runtime.paths import shared_evidence_db_path
 from genomi.runtime.sqlite_support import connect_sqlite
 from tests import test_evidence_updates as fx
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+from tests.test_multi_intake import vcf
 
 GENE = {"target_type": "gene", "gene": "GENEA"}
 LOCUS = {"chrom": "1", "pos": 1000, "ref": "A", "alt": "G"}
@@ -110,3 +111,56 @@ class ResearchOwnerTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         personal = self.tool("variant.gather_allele_context", **LOCUS)
         self.assertIn("sharedplace", json.dumps(personal))
         self.assertIn("privateplace", json.dumps(personal))
+
+    def test_summary_uses_selected_profile_after_store_reuse_and_revocation(self):
+        first = self.parse_as(fx.GENOME, "First")
+        call_operation("research.record", {"scope": "private", "payload": note("mine", 2)})
+        call_operation("research.record", {"scope": "shared", "payload": note("shared", 1)})
+        self.tool("active_genome_index.classify_genotype_support", **LOCUS)
+        second = self.parse_as(fx.OTHER_GENOME, "Second")
+        call_operation("research.record", {"scope": "private", "payload": note("theirs", 3)})
+        self.tool("active_genome_index.classify_genotype_support", **LOCUS)
+        self.tool("active_genome_index.select_user", nickname="First")
+        self.tool("active_genome_index.revoke_access", agi_id=second)
+        evidence = self.tool("active_genome_index.summarize")["evidence"]
+        self.assertNotIn(second, json.dumps(evidence))
+        self.assertEqual(evidence["metadata"]["run_sample_slug"], first)
+        self.assertEqual(evidence["tables"]["research_findings"], 2)
+        self.assertEqual(evidence["tables"]["genotype_support"], 1)
+
+    def test_mixed_search_keeps_shared_and_private_records_with_the_same_identifier(self):
+        self.parse_as(fx.GENOME, "First")
+        call_operation("research.record", {"scope": "shared", "payload": note("sunstone", 1, finding_id="a")})
+        call_operation("research.record", {"scope": "private", "payload": note("riverbed", 2, finding_id="a")})
+        for query, wanted in (("riverbed", {"private"}), ("sunstone", {"shared"}), ("fragment", {"private", "shared"})):
+            result = call_operation("research.search", {"db": self.db, "query": query})
+            self.assertEqual({r["scope"] for r in result["records"]}, wanted)
+            self.assertEqual([r["finding_id"] for r in result["records"]], ["a"] * len(wanted))
+
+    def test_newest_synced_correction_wins_in_either_store(self):
+        self.parse_as(fx.GENOME, "First")
+        for target, text in (({"db": self.db}, "earlier"), ({}, "amended"), ({"db": self.db, "sync_shared": False}, "newer")):
+            call_operation("research.record", {**target, "scope": "shared", "payload": note(text, 1, finding_id="common")})
+            records = call_operation("research.query", {**GENE, "db": self.db})["records"]
+            self.assertEqual([r["finding"]["summary"] for r in records], [text])
+
+    def test_batch_counts_updates_to_a_repeated_identifier(self):
+        self.parse_as(fx.GENOME, "First")
+        result = call_operation("research.record", {"scope": "private", "payload": [note("first", 1), note("second", 2)]})
+        self.assertEqual((result["inserted_findings"], result["updated_findings"]), (1, 1))
+        records = call_operation("research.query", {**GENE, "scope": "private"})["records"]
+        self.assertEqual([r["finding"]["summary"] for r in records], ["second"])
+
+    def test_private_gene_follow_up_and_mixed_variant_read_keep_selected_build(self):
+        source = vcf(self.genomi_home.parent / "old.vcf", "1 1000 rs1 A G . PASS . GT:DP:GQ 0/1:30:60", build="GRCh37")
+        self.tool("genomi.parse_source", source=source["path"], genome_build="GRCh37", db=self.db)
+        written = call_operation("research.record", {"scope": "private", "payload": note("personal", 1)})
+        action = written["evidence_options"][0]
+        self.assertEqual(action["target"]["genome_build"], "GRCh37")
+        self.assertIn("personal", json.dumps(self.tool(action["available_operation"], **action["target"])))
+        for scope in ("shared", "private"):
+            call_operation("research.record", {
+                "scope": scope, "payload": note(scope, 1, target={"type": "variant", **LOCUS}),
+            })
+        result = call_operation("research.query", {"target_type": "variant", **LOCUS, "db": self.db})
+        self.assertEqual([r["scope"] for r in result["records"]], ["private"])

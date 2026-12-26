@@ -827,8 +827,8 @@ def _apply_scope_to_item(
     target = item.get("target") or item
     if agi_genome_build and isinstance(target, dict):
         kind = str(target.get("type") or target.get("target_type") or "").strip().lower()
-        if kind == "variant":
+        if kind in {"variant", "gene"}:
             build = require_agi_build(str(target.get("genome_build") or ""), agi_genome_build)
-            variant = {**target, "genome_build": build}
-            item = variant if target is item else {**item, "target": variant}
+            bound = {**target, "genome_build": build}
+            item = bound if target is item else {**item, "target": bound}
     return {**item, "scope": scope}

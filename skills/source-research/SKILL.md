@@ -44,6 +44,13 @@ catalog's `storage_contract` for the target, title, URL, access date and
 specific finding. Use `research.record` with a reviewed payload or a
 file such as `{"input":"finding.json","scope":"shared"}`. A public-only
 call can omit `db`. Choose `private` explicitly for personal findings.
+Check the selected profile before saving. In a registered store, each
+personal note belongs to that profile across index revisions. Sharing a
+file never assigns old or standalone notes to a profile. If a historical
+note is missing, verify its provenance before recording it again. Keep
+both scope and finding ID when citing an item from mixed results.
+When shared copies have the same ID, the latest capture takes precedence.
+Use the source access date separately to assess freshness.
 
 ## Tools
 
@@ -51,7 +58,7 @@ call can omit `db`. Choose `private` explicitly for personal findings.
 
 **Use when**: gnomAD population frequency would change interpretation of an exact public allele or candidate variant.
 
-**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string, default gnomad_r4); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
+**Params**: `chrom` (string, required); `pos` (integer, required); `ref` (string, required); `alt` (string, required); `db` (path, session); `shared_db` (path, session); `sync_shared` (boolean, default true); `dataset` (string); `genome_build` (string, default GRCh38, session); `api_url` (string, default https://gnomad.broadinstitute.org/api).
 
 **Result semantics**: Writes reusable aggregate public gnomAD frequency rows using selected public allele data.
 

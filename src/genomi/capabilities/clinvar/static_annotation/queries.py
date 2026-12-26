@@ -23,6 +23,7 @@ from ....evidence import (
     query_clinvar,
     query_population_frequency,
 )
+from ....evidence.store.sample_scope import SampleEvidenceScope
 from ....runtime.handoff import attach_evidence_context, evidence_context
 from ....runtime.paths import sample_slug_from_source
 
@@ -333,12 +334,16 @@ def summarize_static_state_from_agi(
     agi_path: str | Path,
     *,
     evidence_db: str | Path | None = None,
+    sample_scope: SampleEvidenceScope | None = None,
 ) -> dict[str, Any]:
     agi_path = Path(agi_path)
     db_path = Path(evidence_db) if evidence_db is not None else agi_path.parent / "evidence.sqlite"
     active_summary = open_reader(agi_path, need=ActiveGenomeIndexNeed.NONE).summary() if agi_path.exists() else None
-    evidence = evidence_summary(db_path) if db_path.exists() else None
-    _align_evidence_metadata_to_active_index(evidence, active_summary)
+    evidence = evidence_summary(db_path, sample_scope=sample_scope) if db_path.exists() else None
+    if sample_scope is None:
+        _align_evidence_metadata_to_active_index(evidence, active_summary)
+    elif evidence and sample_scope.agi_id:
+        evidence["metadata"]["run_sample_slug"] = sample_scope.agi_id
     return {
         "workflow_area": WORKFLOW_AREA_ID,
         "contract": workflow_contract(),

@@ -195,6 +195,8 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
         )
     if _attached_table_exists(connection, "research_findings") and _main_table_exists(connection, "research_findings"):
         # A linked database only supplies shared citations. Never inherit a private owner.
+        # A synced finding can be corrected in either store. Prefer the latest capture
+        # of a shared ID, keeping the local copy on a tie. captured_at is written in UTC.
         shared_columns = ", ".join(
             "null as research_agi_id" if column == "research_agi_id" else f"shared.{column}"
             for column in RESEARCH_FINDING_COLUMNS
@@ -206,6 +208,12 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
             create temp view research_findings as
             select {local_columns}
             from main.research_findings as local
+            where local.research_scope != 'shared' or not exists (
+                select 1
+                from {SHARED_EVIDENCE_ALIAS}.research_findings as shared
+                where shared.finding_id = local.finding_id and shared.research_scope = 'shared'
+                  and shared.captured_at > local.captured_at
+            )
             union all
             select {shared_columns}
             from {SHARED_EVIDENCE_ALIAS}.research_findings as shared
@@ -214,6 +222,7 @@ def _install_linked_shared_views(connection: sqlite3.Connection) -> None:
                 select 1
                 from main.research_findings as local
                 where local.finding_id = shared.finding_id and local.research_scope = 'shared'
+                  and local.captured_at >= shared.captured_at
               )
             """
         )

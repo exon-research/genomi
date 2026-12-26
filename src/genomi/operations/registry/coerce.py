@@ -318,7 +318,9 @@ def _resolved_default_value(operation_name: str, parameter: str, params: JsonObj
         if not any(params.get(key) for key in ("matches", "agi_id", "include_active_genome_index")) and _standalone_research_db(params):
             return "GRCh38"
     if operation_name == "research.query" and parameter == "genome_build":
-        if params.get("scope") != "private" or _standalone_research_db(params):
+        if params.get("scope") == "shared" or (
+            not params.get("scope") and not _approved_research_db(params)
+        ) or _standalone_research_db(params):
             return "GRCh38"
     if operation_name == "research.build_target_packet" and parameter == "genome_build":
         if not _approved_research_db(params):
