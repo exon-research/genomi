@@ -87,6 +87,8 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
         )
         result, rows = self.panel(raw, mask={"bed": str(bed), "genome_build": "hg38"})
         self.assertEqual((result["site_count"], result["overlapping_sites"], result["record_overlaps"]), (5, 4, 8))
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
+        self.assertFalse(result["evidence_envelope"]["query_scope"]["overlaps_only"])
         self.assertEqual([r["site_number"] for r in rows], [1, 2, 3, 4, 5])
         self.assertEqual(rows[0]["site"]["INFO"], "STR=a%2Cb|x")
         self.assertEqual(rows[0]["mask_overlap"], "full")

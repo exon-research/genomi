@@ -43,13 +43,13 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
                 sources.append("agi_read_panels")
             if any(row.get("genome_tracks") for row in rows):
                 sources.append("agi_genome_tracks")
+        if not facts:
+            return None
         if operation == "active_genome_index.join_sites":
             sources.append("supplied_site_table")
             scope["overlaps_only"] = result["overlaps_only"]
         if result.get("mask") and "record_overlaps" in facts:
             sources.append("supplied_bed_mask")
-        if not facts:
-            return None
         if assessment := result.get("retained_assessment"):
             facts["retained_assessment_state"] = assessment["state"]
             if "panel_member" in assessment:
