@@ -187,7 +187,23 @@ def plan(source, requested, *, prior_build=None, reanalysis=False):
 
 
 def manifest_digest(items, build, reference_digest, *, base_snapshot=None, read_panel=None):
-    key = [build, reference_digest, [m.key() for m in items]]
+    return _manifest_digest([m.key() for m in items], build, reference_digest, base_snapshot, read_panel)
+
+
+def verify_registered_manifest(doc, agi_id, agi_members):
+    """Bind a relocation to the approved index without reopening the other original files."""
+    formats = {m["digest"]: m["format"] for m in agi_members}
+    source = doc["source"]
+    keys = [(m["role"], digest, m.get("pair", ""), formats[digest])
+            for m, digest in zip(source["members"], doc["digests"], strict=True)]
+    key = _manifest_digest(keys, doc["build"], doc.get("reference_digest"),
+                           source.get("base_agi_snapshot_id"), doc.get("read_panel"))
+    if "multi-sha256-" + key != agi_id:
+        raise ValueError("manifest_identity_changed")
+
+
+def _manifest_digest(keys, build, reference_digest, base_snapshot, read_panel):
+    key = [build, reference_digest, keys]
     if base_snapshot:
         key.append(base_snapshot)
     if read_panel is not None:
