@@ -2,6 +2,7 @@
 
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
+from genomi.runtime import context
 from tests.test_rare_variants import (
     ARRAY_HEADER,
     SINGLE,
@@ -210,7 +211,9 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         result = present_result(TRIAGE, call_operation(TRIAGE, {**criteria, "limit": 2}))
         envelope = result["evidence_envelope"]
         action = next(a for a in envelope["next_actions"] if a["action"] == "list_remaining_candidates")
-        self.assertEqual(action["params"], {**criteria, "limit": envelope["observations"]["candidate_count"]})
+        self.assertEqual(action["params"], {
+            **criteria, "agi_id": context.active_agi_record()["agi_id"], "limit": envelope["observations"]["candidate_count"],
+        })
         replayed = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
         self.assertEqual(replayed["candidates"], call_operation(TRIAGE, criteria)["candidates"])
         self.assertEqual(replayed["evidence_envelope"]["observations"]["candidates_beyond_limit"], 0)

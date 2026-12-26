@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ...coordinates import chromosome_aliases
+from ..gnomad_dataset import compatible_frequency_sql
 from .connection import (
     _attached_table_exists,
     _ensure_schema,
@@ -163,6 +164,7 @@ def stored_global_population_frequencies(
                     join {table} pf
                       on pf.chrom = a.chrom and pf.pos = a.pos and pf.ref = a.ref and pf.alt = a.alt
                     where pf.genome_build = ? and pf.population = ?
+                      and {compatible_frequency_sql(genome_build)}
                     order by a.allele_index, pf.source, pf.source_version, pf.allele_frequency,
                              pf.allele_count, pf.allele_number, pf.homozygote_count
                     """,

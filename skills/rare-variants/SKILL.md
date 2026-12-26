@@ -85,9 +85,11 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
     zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
     `frequency_not_reported` when no installed source reports one. An
-    unreported frequency is not evidence of rarity; fetch it with
-    `gnomad.fetch_population_frequency` for the rows you care about, then run
-    the triage again.
+    unreported frequency leaves rarity unknown. Use the row's
+    `population_lookup` parameters for an approved
+    `gnomad.fetch_population_frequency` request. Supply the original
+    database if requested and repeat the triage. For mapped alleles,
+    check each stored frequency's assembly before comparing sources.
   - `consequence`: ClinVar's molecular consequence and its class
     (`loss_of_function`, `protein_altering`, `other`).
   - `clinvar`: classification, review status, and `review_stars` (0-4).

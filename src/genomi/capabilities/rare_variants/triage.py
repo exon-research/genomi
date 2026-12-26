@@ -15,6 +15,7 @@ from typing import Any
 
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...evidence import envelope as _env
+from ...evidence.gnomad_dataset import population_lookup
 from ...evidence.store import clinvar_records
 from ...runtime.libraries import manager as library_manager
 from ...runtime.parameters.observations import DEPTH, GQ
@@ -104,9 +105,7 @@ def triage_candidates(
     matched_allele_count = len(best) + sum(excluded.values())
     clinvar_build = str(matched_build or release["genome_build"] or genome_build)
     reports = clinvar_records.clinvar_info_for_alleles(evidence_db, best, genome_build=clinvar_build)
-    stored_frequencies = clinvar_records.stored_global_population_frequencies(
-        evidence_db, best, genome_build=clinvar_build
-    )
+    stored_frequencies = _stored_frequencies(evidence_db, best, clinvar_build=clinvar_build, genome_build=genome_build)
 
     candidates: list[JsonObject] = []
     common_pathogenic: list[JsonObject] = []
@@ -226,13 +225,18 @@ def triage_candidates(
             guidance.append("two_variants_in_one_gene_phase_unknown:do_not_state_both_gene_copies_affected")
         if any(row["rarity"]["state"] == FREQUENCY_NOT_REPORTED for row in listed):
             guidance.append("population_frequency_not_reported:fetch_population_frequency_before_calling_row_rare")
-            next_actions.append(
-                {
-                    "action": "fetch_population_frequency_for_row",
-                    "operation": "gnomad.fetch_population_frequency",
-                    "params_from": "candidates[].variant",
-                }
-            )
+            for row in listed:
+                if row["rarity"]["state"] == FREQUENCY_NOT_REPORTED and (lookup := population_lookup(row["variant"])):
+                    row["population_lookup"] = lookup
+            if any("population_lookup" in row for row in listed):
+                next_actions.append(
+                    {
+                        "action": "fetch_population_frequency_for_row",
+                        "operation": "gnomad.fetch_population_frequency",
+                        "params_from": "candidates[].population_lookup",
+                        **({"required_params": ["db"]} if custom_db else {}),
+                    }
+                )
         if any(row["genotype"]["call_confidence"] != observed.CONFIDENT_CALL for row in listed + common_listed):
             guidance.append("unconfirmed_genotype:recommend_clinical_test_before_acting")
         if unresolved or any("issue" in row["genotype"] for row in common_listed):
@@ -318,6 +322,30 @@ def _select_candidates(
         best[allele] = observed.preferred_match(best.get(allele), match)
     excluded = Counter(reason for allele, reason in rejected.items() if allele not in best)
     return best, excluded, build
+
+
+def _stored_frequencies(
+    evidence_db: Path,
+    matches: dict[observed.Allele, JsonObject],
+    *,
+    clinvar_build: str,
+    genome_build: str,
+) -> dict[observed.Allele, list[JsonObject]]:
+    """Keep each measured frequency on its own assembly. Never pool denominators."""
+    stored = clinvar_records.stored_global_population_frequencies(evidence_db, matches, genome_build=clinvar_build)
+    if genome_build == clinvar_build:
+        return stored
+    # The matcher has already linked each ClinVar record to an observed allele.
+    # A lookup requested from the candidate uses the sample's native coordinates.
+    native = {key: observed.clinvar_allele(observed.variant_identity(match)) for key, match in matches.items()}
+    sample_rows = clinvar_records.stored_global_population_frequencies(evidence_db, native.values(), genome_build=genome_build)
+    return {
+        key: [
+            *({**r, "genome_build": genome_build} for r in sample_rows.get(allele, [])),
+            *({**r, "genome_build": clinvar_build} for r in stored.get(key, [])),
+        ]
+        for key, allele in native.items()
+    }
 
 
 def _evidence_row(

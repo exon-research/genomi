@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import gzip
 from pathlib import Path
+from unittest.mock import patch
 
 from genomi.evidence import build_clinvar_gene_index, import_clinvar_vcf, import_population_vcf
 from genomi.operations import call_operation
 from genomi.runtime import liftover
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.test_rare_variant_assessment import SCREEN, TRIAGE, _gene, _vcf
 from tests.test_rare_variants import SINGLE, RareVariantTestCase, _fixture_gene_id
 
@@ -236,6 +238,46 @@ class RareVariantRecordTests(RareVariantTestCase):
                           {("rs111", "missense_variant"), ("rs112", "nonsense"), ("rs113", "synonymous_variant")})
             seen.append((candidate, finding))
         self.assertEqual(seen[0], seen[1])
+
+    def test_followup_uses_the_native_allele_even_for_a_lifted_clinvar_match(self):
+        self._parse("sample.vcf", _vcf("chr1 50 rs101 A G . PASS . GT:DP:GQ 0/1:35:80"))
+        source = Path("mapped.vcf")
+        source.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                          + _record(100, 11, "BRCA1", "nonsense", extra=";RS=101") + "\n")
+        db = Path("mapped.sqlite").resolve()
+        import_clinvar_vcf(source, db, genome_build="GRCh37", source_version="local")
+        build_clinvar_gene_index(db)
+        liftover.get_liftover.cache_clear()
+        self.addCleanup(liftover.get_liftover.cache_clear)
+        for builds, start, target in [(("GRCh38", "GRCh37"), 0, 50), (("GRCh37", "GRCh38"), 50, 0)]:
+            path = liftover.chain_file_path(*builds)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with gzip.open(path, "wt") as handle:
+                handle.write(f"chain 1 chr1 2000 + {start} {start + 1000} chr1 2000 + "
+                             f"{target} {target + 1000} 1\n1000\n")
+        params = {"db": str(db)}
+        # Earlier caches could contain a GRCh38 API frequency mislabelled as GRCh37.
+        api = "gnomad.fetch_population_frequency"
+        misplaced = {"chrom": "1", "pos": 100, "ref": "A", "alt": "G"}
+        foreign = {**misplaced, "exome": {"ac": 1, "an": 2}, "genome": None}
+        with patch("genomi.evidence._post_graphql", return_value={"data": {"variant": foreign}}):
+            call_operation(api, {**params, **misplaced, "sync_shared": False})
+        with connect_sqlite(db) as conn:
+            conn.execute("update population_frequencies set genome_build='GRCh37'")
+            conn.commit()
+        result = call_operation(TRIAGE, params)
+        action = next(a for a in result["evidence_envelope"]["next_actions"] if a["operation"] == api)
+        self.assertEqual(action["required_params"], ["db"])
+        lookup = result["candidates"][0][action["params_from"].split(".")[-1]]
+        locus = {"chrom": "1", "pos": 50, "ref": "A", "alt": "G"}
+        self.assertEqual(lookup, {**locus, "genome_build": "GRCh38", "dataset": "gnomad_r4"})
+        data = {"data": {"variant": {**locus, "exome": {"ac": 1, "an": 250}, "genome": None}}}
+        with patch("genomi.evidence._post_graphql", return_value=data):
+            call_operation(action["operation"], {**params, **lookup, "sync_shared": False})
+        reread = call_operation(TRIAGE, params)
+        rarity = reread["candidates"][0]["rarity"]
+        self.assertEqual(rarity["max_allele_frequency"], 0.004)
+        self.assertEqual(rarity["frequencies"][0]["genome_build"], "GRCh38")
 
     def test_local_import_lifts_only_the_observed_alt_and_keeps_its_native_location(self):
         self._parse("sample.vcf", _vcf(
