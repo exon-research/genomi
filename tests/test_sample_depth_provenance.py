@@ -53,7 +53,7 @@ def test_sample_likelihoods_and_block_minimum_remain_independent(tmp_path):
     assert block["support_status"] == "weak"
 
 
-@pytest.mark.parametrize("metric", ["-1", "2147483648", "4_000", "1.2", "1e2", "2" * 24])
+@pytest.mark.parametrize("metric", ["", "-1", "2147483648", "4_000", "1.2", "1e2", "2" * 24])
 def test_malformed_numeric_measurements_do_not_supply_confidence(tmp_path, metric):
     agi = build(
         tmp_path,
@@ -61,8 +61,9 @@ def test_malformed_numeric_measurements_do_not_supply_confidence(tmp_path, metri
         f"1 72 . A C . PASS DP=20 GT:DP:PL:GQ 0/1:37:80,0,98:{metric}",
         f"1 73 . A C . PASS . GT:DP:PL 0/1:39:60,0,{metric}",
         f"1 74 . A <NON_REF> . PASS END=80 GT:DP:GQ:MIN_DP 0/0:40:53:{metric}",
+        f"1 82 . A <NON_REF> . PASS END=90 GT:DP:GQ:MIN_DP 0/0:{metric}:53:40",
     )
-    for pos, field in ((71, "depth"), (72, "genotype_quality"), (73, "genotype_quality"), (74, "depth")):
+    for pos, field in ((71, "depth"), (72, "genotype_quality"), (73, "genotype_quality"), (74, "depth"), (82, "depth")):
         result = agi.resolve_locus_genotype("1", pos, "A", "C")
         assert result["support_status"] == "unknown"
         assert result["sample_observation"][field] is None

@@ -79,17 +79,20 @@ def sample_metrics(
     # is ambiguous and cannot be silently replaced with stronger evidence.
     depth = (
         _depth_from_allele_depths(allele_depths, allele_count)
-        if depth_field in (None, "", ".") else measurement(depth_field)
+        if depth_field in (None, ".") else measurement(depth_field)
     )
     # GATK MIN_DP is the minimum at any position within a reference block.
     if genotype and not genotype.strip("0/|"):
-        if minimum_depth is not None:
-            depth = minimum_depth if depth is None else min(depth, minimum_depth)
-        elif "MIN_DP" in keys:
-            depth = None
+        if "MIN_DP" in keys:
+            if depth is not None and minimum_depth is not None:
+                depth = min(depth, minimum_depth)
+            elif depth_field in (None, "."):
+                depth = minimum_depth
+            else:
+                depth = None
     genotype_quality = (
         _genotype_quality_from_likelihoods(genotype, phred_likelihoods, allele_count)
-        if quality_field in (None, "", ".") else measurement(quality_field)
+        if quality_field in (None, ".") else measurement(quality_field)
     )
     return genotype, depth, genotype_quality
 
