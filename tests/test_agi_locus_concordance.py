@@ -203,3 +203,50 @@ def test_different_references_never_repair_a_contradiction(read_calls, ref, alt,
     reader = read_calls((100, "GCA", "ACA", "0|1:30:70:7"), (100, ref, alt, f"{gt}:20:70:7"))
     assert reader.classify_site_calls([("1", 100)])[0]["state"] == "conflicting_calls"
     assert_conflict(reader.resolve_locus_genotype("1", 100, "GCA", "ACA"))
+
+
+def test_padded_mnv_cannot_bypass_a_disagreement_at_its_second_base(read_calls):
+    reader = read_calls(
+        (140, "GTC", "AAC", "0/1:31:68:82"),
+        (140, "GTCC", "AACC", "0/1:31:68:82"),
+        (141, "T", "A", "0/0:31:68:82"),
+    )
+    for ref, alt in [("GTC", "AAC"), ("GTCC", "AACC")]:
+        assert_conflict(reader.resolve_locus_genotype("1", 140, ref, alt))
+    assert reader.classify_site_calls([("1", 140)])[0]["state"] == "conflicting_calls"
+
+
+@pytest.mark.parametrize("phase,expected", [
+    (("0|1", "1|0"), "supported"),
+    (("1|0", "0|1"), "unknown"),
+])
+def test_split_inner_rows_are_compared_as_a_genotype(read_calls, phase, expected):
+    reader = read_calls(
+        (140, "GTC", "GAC,GGC", "1|2:31:68:82"),
+        (141, "T", "G", f"{phase[0]}:31:68:82"),
+        (141, "T", "A", f"{phase[1]}:31:68:82"),
+    )
+    for pos, ref, alt in [(140, "GTC", "GAC"), (141, "T", "G"), (141, "T", "A")]:
+        result = reader.resolve_locus_genotype("1", pos, ref, alt)
+        if expected == "supported":
+            assert result["support_status"] == expected
+            assert result["sample_observation"]["alt_allele_count"] == 1
+        else:
+            assert_conflict(result)
+    expected_site = "called" if expected == "supported" else "conflicting_calls"
+    assert [r["state"] for r in reader.classify_site_calls([("1", 140), ("1", 141)])] == [expected_site] * 2
+
+
+def test_matching_overlapping_substitutions_do_not_duplicate_support(read_calls):
+    reader = read_calls((100, "GTCC", "GAGC", "0/1:31:68:82"), (101, "TC", "AG", "1/0:30:69:."))
+    for pos, ref, alt in [(100, "GTCC", "GAGC"), (101, "TC", "AG")]:
+        result = reader.resolve_locus_genotype("1", pos, ref, alt)
+        assert result["support_status"] == "supported"
+        assert result["sample_observation"]["alt_allele_count"] == 1
+
+
+def test_concordant_single_bases_do_not_hide_disagreement_about_whole_alleles(read_calls):
+    # Both bases are heterozygous in each record, but only one GT carries AG.
+    reader = read_calls((100, "GTCC", "GAGC", "0/1:31:68:82"), (101, "TC", "AC,TG", "1/2:30:69:."))
+    for pos, ref, alt in [(100, "GTCC", "GAGC"), (101, "TC", "AC")]:
+        assert_conflict(reader.resolve_locus_genotype("1", pos, ref, alt))

@@ -18,6 +18,7 @@ from .array_genotypes import (
     is_array_genotype_record,
 )
 from .event_masks import CONFLICT, EventMasks
+from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, UNRESOLVED, compare_overlaps
 from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
@@ -32,8 +33,6 @@ class FastaIndexRow:
     line_bases: int
     line_width: int
 
-
-_MAX_LOCUS_RECORDS = 500
 
 
 class LocusResolver:
@@ -59,10 +58,10 @@ class LocusResolver:
         include_allele_depths: bool = False,
     ) -> dict[str, Any]:
         records = read_region(
-            self._connection, chrom, pos, pos, variants_only=False, pass_only=False, limit=_MAX_LOCUS_RECORDS + 1,
+            self._connection, chrom, pos, pos + len(ref) - 1, variants_only=False, pass_only=False, limit=MAX_LOCUS_RECORDS + 1,
             sequencing_blocks=self._blocks,
         )
-        if len(records) > _MAX_LOCUS_RECORDS:
+        if len(records) > MAX_LOCUS_RECORDS:
             # Another record could contradict every visible call.
             return _support_payload(
                 "unknown", "genotype_support_unknown", "Too many records overlap the locus.",
@@ -107,7 +106,10 @@ def resolve_locus_genotype_from_records(
     ref, alt = normalize_allele(ref), normalize_allele(alt)
     if not ref or not alt or ref == alt:
         raise ValueError("A target allele requires distinct REF and ALT values")
-    records = [_normalize_record(record) for record in records]
+    span = [_normalize_record(record) for record in records]
+    # A later row can contradict a multi-base call, but it cannot itself
+    # supply a genotype or no-call at the requested starting position.
+    records = [r for r in span if r["pos"] <= pos <= r["end"]]
     if event_mask:
         for row in records:
             if row["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
@@ -173,28 +175,21 @@ def resolve_locus_genotype_from_records(
     ]
     if exact_alt_records:
         record = preferred_call(exact_alt_records)
-        # Direct GT cannot resolve how the same sample's spanning call
-        # changes copy number or phase at this base. Keep both source rows.
-        if any(
-            other.get("is_variant")
-            and other.get("sample_index") == record.get("sample_index")
-            and int(other["pos"]) < pos <= int(other["end"])
-            for other in records
-        ):
-            # Distinguish contradictory substitutions from an overlap whose
-            # lengths, copy number or phase cannot be resolved.
-            if len(ref) == len(alt) == 1:
-                conflict = _projection_conflict(records, record, pos, ref, substitutions_only=True)
-                if conflict:
-                    return conflict
-            return _unresolved_complex_projection(
-                record, records,
-                _site_observation(
-                    record, matched_by="exact_variant", allele_bases=[], alt_allele_count=None,
-                    reference_call_supported=False, status="complex_projection_unresolved",
-                    limitation="overlapping_variant",
-                ),
-            )
+        if len(span) > 1:
+            overlap = compare_overlaps(span, pos, pos + len(ref) - 1, record.get("sample_index"))
+            if overlap and overlap.status == "conflicting_genotypes":
+                return _conflicting_calls(span, list(overlap.calls))
+            if overlap and overlap.status == "reference_mismatch":
+                return _reference_mismatch(record, span)
+            if overlap == UNRESOLVED:
+                return _unresolved_complex_projection(
+                    record, span,
+                    _site_observation(
+                        record, matched_by="exact_variant", allele_bases=[], alt_allele_count=None,
+                        reference_call_supported=False, status="complex_projection_unresolved",
+                        limitation="overlapping_variant",
+                    ),
+                )
         return _classify_variant_record(
             record,
             target_ref=ref,
@@ -389,9 +384,13 @@ def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -
 
 def _projection_conflict(
     records: list[dict[str, Any]], selected: dict[str, Any], pos: int, ref: str,
-    *, substitutions_only: bool = False,
 ) -> dict[str, Any] | None:
     """Independent overlapping substitutions must agree on the whole projected GT."""
+    overlap = compare_overlaps(records, pos, pos, selected.get("sample_index"))
+    if overlap == AGREE:
+        return None
+    if overlap and overlap.status == "conflicting_genotypes":
+        return _conflicting_calls(records, list(overlap.calls))
     calls = []
     for row in records:
         # PASS 0/0 is stored as a reference block. Only the explicit anchor
@@ -407,8 +406,6 @@ def _projection_conflict(
         bases = _project_genotype_bases_at_locus(
             row["genotype"], row["ref"], row["alts"], record_pos=row["pos"], target_pos=pos
         )
-        if substitutions_only and "-" in bases:
-            return None
         if not bases:
             return _unresolved_complex_projection(
                 row, records,

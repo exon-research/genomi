@@ -16,6 +16,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .anchor_calls import AnchorCall, calls_conflict, phase_set
+from .overlap_calls import AGREE, site_overlap
 from .event_masks import EventMasks
 from .observations import normalize_allele
 from .intervals import covering_sql, panel_span_join
@@ -117,6 +118,7 @@ def classify_site_calls(
     conflicts: set[int] = set()
     best: dict[int, JsonObject] = {}
     spanning_variants: set[int] = set()
+    spans: dict[tuple[int, int], int] = {}
     if sites:
         contigs = _panel_contigs(connection, sites)
         connection.execute("drop table if exists _agi_site_call_sites")
@@ -164,6 +166,8 @@ def classify_site_calls(
                     if (not row["interior"] and row["observed_alleles"]
                             and state != SITE_NO_CALL and candidate.get("issue") != "filtered"):
                         key = site_index, row["sample_index"]
+                        if row["record_kind"] == RECORD_KIND_VARIANT_CALL and len(row["anchor_ref"] or "") > 1:
+                            spans[key] = max(spans.get(key, 0), len(row["anchor_ref"]))
                         previous = calls.setdefault(key, row)
                         if previous is not row:
                             if key not in duplicates:
@@ -177,6 +181,25 @@ def classify_site_calls(
     for (index, _sample), group in duplicates.items():
         if calls_conflict(group):
             conflicts.add(index)
+    # Only positions with a multi-base anchor or a covering variant
+    # require the full raw GTs. Never upgrade a weak or absent anchor.
+    if spanning_variants or spans:
+        reviewed = set()
+        for key, anchor in calls.items():
+            index, sample = key
+            if (index in conflicts or anchor["record_kind"] != RECORD_KIND_VARIANT_CALL
+                    or (key not in spans and index not in spanning_variants)):
+                continue
+            chrom, pos = sites[index]
+            overlap = site_overlap(
+                connection, chrom, pos, spans.get(key, 1), sample,
+                spanning=index in spanning_variants, blocks=blocks,
+            )
+            if overlap is not None and overlap != AGREE:
+                conflicts.add(index)
+            else:
+                reviewed.add(index)
+        spanning_variants -= reviewed
     # A spanning deletion cannot produce an interior call or support
     # reference inference from an overlapping block.
     for index in spanning_variants:

@@ -175,6 +175,21 @@ class ClinVarTrimmingTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual({row["sample_padding"]["right_bases"] for row in rows}, {1, 2})
         self.assertTrue(all(row.get("locus_issue") is None for row in rows))
 
+    def test_inner_conflicts_survive_sample_trimming_on_either_side(self):
+        self.prepare(
+            [
+                (140, "GTC", "AAC", "0/1", "PASS"),
+                (140, "GTCC", "AACC", "0/1", "PASS"),
+                (141, "T", "A", "0/0", "PASS"),
+                (240, "GTC", "GAG", "0/1", "PASS"),
+                (242, "C", "G", "0/0", "PASS"),
+            ],
+            [(140, "GT", "AA", 11), (241, "TC", "AG", 12)],
+        )
+        rows = self.tool(QUERY, include_trimmed_sample_alleles=True)["match_records"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual({r.get("locus_issue") for r in rows}, {"conflicting_genotypes"})
+
     def test_liftover_cannot_silently_drop_the_requested_comparison(self):
         self.prepare(
             [(201, "CG", "CA", "0/1", "PASS")], [(202, "G", "A", 12)], build="GRCh37"
