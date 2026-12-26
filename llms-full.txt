@@ -2807,34 +2807,29 @@ repeated observations and unclassified records.
 
 **Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `output` (string); `include_trimmed_sample_alleles` (boolean, default false); `cursor` (string).
 
-In an approved Python session, `genomi.tables.GenomeTables` provides
-`genome.query_matches(**filters)`. Iterate the complete selection inside its
-`with` block and inspect `table.result` for the release and scope.
+In a `genomi.tables.GenomeTables` block, `genome.query_matches(**filters)`
+iterates the full selection. See `table.result` for release and scope.
 
-- Alternatives within each filter are joined by OR. All supplied filters
-  must match one source record. Omit filters to inspect every match.
-- `genes`, `rsids` and `condition_ids` match exact public symbols or IDs
-  ignoring case. `variation_ids` takes numeric strings. Allele IDs and
-  submission accessions are different identifiers.
-- `condition_terms` matches contiguous words within a label ignoring case
-  and punctuation. No synonyms or ontology expansion. A matching label and
-  ID may describe different conditions on one record.
-- For a same-build search set `include_trimmed_sample_alleles` to true to
-  also compare called A/C/G/T alleles after removing shared suffix then
-  prefix, keeping both alleles nonempty. A `trimmed_sample_allele` match
-  reports `sample_padding` and the original sample call. Check the ALT
-  index against `genotype_alts` for multiallelic calls. Only the sample
-  allele is shortened. This does not left-align repeats, combine records
-  or add results to candidate scans, exact exports or snapshots.
+- Filters combine with AND on one record, values within each with OR.
+  Omit filters for all matches. `genes`, `rsids` and `condition_ids` use
+  exact case-insensitive IDs. `variation_ids` takes numeric strings.
+- `condition_terms` matches contiguous words in a label, ignoring case
+  and punctuation, without expansion. A matching label and ID may
+  refer to different conditions.
+- On the same build, `include_trimmed_sample_alleles` also compares called
+  A/C/G/T alleles after trimming common suffix then prefix, keeping both
+  nonempty. Check `sample_padding`, the original call and `genotype_alts`
+  for `trimmed_sample_allele` matches. Only sample alleles are trimmed,
+  without left alignment or combining records. Scans, exact exports and
+  snapshots are unchanged.
 - `page.total` counts pairs of sample calls and source rows. Follow
   `continue_match_query` until `page.remaining` is zero.
-- To save every selected row at once, set `output` to a new local file
-  and omit `cursor`. Each JSON line is one `match_records` object. Keep the
-  `match_records_export` digest and count with the release and snapshot.
-  The file contains sensitive sample evidence.
-- On single-sample VCF or gVCF indexes, compare `sample_call.record_offset`
-  with `record_offset` in `active_genome_index.query_records` for the
-  original FORMAT fields. Only compare offsets within one `agi_snapshot_id`.
+- Set `output` to a new private JSONL path and omit `cursor` for all
+  selected `match_records`. Keep `match_records_export` (digest and
+  count), release and snapshot together.
+- For single-sample VCF/gVCF FORMAT fields join `sample_call.record_offset`
+  to `active_genome_index.query_records` by `record_offset` within the
+  same `agi_snapshot_id`.
 - Check `sample_call`, `match_basis`, `locus_issue` and any liftover.
   Only passing calls are matched. Absence cannot establish a reference
   genotype or exclude a condition.
