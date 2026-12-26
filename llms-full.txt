@@ -2465,6 +2465,16 @@ Verify the supplied local AGI backup and compute its SHA-256 digest without sele
 
 Supply the saved SHA-256 to check the intended backup. Computing a fresh digest alone cannot establish origin. Verification uses private temporary storage.
 
+When verification returns `upgraded_from_schema_version`, it checked the
+original package and rebuilt its index in temporary storage. The package
+`sha256` still identifies the original file. `backup_agi_snapshot_id` and
+`backup_agi_artifact_sha256` describe the enclosed index. `agi_snapshot_id`
+and `agi_artifact_sha256` identify the current revision that restoration
+will register. The same upgrade applies when receiving an encrypted transfer.
+A positive `revised_measurements` means that one or more retained calls had a
+depth or quality correction. Recheck dependent observations before reuse.
+Keep the original backup even if a conversion fails.
+
 ### active_genome_index.restore_backup
 
 Restore a verified local AGI backup into the confirmed profile without importing session grants.
@@ -2487,6 +2497,8 @@ On the sending computer, confirm the selected snapshot, local .agi.age path and 
 
 When the genome's journal has entries, the result reports `journal_entry_count`, `journal_file_name` and `journal_sha256` for a second encrypted file written beside the index. Tell the user it holds their reported facts and investigation notes, and that it is optional to send.
 
+Check that the export completed and reports a digest for each file you send. A failed second write triggers an attempt to roll back the first. After interruption, keep the last verified pair and export to a new path if either digest differs.
+
 Give the user each ciphertext SHA-256 separately. Only transfer the encrypted files through a user-approved channel. For Muse, explain that restoring places the decrypted index on the user's cloud VM.
 
 ### active_genome_index.restore_transfer
@@ -2496,6 +2508,8 @@ Confirm the encrypted file, the sender's SHA-256 obtained independently of the f
 **Params**: `backup` (path, required); `sha256` (string, required); `user_nickname` (string, required); `confirmed_by_user` (boolean, required); `replace_agi_snapshot_id` (string); `overwrite_index_confirmed_by_user` (boolean, default false); `journal` (path); `journal_sha256` (string).
 
 To continue the sender's investigations, pass the journal file sealed with this index as `journal` with its `journal_sha256`. The result reports `journal_entry_count` and `journal_entries_added`. When the restore replaces an index, the replaced index's journal entries are kept and counted in `journal_entries_kept_from_replaced_index`.
+
+Journal entries follow the restored index even if the session selects another profile during import. Check the returned `agi_id` and `agi_snapshot_id` before continuing. A journal warning means the index was restored but some entries may still be on the sender or in the earlier index. Confirm approval and follow the recovery instruction in the warning.
 
 By default the previous index stays alongside the copy. To replace it, get approval for the receiving profile's selected index in this session. Separately confirm replacement of that profile's exact `active_agi_snapshot_id` from `genomi.describe_context`. Pass it as `replace_agi_snapshot_id` with `overwrite_index_confirmed_by_user=true`. Report `previous_agi_id` for recovery. To reselect it, use `active_genome_index.assign_user_genome` with that ID and the same nickname. Access requires session approval.
 
@@ -2961,10 +2975,17 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
-- The emitted inventory is capped. `candidates_by_evidence_group` lists compact
-  candidate rows under each group with `selected` (candidates in the group)
-  and `emitted` (rows shown); pass `evidence_groups` to inventory one
-  group in more depth when `emitted` is below `selected`.
+- `summary.selected_candidate_variants` counts unique alleles. One allele can
+  appear in several groups. `summary.group_rows` counts those rows across the
+  selection. Each group reports its `selected` total, zero-based `offset`
+  and `emitted` count for this page.
+- To continue a scan or the health overview, use the
+  `continue_candidate_inventory` action in `evidence_envelope.next_actions`
+  with its returned parameters until `remaining` reaches zero. A group's
+  `how_to_select` starts that group from its first row. If an action lists
+  `db` in `required_params`, reuse the original local database override.
+- Restart without a cursor when changing the selection or after a change to
+  the approved genome, evidence or ClinVar release.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
@@ -2991,7 +3012,7 @@ unexamined is a host-agent failure mode.
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 
@@ -4346,7 +4367,7 @@ published scoring file to their genome.
   risk, treatment recommendation, or clinical category.
 - A z-score or percentile comes only from
   `score_result.reference_distribution` with `status` `completed`. It places
-  the score among 1000 Genomes reference samples scored on the same variants,
+  the score among 1000 Genomes reference samples scored on the same terms,
   adjusted for genetic ancestry by principal components. It is a position in
   that reference distribution, not a probability of disease.
 - Reference genotypes are fetched from the public 1000 Genomes 30x panel for
@@ -4380,23 +4401,48 @@ published scoring file to their genome.
 ## Auditing an imported score
 
 Use `prs.check_score_overlap` to inspect the evidence before interpreting
-a score. Compare `sample_qc.overlap_fraction` with
-`sample_qc.absolute_weight_coverage.fraction`. The latter counts the
-absolute coefficients of matched terms, including measured zero dosages,
-divided by the total absolute coefficient weight. A few missing high-weight
-terms can matter even when most sites match. Neither fraction measures
-predictive accuracy.
+a score. Each additive coefficient row is a score term. The variant counts
+in `sample_qc`, the minimum `min_score_variants` and the overlap thresholds
+count terms. Several terms can share a position, including weights for
+different alleles. `evidence_envelope.observations.distinct_matched_position_count`
+counts matched chromosome and position pairs in the sample build after any
+liftover. Neither count establishes how many independent signals are present.
 
+Compare `sample_qc.overlap_fraction` (matched terms divided by all scoring-file
+rows) with `sample_qc.absolute_weight_coverage.fraction` (the fraction of
+total absolute coefficient weight covered by matched terms). Both include
+measured zero dosages. A few missing high-weight terms can matter even
+when most rows match. Neither fraction measures predictive accuracy.
+
+- When `sample_qc.calculation_allowed` is true, use the `prs.calculate_score`
+  action in `next_actions` with its `params`. If `required_params` lists
+  `score_dir`, add the original directory from the audit request. The action
+  applies to the full score regardless of the page or selection.
 - For the largest missing or excluded coefficients, use
   `term_status="unresolved"` and `order_by="absolute_weight"`.
 - For observed terms that move the raw sum most, use
   `term_status="matched"` and `order_by="absolute_contribution"`.
   Read the signed contribution, effect allele, dosage and match method
   together. Magnitude describes this calculation only.
-- `score_terms` follows scoring-file order by default. Use its
-  `next_offset` as `offset` with the same selection to continue. File row
-  numbers distinguish repeated positions. Missing and excluded rows give
-  reasons. A missing genotype has unknown dosage.
+- `score_terms` follows scoring-file order by default. File row numbers
+  distinguish repeated positions. Missing and excluded rows give reasons.
+  A missing genotype has unknown dosage.
+- To continue, pass `score_terms.next_cursor` as `cursor` in the same session
+  with the same genome, score, selection and QC settings. Omit `offset`.
+  You may change `limit`. Only `continuity="verified_cursor"` checks the
+  previous page's evidence. Using `next_offset` as `offset` gives unbound
+  random access. If a cursor fails, restart without either parameter.
+- For a complete local review, set `output` to a new file in an existing
+  folder chosen by the user. Start at the default position (zero), without
+  a cursor. The JSON file contains sensitive, unencrypted personal data.
+  Keep it private. It contains the entire selection in the requested order,
+  including selected missing and excluded terms. Check `sample_qc` for
+  unaccounted scoring-file rows and `agi_state` for provisional results.
+  The response still shows one page. Verify the file against
+  `score_terms_export.sha256` and check `row_count` before analysis.
+  Existing files stay unchanged. The file identifies the approved genome
+  snapshot and the ordered imported score rows. Changing the score's
+  weights changes `imported_rows_sha256` even if its name stays the same.
 
 For a calculated score, `score_result.unresolved_contribution_bounds`
 gives the minimum and maximum **additional** raw contribution under
@@ -4413,9 +4459,10 @@ depends on. Report these with the number, not after it:
 - `adjustment.reference_sample_count` and `adjustment.method`: how many
   reference samples, and that the score's mean and variance were regressed on
   ancestry principal components.
-- `compared_variants`: how many of the score's variants were compared, as a
-  count, a fraction of the score's variants, and a fraction of its total
-  absolute weight. The percentile describes that subset of the score.
+- Read `compared_variants` for the number of score terms compared, their
+  fraction of all terms and their fraction of total absolute weight. The
+  percentile describes that subset of the score. `min_compared_variants`
+  sets a separate minimum for comparison.
 - `development_population_distance`: how far the person sits from the
   reference groups that stand for the score's development samples.
   `relative_distance` is in units of the typical distance of those groups' own
@@ -4454,14 +4501,15 @@ independence, ancestry of the allele-frequency source).
 
 When an Active Genome Index is scored or its overlap changes the result, report
 the score ID/source, genome build, overlap status, matched/missing/excluded
-variant counts, and whether a reference-distribution percentile was returned.
+term counts, distinct matched positions and whether a reference-distribution
+percentile was returned.
 Do not add a routine Active Genome Index status line for public score metadata
 lookups.
 
 Use careful language:
 
-- "The raw weighted score was calculated from N matched score variants."
-- "Among N 1000 Genomes reference samples scored on the same M variants (F% of
+- "The raw weighted score used N matched terms across M distinct positions."
+- "Among N 1000 Genomes reference samples scored on the same M terms (F% of
   the score), your ancestry-adjusted score is at about the Pth percentile."
 - "This score was developed in <development ancestry> samples; your genome
   sits <relative_distance> times the typical distance from that group, so the
@@ -4521,13 +4569,13 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Example prompts**: Calculate PGS000001 for my Active Genome Index. Apply this local scoring file to my GRCh38 genome.
 
-**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`; they come with the reference sample count, compared-variant fraction, and distance from the score's development population. Every other status is a raw score with a typed reason. Do not phrase any of it as diagnosis, absolute disease risk, ethnicity, or clinical actionability.
+**Result semantics**: Output is a raw weighted score with QC and `score_result.reference_distribution`. A z-score and percentile are present only when its status is `completed`. They come with the reference sample count, fraction of score terms compared, and distance from the score's development population. Other reference statuses give a raw score with a typed reason. Insufficient score overlap blocks the raw score. Keep the interpretation within the boundaries above.
 
 ### prs.check_score_overlap
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (path); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
@@ -4792,13 +4840,26 @@ A changed sample revision can also affect matches.
   across all alleles for each depth field. The signed fraction difference
   compares AD with ADALL within this call. It measures sensitivity to the
   read set and does not establish pathogenicity.
+- A condition name or database identifier can change without a change in
+  classification. A missing identifier field in an older baseline is counted
+  as untracked in `condition_identifier_coverage`. Restrict conclusions to
+  the reported `compared_fields`.
 - A condition, gene or genotype change appears on the affected sides of a
   row. `context_changed` holds these changes when classification and review
   status stayed the same. A replacement variation ID produces a lost match
   and a new match. Neither establishes a change in the person's DNA.
+- `genotype_coverage` counts each paired record once. `compared` means the
+  alleles were resolved. A missing ALT list may still leave ploidy, phase,
+  reference copies and repeated alleles measurable (`copy_pattern_only`).
+  `partial_with_target_dosage` also compares the target allele count.
+  `untracked` means neither call pattern nor dosage could be compared.
+  A partial or untracked comparison cannot establish genotype stability.
 - Counts cover the whole comparison. Follow the returned `next_actions`
   parameters for another page when `truncated_change_lists` is present.
-  The cursor is bound to that baseline, sample, evidence and page size.
+  The cursor is bound to that baseline, sample, evidence, page size and
+  current call thresholds. Start a new comparison to change those thresholds.
+  Overlapping or conflicting calls can leave support unknown even when the
+  public record is an exact match.
 - Use the row's alleles and build with `variant.gather_allele_context` for a
   personal follow-up. Distinguish the sample match from ClinVar's aggregate
   label and recommend clinical confirmation for decisions about care.
@@ -4866,8 +4927,10 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 
 ## Contract
 
-- Both operations need the build-matched ClinVar library (`clinvar-grch38` or
-  `clinvar-grch37`). Without it they return `requires_library_install`.
+- Both operations prefer the ClinVar release for the genome's build
+  (`clinvar-grch38` or `clinvar-grch37`). Using the other build requires
+  installed liftover chains. Variant positions stay in the genome's build.
+  Without a compatible release the operations return `requires_library_install`.
 - The first run on a whole genome can outlast the interactive window and
   return `status="in_progress"`; poll `genomi.check_background_job`. Later
   runs reuse the stored match.
@@ -4878,15 +4941,44 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   record, because consequence and classification are read from ClinVar.
   `coverage.candidate_restriction` states this, and
   `coverage.variant_alleles_without_a_clinvar_record_not_assessed` counts what
-  was left out: novel and private variants are not triaged. For an array
-  source, only positions on the array were read.
-- A row is kept when no reported allele frequency reaches
-  `max_population_frequency` and it either changes the protein or carries a
-  ClinVar pathogenic assertion. `coverage.excluded_allele_counts` says what was
-  dropped and why. ClinVar pathogenic variants dropped only for being common
-  are listed in `pathogenic_assertions_above_frequency_threshold`.
+  was left out. Novel and private variants are outside the triage. Coverage
+  counts allele observations. Repeated matches can contribute to one
+  candidate. For an array, `array_genotypes_read` counts called probes
+  and `array_alleles_compared` counts nucleotide alleles compared with ClinVar.
+- For triage and the secondary findings screen, check the ClinVar entry
+  in `evidence_envelope.coverage.libraries`. When available, `source_sha256`
+  identifies the exact local file. Two files can share a release date.
+- Each allele contributes at most one candidate. A qualifying ClinVar record
+  must be non-benign and either change the protein or carry a pathogenic
+  assertion. The row uses the strongest qualifying classification, then review
+  status. Its reported genes, consequences and assertion come from that
+  same record.
+- `clinvar.reported_genes` pairs each selected record's `symbol` with its
+  `ncbi_gene_id` when available. Symbols retain their case and colons.
+  Within the release, labels with the same GeneID count as one gene.
+  For one distinct gene, `gene` displays a label from that record.
+  Symbol-only rows can group by an unambiguous name, separately from
+  rows with an ID. GenCC and gnomAD look up the displayed symbol.
+- With several distinct genes, `gene_assignment` is
+  `unresolved_multiple_clinvar_genes`. `overlapping_genes` maps each reported
+  symbol to its available GenCC inheritance modes, HPO matches and gnomAD
+  constraint metrics. A repeated symbol with conflicting IDs separates them
+  under `by_ncbi_gene_id`. These annotations describe each gene. ClinVar's
+  consequence terms apply to the record as a whole. Gene order does not link
+  a term to a gene. This also applies to common pathogenic assertions.
+- If any reported frequency for that exact allele reaches
+  `max_population_frequency`, the allele is excluded. This includes reports
+  on benign records and stored global population frequencies. Where several
+  records exist, `rarity.frequencies[].clinvar_ids` identifies which ones
+  supplied a value when IDs are available. A ClinVar frequency vector without
+  an ALT mapping supplies no allele-specific frequency.
+  `coverage.excluded_allele_counts` gives counts by reason. Common pathogenic
+  variants remain visible in `pathogenic_assertions_above_frequency_threshold`.
 - Each row in `candidates` carries:
-  - `variant`, `gene`, and `genotype` (`zygosity`, `call_confidence`).
+  - `variant` and `genotype`. Resolved genotypes include `ploidy`
+    and `alt_allele_count` from the call. A weak, incomplete or conflicting
+    call retains the reported genotype with its `issue` and unresolved
+    zygosity. Array calls lack sequencing quality metrics.
   - `rarity`: `rare` with the frequencies and their sources, or
     `frequency_not_reported` when no installed source reports one. An
     unreported frequency is not evidence of rarity; fetch it with
@@ -4895,21 +4987,35 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   - `consequence`: ClinVar's molecular consequence and its class
     (`loss_of_function`, `protein_altering`, `other`).
   - `clinvar`: classification, review status, and `review_stars` (0-4).
-  - `gene_constraint`: pLI, LOEUF, and missense Z when `gnomad-gene-constraint`
-    is installed.
+  - For a single reported gene, `gene_constraint` gives pLI, LOEUF and
+    missense Z when available. `phenotype_match` lists which supplied
+    `hpo_ids` the HPO annotations associate with that gene. Each entry in
+    `matches` identifies the source label and how it matched. A declared
+    NCBI or Entrez GeneID takes precedence when both sources report one.
+    Otherwise an unambiguous symbol can match. `conflicting_annotations`
+    records same-name disagreements separately. An empty `matched_hpo_ids`
+    means the gene had annotations but none of the supplied terms matched.
+    Missing annotations and conflicting IDs do not establish a phenotype
+    mismatch.
   - `inheritance_fit`: how the genotype fits the gene's inheritance from GenCC.
     `single_copy_carrier_of_recessive_gene` is carrier status.
-    `possible_compound_heterozygote_phase_unknown` means two different
-    candidate variants sit in one gene and nothing shows whether they are on
-    the same or opposite copies; `other_rows_in_gene` names the partner rows.
+    `possible_compound_heterozygote_phase_unknown` requires distinct resolved
+    diploid heterozygotes each assigned to the same single gene.
+    `other_rows_in_gene` names up to 20 eligible partners.
+    `other_row_count` gives the total when there are more.
     `two_copies_homozygous` is two copies of the same variant.
-  - `phenotype_match`: which supplied `hpo_ids` the HPO gene annotations list
-    for the row's gene.
+    For a diploid heterozygote with several overlapping genes, the state is
+    `gene_assignment_unresolved`. This state, `non_diploid_call` and
+    `zygosity_unresolved` do not establish a pair or carrier status.
   - `predicted_effect`: a computational prediction when a predictor is
     connected; `coverage.predicted_effect` says whether one is.
 - `review_tier` groups rows by the kind of evidence they have, strongest
-  first; `row_order` lists the tiers and the ordering keys inside a tier. `rank`
-  is a reading order, not a probability.
+  first. `row_order` lists the tiers and the ordering keys inside a tier.
+  `rank` indicates reading order. Annotations in `overlapping_genes` do not
+  affect ranking or count toward `genes_with_more_than_one_candidate`.
+- To expand a limited list, run `list_remaining_candidates` from
+  `evidence_envelope.next_actions` in the same approved context. Its parameters
+  keep the original frequency cutoff, phenotype terms and quality thresholds.
 - `gencc`, `hpo`, and `gnomad-gene-constraint` are optional. When one is not
   installed, `coverage.libraries` marks it `missing` and the rows lack that
   field; the missing field says nothing about the gene.
@@ -4922,16 +5028,24 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
   citation, DOI) and, within it, ClinVar pathogenic and likely pathogenic
   variants under each gene's `reporting_rule`: one copy, two copies,
   truncating variants only (TTN), or HFE p.C282Y in two copies.
+- Each gene counts an allele once. When one allele occurs under several
+  genes, each finding uses a record for that gene that meets its own rule.
+  The genotype is shared across those findings.
 - `findings` lists the listed variants this genome carries, each with its
   ClinVar evidence, genotype, and `acmg_reporting_fit`:
   `meets_reporting_rule`, `two_variants_in_gene_phase_unknown`,
-  `single_copy_carrier_below_reporting_rule`, or `zygosity_unresolved`.
+  `single_copy_carrier_below_reporting_rule`, or
+  `reporting_rule_unresolved_for_ploidy`. A non-diploid observation can
+  establish the presence of the allele while leaving a two-copy rule
+  unresolved. `unresolved_matches` retains calls that could not establish
+  presence, with the reason for each.
 - `genes` has one row per listed gene with `screen_state`,
   `listed_clinvar_variant_count`, `assessed_variant_count`,
   `not_assessed_variant_count`, and `not_assessed_reasons`. A listed variant is
   assessed from a confident direct match or sufficient evidence across the
-  full reference span. A gap, overlapping variant or no-call blocks reference
-  inference. Defaults require depth ≥10 and genotype quality ≥20 where
+  full reference span. A gap, overlapping variant, incompatible reference
+  base, incompatible array probe or no-call blocks reference inference.
+  Defaults require depth ≥10 and genotype quality ≥20 where
   applicable. `limited_reference_block_depth` means otherwise qualifying
   reference blocks have a minimum of 8–9. This is an unassessed subset.
   The minimum does not measure depth at each target. Other reasons distinguish
@@ -4946,12 +5060,12 @@ pass for your reasoning; they are not an answer, and no row is "the" variant.
 ## Answering
 
 Present candidates as a short list of rows worth a closer look, each with the
-evidence that put it there and what is missing. Say "carrier" for a single
-copy in a recessive gene. Never describe two variants in one gene as affecting
-both copies unless phase is established outside Genomi. A row with a ClinVar
-pathogenic assertion, and any secondary finding, needs confirmation by a
-clinical-grade test before anyone acts on it; say so, and say it more firmly
-when `call_confidence` is not `confident`.
+evidence that put it there and what is missing. In triage, say "carrier" only
+for `single_copy_carrier_of_recessive_gene`. Never describe two variants in one
+gene as affecting both copies unless phase is established outside Genomi.
+Any ClinVar pathogenic assertion or secondary finding needs confirmation by
+a clinical-grade test before anyone acts on it. Emphasize this when
+`call_confidence` is not `confident`.
 
 When nothing is found, say what was looked at and what was not: the triage saw
 only alleles with a ClinVar record, and the screen assessed only the counted
@@ -5276,9 +5390,12 @@ and the `params` it was called with in this chat.
 ```
 
 Genomi matches the link to a call of an evidence-producing operation that
-returned evidence in this chat, for the genome this chat may read or for no
-genome, and writes the link's `input_digest` and `output_digest` itself. A
-link whose `params` match no such call is refused with
+returned evidence in this chat, either from the currently approved genome
+revision or from public sources. It writes the link's `input_digest` and
+`output_digest` itself. After a revision changes, run a private operation
+again before citing its result in a new entry. For repeated calls with
+identical parameters, the newest eligible result determines whether the
+link is public or private. A link whose `params` match no such call is refused with
 `evidence_link_call_not_completed_in_this_session`. Call the operation, then
 link it. A call that was blocked, or whose `finding_state` is `not_assessed`,
 returned no evidence to link.
@@ -5312,6 +5429,19 @@ recorded as `supported`.
 
 Entries in a genome's journal carry `genome_snapshot`, the snapshot of the
 genome index they were written against, and whether it is still current.
+An upgrade that only reorganizes records preserves their standing. When an
+upgrade corrects sample measurements, earlier findings and notes with
+private evidence need review. Citations carry that review forward. Independent
+reports and plans remain usable. The original decisions and links stay in
+the journal. Each private result retains the revision it read, including a
+result added to a note later. A note can belong to the active revision and
+still show `private_evidence_from_different_snapshot` for a later attachment.
+An older result with no record of the revision it read carries
+`private_evidence_snapshot_unverified` in either journal. A current entry
+alone cannot verify that result. Check `review_reasons` before relying on it.
+For new decisions, run the call
+again and write a new finding if the prior result came from a different
+revision or an older journal lacks the revision for that result.
 
 A genome's journal can follow an encrypted index transfer to another
 computer. `active_genome_index.export_transfer` seals it beside the index
@@ -5326,7 +5456,9 @@ the other computer are kept as pointers, returned with `host_supplied` and
 `recorded_on_another_computer` in `linked_payload`. A carried `supported`
 entry is listed for review with
 `supported_on_evidence_not_recorded_on_this_computer` until a call completed
-on this computer is linked to it.
+on this computer is linked to it. When replacing an index on the original
+computer, Genomi retains its local receipt if the returning reference,
+entry and recorded result match. Other computers' calls remain pointers.
 
 When the person's own source file changes and is parsed again, or an index is
 extended with more of their files, `genomi.parse_source` reports
