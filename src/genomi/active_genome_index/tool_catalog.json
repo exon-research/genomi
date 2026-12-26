@@ -183,7 +183,7 @@
     "active_genome_index.query_records": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Retrieve indexed VCF or gVCF genotypes across intervals, including filtered records, phase sets, allele counts and optional BED coverage.",
+      "description": "Query unfiltered VCF or gVCF observations across genomic intervals. Retrieve indexed records with genotypes, phase sets, allele counts and optional BED coverage.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1484,7 +1484,7 @@
     "active_genome_index.inspect_reads": {
       "capability": "active-genome-index",
       "namespace": "active_genome_index",
-      "description": "Inspect retained target reads, exceptional read starts or archived BAM/CRAM alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
+      "description": "Inspect retained target reads, bounded exceptional read starts, or archived BAM/CRAM alignments over up to 1,000 bases. Use region 'unmapped' for unplaced examples.",
       "input_schema": {
         "type": "object",
         "x_genomi_property_groups": [

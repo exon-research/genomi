@@ -374,7 +374,7 @@
     "genomi.list_resources": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "Discover genome analysis tools by input, method or source. Browse public resources and inspect individual definitions without reading genome data.",
+      "description": "List public resources, search the genome analysis tool catalog by input, method or source, or inspect definitions and focused skills without reading genome data.",
       "input_schema": {
         "type": "object",
         "properties": {

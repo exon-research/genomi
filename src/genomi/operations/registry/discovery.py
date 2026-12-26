@@ -49,7 +49,12 @@ def capability_index() -> JsonObject:
 def _input_labels(schema: JsonObject) -> Iterator[str]:
     """Public names, documented meanings and literal choices of a parameter."""
     yield schema.get("description", "")
-    yield from (item for item in schema.get("enum", []) if isinstance(item, str))
+    yield from schema.get("required", [])
+    choices = schema.get("enum", [])
+    # Directory selectors are addresses, not scientific inputs. Including
+    # them would make the catalog itself match every subject it lists.
+    if choices not in (CAPABILITY_ORDER, NAMESPACE_ORDER):
+        yield from (item for item in choices if isinstance(item, str))
     if isinstance(schema.get("const"), str):
         yield schema["const"]
     for name, prop in schema.get("properties", {}).items():
@@ -64,7 +69,8 @@ def _input_labels(schema: JsonObject) -> Iterator[str]:
 
 def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
     meta = tool["annotations"]
-    header = " ".join((tool["name"], tool["title"], meta["toolCapability"], tool["description"]))
+    title = tool["title"].removeprefix("Using Genomi to ")
+    header = " ".join((tool["name"], title, meta["toolCapability"], tool["description"]))
     remaining = {term for term in terms if term not in header.casefold()}
     if not remaining:
         return {}

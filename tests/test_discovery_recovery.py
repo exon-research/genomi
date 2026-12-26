@@ -164,10 +164,14 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             record = hit["active_genome_index.classify_region_callability"]
             self.assertIn("min_depth", record["matching_parameters"])
             self.assertTrue(record["description"])
-            self.assertIn("active_genome_index.query_records", search("sample records"))
+            for query in ("sample records", "genomic intervals", "unfiltered gVCF observations", "phase sets"):
+                self.assertIn("active_genome_index.query_records", search(query))
+            self.assertIn("genomi.list_resources", search("focused skills"))
             self.assertIn("active_genome_index.inspect_reads", search("BAM reads"))
             self.assertTrue(search("append_entry")["journal.append_entry"]["direct_only"])
             self.assertEqual(search("overlap no_such_parameter_42"), {})
+            self.assertEqual(search("clinvar gwas"), {})
+            self.assertLess(len(search("using")), len(OPERATIONS) // 2)
             broad = search(".")
             self.assertEqual(list(broad), sorted(op.name for op in OPERATIONS))
             self.assertLess(len(json.dumps(broad).encode()), 12_000)
@@ -221,6 +225,8 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                  "matching_parameters", "source"),
                 ("MSigDB Hallmark", "pathway.retrieve_members",
                  "matching_parameters", "source"),
+                ("support_spans", "phenotype.compare_disease_evidence",
+                 "matching_parameters", "source_records"),
                 ("openFDA", "research.fetch_source_records",
                  "matching_parameters", "source"),
                 ("VCF confidence", "active_genome_index.query_records",
