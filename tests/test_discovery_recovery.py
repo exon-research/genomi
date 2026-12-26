@@ -26,6 +26,11 @@ def _call(name: str, arguments: dict, *, failed: bool = True) -> dict:
     return json.loads(result["content"][0]["text"])
 
 
+def search(text: str) -> dict:
+    result = _call("genomi.list_resources", {"tools": {"match": text}}, failed=False)
+    return result["toolset_disclosure"]["operation_matches"]
+
+
 class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -169,10 +174,6 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             inventory.assert_not_called()
 
     def test_literal_catalog_search_preserves_every_match_and_dispatch_scope(self):
-        def search(text):
-            result = _call("genomi.list_resources", {"tools": {"match": text}}, failed=False)
-            return result["toolset_disclosure"]["operation_matches"]
-
         with (
             mock.patch("genomi.runtime.resources.list_resources") as inventory,
             mock.patch.object(background_jobs, "start_operation_job") as worker,
@@ -198,6 +199,50 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             self.assertLess(len(json.dumps(broad).encode()), 12_000)
             worker.assert_not_called()
             inventory.assert_not_called()
+
+    def test_empty_search_recovers_regular_forms_only_from_public_words(self):
+        with (
+            mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1"),
+            mock.patch("genomi.runtime.resources.list_resources") as inventory,
+            mock.patch("genomi.runtime.skill_assets.skill_document_path") as assets,
+            mock.patch.object(background_jobs, "start_operation_job") as worker,
+        ):
+            for query, name, forms in (
+                ("allele frequencies", "gnomad.fetch_population_frequency", {"frequencies": "frequency"}),
+                ("Pathways", "pathway.retrieve_members", {"pathways": "pathway"}),
+                ("publication study", "research.fetch_source_records", {"study": "studies"}),
+                ("alleles frequencies", "gnomad.fetch_population_frequency",
+                 {"alleles": "allele", "frequencies": "frequency"}),
+            ):
+                with self.subTest(query=query):
+                    record = search(query)[name]
+                    self.assertEqual(record["matching_word_forms"], forms)
+                    for word in forms.values():
+                        self.assertIn(word, record["description"] + record.get("title", ""))
+            self.assertTrue(search("publication study")["research.fetch_source_records"]["direct_only"])
+            inventory.assert_not_called()
+            assets.assert_not_called()
+            worker.assert_not_called()
+
+    def test_word_forms_respect_literal_priority_and_identifier_boundaries(self):
+        subset = [
+            op for op in OPERATIONS if op.name in ("ancestry.project_pca", "prs.calculate_score")
+        ]
+        with mock.patch("genomi.operations.registry.table.OPERATIONS", subset):
+            self.assertEqual(set(search("sample")), {op.name for op in subset})
+            self.assertEqual(list(search("samples")), ["prs.calculate_score"])
+
+        # The parameter max_population_frequency is a literal match only.
+        parameters = search("allele frequency")["rare_variants.triage_candidates"]["matching_parameters"]
+        self.assertIn("max_population_frequency", parameters)
+        self.assertEqual(list(search("allele frequencies")), ["gnomad.fetch_population_frequency"])
+        for query in (
+            "allele frequencies no_such_field", "pathways mismatch", "frequencys",
+            "max_population_frequencies", "nearest_reference_group", "gnomad.fetch_population_frequencies",
+            "gnomads", "gnomADs", "genomis", "CPICs", "rs429358s", "CYP2D6s", "PATHWAYS",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(search(query), {})
 
     def test_schema_only_hosts_see_the_discovery_selectors_and_can_recover(self):
         result = _request("tools/list")["result"]

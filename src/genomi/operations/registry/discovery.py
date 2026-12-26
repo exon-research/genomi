@@ -1,12 +1,13 @@
 """Catalog-backed discovery and correction of public identifiers.
 
-Literal matches support discovery and recovery. Only exact names and filters
+Keyword matches support discovery and recovery. Only exact names and filters
 may dispatch an operation or expand its skill documents.
 """
 
 from __future__ import annotations
 
 import difflib
+import re
 from collections.abc import Iterator
 
 from ...runtime import skill_assets
@@ -67,12 +68,12 @@ def _input_labels(schema: JsonObject) -> Iterator[str]:
             yield from _input_labels(child)
 
 
-def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
+def _match_contract(tool: JsonObject, terms: set[str]) -> tuple[JsonObject, set[str]]:
     meta = tool["annotations"]
     header = " ".join((tool["name"], meta["toolCapability"], tool["description"]))
     remaining = {term for term in terms if term not in header.casefold()}
     if not remaining:
-        return {}
+        return {}, set()
 
     # Return the top-level argument the caller can actually pass. Source
     # identifiers come from declarations, never the local inventory.
@@ -93,29 +94,73 @@ def _match_contract(tool: JsonObject, terms: set[str]) -> JsonObject | None:
         if output.casefold() in remaining:
             found.setdefault("matching_outputs", []).append(output)
             covered.add(output.casefold())
-    if missing := remaining - covered:
-        title = tool["title"].removeprefix("Using Genomi to ").casefold()
-        if not all(term in title for term in missing):
+    missing = remaining - covered
+    title = tool["title"].removeprefix("Using Genomi to ").casefold()
+    if hits := {term for term in missing if term in title}:
+        found["title"] = tool["title"]
+        missing -= hits
+    return found, missing
+
+
+# Keep title/description prose separate from acronyms, symbols, snake_case
+# fields and dotted operation names. A sentence-ending period is fine.
+_PROSE_WORD = re.compile(r"(?<!\.)\b[a-z]{4,}\b(?!\.\w)")
+
+
+def _regular_plural(word: str) -> str | None:
+    """Conservative spelling rules for ordinary words, without stemming."""
+    # Avoid already-plural forms and changing adjectives into disciplines.
+    if word.endswith(("s", "ic")):
+        return None
+    if word.endswith("y") and word[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    return word + ("es" if word.endswith(("x", "ch", "sh")) else "s")
+
+
+def _word_forms(tool: JsonObject, missing: set[str]) -> JsonObject | None:
+    """Require one whole prose word per term. Never rewrite a catalog address."""
+    description = set(_PROSE_WORD.findall(tool["description"]))
+    title = tool["title"].removeprefix("Using Genomi to ")
+    words = description | set(_PROSE_WORD.findall(title))
+    forms = {}
+    for term in sorted(missing):
+        plural = _regular_plural(term)
+        alternatives = {word for word in words if word == plural or _regular_plural(word) == term}
+        if len(alternatives) != 1:
             return None
+        forms[term] = alternatives.pop()
+    found: JsonObject = {"matching_word_forms": forms}
+    if not description.issuperset(forms.values()):
         found["title"] = tool["title"]
     return found
 
 
 def match_operations(operations: list[Operation], query: str) -> JsonObject:
-    """Filter public definitions literally. No execution, ranking or skill reads."""
+    """Prefer all literal matches. Only recover word forms on an empty search."""
     terms = set(query.casefold().split())
+    literal_only = {t.casefold() for t in query.split() if not re.fullmatch(r"[A-Za-z][a-z]{3,}", t)}
     matches = {}
+    candidates = []
     for op in sorted(operations, key=lambda item: item.name):
-        reasons = _match_contract(op.tool_definition(), terms)
-        if reasons is None:
+        tool = op.tool_definition()
+        reasons, missing = _match_contract(tool, terms)
+        if missing and (matches or missing & literal_only):
             continue
         capability = _operation_capability(op)
-        matches[op.name] = {
+        record = {
             "capability": capability,
             "description": op.description or "",
             **({"direct_only": True} if capability in DIRECT_CAPABILITIES else {}),
             **reasons,
         }
+        if missing:
+            candidates.append((tool, missing, record))
+        else:
+            matches[op.name] = record
+    if not matches:
+        for tool, missing, record in candidates:
+            if forms := _word_forms(tool, missing):
+                matches[tool["name"]] = {**record, **forms}
     # Never truncate or rank the set. Broad searches act as a directory.
     if len(matches) > 12:
         for item in matches.values():
