@@ -198,7 +198,11 @@ class ScreenGeneTests(unittest.TestCase):
         self.assertEqual(result["source_records"][0]["source_type"], "DepMap CRISPR screen")
 
     def test_a_source_without_its_access_setting_is_reported_as_not_configured(self) -> None:
-        with mock.patch.dict("os.environ", {}, clear=True):
+        # Clearing HOME as well as access settings would open the real user's
+        # default session. Keep the operation in a disposable local context.
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(
+            "os.environ", {"HOME": home, "GENOMI_HOME": home}, clear=True,
+        ):
             result = call_operation(
                 "functional_genomics.retrieve_perturbation_records",
                 {"context": "A549 CRISPR dependency", "genes": ["EGFR", "MYC"], "perturbation_sources": ["depmap"]},
