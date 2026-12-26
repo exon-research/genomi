@@ -101,3 +101,4 @@ A changed sample revision can also affect matches.
 **Example prompts**: What changed for me since last time? Did the new ClinVar release reclassify any of my variants? Is anything I carry newly pathogenic?
 
 **Result semantics**: Read `comparison_state` first. Only `changes_found` and `no_changes_found` are comparisons between two readings; `library_unchanged_since_snapshot` and `no_earlier_snapshot` mean no comparison was possible yet.
+

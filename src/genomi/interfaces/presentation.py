@@ -29,7 +29,6 @@ MAX_LIST_ITEMS = 25
 MAX_SCALAR_LIST_ITEMS = 200
 # Depth of a list held directly by the result (1) or by one of its top-level objects (2).
 _RECORD_LIST_DEPTH = 2
-CLINVAR_SCAN_TABLE_ROWS = 72
 _EMBEDDED_LOCAL_PATH_RE = re.compile(
     r"(?P<prefix>^|[\s=([{'\"`])"
     r"(?P<path>\$GENOMI_HOME/[^\s,;)'\"`]+|~/[^\s,;)'\"`]+|/(?=[^/\s,;)'\"`]+/)[^\s,;)'\"`]+)"
@@ -331,8 +330,8 @@ def _fields_beyond_matrix_row(entry: JsonObject, rows: dict[str, JsonObject]) ->
 def _present_clinvar_scan(result: JsonObject) -> JsonObject:
     if "candidates_by_evidence_group" not in result:
         return _present_generic("clinvar.scan_candidates", result)
-    payload = _select(result, ("evidence_envelope", "defaults_applied", "selection", "rule_set_version", "next_actions"))
-    payload.update(inventory_table(result, row_budget=CLINVAR_SCAN_TABLE_ROWS))
+    payload = _select(result, ("evidence_envelope", "defaults_applied", "rule_set_version"))
+    payload.update(inventory_table(result))
     # The groups have already been bounded, including single-group deep dives.
     groups = payload.pop("candidates_by_evidence_group")
     presented = _present_generic("clinvar.scan_candidates", payload)

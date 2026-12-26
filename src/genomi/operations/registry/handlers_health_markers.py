@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
+from ...capabilities.clinvar.inventory import REVIEW_ROWS
 from ...capabilities.health_markers import catalog as health_marker_catalog
 from ...capabilities.health_markers import measurement_catalog, measurement_intake, measurement_pairing
 from ...capabilities.health_markers import operations as health_marker_operations
@@ -35,7 +36,7 @@ def _health_markers_review_genome(params: JsonObject) -> JsonObject:
     )
     # Do not materialize matches or request a library for a suspect assembly.
     mismatch = markers["evidence_envelope"]["observations"].get("markers_read_at_other_build_coordinates")
-    scan = None if mismatch else scan_agi_candidates(agi_reader, {"genome_build": build})
+    scan = None if mismatch else scan_agi_candidates(agi_reader, {"genome_build": build}, row_budget=REVIEW_ROWS)
     return genome_review(
         markers, scan, agi_snapshot_id=agi_reader.verified_snapshot_id, agi_callset_scope=agi_reader.callset_scope(),
     )

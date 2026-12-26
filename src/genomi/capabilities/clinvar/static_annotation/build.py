@@ -522,6 +522,7 @@ def scan_static_candidates(
     genome_build: str = "GRCh38",
     evidence_groups: list[str] | None = None,
     expected_agi_snapshot_id: str | None = None,
+    complete_group_rows: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     from ._helpers import _evidence_from_matches
@@ -536,6 +537,7 @@ def scan_static_candidates(
             genome_build=genome_build,
             evidence_groups=evidence_groups,
             expected_agi_snapshot_id=expected_agi_snapshot_id,
+            complete_group_rows=complete_group_rows,
             force=force,
         ),
         "research",

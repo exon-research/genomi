@@ -78,7 +78,7 @@
     "clinvar.scan_candidates": {
       "capability": "clinvar",
       "namespace": "clinvar",
-      "description": "Build deterministic ClinVar variant evidence inventory and review groups from materialized matches.",
+      "description": "Page through the grouped ClinVar variant evidence inventory from materialized matches.",
       "input_schema": {
         "x_genomi_property_groups": [
           "genotype_quality",
@@ -97,6 +97,14 @@
           },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
+          },
+          "agi_id": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,17}-[a-f0-9]{48}$",
+            "description": "Continue with the parameters in evidence_envelope.next_actions."
           },
           "evidence_groups": {
             "type": "array",
@@ -133,6 +141,7 @@
       ],
       "context_optional": [
         "agi_path",
+        "agi_id",
         "db",
         "genome_build"
       ],

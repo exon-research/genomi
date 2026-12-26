@@ -41,10 +41,17 @@ call quality and review. `candidate_review_groups` gives counts by review type.
   prose.
 - By default, `clinvar.scan_candidates` includes P/LP, conflicting, VUS,
   risk/association/protective, drug-response, and benign ClinVar groups.
-- The emitted inventory is capped. `candidates_by_evidence_group` lists compact
-  candidate rows under each group with `selected` (candidates in the group)
-  and `emitted` (rows shown); pass `evidence_groups` to inventory one
-  group in more depth when `emitted` is below `selected`.
+- `summary.selected_candidate_variants` counts unique alleles. One allele can
+  appear in several groups. `summary.group_rows` counts those rows across the
+  selection. Each group reports its `selected` total, zero-based `offset`
+  and `emitted` count for this page.
+- To continue a scan or the health overview, use the
+  `continue_candidate_inventory` action in `evidence_envelope.next_actions`
+  with its returned parameters until `remaining` reaches zero. A group's
+  `how_to_select` starts that group from its first row. If an action lists
+  `db` in `required_params`, reuse the original local database override.
+- Restart without a cursor when changing the selection or after a change to
+  the approved genome, evidence or ClinVar release.
 - If ClinVar matches are missing, `clinvar.scan_candidates` materializes them
   from the Active Genome Index before building the candidate inventory.
 - VUS, conflicts, and low-review assertions are downgraded unless reviewed
@@ -71,7 +78,7 @@ unexamined is a host-agent failure mode.
 
 Build a deterministic candidate inventory and candidate review groups from exact ClinVar matches, materializing those matches from the Active Genome Index when needed.
 
-**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
+**Params**: `min_depth` (integer [1, 1000000] = 10); `min_genotype_quality` (integer [1, 999] = 20); `common_frequency_min` (number [0, 1] = 0.01); `rare_frequency_max` (number [0, 1] = 0.001); `agi_path` (path, session); `db` (path, session); `output` (path); `genome_build` (string, default GRCh38, session); `agi_id` (string, session); `cursor` (string); `evidence_groups` (array of clinvar_p_lp | clinvar_conflicting | clinvar_vus | clinvar_risk_association_protective | clinvar_drug_response | clinvar_benign); `force` (boolean, default false).
 
 **Use when**: Broad Active Genome Index disease or risk triage when exact ClinVar candidate inventory is needed.
 
