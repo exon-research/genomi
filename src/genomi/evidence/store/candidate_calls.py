@@ -32,7 +32,8 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
 
     calls: dict[str, Record] = {}
     for item in records:
-        observation = item["sample_variant"]
+        # Keep physical location out of evidence counts and quality ties.
+        observation = {k: v for k, v in item["sample_variant"].items() if k != "agi_record_offset"}
         key = json.dumps([observation, item["match_provenance"]], sort_keys=True)
         calls[key] = item
     if len(calls) == 1 and not issues:

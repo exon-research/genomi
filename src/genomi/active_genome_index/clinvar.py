@@ -84,6 +84,7 @@ def stage_clinvar_match_records(
             drop table if exists temp.selected_active_genome_index_records;
             create temp table selected_active_genome_index_agi_records (
                 record_rowid integer not null,
+                agi_record_offset integer not null,
                 chrom text not null,
                 chrom_sort integer,
                 pos integer not null,
@@ -137,11 +138,11 @@ def stage_clinvar_match_records(
         connection.execute(f"insert into temp.agi_info_blocks select * from {alias}.info_blocks")
         sql = f"""
             insert into temp.selected_active_genome_index_agi_records (
-                record_rowid, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
+                record_rowid, agi_record_offset, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
                 info, sample_index, sample_name, format, genotype, depth,
                 genotype_quality, record_kind, observed_alleles, genotype_filter
             )
-            select rowid, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
+            select rowid, offset, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter,
                    info, sample_index, sample_name, format, genotype, depth,
                    genotype_quality, record_kind, observed_alleles,
                    case when instr(format, 'FT') then agi_genotype_filter(format, sample) end
@@ -228,7 +229,7 @@ def selected_clinvar_match_records_cte_sql(
         return """
             with selected_records as (
                 select """ + _CLINVAR_SELECTED_RECORD_COLUMNS + """,
-                       sample_chrom_original, sample_pos_original, genotype_filter
+                       sample_chrom_original, sample_pos_original, genotype_filter, agi_record_offset
                 from temp.lifted_selected_records
             )
         """
@@ -245,7 +246,7 @@ def selected_clinvar_match_records_cte_sql(
     sql += """
             ),
             selected_records as (
-                select """ + selected_clinvar_record_columns("a") + """, s.genotype_filter
+                select """ + selected_clinvar_record_columns("a") + """, s.genotype_filter, s.agi_record_offset
                 from temp.selected_active_genome_index_records as a
                 join selected_agi_records as s
                   on s.record_rowid = a.record_rowid
@@ -297,6 +298,7 @@ def populate_lifted_clinvar_match_records_table(
         drop table if exists temp.lifted_selected_records;
         create temp table lifted_selected_records (
             record_rowid integer not null,
+            agi_record_offset integer not null,
             sample_chrom_original text not null,
             sample_pos_original integer not null,
             chrom text not null,
@@ -348,6 +350,7 @@ def populate_lifted_clinvar_match_records_table(
         insert_buffer.append(
             (
                 int(row["record_rowid"]),
+                row["agi_record_offset"],
                 sample_chrom,
                 sample_pos,
                 lifted_chrom,
@@ -378,12 +381,12 @@ def populate_lifted_clinvar_match_records_table(
         connection.executemany(
             """
             insert into temp.lifted_selected_records (
-                record_rowid, sample_chrom_original, sample_pos_original,
+                record_rowid, agi_record_offset, sample_chrom_original, sample_pos_original,
                 chrom, chrom_sort, pos, rsid, ref, alt, info, qual, filter, genotype_filter,
                 sample_index, sample_name, format, genotype, depth, genotype_quality, record_kind, observed_alleles,
                 clinvar_batch_id, clinvar_match_mode, clinvar_match_alt
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             insert_buffer,
         )
@@ -393,7 +396,7 @@ def populate_lifted_clinvar_match_records_table(
 def _clinvar_agi_records_cte_sql(*, max_records: int | None) -> str:
     sql = """
             agi_records as (
-                select """ + _CLINVAR_AGI_RECORD_COLUMNS + """, genotype_filter
+                select """ + _CLINVAR_AGI_RECORD_COLUMNS + """, genotype_filter, agi_record_offset
                 from temp.selected_active_genome_index_agi_records
                 where record_kind in ('variant_call', 'array_call')
         """

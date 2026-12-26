@@ -89,6 +89,8 @@ def _row(match: JsonObject, number: int) -> JsonObject:
     record = match["clinvar"]
     sample = match["sample_variant"]
     provenance = match["match_provenance"]
+    if type(sample.get("agi_record_offset")) is not int:
+        raise ValueError("Invalid ClinVar observation offset")
     return {
         "match_number": number,
         "clinvar": {
@@ -113,6 +115,7 @@ def _row(match: JsonObject, number: int) -> JsonObject:
             **variation_link(record),
         },
         "sample_call": {
+            "record_offset": sample["agi_record_offset"],
             **{
                 k: sample.get(k)
                 for k in ("chrom", "pos", "ref", "alt", "genotype", "depth", "genotype_quality", "filter")
@@ -233,6 +236,7 @@ def query_matches(
     return {
         "status": "completed",
         "coverage_state": "data_returned" if rows else "in_scope_empty",
+        "agi_snapshot_id": agi_snapshot_id,
         "clinvar_release": release,
         "match_records": rows,
         "page": {"offset": offset, "emitted": len(rows), "total": total, "remaining": total - stop},

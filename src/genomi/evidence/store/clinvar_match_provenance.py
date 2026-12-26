@@ -198,6 +198,7 @@ def _write_clinvar_match_rows(
             "source_format": source_format,
         }
         sample_variant: dict[str, Any] = {
+            "agi_record_offset": int(row["agi_record_offset"]),
             "chrom": row["sample_chrom"],
             "pos": int(row["sample_pos"]),
             "id": row["sample_rsid"],

@@ -541,6 +541,7 @@ def _clinvar_index_direct_select_sql(*, cross_build: bool = False) -> str:
                 r.genotype as genotype,
                 r.depth as depth,
                 r.genotype_quality as genotype_quality,
+                r.agi_record_offset,
                 r.ref as agi_record_ref,
                 r.alt as agi_record_alt,
                 r.format as agi_record_format,
