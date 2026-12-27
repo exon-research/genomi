@@ -237,9 +237,12 @@ with Callsets({"sample": "sample.vcf.gz"}, genome_build="GRCh38") as panel:
 
 Use distinct string column names. Read coordinates as text or nullable
 integers to avoid rounding. A whole float64 coordinate is accepted. Lower
-precision floating columns can lose position information and are rejected.
-Missing cells become empty fields. For example, row 2 above yields
-`missing_coordinates`. Remaining cells follow the same plain text rules as
+precision floating columns, including categorical and sparse coordinates,
+can lose position information and are rejected. If coordinate precision was
+lost before creating the frame, reload the original source.
+Missing cells become empty fields. Row 2 above yields `missing_coordinates`.
+A missing REF in a mapped allele pair produces an empty list of links.
+Remaining cells follow the same plain text rules as
 mapping inputs. Other input formats work without pandas installed.
 
 ## Compare the sequences implied by a group of calls

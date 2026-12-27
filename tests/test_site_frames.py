@@ -81,6 +81,24 @@ class TestSiteFrames(McpTrajectoryMixin, GenomiRuntimeTestCase):
                     (record,) = groups[i]["records"]
                     (link,) = record["allele_links"]
                     assert (link["sample_alt_index"], link["copies"]) == (2, 1)
+            leading = pd.DataFrame(
+                {
+                    "#label": ["alias", "literal"],
+                    "chrom": ["1", "chrchr1"],
+                    "pos": pd.Series([104, 104], dtype=pd.SparseDtype("float64", 0)),
+                }
+            )
+            retained = list(genome.join_sites(leading, genome_build="GRCh38"))
+            raw = list(panel.join_sites(leading))
+            assert [r["site"] for r in raw] == [r["site"] for r in retained]
+            for groups in [retained, [r["samples"]["S"] for r in raw]]:
+                assert [len(g["records"]) for g in groups] == [1, 0]
+            incomplete = frame.iloc[:1].assign(ref=pd.NA)
+            (a,) = genome.join_sites(incomplete, genome_build="GRCh38", columns=columns)
+            (b,) = panel.join_sites(incomplete, columns=columns)
+            for group in [a, b["samples"]["S"]]:
+                (record,) = group["records"]
+                assert record["allele_links"] == []
         pd.testing.assert_frame_equal(original, frame)
 
 
@@ -113,6 +131,19 @@ def test_no_lossy_coordinates_or_silent_column_selection(tmp_path):
         pd.DataFrame({"chrom": [1], "pos": [104.5]}),
         pd.DataFrame({"chrom": [1], "pos": [float("inf")]}),
         pd.DataFrame({"chrom": [1], "pos": pd.array([16777217], dtype="float32")}),
+        pd.DataFrame(
+            {
+                "chrom": [1],
+                "pos": pd.Series([16777217], dtype="float32").astype("category"),
+            }
+        ),
+        pd.DataFrame(
+            {
+                "chrom": [1],
+                "pos": [104],
+                "end": pd.Series([16777217], dtype=pd.SparseDtype("float32", 0)),
+            }
+        ),
         pd.DataFrame({"chrom": [1], "pos": [104], "notes": [["A", "B"]]}),
         pd.DataFrame({"chrom": [1], "pos": [104], "genome_build": ["GRCh37"]}),
     ]

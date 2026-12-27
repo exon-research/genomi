@@ -123,7 +123,7 @@ class TabixCalls(IndexedVCF):
             data = self.group(
                 label, site.chrom, site.pos, site.end, rows.pop(label), contigs
             )
-            if site.ref:
+            if site.alleles is not None:
                 for row in data["records"]:
                     row["allele_links"] = allele_links(site, row)
             yield label, data

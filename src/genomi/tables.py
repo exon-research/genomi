@@ -116,7 +116,13 @@ def _frame_rows(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> Itera
     # itertuples converts some low-precision NumPy floats to Python floats.
     # Once widened, a rounded coordinate can look like an exact integer.
     for name, dtype in zip(names, frame.dtypes, strict=True):
-        if name in coordinates and dtype.kind == "f" and dtype.itemsize < 8:
+        if name not in coordinates:
+            continue
+        if isinstance(dtype, pd.CategoricalDtype):
+            dtype = dtype.categories.dtype
+        if isinstance(dtype, pd.SparseDtype):
+            dtype = dtype.subtype
+        if dtype.kind == "f" and getattr(dtype, "itemsize", 0) < 8:
             raise ValueError("Read site coordinates as text, integers or float64 from the original source.")
     for cells in frame.itertuples(index=False, name=None):
         row = {}
@@ -149,6 +155,8 @@ def _site_rows(
             names = list(row)
             if not all(isinstance(k, str) and k for k in names):
                 raise ValueError("Site column names must be nonempty strings.")
+            if names[0].startswith("##"):
+                raise ValueError("The first site column cannot start with a metadata marker.")
             yield list(map(_cell, names))
         if row.keys() != set(names):
             raise ValueError("Each site must have the same columns.")

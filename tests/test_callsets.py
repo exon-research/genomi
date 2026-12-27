@@ -277,6 +277,27 @@ def test_mixed_alt_spans_ignore_uncalled_symbolic_alleles(tmp_path):
         ]
 
 
+def test_contig_aliases_keep_literal_names_separate(tmp_path):
+    from genomi.coordinates import chromosome_aliases, chromosome_key
+
+    for name in ("chr1", "1", "chrM", "MT", "chrchr1", "chrchrM", "chr", "chrUn_7"):
+        key = chromosome_key(name)
+        assert chromosome_key(key) == key
+        for alias in chromosome_aliases(name):
+            assert chromosome_key(alias) == key
+            assert set(chromosome_aliases(alias)) == set(chromosome_aliases(name))
+    path = indexed(
+        tmp_path, "source",
+        ["chr1 100 . A G . PASS . GT 0/1", "chrchr1 100 . G T . PASS . GT 1/1"],
+    )
+    with Callsets({"a": path}, genome_build="GRCh38") as panel:
+        for name, gt in [("chr1", "0/1"), ("1", "0/1"), ("chrchr1", "1/1")]:
+            (record,) = panel.query(name, 100)["a"]["records"]
+            assert record["genotype"] == gt
+        observed = [g["chrom"] for g in panel.iter_alleles("chrchr1", 100, 100)]
+        assert observed == ["chrchr1"]
+
+
 def test_contig_aliases_share_one_window_limit(tmp_path):
     for length in (16569, 16570):
         path = indexed(

@@ -10,15 +10,21 @@ def is_rsid(value: str) -> bool:
 def chromosome_key(chrom: str) -> str:
     """Identity for grouping aliases on one assembly. Keep the source spelling in observations."""
     bare = chrom.removeprefix("chr")
+    # A repeated prefix cannot be an alias for two different named contigs.
+    if not bare or bare.startswith("chr"):
+        return chrom
     return "MT" if bare == "M" else bare
 
 
 def chromosome_aliases(chrom: str) -> list[str]:
     """Include the original spelling first, without changing assembly or position."""
     value = str(chrom)
-    if chromosome_key(value) == "MT":
+    key = chromosome_key(value)
+    if not key or key.startswith("chr"):
+        return [value]
+    if key == "MT":
         return list(dict.fromkeys((value, "MT", "chrM", "M", "chrMT")))
-    return [value, value[3:] if value.startswith("chr") else f"chr{value}"]
+    return [value, key if key != value else f"chr{value}"]
 
 
 def trim_allele(pos: int, ref: str, alt: str) -> tuple[int, str, str] | None:

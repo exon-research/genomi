@@ -23,8 +23,7 @@ class Site(NamedTuple):
     chrom: str
     pos: int
     end: int
-    ref: str
-    alt: str
+    alleles: tuple[str, str] | None
 
 
 def _position(value: str, line: int) -> int:
@@ -89,11 +88,12 @@ class Columns:
         if not self.vcf and (
             chrom in _MISSING or pos in _MISSING or ("end" in index and fields[index["end"]] in _MISSING)
         ):
-            return Site(fields, chrom, 0, 0, "", "")
+            return Site(fields, chrom, 0, 0, None)
         if not chrom or chrom == "." or not chrom.isprintable() or " " in chrom:
             raise ValueError(f"Invalid site contig on line {line}.")
         start = _position(pos, line)
-        ref, alt = (fields[index["ref"]], fields[index["alt"]]) if "ref" in index else ("", "")
+        alleles = (fields[index["ref"]], fields[index["alt"]]) if "ref" in index else None
+        ref, alt = alleles or ("", "")
         end = start + max(1, len(ref)) - 1
         if self.vcf:
             if not ref or ref == "." or not alt:
@@ -103,7 +103,7 @@ class Columns:
             end = _position(fields[index["end"]], line)
         if end < start + max(1, len(ref)) - 1 or end > _MAX:
             raise ValueError(f"Invalid site span on line {line}.")
-        return Site(fields, chrom, start, end, ref, alt)
+        return Site(fields, chrom, start, end, alleles)
 
 
 class SiteTable:
@@ -127,11 +127,13 @@ class SiteTable:
                 text = raw.decode("utf-8").rstrip("\r\n")
                 if not text:
                     continue
-                mapped = self.mapping and self.mapping["chrom"] in text.split("\t") and "\t" in text
-                if text.startswith("#") and not text.startswith("#CHROM\t") and not mapped:
-                    metadata.append(text)
-                    continue
-                self.columns = Columns.parse(tuple(text.split("\t")), self.mapping, self.build)
+                fields = tuple(text.split("\t"))
+                if text.startswith("#") and not text.startswith("#CHROM\t"):
+                    names = self.mapping or {"chrom": "chrom", "pos": "pos"}
+                    if text.startswith("##") or names.get("chrom") not in fields or names.get("pos") not in fields:
+                        metadata.append(text)
+                        continue
+                self.columns = Columns.parse(fields, self.mapping, self.build)
                 if not self.columns.vcf and any(s.startswith("##fileformat=VCF") for s in metadata):
                     raise ValueError("Missing sites-only VCF header.")
                 check_site_build(metadata, self.build, self.columns.names)

@@ -55,11 +55,14 @@ def compatible_references(left: int, ref1: str, right: int, ref2: str) -> bool:
 
 def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
     """One link per matching ALT pair. A link by itself says nothing about carriage."""
+    if site.alleles is None:
+        return []
+    ref, alt = site.alleles
     left, right = site.pos, row["pos"]
-    ref1, ref2 = site.ref.upper(), (row["ref"] or "").upper()
+    ref1, ref2 = ref.upper(), (row["ref"] or "").upper()
     if not compatible_references(left, ref1, right, ref2):
         return []
-    targets = list(literal_alleles(left, ref1, site.alt.split(",")))
+    targets = list(literal_alleles(left, ref1, alt.split(",")))
     counts = row["allele_counts"]
     links = []
     for j, sample, key in observed_alleles(row):
@@ -105,7 +108,7 @@ def join_sites(
                 elif overlaps_only:
                     continue
                 entry = record_group(span, group, mask, reason=reason)
-                if "ref" in sites.columns.names:
+                if site.alleles is not None:
                     for row in entry["records"]:
                         row["allele_links"] = allele_links(site, row)
             writer.write({
