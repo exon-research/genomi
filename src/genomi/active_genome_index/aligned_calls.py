@@ -7,7 +7,12 @@ from functools import partial
 
 import numpy as np
 
-from .genotype_matrix import GenotypeBatch, validate_field_names
+from .genotype_matrix import (
+    GenotypeBatch,
+    complete_genotypes,
+    encoded_ploidy,
+    format_projection,
+)
 from .numeric_format import NumericField, numeric_projection
 
 
@@ -64,20 +69,13 @@ class AlignedCalls:
         or ambiguous record matches and absent fields produce None. Read
         match_count to distinguish them. Comma lists keep the source order.
         """
-        shape = self._shape(shared)
-        if self.batch is None:
-            validate_field_names(names)
-            return {name: np.full(shape, None, dtype=object) for name in names}
-        raw = self.batch.fields(*names)
-        for key, values in raw.items():
-            if shared:
-                values = values[:, self.shared_columns]
-            if len(self.indices) != shape[0]:
-                dense = np.full(shape, None, dtype=object)
-                dense[self.indices] = values
-                values = dense
-            raw[key] = values
-        return raw
+        return format_projection(
+            self.batch,
+            names,
+            self._shape(shared),
+            self.indices,
+            self.shared_columns if shared else None,
+        )
 
     def numeric_fields(
         self, *names: str, shared: bool = False, max_bytes: int = 1 << 30
@@ -96,15 +94,22 @@ class AlignedCalls:
 
     def _counts(self, ploidy: bool, shared: bool) -> np.ndarray:
         out = np.full(self._shape(shared), np.nan)
-        if self.batch is not None:
+        if self.batch is not None and out.shape[1]:
             batch = self.batch
+            gt = batch.gt
+            if shared and (
+                len(self.shared_columns) != len(self.samples)
+                or not np.array_equal(self.shared_columns, np.arange(len(self.samples)))
+            ):
+                gt = gt[:, self.shared_columns]
             values = (
-                batch.ploidy
+                encoded_ploidy(gt)
                 if ploidy
-                else (batch.gt == self.alt_index[:, None, None]).sum(axis=2)
+                else (gt == self.alt_index[:, None, None]).sum(axis=2)
             )
-            resolved = np.where(batch.called, values, np.nan)
-            out[self.indices] = resolved[:, self.shared_columns] if shared else resolved
+            out[self.indices] = np.where(
+                complete_genotypes(gt, batch.alt), values, np.nan
+            )
         return out
 
     def dosage(self, *, shared: bool = False) -> np.ndarray:

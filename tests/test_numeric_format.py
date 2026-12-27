@@ -200,3 +200,40 @@ def test_invalid_file_selections(tmp_path, panel, invalid):
         with panel.arrays(workspace=tmp_path, matrices=[], numeric_fields=invalid):
             pytest.fail("accepted non-key input")
     assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_repeated_numeric_fields_preserve_missingness_across_chunks(tmp_path):
+    names = tuple(f"s{i}" for i in range(193))
+    cells = ["0/1:4,.,13", "./.:.", "1/0", "0|0:5,0", "0/0:-0,1.25,+3e2"]
+    rows = [
+        f"1 {r + 1} . C G . PASS . GT:X "
+        + " ".join(cells[(j + r) % len(cells)] for j in range(len(names)))
+        for r in range(100)
+    ]
+    vcf = indexed(tmp_path, "recurring", rows, names=names)
+    with GenotypePanel(vcf, genome_build="GRCh38") as p:
+        b = next(p.batches())
+        got = b.numeric_fields("X")["X"]
+        assert got.values.shape == (100, len(names), 3)
+        expected = np.full(got.values.shape, np.nan)
+        lengths = np.zeros(got.lengths.shape)
+        for i, j in np.ndindex(lengths.shape):
+            parts = cells[(i + j) % len(cells)].split(":")
+            if len(parts) == 2:
+                terms = parts[-1].split(",")
+                lengths[i, j] = len(terms)
+                for k, t in enumerate(terms):
+                    if t != ".":
+                        expected[i, j, k] = float(t)
+        np.testing.assert_equal(got.values, expected)
+        np.testing.assert_array_equal(np.signbit(got.values), np.signbit(expected))
+        np.testing.assert_equal(got.lengths, lengths)
+
+
+@pytest.mark.parametrize("token", ["?", "1e-990", "9007199254740993", "1,3,,4"])
+def test_rare_invalid_values_in_repetitive_field_still_raise(tmp_path, token):
+    row = "1 3 . G T . PASS . GT:X" + " 0/1:10" * 129 + " 0/1:" + token
+    vcf = indexed(tmp_path, "late", [row], names=tuple(f"c{i}" for i in range(130)))
+    with GenotypePanel(vcf, genome_build="GRCh38") as p:
+        with pytest.raises(ValueError, match="FORMAT/X"):
+            next(p.batches()).numeric_fields("X")

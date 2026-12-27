@@ -67,20 +67,44 @@ def _value(token: str, name: str) -> float:
     return value
 
 
+def _decode(name: str, texts, rows: np.ndarray, lengths: np.ndarray) -> None:
+    for i, text in enumerate(texts):
+        if text is not None:
+            parts = text.split(",")
+            if len(parts) > rows.shape[1]:
+                raise ValueError("Panel FORMAT width changed between passes.")
+            lengths[i] = len(parts)
+            for j, token in enumerate(parts):
+                rows[i, j] = _value(token, name)
+
+
 def decode_numeric(name: str, raw: np.ndarray, width: int) -> NumericField:
-    """Decode only the supplied columns. Never fill missing values with zero."""
+    """Validate each distinct cell once per chunk when values recur often."""
     values = np.full((*raw.shape, width), np.nan, dtype="<f8")
     lengths = np.zeros(raw.shape, dtype="<u4")
     rows = values.reshape(raw.size, width)
     flat = lengths.ravel()
-    for i, text in enumerate(raw.flat):
-        if text is not None:
-            parts = text.split(",")
-            if len(parts) > width:
-                raise ValueError("Panel FORMAT width changed between passes.")
-            flat[i] = len(parts)
-            for j, token in enumerate(parts):
-                rows[i, j] = _value(token, name)
+    texts = raw.ravel()
+    # Bound scratch for wide lists. Keys and converted values stay local
+    # to this call and this source, including dots and omitted components.
+    step = max(1, min(16384, (1 << 20) // numeric_size(1, width)))
+    for offset in range(0, raw.size, step):
+        section = slice(offset, offset + step)
+        cells = texts[section]
+        if len(cells) >= 64:
+            keys = dict.fromkeys(cells)
+            if len(keys) * 2 < len(cells):
+                codes = {key: i for i, key in enumerate(keys)}
+                idx = np.fromiter(
+                    map(codes.__getitem__, cells), dtype=np.intp, count=len(cells)
+                )
+                table = np.full((len(keys), width), np.nan, dtype="<f8")
+                sizes = np.zeros(len(keys), dtype="<u4")
+                _decode(name, keys, table, sizes)
+                rows[section] = table[idx]
+                flat[section] = sizes[idx]
+                continue
+        _decode(name, cells, rows[section], flat[section])
     return NumericField(values, lengths)
 
 

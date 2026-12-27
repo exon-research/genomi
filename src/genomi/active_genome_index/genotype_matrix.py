@@ -53,28 +53,12 @@ class GenotypeBatch:
     @property
     def ploidy(self) -> np.ndarray:
         """Encoded GT slots, including dots. Zero if GT is absent."""
-        if self.gt.shape[2] == 2:
-            return np.add(
-                self.gt[:, :, 0] != _PAD, self.gt[:, :, 1] != _PAD, dtype=np.intp
-            )
-        return (self.gt != _PAD).sum(axis=2)
+        return encoded_ploidy(self.gt)
 
     @property
     def called(self) -> np.ndarray:
         """Resolved GT at any ploidy, independent of FILTER and FORMAT/FT."""
-        complete = self.gt[:, :, 0] >= 0
-        if self.gt.shape[2] == 2:
-            complete &= self.gt[:, :, 1] != _MISSING
-        else:
-            complete &= ~(self.gt == _MISSING).any(axis=2)
-        # A gVCF placeholder preserves the raw ALT index but cannot establish
-        # a particular allele. Match the single-sample observation policy.
-        for i, alt in enumerate(self.alt):
-            if "<" in alt:
-                for ix, token in enumerate(alt.split(","), 1):
-                    if is_non_ref_placeholder(token):
-                        complete[i] &= ~(self.gt[i] == ix).any(axis=1)
-        return complete
+        return complete_genotypes(self.gt, self.alt)
 
     @property
     def phased(self) -> np.ndarray:
@@ -145,32 +129,69 @@ class GenotypeBatch:
         values = batch.fields("DP", "AD")
         print(values["DP"], values["AD"])
         """
-        validate_field_names(names)
-        result = {
-            name: np.full(self.gt.shape[:2], None, dtype=object) for name in names
-        }
-        # FORMAT can change between adjacent records. Reuse the column map
-        # within this call only. Never cache sample text across batches.
-        layouts = {}
-        single = len(self.samples) == 1
-        for i, (fmt, raw) in enumerate(zip(self.formats, self._values, strict=True)):
-            if fmt not in layouts:
-                columns = [
-                    (k, result[key])
-                    for k, key in enumerate(format_keys(fmt))
-                    if key in result
-                ]
-                layouts[fmt] = columns, columns[-1][0] + 1 if columns else 0
-            columns, limit = layouts[fmt]
-            if not columns:
-                continue
-            for j, sample in enumerate((raw,) if single else raw.split("\t")):
-                cells = sample.split(":", limit)
-                for k, target in columns:
-                    if k >= len(cells):
-                        break
-                    target[i, j] = cells[k]
+        return format_projection(self, names, self.gt.shape[:2])
+
+
+def encoded_ploidy(gt: np.ndarray) -> np.ndarray:
+    if gt.shape[2] == 2:
+        return np.add(gt[:, :, 0] != _PAD, gt[:, :, 1] != _PAD, dtype=np.intp)
+    return (gt != _PAD).sum(axis=2)
+
+
+def complete_genotypes(gt: np.ndarray, alts: np.ndarray) -> np.ndarray:
+    complete = gt[:, :, 0] >= 0
+    if gt.shape[2] == 2:
+        complete &= gt[:, :, 1] != _MISSING
+    else:
+        complete &= ~(gt == _MISSING).any(axis=2)
+    # A gVCF placeholder preserves the raw ALT index but cannot establish
+    # a particular allele. Match the single-sample observation policy.
+    for i, alt in enumerate(alts):
+        if "<" in alt:
+            for ix, token in enumerate(alt.split(","), 1):
+                if is_non_ref_placeholder(token):
+                    complete[i] &= ~(gt[i] == ix).any(axis=1)
+    return complete
+
+
+def format_projection(
+    batch: GenotypeBatch | None,
+    names: tuple[str, ...],
+    shape: tuple[int, int],
+    rows: np.ndarray | None = None,
+    take: np.ndarray | None = None,
+) -> dict[str, np.ndarray]:
+    """Read only selected FORMAT cells and place them on the requested axes."""
+    validate_field_names(names)
+    result = {name: np.full(shape, None, dtype=object) for name in names}
+    if batch is None or not shape[1]:
         return result
+    # FORMAT can change between adjacent records. Reuse the column map
+    # within this call only. Never cache sample text across batches.
+    layouts = {}
+    single = len(batch.samples) == 1
+    selected = None if take is None else take.tolist()
+    for i, (fmt, raw) in enumerate(zip(batch.formats, batch._values, strict=True)):
+        if fmt not in layouts:
+            columns = [
+                (k, result[key])
+                for k, key in enumerate(format_keys(fmt))
+                if key in result
+            ]
+            layouts[fmt] = columns, columns[-1][0] + 1 if columns else 0
+        columns, limit = layouts[fmt]
+        if not columns:
+            continue
+        row = i if rows is None else int(rows[i])
+        samples = (raw,) if single else raw.split("\t")
+        wanted = samples if selected is None else map(samples.__getitem__, selected)
+        for j, sample in enumerate(wanted):
+            cells = sample.split(":", limit)
+            for k, target in columns:
+                if k >= len(cells):
+                    break
+                target[row, j] = cells[k]
+    return result
 
 
 def validate_field_names(names: tuple[str, ...]) -> None:

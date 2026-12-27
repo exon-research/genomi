@@ -130,3 +130,29 @@ def test_empty_column_intersection_preserves_rows(tmp_path):
             assert x.fields("DP", shared=True)["DP"].shape == (1, 0)
             assert x.numeric_fields("DP", shared=True)["DP"].values.shape == (1, 0, 1)
             assert x.numeric_fields("DP")["DP"].values[0, 0, 0] == 9
+
+
+def test_projection_limits_validation_to_requested_shared_fields(tmp_path):
+    clean = indexed(
+        tmp_path, "core", ["1 1 . A T . PASS . GT:X 1/1:32 0/1:31"], names=("y", "z")
+    )
+    wide = indexed(
+        tmp_path,
+        "mixed",
+        ["1 1 . A T,<NON_REF> . PASS . GT:X 1:21 0/1/2:bad 0/2:22 0:bad"],
+        names=("z", "a", "y", "x"),
+    )
+    with (
+        GenotypePanel(clean, genome_build="GRCh38") as one,
+        GenotypePanel(wide, genome_build="GRCh38") as many,
+    ):
+        (b,) = GenotypePanel.align({"one": one, "many": many}, "1")
+        a = b["many"]
+        np.testing.assert_equal(a.dosage(shared=True), [[np.nan, 1]])
+        np.testing.assert_equal(a.called_ploidy(shared=True), [[np.nan, 1]])
+        np.testing.assert_equal(
+            a.numeric_fields("X", shared=True, max_bytes=24)["X"].values, [[[22], [21]]]
+        )
+        assert a.fields("X", shared=True)["X"].tolist() == [["22", "21"]]
+        with pytest.raises(ValueError, match="FORMAT/X"):
+            a.numeric_fields("X")
