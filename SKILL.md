@@ -7,24 +7,21 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 ## Local Python
 
-Use only files authorized this session. Try `import genomi` and
-`help(genomi.Callsets)` for examples.
+Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
 
-- `Callsets.base_calls` joins indexed VCFs, gVCFs and BED masks into flat
-  rows for pandas. Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
-- `GenotypePanel.batches` streams multi-sample genotypes into NumPy.
-  `phase_blocks` links reported copies. `align` joins samples and ALTs across
-  files, with `allele_field` for depths. `arrays` shares matrices.
+- `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
+  Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
+- `GenotypePanel.batches` streams NumPy genotypes. `phase_blocks` links
+  copies. `align` joins samples and ALTs with `allele_field` for depths.
+  `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
-
-`GenomeTables` reads the approved genome. `query_matches` exports
-ClinVar rows with optional INFO fields. `match_calls` retrieves the
-original FORMAT values. Pass a shared session's call function when
-using a host. Local readers do not inherit MCP access or select a genome.
+- `GenomeTables` reads an approved genome. `query_matches` selects ClinVar
+  INFO and `match_calls` adds FORMAT. Pass the host call function to share
+  its session. Local readers do not select a genome or inherit MCP access.
 
 ## Call tools
 
-Call default tools directly. Discover focused tools with `genomi.list_resources`.
+Discover focused tools with `genomi.list_resources`.
 
 - `{"tools":{"match":"overlap"}}` matches all terms in tool metadata,
   inputs, sources and output IDs. Try `BAM` or `CPIC`. Check
@@ -32,9 +29,9 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
   `{"tools":{"match":"python"}}` lists `python_matches` for local Python
   only, separate from `operation_matches`.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
-  definition and focused skill for a known name. Read it before dispatch.
+  definition and skill. Read before dispatch.
 - `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`
-  inspects 2–8 distinct exact names in order and returns each skill once.
+  takes 2–8 distinct names in order and returns each skill once.
 - `{"tools":{}}` lists capabilities. Select one with `{"tools":{"capability":"ancestry"}}`
   for all definitions and guidance. MCP `tools/list` also supports exact selectors.
 

@@ -1200,24 +1200,21 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 ## Local Python
 
-Use only files authorized this session. Try `import genomi` and
-`help(genomi.Callsets)` for examples.
+Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
 
-- `Callsets.base_calls` joins indexed VCFs, gVCFs and BED masks into flat
-  rows for pandas. Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
-- `GenotypePanel.batches` streams multi-sample genotypes into NumPy.
-  `phase_blocks` links reported copies. `align` joins samples and ALTs across
-  files, with `allele_field` for depths. `arrays` shares matrices.
+- `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
+  Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
+- `GenotypePanel.batches` streams NumPy genotypes. `phase_blocks` links
+  copies. `align` joins samples and ALTs with `allele_field` for depths.
+  `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
-
-`GenomeTables` reads the approved genome. `query_matches` exports
-ClinVar rows with optional INFO fields. `match_calls` retrieves the
-original FORMAT values. Pass a shared session's call function when
-using a host. Local readers do not inherit MCP access or select a genome.
+- `GenomeTables` reads an approved genome. `query_matches` selects ClinVar
+  INFO and `match_calls` adds FORMAT. Pass the host call function to share
+  its session. Local readers do not select a genome or inherit MCP access.
 
 ## Call tools
 
-Call default tools directly. Discover focused tools with `genomi.list_resources`.
+Discover focused tools with `genomi.list_resources`.
 
 - `{"tools":{"match":"overlap"}}` matches all terms in tool metadata,
   inputs, sources and output IDs. Try `BAM` or `CPIC`. Check
@@ -1225,9 +1222,9 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
   `{"tools":{"match":"python"}}` lists `python_matches` for local Python
   only, separate from `operation_matches`.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
-  definition and focused skill for a known name. Read it before dispatch.
+  definition and skill. Read before dispatch.
 - `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`
-  inspects 2–8 distinct exact names in order and returns each skill once.
+  takes 2–8 distinct names in order and returns each skill once.
 - `{"tools":{}}` lists capabilities. Select one with `{"tools":{"capability":"ancestry"}}`
   for all definitions and guidance. MCP `tools/list` also supports exact selectors.
 
@@ -3263,24 +3260,21 @@ mutating: true
 
 # ClinVar Evidence
 
-Investigate labels in a person's approved genome. Use
-`clinvar.query_matches` for source rows, `clinvar.scan_candidates` for
-grouped triage and `health_markers.review_genome` for a combined first pass.
-See `skills/conventions/evidence-quality.md`.
+Use `clinvar.query_matches` for records, `clinvar.scan_candidates` for
+groups or `health_markers.review_genome` for an overview. See
+`skills/conventions/evidence-quality.md`.
 
 ## Contract
 
-Matching requires an approved Active Genome Index and a local
-`clinvar-grch38` or `clinvar-grch37` library. If `requires_library_install`,
-explain the gap and ask before installing. Queries and scans materialize
-missing matches. For stale evidence, use the `refresh_genome_matches`
-action with the approved `agi_id` and build. Resolve one profile at a time.
-Matching retries pending cleanup. `clinvar_compaction.reclaimed_bytes`
-counts space recovered.
+Use one approved Active Genome Index and local `clinvar-grch38` or
+`clinvar-grch37`. For `requires_library_install`, explain and ask first.
+Queries and scans build missing matches. Refresh stale results with
+`refresh_genome_matches`, approved `agi_id` and build. Matches retry
+cleanup. `clinvar_compaction.reclaimed_bytes` tracks recovered space.
 
-Read `evidence_envelope.next_actions` for continuations. Pass the supplied
-parameters unchanged and reuse a custom `db` if listed in `required_params`.
-Restart without a cursor when changing the genome, selection or release.
+Follow `evidence_envelope.next_actions` unchanged, adding the custom
+`db` if in `required_params`. Drop cursors on genome, selection or
+release changes.
 
 ## Tools
 
@@ -3298,41 +3292,35 @@ repeated observations and unclassified records.
 
 **Params**: `agi_id` (string, session); `agi_path` (path, session); `db` (path, session); `genome_build` (string, default auto, session); `genes` (array of string); `condition_terms` (array of string); `condition_ids` (array of string); `variation_ids` (array of string); `rsids` (array of string); `info_fields` (array of string); `output` (string); `include_trimmed_sample_alleles` (boolean, default false); `cursor` (string).
 
-In a `genomi.tables.GenomeTables` block, `genome.query_matches(**filters)`
-iterates the full selection. See `table.result` for release and scope.
+In a `genomi.GenomeTables` block, `matches = g.query_matches(**filters)`
+returns every selected pair. See `matches.result` for release and scope.
+For VCF/gVCF use `g.match_calls(matches, fields=["AD"])` to resolve each
+FORMAT observation by sample record offset and snapshot.
 
-- Filters combine with AND on one record, values within each with OR.
-  Omit filters for all matches. `genes`, `rsids` and `condition_ids` use
-  exact case-insensitive IDs. `variation_ids` takes numeric strings.
-- `condition_terms` matches contiguous words in a label, ignoring case
-  and punctuation, without expansion. A matching label and ID may
-  refer to different conditions.
-- Use `info_fields=["CLNACC", "ORIGIN"]` to select exact, case-sensitive
-  VCF tags in each record’s `clinvar.info`. This changes the returned
-  fields only. It requires a verified sites-only ClinVar release.
-  Flags are `true`, dots and vectors stay as written, and absent tags
-  have no key. The default set is `MC`, `RS`, `CLNSIGCONF`, `SVTYPE`,
-  `CN`, `AF_ESP`, `AF_EXAC` and `AF_TGP`.
-- On the same build, `include_trimmed_sample_alleles` also compares called
-  A/C/G/T alleles after trimming common suffix then prefix, keeping both
-  nonempty. Check `sample_padding`, the original call and `genotype_alts`
-  for `trimmed_sample_allele` matches. Only sample alleles are trimmed,
-  without left alignment or combining records. Scans, exact exports and
-  snapshots are unchanged.
-- `page.total` counts pairs of sample calls and source rows. Follow
-  `continue_match_query` until `page.remaining` is zero.
-- Set `output` to a new private JSONL path and omit `cursor` for all
-  selected `match_records`. Keep `match_records_export` (digest and
-  count), release and snapshot together.
-- For single-sample VCF/gVCF FORMAT fields join `sample_call.record_offset`
-  to `active_genome_index.query_records` by `record_offset` within the
-  same `agi_snapshot_id`.
-- Check `sample_call`, `match_basis`, `locus_issue` and any liftover.
-  Only passing calls are matched. Absence cannot establish a reference
-  genotype or exclude a condition.
-- Cite the local release. Variation links can show newer evidence. VCF
-  aggregate classifications cannot be assigned to each condition or
-  submitter. Frequency vectors in `info` require source allele order.
+- All filters must match the same record. Any listed value suffices.
+  Omit filters for all pairs. `genes`, `rsids` and `condition_ids` use
+  case-insensitive exact IDs. `variation_ids` takes numeric strings.
+- `condition_terms` matches consecutive words ignoring punctuation
+  and case. A label and ID can name different conditions.
+- `info_fields=["CLNACC", "ORIGIN"]` selects case-sensitive tags in
+  `clinvar.info` on verified sites-only releases. It does not filter.
+  Flags are true, dots and vectors stay intact, absent keys are omitted.
+  Defaults include MC, RS, CLNSIGCONF, SVTYPE, CN and AF_ESP, AF_EXAC and AF_TGP.
+- `include_trimmed_sample_alleles` trims shared suffix then prefix from
+  same-build A/C/G/T sample alleles, keeping both nonempty. No left
+  alignment or merging. Check `sample_padding`, `genotype_alts` and
+  the native call for `trimmed_sample_allele` matches. Exact exports,
+  snapshots and scans stay unchanged.
+- `page.total` counts call and source pairs. Follow `continue_match_query`
+  until `page.remaining` is zero. For all selected `match_records`, set
+  `output` to a new private JSONL path without `cursor`. Retain
+  `match_records_export` (digest and count), release and snapshot.
+- Check `sample_call`, `match_basis`, `locus_issue` and liftover. Only
+  passing calls match. Absence cannot establish a reference genotype
+  or exclude a condition.
+- Cite the local release. Links may show newer evidence. Preserve
+  source allele order for frequencies. Aggregate classifications
+  cannot be assigned to individual conditions or submitters.
 
 ### clinvar.scan_candidates
 
