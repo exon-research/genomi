@@ -49,9 +49,12 @@ def called_indices(genotype: str, alts: list[str] | None) -> list[int]:
         genotype = genotype[1:]
     indices = []
     for token in genotype.replace("|", "/").split("/"):
-        if not token.isascii() or not token.isdecimal() or len(token) > 10:
+        if not token.isascii() or not token.isdecimal():
             return []
-        index = int(token)
+        significant = token.lstrip("0") or "0"
+        if len(significant) > 10:
+            return []
+        index = int(significant)
         if index and alts is not None:
             if index > len(alts):
                 return []

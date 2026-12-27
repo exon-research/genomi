@@ -81,6 +81,14 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(outside["coverage_state"], "out_of_scope_for_input")
         self.assertEqual(outside["regions"][0]["coverage_state"], "out_of_scope_for_input")
 
+    def test_projection_reports_retained_missing_reference(self):
+        source = vcf(self.genomi_home / "unresolved.vcf", "chr1 10 . . T . PASS . GT 0|1")
+        self.tool("genomi.parse_source", source=source["path"], genome_build="GRCh38", auto_reference_fasta=False)
+        group = self.tool(OP, regions=["1:10"])["regions"][0]
+        self.assertIsNone(group["records"][0]["ref"])
+        result = project_haplotypes(group, "A")
+        self.assertEqual((result.pairs, result.reason, result.record_index), ((), "incomplete_call", 0))
+
     def test_project_retained_observations_without_hiding_failures(self):
         regions = self.tool(OP, regions=["1:102", "chr1:102-103", "1:100", "1:109"])["regions"]
         single = project_haplotypes(regions[0], "A")

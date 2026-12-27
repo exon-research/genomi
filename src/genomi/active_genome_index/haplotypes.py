@@ -40,6 +40,8 @@ class _Edit(NamedTuple):
 def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
     left = row["pos"] - start
     ref = row["ref"]
+    if not ref:
+        return "incomplete_call"
     right = left + len(ref)
     if left < 0 or right > len(reference):
         return "crosses_boundary"

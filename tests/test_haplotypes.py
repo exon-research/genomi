@@ -249,3 +249,14 @@ def test_assembly_limits_without_header_lengths(tmp_path, build, chrom, last):
     assert partial["records"] == exact["records"]
     assert project_haplotypes(partial, "AA").reason == "outside_assembly_contig"
     assert outside["coverage_state"] == "out_of_scope_for_input"
+
+
+def test_padded_integer_alleles_keep_their_copy_order(tmp_path):
+    group = window(
+        tmp_path,
+        [
+            "1 10 . A C . PASS . GT:PS 00000000000|1:7",
+            "1 11 . A G . PASS . GT:PS 000000000001|0:7",
+        ],
+    )
+    assert project_haplotypes(group, "AAA").pairs == (("AGA", "CAA"),)
