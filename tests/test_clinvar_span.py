@@ -3,8 +3,9 @@
 import gzip
 import json
 
+from genomi.active_genome_index.active_genome_index import ActiveGenomeIndexNeed, create_active_genome_index, open_reader
 from genomi.clinvar_match_model import lift_probe
-from genomi.evidence import import_clinvar_vcf, match_clinvar_variants
+from genomi.evidence import import_clinvar_vcf, match_clinvar_variants, match_clinvar_variants_from_active_genome_index
 from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.tables import GenomeTables
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
@@ -142,3 +143,31 @@ class CrossBuildSpanTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(read_both(), (1, 1))
         self.assertEqual(self.mapper.lift_span("1", 210, 2), ("1", 590, "-"))
         self.assertIsNone(get_liftover("GRCh37", "GRCh38").lift_span("1", 210, 2))
+
+    def test_builds_follow_sample_and_release_in_both_readers(self):
+        db = self.genomi_home / "release.sqlite"
+        agi = self.genomi_home / "calls.agi"
+        output = self.genomi_home / "matches.jsonl"
+        import_clinvar_vcf(self.library, db, genome_build="hg38")
+        create_active_genome_index(self.vcf, agi)
+        reader = open_reader(agi, need=ActiveGenomeIndexNeed.VARIANT, genome_build="hg19")
+        for method, source in (
+            (match_clinvar_variants, self.vcf),
+            (match_clinvar_variants_from_active_genome_index, reader),
+        ):
+            with self.subTest(method=method.__name__):
+                for params in ({}, {"genome_build": "hg19", "cache_genome_build": "38"}):
+                    method(source, db, output, **params)
+                    rows = [json.loads(line) for line in output.read_text().splitlines()]
+                    self.assertEqual(sorted(int(row["clinvar"]["clinvar_id"]) for row in rows), [1, 6, 9])
+                with self.assertRaisesRegex(ValueError, "Conflicting sample"):
+                    method(source, db, output, genome_build="38")
+                with self.assertRaisesRegex(ValueError, "imported release"):
+                    method(source, db, output, cache_genome_build="GRCh37")
+        import_clinvar_vcf(self.library, db, force=True, max_records=1)
+        for method, source in (
+            (match_clinvar_variants, self.vcf),
+            (match_clinvar_variants_from_active_genome_index, reader),
+        ):
+            with self.assertRaisesRegex(ValueError, "complete ClinVar release"):
+                method(source, db, output)

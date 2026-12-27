@@ -57,6 +57,9 @@ def import_clinvar_vcf(
     encoding. Supply force=True to replace an existing import. A failed
     replacement leaves the previous release intact.
     """
+    from ...runtime.liftover import normalize_build
+
+    genome_build = normalize_build(genome_build)
     evidence_db = Path(evidence_db)
     with _clinvar_materialization_lock(evidence_db):
         return _import_clinvar_vcf_unlocked(

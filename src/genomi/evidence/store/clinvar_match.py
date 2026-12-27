@@ -14,6 +14,8 @@ from ...clinvar_match_model import lift_probe
 from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
+from ...runtime.static_dependencies import infer_genome_build_from_metadata, infer_genome_build_from_vcf
+from ...runtime.liftover import normalize_build
 
 from .clinvar_index import IncompleteClinVarRelease
 from .clinvar_join import _write_clinvar_active_genome_index_direct_matches
@@ -43,12 +45,28 @@ from .clinvar_match_provenance import (
 )
 
 
+def _match_builds(
+    evidence: dict[str, Any], requested: str | None, cache: str | None, *declarations: str | None,
+) -> tuple[str, str]:
+    """Bind both inputs before deciding whether their alleles require liftover."""
+    if evidence.get("max_records") is not None or not evidence.get("record_count") or not evidence.get("genome_build"):
+        raise IncompleteClinVarRelease("Personal matching requires a complete ClinVar release.")
+    target = normalize_build(evidence["genome_build"])
+    if cache and cache != "auto" and normalize_build(cache) != target:
+        raise ValueError("Requested ClinVar build differs from the imported release.")
+    sample = {normalize_build(b) for b in (requested, *declarations) if b and b != "auto"}
+    if len(sample) > 1:
+        raise ValueError("Conflicting sample genome builds.")
+    # The original file API defaults to GRCh38 for inputs without metadata.
+    return next(iter(sample), "GRCh38"), target
+
+
 def match_clinvar_variants(
     vcf_path: str | Path,
     evidence_db: str | Path,
     output_path: str | Path | None = None,
     *,
-    genome_build: str = "GRCh38",
+    genome_build: str | None = None,
     cache_genome_build: str | None = None,
     pass_only: bool = True,
     max_records: int | None = None,
@@ -57,15 +75,6 @@ def match_clinvar_variants(
     progress: Any = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    cache_build = cache_genome_build or genome_build
-    lifter = None
-    if cache_build != genome_build:
-        # Sample is on one build but only the other build's ClinVar cache is
-        # installed. Lift sample positions across so we can still surface
-        # ClinVar evidence without requiring a second ~180 MB cache download.
-        from ...runtime.liftover import get_liftover  # local import to keep evidence layer light
-
-        lifter = get_liftover(genome_build, cache_build)
     vcf_path = Path(vcf_path)
     evidence_db = Path(evidence_db)
     if not vcf_path.exists():
@@ -81,6 +90,14 @@ def match_clinvar_variants(
         require_output_outside_store(output_path, connection)
         _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
+    genome_build, cache_build = _match_builds(
+        clinvar_identity, genome_build, cache_genome_build, infer_genome_build_from_vcf(vcf_path),
+    )
+    lifter = None
+    if cache_build != genome_build:
+        from ...runtime.liftover import get_liftover
+
+        lifter = get_liftover(genome_build, cache_build)
     cache_expected = {
         "step": "match_clinvar",
         "rule_set_version": CLINVAR_MATCH_RULE_SET_VERSION,
@@ -273,7 +290,7 @@ def match_clinvar_variants_from_active_genome_index(
     evidence_db: str | Path,
     output_path: str | Path,
     *,
-    genome_build: str = "GRCh38",
+    genome_build: str | None = None,
     cache_genome_build: str | None = None,
     pass_only: bool = True,
     max_records: int | None = None,
@@ -293,16 +310,6 @@ def match_clinvar_variants_from_active_genome_index(
         raise ValueError("batch_size must be greater than zero")
     reader.ensure_ready()
 
-    cache_build = cache_genome_build or genome_build
-    cross_build = cache_build != genome_build
-    if include_trimmed_sample_alleles and cross_build:
-        raise ValueError("Sample padding comparison requires a same-build release.")
-
-    lifter = None
-    if cross_build:
-        from ...runtime.liftover import get_liftover
-
-        lifter = get_liftover(genome_build, cache_build)
     require_separate_output(output_path, agi_path, evidence_db)
     output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
@@ -310,8 +317,18 @@ def match_clinvar_variants_from_active_genome_index(
         require_output_outside_store(output_path, connection)
         _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
-    if clinvar_identity.get("max_records") is not None or not clinvar_identity.get("record_count"):
-        raise IncompleteClinVarRelease("Personal matching requires a complete ClinVar release.")
+    genome_build, cache_build = _match_builds(
+        clinvar_identity, genome_build, cache_genome_build, reader.genome_build,
+        infer_genome_build_from_metadata(reader.header().meta),
+    )
+    cross_build = cache_build != genome_build
+    if include_trimmed_sample_alleles and cross_build:
+        raise ValueError("Sample padding comparison requires a same-build release.")
+    lifter = None
+    if cross_build:
+        from ...runtime.liftover import get_liftover
+
+        lifter = get_liftover(genome_build, cache_build)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
         "rule_set_version": CLINVAR_TRIMMED_QUERY_VERSION if include_trimmed_sample_alleles else CLINVAR_MATCH_RULE_SET_VERSION,
