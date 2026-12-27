@@ -94,6 +94,28 @@ class GenotypeBatch:
             )
         return (self.ploidy > 1) & ~(self.phase == 0).any(axis=2)
 
+    def alleles(self) -> np.ndarray:
+        """Return original REF and ALT text in an object array shaped like gt.
+
+        Each copy resolves independently. Missing copies, padding and gVCF
+        placeholders (<NON_REF> and <*>) are None. Preserve GT order even
+        for unphased calls. Check called and phased separately.
+        """
+        result = np.empty(self.gt.shape, dtype=object)
+        rows = zip(self.gt, self.ref, self.alt, strict=True)
+        for i, (gt, ref, alt) in enumerate(rows):
+            labels: list[str | None] = [ref]
+            if alt != ".":
+                labels.extend(
+                    None if is_non_ref_placeholder(a) else a for a in alt.split(",")
+                )
+            if gt.min() < _PAD or gt.max() >= len(labels):
+                raise ValueError("GT allele index outside the VCF allele list.")
+            # Map -2 (padding) and -1 (missing) by NumPy negative indexing.
+            labels.extend((None, None))
+            result[i] = np.asarray(labels, dtype=object)[gt]
+        return result
+
     def dosage(self, allele: int = 1) -> np.ndarray:
         """Count copies of this allele index per record and sample.
 
