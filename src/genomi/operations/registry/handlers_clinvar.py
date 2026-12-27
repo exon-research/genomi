@@ -6,10 +6,12 @@ from pathlib import Path
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
 from ...capabilities.clinvar import matched_records, static_annotation
 from ...capabilities.clinvar.inventory import SCAN_ROWS, InvalidInventoryCursor, InventoryPage
+from ...evidence.store.clinvar_files import output_paths, require_separate_output
 from ...runtime.context import context_scope
+from ...runtime.context.agi_originals import registered_originals
 from ...runtime.paths import CLINVAR_MATCHES_NAME
 from ...runtime.row_export import RowExportError, row_export
-from .agi_access import approved_export, evidence_store_target, open_agi
+from .agi_access import approved_agi_record, approved_export, evidence_store_target, open_agi
 from .coerce import (
     _bool,
     _list_str,
@@ -19,6 +21,24 @@ from .coerce import (
     _with_context,
 )
 from .errors import JsonObject, OperationError
+
+
+def _private_output(params: JsonObject, reader: ActiveGenomeIndexReader) -> Path | None:
+    """Protect the approved intake files, including members outside the index directory."""
+    output = _optional_path(params, "output")
+    if output is None:
+        return None
+    run = approved_agi_record(params, reader)
+    inputs = [Path(run[key]) for key in ("agi_intake_source_path", "agi_build_path") if run.get(key)]
+    # New destinations remain usable when a previous intake manifest is offline.
+    if (
+        run.get("agi_source_format") in {"multi", "fastq"}
+        and run.get("agi_intake_source_path")
+        and any(path.exists() for path in output_paths(output))
+    ):
+        inputs.extend(registered_originals(run))
+    require_separate_output(output, *inputs)
+    return output
 
 
 def _clinvar_match(params: JsonObject) -> JsonObject:
@@ -40,7 +60,7 @@ def _clinvar_match(params: JsonObject) -> JsonObject:
             "Select or parse an Active Genome Index before ClinVar matching.",
         )
     output = (
-        resolved.get("output")
+        _private_output(params, reader)
         or resolved.get("matches")
         or str(agi_path.with_name(CLINVAR_MATCHES_NAME))
     )
@@ -92,13 +112,14 @@ def scan_agi_candidates(
         agi_id=agi_id,
         custom_db=custom_db,
     )
+    output = _private_output(params, agi_reader)
     materialized = _materialize_clinvar_matches(agi_reader, resolved, operation="clinvar.scan_candidates")
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
     scan = static_annotation.scan_static_candidates(
         Path(materialized["output"]),
         evidence_db=db,
-        output=_optional_path(params, "output"),
+        output=output,
         genome_build=_str(resolved, "genome_build", "GRCh38"),
         evidence_groups=_list_str(params, "evidence_groups") or None,
         expected_agi_snapshot_id=snapshot,

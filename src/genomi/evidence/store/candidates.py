@@ -91,7 +91,7 @@ def extract_clinvar_candidates(
             sample = provenance.get(key)
             if isinstance(sample, dict) and sample.get("path"):
                 inputs.append(Path(sample["path"]))
-        require_separate_output(output, *inputs)
+        require_separate_output(output, *inputs, release=provenance.get("clinvar_evidence"))
         output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with output_lock(output) if output is not None else nullcontext():
         sample_input_id = provenance.get("sample_input_id")

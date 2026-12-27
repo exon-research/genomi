@@ -24,10 +24,20 @@ def output_lock(output: Path) -> file_lock:
     return file_lock(Path(f"{output}.genomi-clinvar.lock"))
 
 
-def require_separate_output(output: Path, *inputs: Path | None) -> None:
+def output_paths(output: Path) -> tuple[Path, Path, Path]:
+    """Include both sidecars when checking destinations before acquiring a lock."""
+    return output, Path(f"{output}.genomi-manifest.json"), output_lock(output).path
+
+
+def require_separate_output(output: Path, *inputs: Path | None, release: Record | None = None) -> None:
     """Protect both the input and its manifest from an overlapping destination."""
     protected = {item.resolve() for item in inputs if item is not None}
-    for target in (output, Path(f"{output}.genomi-manifest.json"), output_lock(output).path):
+    # A pinned or manually imported release can outlive its original VCF.
+    # Keep its recorded path reserved without reopening the source.
+    source = (release or {}).get("source")
+    if isinstance(source, dict) and source.get("path"):
+        protected.add(Path(source["path"]).resolve())
+    for target in output_paths(output):
         refuse_symlink(target)
         if target.resolve() in protected:
             raise ValueError("ClinVar output must be separate from the evidence inputs.")
@@ -114,6 +124,7 @@ def match_writer(
 ) -> Iterator[tuple[TextIO, Record]]:
     """Serialize writers so a manifest always commits the bytes from its own sample."""
     stats: Record = {}
+    require_separate_output(output, release=expected.get("clinvar_evidence"))
     before = fingerprint(sample.resolve(strict=True))
     with output_lock(output):
         with atomic_private_text_writer(output) as handle:

@@ -192,6 +192,42 @@ class ClinVarMatchInfoTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         )
         self.assertFalse("PRIVATE_" in json.dumps(result))
 
+    def test_output_writers_preserve_the_original_callset_and_release(self):
+        for operation in ("clinvar.match_variants", "clinvar.scan_candidates", QUERY):
+            for target in (self.vcf, self.library):
+                with self.subTest(operation=operation, target=target.name):
+                    original = target.read_bytes()
+                    options = {} if operation == QUERY else {"force": True}
+                    result = self.tool(operation, error=True, output=str(target), **options)
+                    self.assertEqual(result["error"], "row_export_failed" if operation == QUERY else "needs_input")
+                    self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.tool(QUERY, info_fields=["RAW"])["page"]["total"], 69)
+
+    def test_scan_protects_each_member_of_a_grouped_intake(self):
+        other = self.genomi_home / "other.vcf"
+        other.write_text(HEADER + COLUMNS + "\tFORMAT\tPRIVATE_SAMPLE\n1\t400\t.\tC\tT\t.\tPASS\t.\tGT\t0/1\n")
+        original = other.read_bytes()
+        source = {"members": [{"path": str(path)} for path in (self.vcf, other)], "confirm_same_sample": True}
+        self.tool("genomi.parse_source", source=source, genome_build="GRCh38")
+        blocked = self.tool("clinvar.scan_candidates", error=True, output=str(other))
+        self.assertEqual(blocked["error"], "needs_input")
+        self.assertEqual(other.read_bytes(), original)
+
+    def test_import_path_is_protected_even_when_it_is_an_output_sidecar(self):
+        output = self.genomi_home / "selected"
+        reference = Path(f"{output}.genomi-manifest.json")
+        reference.write_bytes(gzip.decompress(self.library.read_bytes()))
+        self.library.unlink()
+        original = reference.read_bytes()
+        import_clinvar_vcf(reference, self.db)
+        with self.assertRaisesRegex(ValueError, "separate from the evidence inputs"):
+            match_clinvar_variants(self.vcf, self.db, output)
+        for operation in ("clinvar.match_variants", "clinvar.scan_candidates"):
+            result = self.tool(operation, error=True, db=str(self.db), output=str(output))
+            self.assertEqual(result["error"], "needs_input")
+            self.assertEqual(reference.read_bytes(), original)
+            self.assertFalse(output.exists())
+
     def test_sample_columns_in_a_managed_reference_block_the_export(self):
         with gzip.open(self.library, "wt") as out:
             out.write(self.vcf.read_text())
