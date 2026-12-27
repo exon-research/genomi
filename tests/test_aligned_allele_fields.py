@@ -21,7 +21,8 @@ def blocks(left, right, **options):
 
 
 @pytest.mark.parametrize("size", [1, 10])
-def test_allele_and_sample_reordering_after_close(tmp_path, size):
+@pytest.mark.parametrize("preselect", [True, False])
+def test_allele_and_sample_reordering_after_close(tmp_path, size, preselect):
     left = indexed(
         tmp_path,
         "left",
@@ -40,11 +41,11 @@ def test_allele_and_sample_reordering_after_close(tmp_path, size):
         build=HEADER,
         csi=True,
     )
-    parts = blocks(left, right, batch_size=size)
+    parts = blocks(left, right, batch_size=size, shared=preselect)
     assert [a for b in parts for a in b.alt] == ["A", "G"]
     for label in ("a", "b"):
-        depths = [b[label].allele_field("AD", shared=True) for b in parts]
-        freqs = [b[label].allele_field("AF", shared=True) for b in parts]
+        depths = [b[label].allele_field("AD", shared=not preselect) for b in parts]
+        freqs = [b[label].allele_field("AF", shared=not preselect) for b in parts]
         assert all(f.ref is None for f in freqs)
         np.testing.assert_equal(np.vstack([d.ref for d in depths]), [[2, np.nan]] * 2)
         np.testing.assert_equal(
@@ -61,8 +62,13 @@ def test_allele_and_sample_reordering_after_close(tmp_path, size):
     ]
     raw = calls.numeric_fields("AF", shared=True)["AF"]
     np.testing.assert_equal(raw.values[0, 0], [0.5, 0, 0.3, 0])
-    with pytest.raises(ValueError, match="FORMAT/AD"):
-        calls.allele_field("AD")  # Malformed value in the unshared column.
+    if preselect:
+        assert calls.samples == ("s1", "s2")
+        assert calls.batch.samples == calls.samples
+        assert calls.dosage().shape[1] == 2
+    else:
+        with pytest.raises(ValueError, match="FORMAT/AD"):
+            calls.allele_field("AD")  # Malformed value in the unshared column.
 
 
 @pytest.mark.parametrize("size", [1, 10])
