@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from genomi import project_haplotypes
 from genomi.active_genome_index.interval_mask import read_mask
 from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
@@ -34,6 +35,15 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
             *(f"chr1 201 rs{i} G A . PASS . GT 0/1" for i in range(48)),
         )["path"]
         self.tool("genomi.parse_source", source=source, genome_build="GRCh38", auto_reference_fasta=False)
+
+    def test_project_retained_observations_without_hiding_failures(self):
+        regions = self.tool(OP, regions=["1:102", "chr1:102-103", "1:100", "1:109"])["regions"]
+        single = project_haplotypes(regions[0], "A")
+        self.assertEqual(single.pairs, (("A", "C"),))
+        self.assertEqual(single.unverified_filters, (0,))
+        self.assertEqual(project_haplotypes(regions[1], "AT").reason, "incomplete_call")
+        self.assertEqual(project_haplotypes(regions[2], "G").reason, "crosses_boundary")
+        self.assertEqual(project_haplotypes(regions[3], "T").pairs, ())
 
     def test_inclusive_spans_repeats_allele_order_and_source_classes(self):
         q = self.tool(OP, regions=["1:100", "chr1:102-112", "1:100", "1:113", "1:108"])

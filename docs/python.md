@@ -211,3 +211,59 @@ with Callsets(
   can miss events with implicit spans. An empty lookup and a BED interval alone
   cannot establish a genotype. For a full scan of a large annotation table against
   one registered sample use `GenomeTables.join_sites`.
+
+
+## Compare the sequences implied by a group of calls
+
+Different VCF rows can describe the same edits. For example, a two-base
+substitution can also be recorded as two adjacent substitutions. If both
+are heterozygous, their relative phase can change the answer.
+
+```python
+import pysam
+from genomi import Callsets, project_haplotypes
+
+# Use the exact reference for this assembly and inclusive interval.
+start, end = 101, 120
+with pysam.FastaFile("GRCh38.fa") as fasta:
+    reference = fasta.fetch("chr1", start - 1, end)
+with Callsets({"a": "a.vcf.gz", "b": "b.vcf.gz"}, genome_build="GRCh38") as calls:
+    groups = calls.query("1", start, end)
+
+for name, group in groups.items():
+    result = project_haplotypes(group, reference)
+    for i in result.unverified_filters:
+        print(name, group["records"][i])
+    if result.reason:
+        print(name, result.reason, result.record_index)
+        continue
+    print(name, len(result.pairs))
+```
+
+Pass a single sample group from `query` or `join_sites`, or one region
+from `active_genome_index.query_records`. This calculation reads no files.
+The reference must contain only A/C/G/T. Check its provenance and the build.
+Every REF must match the supplied bases. Each entry in `pairs` contains the
+two resulting sequences in lexical order. The order has no parental meaning.
+A pair shared by two results establishes compatibility under the supplied
+edits. Other possible pairs may disagree.
+
+The function applies every observed call, including filtered calls.
+`unverified_filters` lists zero-based input rows with a non-PASS or
+unassessed site FILTER or declared sample FT. Apply your own quality policy
+and check coverage separately. All bases outside recorded edits come from
+the supplied reference. They carry no evidence of a reference call. An empty
+group produces no pairs.
+
+The window must contain complete, nonoverlapping, literal diploid calls.
+Separate unphased genotypes and distinct phase sets can flip independently.
+Fully phased calls without phase fields share implicit order on a contig.
+A missing value in a declared PS field gives no connection. Named PSL copies
+can link different records. Rearrangement ordering with PSO is unsupported.
+Overlaps, missing alleles, unsupported calls or inconsistent phase block
+the whole projection. `record_index` identifies the blocking row where possible.
+
+The default limits are 256 configurations before removing duplicate pairs
+and 16,777,216 output bases summed across both copies and all configurations.
+Use `max_configurations` and `max_bases` to change them. Exceeding a limit
+returns a reason and no pairs.
