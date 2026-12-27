@@ -414,7 +414,7 @@ class WindowReader:
     def _evidence(self, intervals):
         # First load the explicit target spans. A site or a term without REF
         # can also depend on secondary edits inside the actual anchor's REF.
-        wanted = {(c, p, end) for c, p, end in intervals if 0 <= p <= end < 2**31}
+        wanted = {(c, p, end if end < 2**31 else p) for c, p, end in intervals if 0 <= p < 2**31}
         anchors = {(a, p) for c, p, _ in wanted for a in chromosome_aliases(c)}
         with self._stage(wanted) as db:
             extra = {

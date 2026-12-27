@@ -202,3 +202,16 @@ def test_compact_reader_includes_secondary_anchors_independently_of_prior_querie
             assert reader.dosage_for_variants(panel) == expected
         with pin.open() as reader:
             assert reader.classify_site_calls([("1", 9)]) == agi.classify_site_calls([("1", 9)])
+
+
+def test_compact_reader_keeps_representable_anchor_for_overflowing_end(register, tmp_path):
+    source, agi = register(["chrUn_Y 2147483647 . A G . PASS . GT:DP:GQ 1:23:60"])
+    pin = Pin.create(source, tmp_path / "compact")
+    term = dict(chrom="chrUn_Y", pos=2147483647, effect_allele="GG", other_allele="AA",
+                reference_allele="AA", effect_weight=1, variant_index=1)
+    expected = agi.dosage_for_variants([term])
+    assert expected[0]["reason"] == "invalid_coordinate"
+    with pin.open() as reader:
+        assert reader.dosage_for_variants([term]) == expected
+        reader.classify_site_calls([("chrUn_Y", 2147483647)])
+        assert reader.dosage_for_variants([term]) == expected

@@ -163,3 +163,45 @@ def test_separate_reference_segments_do_not_fill_internal_gap(tmp_path):
     )
     (gap,) = reader.dosage_for_variants([term(3, "AAA", "G", "AAA")])
     assert gap["reason"] == "incomplete_reference_interval"
+
+
+@pytest.mark.parametrize("start", [1, 2])
+def test_redundant_short_reference_block_does_not_shorten_a_complete_one(tmp_path, start):
+    reader = reader_for(
+        tmp_path,
+        f"1 {start} . A <NON_REF> . PASS END=6 GT:DP:GQ 0/0:24:60",
+        "1 2 . A <NON_REF> . PASS END=3 GT:DP:GQ 0/0:23:60",
+    )
+    result, = reader.dosage_for_variants([term(3, "AAA", "G", "AAA")])
+    assert result["effect_allele_dosage"] == 2
+
+
+@pytest.mark.parametrize("depth", [23, 24])
+def test_score_at_a_block_start_checks_covered_bases(tmp_path, depth):
+    reader = reader_for(
+        tmp_path,
+        "1 2 . A <NON_REF> . PASS END=2 GT:DP:GQ 0/0:23:60",
+        f"1 3 . A <NON_REF> . PASS END=6 GT:DP:GQ 0/0:{depth}:60",
+    )
+    result, = reader.dosage_for_variants([term(3, "AAA", "G", "AAA")])
+    assert result["effect_allele_dosage"] == 2
+    assert result["record"]["reference_base_source"] == "supplied_allele"
+
+
+@pytest.mark.parametrize("second", [
+    "PASS . GT:DP:GQ 0/0:0:60", "PASS . GT:DP:GQ 0/0:23:0",
+    "FAIL . GT:DP:GQ 0/0:23:60", "PASS . GT:DP:GQ:FT 0/0:23:60:fail",
+])
+def test_direct_multibase_reference_cannot_skip_unusable_secondary_rows(tmp_path, second):
+    reader = reader_for(
+        tmp_path, "1 9 . AA GG . PASS . GT:DP:GQ 0/0:23:60", f"1 10 . A G . {second}",
+    )
+    result, = reader.dosage_for_variants([term(9, "AA", "GG", "AA")])
+    assert result["status"] in {"missing", "excluded"}
+
+
+def test_unlisted_score_allele_does_not_become_a_direct_zero(tmp_path):
+    reader = reader_for(tmp_path, "1 9 . AA GG . PASS . GT:DP:GQ 1:23:60")
+    a, b = reader.dosage_for_variants([term(9, "CC", "GG"), term(9, "GG", "CC")])
+    assert a["status"] == b["status"] == "missing"
+    assert (a["reason"], b["reason"]) == ("effect_allele_not_in_record", "other_allele_not_in_record")

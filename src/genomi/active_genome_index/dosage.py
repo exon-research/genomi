@@ -169,7 +169,7 @@ def _identity(record: JsonObject, variant: JsonObject) -> tuple[str, list[str]]:
     """Compare called alleles across overlapping records, independent of GT order."""
     if is_array_genotype_record(record):
         return "", sorted(array_genotype_bases(record) or [])
-    if record["pos"] != int(variant["pos"]):
+    if record["pos"] != int(variant["pos"]) or record.get("reference_base_source") == "supplied_allele":
         ref = str(record.get("reference_base") or variant["reference_allele"]).upper()
         return ref, [ref] * len(called_indices(record["genotype"], []))
     ref = record["ref"].upper()
@@ -252,16 +252,22 @@ def _span_issue(
             if overlap and overlap.status != AGREE:
                 issue = "conflicting_genotype_calls" if overlap.status == "conflicting_genotypes" else overlap.status
                 return excluded(variant, issue)
+    # Assess the union of compatible retained reference segments. The
+    # order or granularity of compression must not determine the result.
+    leading = [r for r in records if r["record_kind"] == RECORD_KIND_REFERENCE_BLOCK]
+    if not leading:
+        return None
+    segments = sorted(leading + later, key=lambda r: (r["pos"], -r["end"]))
     for i, row in enumerate(records):
-        if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK or row["pos"] >= pos:
+        if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
             continue
         # Only a supplied REF can resolve a multi-base target inside a
         # block. Its bases cannot fill a gap or overrule another observation.
         covered = row["end"]
         support = []
         ref = str(variant.get("reference_allele") or "").upper()
-        for other in sorted(later, key=lambda x: x["pos"]):
-            if other["sample_index"] != row["sample_index"]:
+        for other in segments:
+            if other is row or other["sample_index"] != row["sample_index"]:
                 continue
             if other["pos"] > covered + 1:
                 break
@@ -273,8 +279,8 @@ def _span_issue(
                 return missing(variant, issue, record=other)
             if len(other["observed_alleles"]) != len(row["observed_alleles"]):
                 return excluded(variant, "conflicting_genotype_calls")
-            start = other["pos"] - pos
-            shared = other["ref"][:end - other["pos"] + 1].upper()
+            start = max(0, other["pos"] - pos)
+            shared = other["ref"][max(0, pos - other["pos"]):end - other["pos"] + 1].upper()
             if ref and ref[start:start + len(shared)] != shared:
                 return missing(variant, "reference_mismatch", record=other)
             if covered < end and other["end"] > covered:
@@ -368,7 +374,15 @@ def _dosage_from_record(
         return missing(variant, "zero_depth_variant_call", record=record)
     variant_ref = str(variant.get("reference_allele") or "").upper()
     ref = str(record.get("ref") or "").upper()
-    if int(record["pos"]) != int(variant["pos"]):
+    if record_is_reference_block and len(variant_ref) > 1 and bases is None:
+        # The span check has verified coverage and any additional retained
+        # records. A block's REF can be shorter than the requested sequence.
+        offset = int(variant["pos"]) - int(record["pos"])
+        if not variant_ref.startswith(ref[offset:offset + len(variant_ref)]):
+            return missing(variant, "reference_mismatch", record=record)
+        ref = variant_ref
+        record = {**record, "reference_base": ref, "reference_base_source": "supplied_allele"}
+    elif int(record["pos"]) != int(variant["pos"]):
         if not record_is_reference_block:
             return missing(variant, "unresolved_reference_base", record=record)
         if bases is not None:
@@ -416,7 +430,7 @@ def _dosage_from_record(
         score_alleles = {effect, other}
         if any(allele not in score_alleles for allele in allele_bases):
             return missing(variant, "genotype_allele_outside_score_alleles", record=record)
-    elif not effect_in_record:
+    if not effect_in_record:
         return missing(variant, "effect_allele_not_in_record", record=record)
     dosage = float(sum(1 for allele in allele_bases if allele == effect))
     return matched(
