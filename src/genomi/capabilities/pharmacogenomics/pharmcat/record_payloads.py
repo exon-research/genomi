@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+from .positions import reported_missing
+from .calls import call_fields, match_results, phenotype_results
 from ._common import (
     JsonObject,
     PHARMCAT_HOME_URL,
@@ -29,8 +31,11 @@ def _record_payloads_from_report(report_json: JsonObject, *, captured_by: str = 
     recommendations = report_json.get("recommendations", {}).get("records") if isinstance(report_json.get("recommendations"), dict) else []
     payloads = []
     for record in _as_dicts(recommendations):
+        calls = _as_dicts(record.get("gene_calls"))
+        if not calls:
+            continue
         drug = record.get("drug")
-        genes = record.get("genes") or []
+        genes = sorted({call["gene"] for call in calls})
         recommendation = record.get("recommendation")
         implications = record.get("implications") or []
         text = _report_finding_text(record)
@@ -124,34 +129,17 @@ def _record_payloads_from_phenotype(phenotype_json: JsonObject, *, captured_by: 
 
 
 def _phenotype_record_has_result(record: JsonObject) -> bool:
-    if str(record.get("call_source") or "").strip().upper() == "NONE":
-        return False
-    diplotypes = [*_as_dicts(record.get("source_diplotypes")), *_as_dicts(record.get("recommendation_diplotypes"))]
-    if not diplotypes:
-        return False
-    for diplotype in diplotypes:
-        label = str(diplotype.get("label") or "").strip().lower()
-        phenotypes = [str(item).strip().lower() for item in _as_list(diplotype.get("phenotypes")) if item]
-        activity = str(diplotype.get("activity_score") or "").strip().lower()
-        if label and label not in {"unknown", "unknown/unknown", "no result"}:
-            return True
-        if any(phenotype not in {"unknown", "no result", "n/a"} for phenotype in phenotypes):
-            return True
-        if activity and activity not in {"unknown", "no result", "n/a"}:
-            return True
-    return False
+    return any(phenotype_results(record, "source_diplotypes")) or any(phenotype_results(record, "recommendation_diplotypes"))
 
 
 def _report_finding_text(record: JsonObject) -> str:
     pieces = []
     drug = record.get("drug")
-    genes = record.get("genes") or []
     if drug:
         pieces.append(f"PharmCAT recommendation for {drug}")
-    if genes:
-        pieces.append(f"genes {', '.join(str(gene) for gene in genes)}")
-    if record.get("phenotypes"):
-        pieces.append(f"phenotypes {', '.join(str(item) for item in record['phenotypes'])}")
+    for call in _as_dicts(record.get("gene_calls")):
+        labels = _diplotype_texts([{**call, "label": call.get("diplotype")}])
+        pieces.append(f"{call['gene']} {' '.join(labels)}".strip())
     if record.get("recommendation"):
         pieces.append(f"recommendation {record['recommendation']}")
     if record.get("classification"):
@@ -160,16 +148,21 @@ def _report_finding_text(record: JsonObject) -> str:
 
 
 def _match_finding_text(record: JsonObject) -> str:
+    matches = match_results(record)
+    if not matches:
+        return ""
     pieces = []
     gene = record.get("gene")
     if gene:
         pieces.append(f"PharmCAT named allele match for {gene}")
-    diplotypes = [str(item.get("name")) for item in _as_dicts(record.get("diplotypes")) if item.get("name")]
+    diplotypes = [str(item.get("name")) for item in matches if item.get("name")]
     if diplotypes:
         pieces.append(f"diplotypes {', '.join(diplotypes)}")
-    scores = [str(item.get("score")) for item in _as_dicts(record.get("diplotypes")) if item.get("score") is not None]
+    scores = [str(item.get("score")) for item in matches if item.get("score") is not None]
     if scores:
         pieces.append(f"match scores {', '.join(scores)}")
+    if record.get("missing_position_count"):
+        pieces.append(f"missing positions {record['missing_position_count']}")
     if record.get("warning_count"):
         pieces.append(f"warnings {record['warning_count']}")
     if record.get("uncallable_haplotype_count"):
@@ -182,10 +175,10 @@ def _phenotype_finding_text(record: JsonObject) -> str:
     gene = record.get("gene")
     if gene:
         pieces.append(f"PharmCAT phenotype for {gene}")
-    source_labels = _diplotype_texts(record.get("source_diplotypes"))
+    source_labels = _diplotype_texts(list(phenotype_results(record, "source_diplotypes")))
     if source_labels:
         pieces.append(f"source diplotypes {', '.join(source_labels)}")
-    recommendation_labels = _diplotype_texts(record.get("recommendation_diplotypes"))
+    recommendation_labels = _diplotype_texts(list(phenotype_results(record, "recommendation_diplotypes")))
     if recommendation_labels:
         pieces.append(f"recommendation diplotypes {', '.join(recommendation_labels)}")
     if record.get("call_source"):
@@ -217,23 +210,30 @@ def _readiness(returncode: int, artifacts: JsonObject) -> JsonObject:
     calls = artifacts.get("calls_only") or {}
     match = artifacts.get("named_allele_match_json") or {}
     phenotype = artifacts.get("phenotype_json") or {}
-    missing = artifacts.get("missing_pgx_positions") or {}
     has_calls = bool(calls.get("available") and calls.get("row_count"))
     has_match = bool(match.get("available") and match.get("result_count"))
     has_phenotype = bool(phenotype.get("available") and phenotype.get("gene_report_count"))
     has_report = any(item.get("artifact_type") in {"report_json", "report_html"} for item in artifacts.get("files") or [])
-    missing_count = int(missing.get("record_count") or 0)
+    missing_count, position_sources = reported_missing(artifacts)
     requirements = [
         "Confirm VCF build, normalization, included PGx positions, sample identity, and clinical context before medication decisions.",
     ]
     if missing_count:
         requirements.append("Review PharmCAT missing PGx positions before treating broad PGx output as coverage-sufficient for the selected question.")
+    elif missing_count is None:
+        requirements.append("Missing PGx positions could not be counted from these outputs. Verify coverage for the selected question.")
     if returncode == 0 and not has_report and (has_calls or has_match or has_phenotype):
         requirements.append("Use report JSON or report HTML for drug recommendation text when medication-specific guidance is needed.")
     personal_support = "needs_more_evidence"
-    if returncode == 0 and has_report:
+    has_result = (
+        any(any(v is not None for v in call_fields(row)) for row in _as_dicts(calls.get("rows")))
+        or any(match_results(row) for row in _as_dicts(match.get("records")))
+        or any(_phenotype_record_has_result(row) for row in _as_dicts(phenotype.get("records")))
+        or any(r.get("gene_calls") for r in (artifacts.get("report_json") or {}).get("recommendations", {}).get("records", []))
+    )
+    if returncode == 0 and has_report and has_result:
         personal_support = "pharmcat_report_available"
-    elif returncode == 0 and (has_calls or has_match or has_phenotype):
+    elif returncode == 0 and has_result:
         personal_support = "pharmcat_sample_call_available"
     return {
         "status": "pharmcat_completed" if returncode == 0 else "pharmcat_failed",
@@ -245,6 +245,7 @@ def _readiness(returncode: int, artifacts: JsonObject) -> JsonObject:
         "has_parsed_phenotype_records": has_phenotype,
         "has_report_artifact": has_report,
         "missing_pgx_position_count": missing_count,
+        "missing_position_sources": position_sources,
         "personal_statement_support": personal_support,
         "requires_before_personal_actionability": requirements,
     }
@@ -259,9 +260,9 @@ def _record_payloads_from_calls(calls: JsonObject, *, captured_by: str = "genomi
         gene = str(row.get("Gene") or row.get("gene") or "").strip().upper()
         if not gene:
             continue
-        diplotype = row.get("Source Diplotype") or row.get("Recommendation Lookup Diplotype")
-        phenotype = row.get("Phenotype") or row.get("Recommendation Lookup Phenotype")
-        activity = row.get("Activity Score") or row.get("Recommendation Lookup Activity Score")
+        diplotype, phenotype, activity = call_fields(row)
+        if not (diplotype or phenotype or activity is not None):
+            continue
         text = _call_finding_text(gene=gene, diplotype=diplotype, phenotype=phenotype, activity=activity)
         payloads.append(
             {
@@ -290,6 +291,6 @@ def _call_finding_text(*, gene: str, diplotype: object, phenotype: object, activ
         pieces.append(f"diplotype {diplotype}")
     if phenotype:
         pieces.append(f"phenotype {phenotype}")
-    if activity:
+    if activity is not None:
         pieces.append(f"activity score {activity}")
     return "; ".join(pieces) + "."

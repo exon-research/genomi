@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,8 @@ from ._common import (
     _size,
     _without_none,
 )
+from .calls import call_label, value as result_value
+from .positions import MissingSites
 from .record_payloads import (
     _has_imported_pharmcat_evidence,
     _readiness,
@@ -86,7 +89,9 @@ def _summarize_outputs(
     max_files: int = 200,
     max_calls: int = 200,
     hide_paths: bool = True,
+    positions: MissingSites | None = None,
 ) -> JsonObject:
+    positions = positions or MissingSites()
     files = []
     if output_dir.exists():
         for path in sorted(output_dir.rglob("*")):
@@ -105,11 +110,12 @@ def _summarize_outputs(
         "file_count": len(files),
         "files": files,
         "calls_only": _parse_calls_only_tsv(Path(calls_tsv[0]["path"]), max_calls=max_calls) if calls_tsv else {"available": False, "rows": []},
-        "named_allele_match_json": _summarize_match_json(Path(match_json[0]["path"])) if match_json else {"available": False},
+        "named_allele_match_json": _summarize_match_json(Path(match_json[0]["path"]), positions=positions) if match_json else {"available": False},
         "phenotype_json": _summarize_phenotype_json(Path(phenotype_json[0]["path"])) if phenotype_json else {"available": False},
         "report_json": _summarize_json(Path(report_json[0]["path"])) if report_json else {"available": False},
-        "missing_pgx_positions": _summarize_missing_pgx_vcf(Path(missing_pgx[0]["path"])) if missing_pgx else {"available": False},
+        "missing_pgx_positions": _summarize_missing_pgx_vcf(Path(missing_pgx[0]["path"]), positions=positions) if missing_pgx else {"available": False},
     }
+    positions.reconcile(payload)
     return _hide_private_paths(payload) if hide_paths else payload
 
 
@@ -123,9 +129,10 @@ def _import_artifacts(
     phenotype_json: str | Path | None,
     missing_pgx_positions_vcf: str | Path | None,
 ) -> JsonObject:
+    positions = MissingSites()
     base = _clean_base_filename(base_filename) or ""
     if output_dir:
-        artifacts = _summarize_outputs(Path(output_dir).expanduser(), base or "*", hide_paths=False)
+        artifacts = _summarize_outputs(Path(output_dir).expanduser(), base or "*", hide_paths=False, positions=positions)
     else:
         artifacts = {
             "output_dir": None,
@@ -150,7 +157,7 @@ def _import_artifacts(
     if match_json:
         path = Path(match_json).expanduser()
         explicit_files.append(_explicit_artifact_descriptor(path, "named_allele_match_json"))
-        artifacts["named_allele_match_json"] = _summarize_match_json(path) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
+        artifacts["named_allele_match_json"] = _summarize_match_json(path, positions=positions) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
     if phenotype_json:
         path = Path(phenotype_json).expanduser()
         explicit_files.append(_explicit_artifact_descriptor(path, "phenotype_json"))
@@ -158,10 +165,11 @@ def _import_artifacts(
     if missing_pgx_positions_vcf:
         path = Path(missing_pgx_positions_vcf).expanduser()
         explicit_files.append(_explicit_artifact_descriptor(path, "missing_pgx_positions_vcf"))
-        artifacts["missing_pgx_positions"] = _summarize_missing_pgx_vcf(path) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
+        artifacts["missing_pgx_positions"] = _summarize_missing_pgx_vcf(path, positions=positions) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
     if explicit_files:
         artifacts["files"] = _dedupe_file_descriptors([*explicit_files, *list(artifacts.get("files") or [])])
         artifacts["file_count"] = len(artifacts["files"])
+    positions.reconcile(artifacts)
     return artifacts
 
 
@@ -229,7 +237,7 @@ def _artifact_type(name: str, base_filename: str) -> str:
         return "named_allele_match_json"
     if lowered.endswith(".phenotype.json"):
         return "phenotype_json"
-    if "missing_pgx" in lowered and lowered.endswith(".vcf"):
+    if "missing_pgx" in lowered and lowered.endswith((".vcf", ".vcf.gz", ".vcf.bgz")):
         return "missing_pgx_positions_vcf"
     if ".preprocessed." in lowered and (lowered.endswith(".vcf") or lowered.endswith(".vcf.bgz") or lowered.endswith(".vcf.gz")):
         return "preprocessed_vcf"
@@ -264,19 +272,27 @@ def _parse_calls_only_tsv(path: Path, *, max_calls: int) -> JsonObject:
     }
 
 
-def _summarize_missing_pgx_vcf(path: Path, *, max_records: int = 50) -> JsonObject:
+def _summarize_missing_pgx_vcf(path: Path, *, max_records: int = 50, positions: MissingSites | None = None) -> JsonObject:
+    positions = positions or MissingSites()
+    positions.vcf.clear()
+    header = False
+    valid = True
     records: list[JsonObject] = []
     count = 0
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
+        opener = gzip.open if path.suffix.lower() in {".gz", ".bgz"} else open
+        with opener(path, "rt", encoding="utf-8") as handle:
             for line in handle:
-                if not line or line.startswith("#"):
+                if line.startswith("#CHROM\tPOS\t"):
+                    header = True
+                if not line.strip() or line.startswith("#"):
                     continue
                 count += 1
-                if len(records) >= max_records:
+                fields = line.rstrip("\r\n").split("\t")
+                if not positions.add_vcf(fields):
+                    valid = False
                     continue
-                fields = line.rstrip("\n").split("\t")
-                if len(fields) < 5:
+                if len(records) >= max_records:
                     continue
                 records.append(
                     {
@@ -287,13 +303,14 @@ def _summarize_missing_pgx_vcf(path: Path, *, max_records: int = 50) -> JsonObje
                         "alt": fields[4],
                     }
                 )
-    except OSError as exc:
+    except (OSError, EOFError, UnicodeError) as exc:
         return {"available": False, "path": str(path), "artifact": _artifact_fingerprint(path, "missing_pgx_positions_vcf"), "error": str(exc)}
     return {
         "available": True,
         "path": str(path.expanduser().resolve(strict=False)),
         "artifact": _artifact_fingerprint(path, "missing_pgx_positions_vcf"),
         "record_count": count,
+        "position_count": len(positions.vcf) if valid and (header or count) else None,
         "records": records,
         "truncated": count > len(records),
     }
@@ -334,7 +351,9 @@ def _summarize_json(path: Path, *, max_recommendations: int = 100) -> JsonObject
     }
 
 
-def _summarize_match_json(path: Path, *, max_results: int = 100) -> JsonObject:
+def _summarize_match_json(path: Path, *, max_results: int = 100, positions: MissingSites | None = None) -> JsonObject:
+    positions = positions or MissingSites()
+    positions.matcher.clear()
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -348,10 +367,17 @@ def _summarize_match_json(path: Path, *, max_results: int = 100) -> JsonObject:
         }
     results = _as_dicts(value.get("results"))
     records = []
-    for result in results[:max_results]:
+    complete = bool(results) and isinstance(value.get("results"), list) and len(results) == len(value["results"])
+    for result in results:
+        missing = positions.add_gene(result)
+        if not missing:
+            complete = False
+        if len(records) >= max_results:
+            continue
         records.append(
             {
                 "gene": result.get("gene"),
+                **missing,
                 "source": result.get("source"),
                 "version": result.get("version"),
                 "chromosome": result.get("chromosome"),
@@ -373,6 +399,7 @@ def _summarize_match_json(path: Path, *, max_results: int = 100) -> JsonObject:
         "artifact": _artifact_fingerprint(path, "named_allele_match_json"),
         "metadata": _matcher_metadata(metadata),
         "result_count": len(results),
+        "missing_position_count": len(positions.matcher) if complete else None,
         "genes": sorted(str(record.get("gene")) for record in records if record.get("gene")),
         "records": records,
         "truncated": len(results) > len(records),
@@ -508,8 +535,7 @@ def _extract_report_recommendations(value: JsonObject, *, max_recommendations: i
                             "recommendation": recommendation,
                             "implications": implications,
                             "genes": _genes_from_genotypes(annotation.get("genotypes")),
-                            "phenotypes": _phenotypes_from_genotypes(annotation.get("genotypes")),
-                            "diplotypes": _diplotypes_from_genotypes(annotation.get("genotypes")),
+                            "gene_calls": _gene_calls(annotation.get("genotypes")),
                             "citations": _compact_citations(drug_record.get("citations")),
                         }
                     )
@@ -545,24 +571,24 @@ def _genes_from_genotypes(value: object) -> list[str]:
     return sorted(set(genes))
 
 
-def _phenotypes_from_genotypes(value: object) -> list[str]:
-    phenotypes = []
-    for diplotype in _diplotypes(value):
-        phenotypes.extend(str(item) for item in _as_list(diplotype.get("phenotypes")) if item)
-    return sorted(set(phenotypes))
-
-
-def _diplotypes_from_genotypes(value: object) -> list[str]:
-    result = []
-    for diplotype in _diplotypes(value):
-        gene = str(diplotype.get("gene") or "")
-        allele1 = diplotype.get("allele1") if isinstance(diplotype.get("allele1"), dict) else {}
-        allele2 = diplotype.get("allele2") if isinstance(diplotype.get("allele2"), dict) else {}
-        name1 = allele1.get("name")
-        name2 = allele2.get("name")
-        if gene and name1 and name2:
-            result.append(f"{gene} {name1}/{name2}")
-    return sorted(set(result))
+def _gene_calls(genotypes: object) -> list[JsonObject]:
+    """Keep the originating genotype and gene for every reported phenotype."""
+    calls = []
+    for index, genotype in enumerate(_as_dicts(genotypes)):
+        for d in _as_dicts(genotype.get("diplotypes")):
+            gene = str(d.get("gene") or "").strip()
+            label = call_label(d.get("label") or _diplotype_label(d))
+            phenotypes = [str(v) for p in _as_list(d.get("phenotypes")) if (v := result_value(p)) is not None]
+            activity = result_value(d.get("activityScore"))
+            if gene and (label or phenotypes or activity is not None):
+                calls.append(_without_none({
+                    "genotype_index": index,
+                    "gene": gene,
+                    "diplotype": label,
+                    "phenotypes": phenotypes,
+                    "activity_score": activity,
+                }))
+    return calls
 
 
 def _diplotypes(value: object) -> list[JsonObject]:

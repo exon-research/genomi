@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -45,6 +46,41 @@ class RealPharmCATJarTests(unittest.TestCase):
         )
         self._env.start()
         self.addCleanup(self._env.stop)
+
+    def test_sparse_calls_keep_matcher_coverage_and_only_observed_evidence(self) -> None:
+        root = Path(self._home_tmp.name)
+        vcf = root / "sparse.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n##contig=<ID=chr16,length=90338345>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTEST\n"
+            "chr16\t31096368\trs9923231\tC\tT\t80\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        parsed = call_operation("genomi.parse_source", {"source": str(vcf), "genome_build": "GRCh38"})
+        out = root / "artifacts"
+        result = run_pharmcat(
+            agi_path=parsed["outputs"]["agi_path"],
+            output_dir=out,
+            base_filename="sparse",
+            mode="jar",
+            pharmcat_jar=_REAL_PHARMCAT_JAR,
+            timeout_seconds=600,
+        )
+        self.assertEqual(result["status"], "completed")
+        raw = json.loads((out / "sparse.match.json").read_text(encoding="utf-8"))
+        missing = {
+            (p["chromosome"], p["position"])
+            for gene in raw["results"]
+            for p in gene["matchData"]["missingPositions"]
+        }
+        self.assertGreater(len(missing), 0)
+        self.assertEqual(result["interpretation_readiness"]["missing_pgx_position_count"], len(missing))
+        self.assertEqual({r["gene"] for r in result["sample_pgx_matrix"]["rows"]}, {"VKORC1"})
+        self.assertEqual({p["target"]["gene"] for p in result["record_research_payloads"]}, {"VKORC1"})
+        imported = call_operation("pharmacogenomics.import_pharmcat_artifacts", {"output_dir": str(out), "base_filename": "sparse"})
+        self.assertEqual(imported["sample_pgx_matrix"], result["sample_pgx_matrix"])
+        self.assertEqual(imported["interpretation_readiness"], result["interpretation_readiness"])
 
     def test_real_jar_parses_escaped_quote_header(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

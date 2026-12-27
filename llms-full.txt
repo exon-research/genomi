@@ -3942,6 +3942,15 @@ with their validated populations, and the source citations.
 PGx capability metadata is exposed through `genomi.list_resources`; there is
 no separate PGx capability-listing tool.
 
+## Reading PharmCAT results
+
+Only reported calls reach the sample matrix. Inspect the artifacts for
+uncalled genes. Report annotations keep each phenotype with its diplotype in
+`gene_calls`. Matcher records include per-gene missing counts when supplied.
+`interpretation_readiness.missing_pgx_position_count` counts distinct
+chromosome and position pairs across the listed sources. An unavailable count
+means coverage is unknown. Zero only applies to the inspected sources.
+
 ## Answering
 
 - Mention Active Genome Index evidence only when it changes the medication

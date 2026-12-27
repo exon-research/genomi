@@ -251,8 +251,9 @@ class PharmCATIntegrationTests(unittest.TestCase):
         self.assertEqual(recommendations["record_count"], 1)
         self.assertEqual(recommendations["records"][0]["drug"], "clopidogrel")
         self.assertEqual(recommendations["records"][0]["genes"], ["CYP2C19"])
-        self.assertEqual(recommendations["records"][0]["phenotypes"], ["Intermediate Metabolizer"])
-        self.assertEqual(recommendations["records"][0]["diplotypes"], ["CYP2C19 *1/*2"])
+        self.assertEqual(recommendations["records"][0]["gene_calls"], [
+            {"genotype_index": 0, "gene": "CYP2C19", "diplotype": "*1/*2", "phenotypes": ["Intermediate Metabolizer"]},
+        ])
         self.assertEqual(recommendations["records"][0]["classification"], "Strong")
         self.assertIn("alternative antiplatelet", recommendations["records"][0]["recommendation"])
         self.assertEqual(result["artifacts"]["missing_pgx_positions"]["record_count"], 1)

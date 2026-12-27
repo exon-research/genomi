@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from ....evidence import envelope as _env
+from .calls import call_fields, match_results, phenotype_results
 from ._common import JsonObject, _as_dicts, _as_list, _without_none
 
 SAMPLE_PGX_MATRIX_POLICY_ID = "pharmcat_sample_pgx_matrix_v1"
@@ -70,19 +71,17 @@ def _rows_from_report(report_json: JsonObject) -> list[JsonObject]:
     rows: list[JsonObject] = []
     recommendations = report_json.get("recommendations") if isinstance(report_json.get("recommendations"), dict) else {}
     for record in _as_dicts(recommendations.get("records")):
-        genes = [str(item).strip().upper() for item in _as_list(record.get("genes")) if str(item).strip()]
-        if not genes:
-            genes = _genes_from_diplotypes(record.get("diplotypes"))
-        for gene in genes or [None]:
-            diplotype = _diplotype_for_gene(record.get("diplotypes"), gene)
-            phenotype = _first_string(record.get("phenotypes"))
+        for call in _as_dicts(record.get("gene_calls")):
+            diplotype = call.get("diplotype")
+            phenotypes = _as_list(call.get("phenotypes"))
             rows.append(
                 _row(
                     row_type="drug_gene_diplotype" if diplotype else "drug_gene_phenotype",
                     drug=record.get("drug"),
-                    gene=gene,
+                    gene=_clean_gene(call.get("gene")),
                     diplotype=diplotype,
-                    phenotype=phenotype,
+                    phenotype=phenotypes[0] if len(phenotypes) == 1 else None,
+                    activity_score=call.get("activity_score"),
                     recommendation_text=record.get("recommendation") or _first_string(record.get("implications")),
                     evidence_classes=["pharmcat_sample_pgx_recommendation"],
                     source_artifact_ids=artifact_ids,
@@ -100,17 +99,13 @@ def _rows_from_phenotype(phenotype_json: JsonObject) -> list[JsonObject]:
         if not gene:
             continue
         diplotypes = [
-            *_as_dicts(record.get("source_diplotypes")),
-            *_as_dicts(record.get("recommendation_diplotypes")),
+            *phenotype_results(record, "source_diplotypes"),
+            *phenotype_results(record, "recommendation_diplotypes"),
         ]
-        if not diplotypes:
-            continue
         for diplotype in diplotypes:
             label = _clean(diplotype.get("label"))
             phenotype = _first_string(diplotype.get("phenotypes"))
             activity_score = diplotype.get("activity_score")
-            if not any((label, phenotype, activity_score)):
-                continue
             rows.append(
                 _row(
                     row_type="sample_only",
@@ -131,15 +126,16 @@ def _rows_from_calls(calls: JsonObject) -> list[JsonObject]:
     rows: list[JsonObject] = []
     for record in _as_dicts(calls.get("rows")):
         gene = _clean_gene(record.get("Gene") or record.get("gene"))
-        if not gene:
+        diplotype, phenotype, activity_score = call_fields(record)
+        if not gene or not (diplotype or phenotype or activity_score is not None):
             continue
         rows.append(
             _row(
                 row_type="sample_only",
                 gene=gene,
-                diplotype=record.get("Source Diplotype") or record.get("Recommendation Lookup Diplotype"),
-                phenotype=record.get("Phenotype") or record.get("Recommendation Lookup Phenotype"),
-                activity_score=record.get("Activity Score") or record.get("Recommendation Lookup Activity Score"),
+                diplotype=diplotype,
+                phenotype=phenotype,
+                activity_score=activity_score,
                 evidence_classes=["pharmcat_sample_pgx_call"],
                 source_artifact_ids=artifact_ids,
                 clinical_boundary=_clinical_boundary(calls),
@@ -155,19 +151,7 @@ def _rows_from_match(match_json: JsonObject) -> list[JsonObject]:
         gene = _clean_gene(record.get("gene"))
         if not gene:
             continue
-        diplotypes = _as_dicts(record.get("diplotypes"))
-        if not diplotypes:
-            rows.append(
-                _row(
-                    row_type="sample_only",
-                    gene=gene,
-                    evidence_classes=["pharmcat_sample_pgx_match"],
-                    source_artifact_ids=artifact_ids,
-                    clinical_boundary=_clinical_boundary(match_json),
-                )
-            )
-            continue
-        for diplotype in diplotypes:
+        for diplotype in match_results(record):
             rows.append(
                 _row(
                     row_type="sample_only",
@@ -247,6 +231,7 @@ def _row_id(row: JsonObject) -> str:
         "variant_or_haplotype": row.get("variant_or_haplotype"),
         "diplotype": row.get("diplotype"),
         "phenotype": row.get("phenotype"),
+        "activity_score": row.get("activity_score"),
         "evidence_classes": row.get("evidence_classes"),
         "source_artifact_ids": row.get("source_artifact_ids"),
     }
@@ -334,29 +319,6 @@ def _medication_review_target_key(target: JsonObject) -> tuple[str, ...]:
         "source_sample_pgx_row_id",
     )
     return tuple(str(target.get(field) or "").casefold() for field in fields)
-
-
-def _genes_from_diplotypes(value: object) -> list[str]:
-    genes: list[str] = []
-    for text in _as_list(value):
-        cleaned = _clean(text)
-        if cleaned and " " in cleaned:
-            genes.append(cleaned.split(" ", 1)[0].upper())
-    return sorted(set(genes))
-
-
-def _diplotype_for_gene(value: object, gene: object) -> str | None:
-    gene_text = _clean_gene(gene)
-    for item in _as_list(value):
-        text = _clean(item)
-        if not text:
-            continue
-        if not gene_text:
-            return text
-        prefix = gene_text + " "
-        if text.upper().startswith(prefix):
-            return text[len(prefix):]
-    return None
 
 
 def _first_string(value: object) -> str | None:
