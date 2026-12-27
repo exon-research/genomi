@@ -107,18 +107,51 @@ class GenotypeBatch:
 
     def field(self, name: str) -> np.ndarray:
         """Return one FORMAT field. Preserve literal dots. None means omitted."""
-        if not isinstance(name, str) or not name or ":" in name or name == ".":
-            raise ValueError("Supply one FORMAT key.")
-        format_keys(name)
-        result = np.full(self.gt.shape[:2], None, dtype=object)
+        return self.fields(name)[name]
+
+    def fields(self, *names: str) -> dict[str, np.ndarray]:
+        """Read several raw FORMAT fields in one pass over the selected samples.
+
+        Each array is indexed by record and sample, in the same order as gt.
+        A missing key or omitted trailing value is None. Explicit dots, lists
+        and other text stay as supplied. No implicit numeric conversions.
+
+        values = batch.fields("DP", "AD")
+        print(values["DP"], values["AD"])
+        """
+        if not names:
+            raise ValueError("Supply at least one FORMAT key.")
+        for name in names:
+            if not isinstance(name, str) or not name or ":" in name or name == ".":
+                raise ValueError("Supply one FORMAT key per argument.")
+            format_keys(name)
+        if len(set(names)) != len(names):
+            raise ValueError("Supply distinct FORMAT keys.")
+
+        result = {
+            name: np.full(self.gt.shape[:2], None, dtype=object) for name in names
+        }
+        # FORMAT can change between adjacent records. Reuse the column map
+        # within this call only. Never cache sample text across batches.
+        layouts = {}
+        single = len(self.samples) == 1
         for i, (fmt, raw) in enumerate(zip(self.formats, self._values, strict=True)):
-            keys = format_keys(fmt)
-            if name in keys:
-                col = keys.index(name)
-                for j, value in enumerate(raw.split("\t")):
-                    cells = value.split(":")
-                    if col < len(cells):
-                        result[i, j] = cells[col]
+            if fmt not in layouts:
+                columns = [
+                    (k, result[key])
+                    for k, key in enumerate(format_keys(fmt))
+                    if key in result
+                ]
+                layouts[fmt] = columns, columns[-1][0] + 1 if columns else 0
+            columns, limit = layouts[fmt]
+            if not columns:
+                continue
+            for j, sample in enumerate((raw,) if single else raw.split("\t")):
+                cells = sample.split(":", limit)
+                for k, target in columns:
+                    if k >= len(cells):
+                        break
+                    target[i, j] = cells[k]
         return result
 
 

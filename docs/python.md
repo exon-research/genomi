@@ -17,6 +17,8 @@ with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
         print(batch.chrom, batch.pos, batch.ref, batch.alt)
         print(batch.gt.shape, batch.ploidy, batch.phased)
         print(batch.dosage(1), batch.filters, batch.field("FT"))
+        qc = batch.fields("DP", "AD", "GQ")
+        print(qc["DP"], qc["AD"], qc["GQ"])
 ```
 
 By default each batch contains up to 512 records from one contig, with every
@@ -39,9 +41,11 @@ establish a genotype.
   multi-copy calls with only phased separators. Check `called` and phase sets
   such as `field("PS")` before comparing order across sites.
 - `field(name)` returns FORMAT strings or `None` for an omitted field.
-  Literal dots stay visible. Site fields `ids`, `qual`, `filters` and `info`
-  preserve the VCF text. INFO may summarize the original cohort even after
-  sample selection.
+  Use `fields("DP", "AD", "GQ")` to extract several arrays in one pass. Each
+  array follows the record and sample order of `gt`. Literal dots stay visible
+  and comma-separated values stay together. Site fields `ids`, `qual`,
+  `filters` and `info` preserve the VCF text. INFO may summarize the original
+  cohort even after sample selection.
 
 Both readers require one adjacent tabix or CSI index and a declared genome
 build. See the index checks below.

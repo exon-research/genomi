@@ -29,6 +29,78 @@ def cohort(tmp_path):
     )
 
 
+@pytest.mark.parametrize("samples", [("C", "A", "B"), ("B",)])
+def test_extract_format_fields_in_sample_order(cohort, samples):
+    with GenotypePanel(cohort, genome_build="GRCh38", samples=samples) as panel:
+        batch, mito = panel.batches()
+    keys = ("DP", "FT", "GT", "AD", "PS", "GQ")
+    fields = batch.fields(*keys)
+    assert tuple(fields) == keys
+    assert all(v.shape == batch.gt.shape[:2] for v in fields.values())
+    for column, sample in enumerate(samples):
+        assert (
+            fields["GT"][:, column].tolist()
+            == {
+                "A": ["1|2", "0/0", ".", "0|1", None],
+                "B": ["2/0", ".", "1|0", "1/1", None],
+                "C": [".|.", "0/.", "1/1", "1/0", None],
+            }[sample]
+        )
+        assert (
+            fields["DP"][:, column].tolist()
+            == {
+                "A": [None, "12", None, None, "9"],
+                "B": [None, None, None, None, "10"],
+                "C": [None, ".", None, None, "21"],
+            }[sample]
+        )
+    b = samples.index("B")
+    assert fields["FT"][1, b] == "q10"
+    assert fields["AD"][2, b] == "6,8"
+    assert fields["PS"][2, b] == "5"
+    assert fields["GQ"].tolist() == [[None] * len(samples) for _ in batch.pos]
+    assert mito.fields("PS", "GT")["GT"][0, b] == "0"
+    fields["GT"][0, b] = "changed"
+    assert batch.field("GT")[0, b] == "2/0"
+
+
+def test_format_positions_change_and_skip_unrequested_tail(tmp_path):
+    src = indexed(
+        tmp_path,
+        "evidence",
+        [
+            "chr2 1 . A T . PASS . GT:DP:GQ:PL 0|1:8:19:4,0,3",
+            "chr2 2 . A T . PASS . GT:GQ:DP:PL 0/0:50:9:0,5,30",
+            "chr2 3 . A T . PASS . GT:DP:GQ:PL ./.:.",
+            "chr2 4 . A T . PASS . . .",
+            "chr2 5 . A T . PASS . DP:GQ:PL 0:0:.",
+        ],
+    )
+    with GenotypePanel(src, genome_build="GRCh38") as panel:
+        batch = next(panel.batches())
+    values = batch.fields("GQ", "DP")
+    assert values["GQ"][:, 0].tolist() == ["19", "50", None, None, "0"]
+    assert values["DP"][:, 0].tolist() == ["8", "9", ".", None, "0"]
+    assert batch.fields("GT", "AD")["GT"][:, 0].tolist() == [
+        "0|1",
+        "0/0",
+        "./.",
+        None,
+        None,
+    ]
+    for keys in (
+        (),
+        ("DP", "DP"),
+        ("",),
+        ("GT:DP",),
+        ("GT", "."),
+        ("GT", "AD-1"),
+        (["GT"],),
+    ):
+        with pytest.raises(ValueError):
+            batch.fields(*keys)
+
+
 def test_dosage_and_genotype_quality_are_separate(cohort):
     with GenotypePanel(cohort, genome_build="GRCh38") as panel:
         assert panel.samples == ("A", "B", "C")
