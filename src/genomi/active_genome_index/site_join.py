@@ -99,7 +99,6 @@ def join_sites(
             else:
                 span = (site.chrom, site.pos, site.end)
                 reason = bounds.exclusion(site.chrom, site.end)
-                outside_count += reason is not None
                 group = lookup.overlapping(*span, limit=MAX_RECORDS + 1)
                 if len(group) > MAX_RECORDS:
                     raise ValueError(f"Site {total} exceeds {MAX_RECORDS} records. Split the interval.")
@@ -107,8 +106,10 @@ def join_sites(
                     overlapping += 1
                     hits += len(group)
                 elif overlaps_only:
+                    outside_count += reason is not None
                     continue
                 entry = record_group(span, group, mask, reason=reason, bounds=bounds)
+                outside_count += entry["coverage_state"] == "out_of_scope_for_input"
                 usable_overlap |= entry["coverage_state"] == "data_returned"
                 if site.alleles is not None:
                     for row in entry["records"]:

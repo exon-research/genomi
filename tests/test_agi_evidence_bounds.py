@@ -7,6 +7,7 @@ from genomi.active_genome_index.active_genome_index import (
     create_active_genome_index,
     open_reader,
 )
+from genomi.active_genome_index.record_queries import query_records
 from genomi.evidence import query_genotype_support
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -99,6 +100,13 @@ def test_overhanging_observation_cannot_establish_a_genotype_or_coverage(tmp_pat
     expected = {"state": OUTSIDE, "reason": reason}
     assert reader.classify_site_calls([("1", pos)]) == [expected]
     if pos > 0:
+        observations = query_records(reader, [f"1:{pos}"], None)
+        assert observations["coverage_state"] == OUTSIDE
+        region, = observations["regions"]
+        assert region["reason"] == reason
+        record, = region["records"]
+        assert record["allele_counts"] is None
+        assert record["reason"] == reason
         assert reader.classify_reference_intervals([("1", pos, pos)]) == [expected]
     coverage = reader.coverage("1", pos, pos)
     assert coverage["coverage_state"] == OUTSIDE

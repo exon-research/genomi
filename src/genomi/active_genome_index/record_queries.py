@@ -30,8 +30,7 @@ def _observation(row: JsonObject, mask: IntervalMask | None, bounds: ContigBound
     # slots. Never turn a partial call or placeholder into zero observed copies.
     # Keep the raw row for auditing. Its represented span and any literal REF
     # padding must both fit before we can count observed alleles.
-    stop = max(row["end"], row["pos"] + len(row["ref"] or "") - 1)
-    exclusion = bounds.exclusion(row["chrom"], stop)
+    exclusion = bounds.span_exclusion(row["chrom"], row["pos"], row["end"], row["ref"])
     indices = [] if exclusion else called_indices(row["genotype"] or "", row["alts"])
     copies = None
     if indices and row["record_kind"] != RECORD_KIND_NO_CALL:
@@ -73,8 +72,12 @@ def record_group(
     }
     if reason:
         entry["reason"] = reason
-        if not rows or bounds.exclusion(chrom, start):
-            entry["coverage_state"] = "out_of_scope_for_input"
+    # A crossing interval can still return usable observations on its valid side.
+    if rows and all(row.get("reason") for row in entry["records"]):
+        entry.setdefault("reason", entry["records"][0]["reason"])
+        entry["coverage_state"] = "out_of_scope_for_input"
+    elif reason and not rows:
+        entry["coverage_state"] = "out_of_scope_for_input"
     if mask:
         entry.update(mask.coverage(*coords))
     return entry

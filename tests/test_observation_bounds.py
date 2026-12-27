@@ -83,6 +83,7 @@ def test_overlong_records_and_valid_neighbors(tmp_path, csi):
         assert call["status"] == "outside_assembly_contig"
         assert call["alt_copies"] is call["ref_copies"] is None
         group = source.query("1", 248956422, ref="A", alt="G")["a"]
+        assert group["coverage_state"] == "out_of_scope_for_input"
         assert group["records"][0]["allele_links"][0]["copies"] is None
         assert project_haplotypes(group, "A").reason == "outside_assembly_contig"
         result = list(source.iter_alleles("1", trim=True))
