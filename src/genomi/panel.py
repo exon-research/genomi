@@ -9,75 +9,17 @@ from pathlib import Path
 from typing import Any, Self
 from weakref import WeakSet
 
-import numpy as np
-
 from .active_genome_index import panel_positions
 from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
 from .active_genome_index.panel_arrays import panel_arrays
-from .active_genome_index.panel_positions import MAX_POS, Positions
+from .active_genome_index.panel_positions import Positions
+from .active_genome_index.panel_records import panel_records
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File
 
 __all__ = ["GenotypePanel"]
-
-
-def _records(
-    lines: Iterator[str],
-    name: str,
-    start: int,
-    stop: int,
-    width: int,
-    columns: tuple[int, ...] | None,
-    positions: frozenset[int] | None,
-):
-    take = np.asarray(columns, dtype=np.intp) if columns is not None else None
-    prefix = name + "\t"
-    for raw in lines:
-        # Inspect the small prefix before copying or counting any sample data.
-        limit = raw.find("\t", len(prefix))
-        field = raw[len(prefix) : limit]
-        # Tabix can parse a zero-padded POS as octal, assigning a different locus.
-        if len(field) > 1 and field.startswith("0"):
-            raise ValueError("VCF POS must be decimal without leading zeroes.")
-        if (
-            limit < 0
-            or not raw.startswith(prefix)
-            or not field.isascii()
-            or not field.isdecimal()
-            or not 1 <= (pos := int(field)) <= MAX_POS
-        ):
-            raise ValueError("Expected a placed VCF record on the selected contig.")
-        # Tabix can return an upstream record spanning more than one window.
-        if not start <= pos <= stop or (positions is not None and pos not in positions):
-            continue
-        row = raw.split("\t", 9)
-        if len(row) != 10 or row[9].count("\t") != width - 1:
-            raise ValueError("Indexed VCF record disagrees with sample count.")
-        if row[3] in {"", "."} or (
-            row[4] != "." and any(a in {"", "."} for a in row[4].split(","))
-        ):
-            raise ValueError("Invalid VCF REF or ALT field.")
-        if take is not None:
-            row[9] = _select_samples(row[9], width, take)
-        yield row
-
-
-def _select_samples(values: str, width: int, columns: np.ndarray) -> str:
-    """Project equally sized fields as bytes, preserving the exact sample text."""
-    stride, extra = divmod(len(values) + 1, width)
-    # The caller counted all tabs. Check their positions too, so a short
-    # field next to a longer one cannot shift a sample into another column.
-    if (
-        not extra
-        and values.isascii()
-        and values[stride - 1 :: stride].count("\t") == width - 1
-    ):
-        cells = np.frombuffer((values + "\t").encode("ascii"), dtype=f"V{stride}")
-        return cells[columns].tobytes()[:-1].decode("ascii")
-    fields = values.split("\t")
-    return "\t".join(fields[c] for c in columns)
 
 
 class GenotypePanel:
@@ -322,8 +264,8 @@ class GenotypePanel:
         regions = ((start, stop),) if sites is None else panel_positions.windows(sites)
         for left, right in regions:
             with closing(reader.lines(name, left, right)) as stream:
-                for row in _records(
-                    stream, name, left, right, len(reader.samples), self._columns, sites
+                for row in panel_records(
+                    reader, stream, name, left, right, self._columns, sites
                 ):
                     rows.append(row)
                     if len(rows) == size:

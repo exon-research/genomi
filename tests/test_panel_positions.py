@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-from genomi import GenotypePanel
+from genomi import Callsets, GenotypePanel
 from tests.test_callsets import indexed
 
 
@@ -192,3 +192,86 @@ def test_ambiguous_index_coordinate_rejected_on_encounter(tmp_path, csi):
             with panel.arrays("1", positions=[10, 12], workspace=tmp_path):
                 pytest.fail("Ambiguous record exported")
         assert not list(tmp_path.glob("genomi-*"))
+    with Callsets({"file": f}, genome_build="GRCh38") as reads:
+        with pytest.raises(ValueError, match="leading zero"):
+            reads.query(1, 10, 12)
+
+
+def test_shared_iterable_with_distinct_cursors(tmp_path):
+    class Sites:
+        def __init__(self):
+            self.table = iter([{"pos": 12}])
+
+        def __iter__(self):
+            return (row["pos"] for row in self.table)
+
+    f = indexed(
+        tmp_path,
+        "wrapped",
+        [
+            "1 12 a A T . PASS . GT 0/1",
+            "2 12 b C G . PASS . GT 1/1",
+        ],
+    )
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        assert identifiers(panel.batches(positions=dict.fromkeys((2, 1), Sites()))) == [
+            "a",
+            "b",
+        ]
+        with panel.arrays(
+            positions=dict.fromkeys((1, 2), Sites()), workspace=tmp_path
+        ) as path:
+            receipt = json.loads((path / "manifest.json").read_text())
+            assert receipt["selection"]["positions"]["count"] == 2
+            assert np.load(path / "dosage.npy").tolist() == [[1], [2]]
+
+
+@pytest.mark.parametrize(
+    ("chrom", "limit", "metadata", "reason"),
+    [
+        (
+            "chrUn",
+            20,
+            "GRCh38\n##contig=<ID=chrUn,length=20>",
+            "outside_declared_contig",
+        ),
+        ("chr1", 248956422, "GRCh38", "outside_assembly_contig"),
+    ],
+)
+def test_indexed_calls_respect_source_bounds(tmp_path, chrom, limit, metadata, reason):
+    f = indexed(
+        tmp_path,
+        "placed",
+        [
+            f"{chrom} {limit} valid A T . PASS . GT 0/1",
+            f"{chrom} {limit + 20} invalid G C . PASS . GT 1/1",
+        ],
+        build=metadata,
+    )
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        assert identifiers(panel.batches(chrom, positions=[limit])) == ["valid"]
+        with pytest.raises(ValueError, match=reason):
+            list(panel.batches())
+        with pytest.raises(ValueError, match=reason):
+            with panel.arrays(chrom, positions=[limit + 20], workspace=tmp_path):
+                pytest.fail("Invalid coordinate exported")
+        assert not list(tmp_path.glob("genomi-*"))
+    with Callsets({"file": f}, genome_build="GRCh38") as reads:
+        assert reads.query(chrom, limit)["file"]["records"][0]["genotype"] == "0/1"
+        with pytest.raises(ValueError, match=reason):
+            reads.query(chrom, limit + 20)
+
+
+def test_matching_primary_length_with_decimal_padding(tmp_path):
+    f = indexed(
+        tmp_path,
+        "build",
+        ["1 12 valid G A . PASS . GT 1/0"],
+        build="unknown\n##contig=<ID=chr1,length=0249250621>",
+    )
+    with GenotypePanel(f, genome_build="GRCh37") as panel:
+        assert panel.header_build == "GRCh37"
+        assert identifiers(panel.batches()) == ["valid"]
+    with pytest.raises(ValueError, match="build"):
+        with GenotypePanel(f, genome_build="GRCh38"):
+            pytest.fail("Contradictory build")

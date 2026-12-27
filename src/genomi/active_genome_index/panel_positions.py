@@ -8,10 +8,10 @@ from numbers import Integral
 from typing import TypeAlias
 
 from ..coordinates import chromosome_key
+from .indexed_vcf import MAX_POS
 
 Positions: TypeAlias = Iterable[int] | Mapping[str | int, Iterable[int]]
 Targets: TypeAlias = dict[str, frozenset[int]]
-MAX_POS = 2**31 - 1
 
 
 def _chromosome(value: object) -> str:
@@ -61,22 +61,25 @@ def targets(
             "Provide a chromosome or a mapping of chromosome to positions."
         )
     groups: Targets = {}
-    # Mapping values can share a one-shot iterator. Keep the iterator itself
-    # alive to distinguish it from new iterators that might reuse its id.
-    seen: dict[int, tuple[Iterator[int], frozenset[int]]] = {}
+    # Different iterables can share a cursor, and one data source can wrap
+    # its cursor in a fresh generator each time. Snapshot each identity once.
+    # Hold a strong reference alongside its id to prevent id reuse.
+    seen: dict[int, tuple[Iterable[int], frozenset[int]]] = {}
     for key, values in entries:
         name = chromosome_key(_chromosome(key))
         if isinstance(values, (str, bytes, bytearray, Mapping)):
             raise ValueError("Supply a collection of one-based integer positions.")
-        try:
-            it = iter(values)
-        except TypeError as exc:
-            raise ValueError(
-                "Supply an iterable of one-based integer positions."
-            ) from exc
-        if id(it) not in seen:
-            seen[id(it)] = it, _positions(it, start, stop)
-        group = seen[id(it)][1]
+        if id(values) not in seen:
+            try:
+                it = iter(values)
+            except TypeError as exc:
+                raise ValueError(
+                    "Supply an iterable of one-based integer positions."
+                ) from exc
+            if id(it) not in seen:
+                seen[id(it)] = it, _positions(it, start, stop)
+            seen[id(values)] = values, seen[id(it)][1]
+        group = seen[id(values)][1]
         if group:
             groups[name] = groups[name] | group if name in groups else group
     return groups

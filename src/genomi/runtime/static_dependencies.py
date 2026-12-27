@@ -131,7 +131,7 @@ def infer_genome_build_from_metadata(lines: Iterable[str]) -> str | None:
             lengths = _PRIMARY_LENGTHS.get(chrom)
             if lengths:
                 for build, length in zip(("GRCh37", "GRCh38"), lengths, strict=True):
-                    if attrs.get("length") == str(length):
+                    if attrs.get("length", "").lstrip("0") == str(length):
                         builds.add(build)
         else:
             continue

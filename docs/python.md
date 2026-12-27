@@ -46,8 +46,11 @@ with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
 ```
 
 Use unpadded decimal POS in the source VCF. Tabix may index a padded POS
-at another coordinate. The panel rejects padded values it encounters,
-but an indexed query can miss them entirely.
+at another coordinate. Both `GenotypePanel` and `Callsets`
+reject padded positions they encounter, but an index can miss them entirely.
+They check observed record starts against declared contig lengths and known
+assembly bounds. This does not check the reference sequence or structural
+variant endpoints.
 
 Positions must lie within any explicit start and end. Repeating a request
 selects that position once. A shared iterator in a mapping supplies the

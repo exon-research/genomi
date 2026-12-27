@@ -92,6 +92,7 @@ class TabixCalls(IndexedVCF):
                     raise ValueError(
                         "Indexed VCF record disagrees with the selected contig or header."
                     )
+                self.position(contig, fields[1])
                 for label, selection in self.columns.items():
                     row = _observation(fields, selection, start, end)
                     if row is not None:

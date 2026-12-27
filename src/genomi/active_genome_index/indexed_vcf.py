@@ -12,6 +12,9 @@ from ..runtime.static_dependencies import infer_genome_build_from_metadata
 from .coordinate_build import ContigBounds, check_table_build, require_agi_build
 
 
+MAX_POS = 2**31 - 1
+
+
 def _version(path: Path) -> tuple[int, ...]:
     st = path.stat()
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
@@ -87,6 +90,21 @@ class IndexedVCF:
             or _version(self.index) != self.index_version
         ):
             raise ValueError("The VCF or index changed. Reopen a consistent pair.")
+
+    def position(self, contig: str, field: str) -> int:
+        """Check the actual record start against the index, assembly and declared bounds."""
+        # Tabix can parse zero-padded POS as octal, assigning a different locus.
+        if len(field) > 1 and field.startswith("0"):
+            raise ValueError("VCF POS must be decimal without leading zeroes.")
+        if (
+            not field.isascii()
+            or not field.isdecimal()
+            or not 1 <= (pos := int(field)) <= MAX_POS
+        ):
+            raise ValueError("Expected a placed VCF record on the selected contig.")
+        if reason := self.bounds.exclusion(contig, pos):
+            raise ValueError(f"VCF POS exceeds contig bounds ({reason}).")
+        return pos
 
     def lines(self, contig: str, start: int, end: int) -> Iterator[str]:
         # A nested scan or point lookup needs its own cursor. A lone scan
