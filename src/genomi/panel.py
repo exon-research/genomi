@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Self
 from weakref import WeakSet
 
+import numpy as np
+
 from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
 from .active_genome_index.panel_arrays import panel_arrays
@@ -50,6 +52,7 @@ def _records(
     width: int,
     columns: tuple[int, ...] | None,
 ):
+    take = np.asarray(columns, dtype=np.intp) if columns is not None else None
     for raw in lines:
         row = raw.split("\t", 9)
         if len(row) != 10 or row[0] != name or row[9].count("\t") != width - 1:
@@ -65,10 +68,25 @@ def _records(
             row[4] != "." and any(a in {"", "."} for a in row[4].split(","))
         ):
             raise ValueError("Invalid VCF REF or ALT field.")
-        if columns is not None:
-            fields = row[9].split("\t")
-            row[9] = "\t".join(fields[c] for c in columns)
+        if take is not None:
+            row[9] = _select_samples(row[9], width, take)
         yield row
+
+
+def _select_samples(values: str, width: int, columns: np.ndarray) -> str:
+    """Project equally sized fields as bytes, preserving the exact sample text."""
+    stride, extra = divmod(len(values) + 1, width)
+    # The caller counted all tabs. Check their positions too, so a short
+    # field next to a longer one cannot shift a sample into another column.
+    if (
+        not extra
+        and values.isascii()
+        and values[stride - 1 :: stride].count("\t") == width - 1
+    ):
+        cells = np.frombuffer((values + "\t").encode("ascii"), dtype=f"V{stride}")
+        return cells[columns].tobytes()[:-1].decode("ascii")
+    fields = values.split("\t")
+    return "\t".join(fields[c] for c in columns)
 
 
 class GenotypePanel:

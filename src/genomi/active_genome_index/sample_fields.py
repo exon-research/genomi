@@ -33,6 +33,21 @@ def _sample_parts(fmt: str, sample: str) -> tuple[tuple[str, ...], list[str]]:
     return keys, values
 
 
+def genotype_tokens(fmt: str, line: str) -> list[str] | None:
+    """Validate the selected sample fields and return only the GT text, if present."""
+    keys = format_keys(fmt)
+    fields = line.split("\t")
+    if not all(fields):
+        raise ValueError("Missing sample field.")
+    if fmt == "GT" and ":" not in line:
+        return fields
+    if keys[0] == "GT":
+        return [_sample_parts(fmt, raw)[1][0] for raw in fields]
+    for raw in fields:
+        _sample_parts(fmt, raw)
+    return None
+
+
 def parse_sample(format_field: str, sample_field: str) -> dict[str, str]:
     if not format_field or not sample_field:
         return {}

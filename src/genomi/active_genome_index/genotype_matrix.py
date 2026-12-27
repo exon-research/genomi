@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .observations import is_non_ref_placeholder
-from .sample_fields import allele_cardinality, format_keys, parse_sample
+from .sample_fields import allele_cardinality, format_keys, genotype_tokens
 
 _MISSING = -1
 _PAD = -2
@@ -47,12 +47,20 @@ class GenotypeBatch:
     @property
     def ploidy(self) -> np.ndarray:
         """Encoded GT slots, including dots. Zero if GT is absent."""
+        if self.gt.shape[2] == 2:
+            return np.add(
+                self.gt[:, :, 0] != _PAD, self.gt[:, :, 1] != _PAD, dtype=np.intp
+            )
         return (self.gt != _PAD).sum(axis=2)
 
     @property
     def called(self) -> np.ndarray:
         """Resolved GT at any ploidy, independent of FILTER and FORMAT/FT."""
-        complete = (self.gt[:, :, 0] >= 0) & ~(self.gt == _MISSING).any(axis=2)
+        complete = self.gt[:, :, 0] >= 0
+        if self.gt.shape[2] == 2:
+            complete &= self.gt[:, :, 1] != _MISSING
+        else:
+            complete &= ~(self.gt == _MISSING).any(axis=2)
         # A gVCF placeholder preserves the raw ALT index but cannot establish
         # a particular allele. Match the single-sample observation policy.
         for i, alt in enumerate(self.alt):
@@ -65,6 +73,12 @@ class GenotypeBatch:
     @property
     def phased(self) -> np.ndarray:
         """Multi-copy GT with only phased separators. Check called separately."""
+        if self.gt.shape[2] == 2:
+            return (
+                (self.gt[:, :, 1] != _PAD)
+                & (self.phase[:, :, 0] != 0)
+                & (self.phase[:, :, 1] == 1)
+            )
         return (self.ploidy > 1) & ~(self.phase == 0).any(axis=2)
 
     def dosage(self, allele: int = 1) -> np.ndarray:
@@ -79,7 +93,14 @@ class GenotypeBatch:
             or allele < 0
         ):
             raise ValueError("Supply a nonnegative allele index.")
-        values = (self.gt == int(allele)).sum(axis=2, dtype=np.float64)
+        if self.gt.shape[2] == 2:
+            values = np.add(
+                self.gt[:, :, 0] == int(allele),
+                self.gt[:, :, 1] == int(allele),
+                dtype=np.float64,
+            )
+        else:
+            values = (self.gt == int(allele)).sum(axis=2, dtype=np.float64)
         values[~self.called] = np.nan
         values[self._allele_count <= int(allele), :] = np.nan
         return values
@@ -116,56 +137,76 @@ def _diploid(raw: list[str], width: int) -> np.ndarray | None:
     return cells
 
 
+def _distinct_calls(formats, values, counts, width, rows):
+    """Parse each unique GT once per batch, checking allele bounds per site."""
+    # Zero is reserved for absent GT. Dot alleles have their own entry and
+    # contribute to encoded ploidy. Keep no genotype data between batches.
+    lookup: dict[str, int] = {}
+    indices = np.zeros((len(rows), width), dtype=np.intp)
+    for slot, i in enumerate(rows):
+        tokens = genotype_tokens(formats[i], values[i])
+        if tokens is not None:
+            indices[slot] = [lookup.setdefault(t, len(lookup) + 1) for t in tokens]
+
+    calls = []
+    copies = 1
+    for token in lookup:
+        if not _GT.fullmatch(token):
+            raise ValueError("Invalid VCF GT.")
+        call = _COPY.findall(token)
+        calls.append(call)
+        copies = max(copies, len(call))
+
+    shape = (len(calls) + 1, copies)
+    gt = np.full(shape, _PAD, dtype=np.int32)
+    phase = np.full(shape, _PAD, dtype=np.int8)
+    limit = int(counts.max())
+    for j, call in enumerate(calls, 1):
+        for k, (prefix, value) in enumerate(call):
+            ix = _MISSING if value == "." else int(value)
+            # Reject an arbitrarily large integer before storing in int32.
+            if ix >= limit:
+                raise ValueError("GT allele index exceeds the VCF allele list.")
+            gt[j, k] = ix
+            phase[j, k] = _PHASE[prefix]
+    if (gt.max(axis=1)[indices] >= counts[rows, None]).any():
+        raise ValueError("GT allele index exceeds the VCF allele list.")
+    return gt[indices], phase[indices]
+
+
 def _decode(
     formats: tuple[str, ...], values: tuple[str, ...], counts: np.ndarray, width: int
 ):
-    shape = (len(values), width, 2)
-    gt = np.full(shape, _PAD, dtype=np.int32)
-    phase = np.full(shape, _PAD, dtype=np.int8)
-    size = 1
     fast = [
         i
         for i, (fmt, raw) in enumerate(zip(formats, values, strict=True))
         if fmt == "GT" and len(raw) == width * 4 - 1 and raw.isascii()
     ]
-    if fast:
-        cells = _diploid([values[i] for i in fast], width)
-        if cells is None:
-            fast = []
-        else:
-            codes = cells[:, :, ::2].astype(np.int32)
-            codes -= 48
-            codes[codes == -2] = _MISSING
-            if (codes >= counts[fast, None, None]).any():
-                raise ValueError("GT allele index exceeds the VCF allele list.")
-            gt[fast] = codes
-            phase[fast, :, 0] = -1
-            phase[fast, :, 1] = cells[:, :, 1] == 124
-            size = 2
-    for i in sorted(set(range(len(values))).difference(fast)):
-        fmt = formats[i]
-        format_keys(fmt)
-        for j, raw in enumerate(values[i].split("\t")):
-            if not raw:
-                raise ValueError("Missing sample field.")
-            token = parse_sample(fmt, raw).get("GT")
-            if token is None:
-                continue
-            if not _GT.fullmatch(token):
-                raise ValueError("Invalid VCF GT.")
-            for k, part in enumerate(_COPY.finditer(token)):
-                prefix, value = part.groups()
-                ix = _MISSING if value == "." else int(value)
-                if ix >= counts[i]:
-                    raise ValueError("GT allele index exceeds the VCF allele list.")
-                if k >= gt.shape[2]:
-                    pads = ((0, 0), (0, 0), (0, k))
-                    gt = np.pad(gt, pads, constant_values=_PAD)
-                    phase = np.pad(phase, pads, constant_values=_PAD)
-                gt[i, j, k] = ix
-                phase[i, j, k] = _PHASE[prefix]
-                size = max(size, k + 1)
-    return gt[:, :, :size], phase[:, :, :size]
+    cells = _diploid([values[i] for i in fast], width) if fast else None
+    if cells is None:
+        return _distinct_calls(formats, values, counts, width, list(range(len(values))))
+    codes = cells[:, :, ::2].astype(np.int32)
+    codes -= 48
+    codes[codes == -2] = _MISSING
+    if (codes >= counts[fast, None, None]).any():
+        raise ValueError("GT allele index exceeds the VCF allele list.")
+    separators = np.empty(codes.shape, dtype=np.int8)
+    separators[:, :, 0] = -1
+    separators[:, :, 1] = cells[:, :, 1] == 124
+    if len(fast) == len(values):
+        return codes, separators
+
+    other = sorted(set(range(len(values))).difference(fast))
+    alleles, indicators = _distinct_calls(formats, values, counts, width, other)
+    n = alleles.shape[2]
+    shape = (len(values), width, max(2, n))
+    gt = np.full(shape, _PAD, dtype=np.int32)
+    phase = np.full(shape, _PAD, dtype=np.int8)
+    gt[fast, :, :2] = codes
+    phase[fast, :, :2] = separators
+    gt[other, :, :n] = alleles
+    phase[other, :, :n] = indicators
+    return gt, phase
 
 
 def genotype_batch(rows: list[list[str]], samples: tuple[str, ...]) -> GenotypeBatch:
