@@ -112,7 +112,7 @@ class TabixCalls(IndexedVCF):
     ) -> dict[str, Any]:
         selection = self.columns[label]
         reason = self.bounds.exclusion(chrom, end) if contigs else "contig_not_indexed"
-        data = record_group((chrom, start, end), rows, selection.mask, reason=reason)
+        data = record_group((chrom, start, end), rows, selection.mask, reason=reason, bounds=self.bounds)
         data["sample_name"] = selection.name
         return data
 
@@ -129,7 +129,7 @@ class TabixCalls(IndexedVCF):
             )
             if site.alleles is not None:
                 for row in data["records"]:
-                    row["allele_links"] = allele_links(site, row)
+                    row["allele_links"] = allele_links(site, row, in_scope=not data.get("reason"))
             yield label, data
 
 

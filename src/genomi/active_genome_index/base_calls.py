@@ -118,8 +118,8 @@ def base_rows(
     for label, group in calls.items():
         records = group["records"]
         for ordinal, record in enumerate(records or [{}], 1):
-            if group.get("reason"):
-                status, bases = group["reason"], []
+            if reason := group.get("reason") or record.get("reason"):
+                status, bases = reason, []
             elif record:
                 status, bases = _resolve(site, record, ref, fasta, fetch)
             else:

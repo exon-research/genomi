@@ -53,7 +53,7 @@ def compatible_references(left: int, ref1: str, right: int, ref2: str) -> bool:
     return lo < hi and ref1[lo-left : hi-left] == ref2[lo-right : hi-right]
 
 
-def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
+def allele_links(site: Site, row: JsonObject, *, in_scope: bool) -> list[JsonObject]:
     """One link per matching ALT pair. A link by itself says nothing about carriage."""
     if site.alleles is None:
         return []
@@ -63,7 +63,7 @@ def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
     if not compatible_references(left, ref1, right, ref2):
         return []
     targets = list(literal_alleles(left, ref1, alt.split(",")))
-    counts = row["allele_counts"]
+    counts = row["allele_counts"] if in_scope else None
     links = []
     for j, sample, key in observed_alleles(row):
         for i, original, trimmed in targets:
@@ -88,6 +88,7 @@ def join_sites(
     mask = read_mask(mask_path, None, genome_build=reader.genome_build) if mask_path else None
     bounds = ContigBounds(reader.header().meta, reader.genome_build)
     total = unplaced = outside_count = overlapping = hits = 0
+    usable_overlap = False
     with reader.site_lookup() as lookup:
         for total, site in enumerate(sites, 1):
             if not site.pos:
@@ -107,10 +108,11 @@ def join_sites(
                     hits += len(group)
                 elif overlaps_only:
                     continue
-                entry = record_group(span, group, mask, reason=reason)
+                entry = record_group(span, group, mask, reason=reason, bounds=bounds)
+                usable_overlap |= entry["coverage_state"] == "data_returned"
                 if site.alleles is not None:
                     for row in entry["records"]:
-                        row["allele_links"] = allele_links(site, row)
+                        row["allele_links"] = allele_links(site, row, in_scope=reason is None)
             writer.write({
                 "site_number": total,
                 "site": dict(zip(sites.columns.header, site.fields, strict=True)),
@@ -123,7 +125,7 @@ def join_sites(
     empty = "out_of_scope_for_input" if unplaced + outside_count == total else "in_scope_empty"
     return {
         "status": "completed",
-        "coverage_state": "data_returned" if hits else empty,
+        "coverage_state": "data_returned" if usable_overlap else empty,
         "record_scope": "indexed_sample_observations",
         "site_count": total,
         "unplaced_sites": unplaced,

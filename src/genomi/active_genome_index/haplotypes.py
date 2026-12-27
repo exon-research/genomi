@@ -148,6 +148,8 @@ def project_haplotypes(
         row = records[i]
         if row["chrom"] != records[0]["chrom"] or chromosome_key(row["chrom"]) != chrom:
             return HaplotypeProjection((), unverified, "different_contigs", i)
+        if row.get("reason"):
+            return HaplotypeProjection((), unverified, row["reason"], i)
         edit = _edit(row, start, reference)
         if isinstance(edit, str):
             return HaplotypeProjection((), unverified, edit, i)

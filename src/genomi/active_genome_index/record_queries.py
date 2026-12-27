@@ -23,12 +23,16 @@ def _span(row: JsonObject) -> tuple[str, int, int]:
     return row["chrom"], row["pos"], row["end"]
 
 
-def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
+def _observation(row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds) -> JsonObject:
     if row["end"] < row["pos"]:
         raise ValueError("Inverted indexed record span. Check the VCF and reimport the sample.")
     # Counts address the unmodified REF, ALT1, ... vector, including uncalled
     # slots. Never turn a partial call or placeholder into zero observed copies.
-    indices = called_indices(row["genotype"] or "", row["alts"])
+    # Keep the raw row for auditing. Its represented span and any literal REF
+    # padding must both fit before we can count observed alleles.
+    stop = max(row["end"], row["pos"] + len(row["ref"] or "") - 1)
+    exclusion = bounds.exclusion(row["chrom"], stop)
+    indices = [] if exclusion else called_indices(row["genotype"] or "", row["alts"])
     copies = None
     if indices and row["record_kind"] != RECORD_KIND_NO_CALL:
         copies = [0] * (len(row["alts"]) + 1)
@@ -41,6 +45,8 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
     if "offset" in row:
         result["record_offset"] = row["offset"]
     result["allele_counts"] = copies
+    if exclusion:
+        result["reason"] = exclusion
     # An index can compact adjacent reference blocks with identical metrics.
     # INFO/END alone cannot establish reference coverage at a mixed ALT site.
     if row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
@@ -57,17 +63,17 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
 
 def record_group(
     coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
-    *, reason: str | None,
+    *, reason: str | None, bounds: ContigBounds,
 ) -> JsonObject:
     chrom, start, end = coords
     entry = {
         "chrom": chrom, "start": start, "end": end,
         "coverage_state": "data_returned" if rows else "in_scope_empty",
-        "records": [_observation(row, mask) for row in rows],
+        "records": [_observation(row, mask, bounds) for row in rows],
     }
     if reason:
         entry["reason"] = reason
-        if not rows:
+        if not rows or bounds.exclusion(chrom, start):
             entry["coverage_state"] = "out_of_scope_for_input"
     if mask:
         entry.update(mask.coverage(*coords))
@@ -87,16 +93,17 @@ def query_records(
         mask = read_mask(mask_path, chain(intervals, spans), genome_build=reader.genome_build)
     bounds = ContigBounds(reader.header().meta, reader.genome_build)
     entries = [
-        record_group(coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]))
+        record_group(coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds)
         for coords, rows in zip(intervals, groups, strict=True)
     ]
     hits = sum(map(len, groups))
-    empty = "out_of_scope_for_input" if all(
-        r["coverage_state"] == "out_of_scope_for_input" for r in entries
-    ) else "in_scope_empty"
+    states = {r["coverage_state"] for r in entries}
+    state = "in_scope_empty" if "in_scope_empty" in states else "out_of_scope_for_input"
+    if "data_returned" in states:
+        state = "data_returned"
     result = {
         "status": "completed",
-        "coverage_state": "data_returned" if hits else empty,
+        "coverage_state": state,
         "record_scope": "indexed_sample_observations",
         "region_count": len(entries),
         "record_overlaps": hits,

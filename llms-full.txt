@@ -2063,7 +2063,10 @@ with Callsets(
   `ref` and `alt` together for allele links. Omit `end` for spans inferred from REF.
   A missing mapped endpoint yields `missing_coordinates`.
 - Groups preserve filtered, repeated and disagreeing records. Check each record's
-  `filter`, `sample`, `record_kind` and `span_basis` where present. An allele
+  `filter`, `sample`, `record_kind` and `span_basis` where present. A record
+  outside known contig limits keeps its raw genotype and a `reason` with
+  `allele_counts=None`. Check the requested span and each row. A target beyond
+  the contig limit has no copy count even after allele trimming. An allele
   link compares exact or minimally trimmed literal alleles. It carries the number
   of copies, including zero, or `None` when unresolved. It does no repeat
   realignment or haplotype reconstruction. A padded REF match is local to that
