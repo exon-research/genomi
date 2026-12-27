@@ -11,37 +11,16 @@ from weakref import WeakSet
 
 import numpy as np
 
+from .active_genome_index import panel_positions
 from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
 from .active_genome_index.panel_arrays import panel_arrays
+from .active_genome_index.panel_positions import MAX_POS, Positions
+from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File
 
 __all__ = ["GenotypePanel"]
-
-_MAX = 2**31 - 1
-
-
-def _region(chrom: str | int | None, start: int, end: int | None):
-    stop = _MAX if end is None else end
-    if not all(
-        isinstance(x, Integral) and not isinstance(x, bool) for x in (start, stop)
-    ):
-        raise ValueError("Use one-based inclusive integer coordinates.")
-    start, stop = int(start), int(stop)
-    if not 1 <= start <= stop <= _MAX:
-        raise ValueError("Use one-based inclusive integer coordinates.")
-    if chrom is None and (start != 1 or end is not None):
-        raise ValueError("Provide a chromosome with coordinate limits.")
-    if chrom is not None and (
-        isinstance(chrom, bool)
-        or not isinstance(chrom, (str, Integral))
-        or not str(chrom).strip()
-        or any(c.isspace() for c in str(chrom))
-        or str(chrom) in {".", "chr"}
-    ):
-        raise ValueError("Supply a chromosome name.")
-    return start, stop
 
 
 def _records(
@@ -51,19 +30,28 @@ def _records(
     stop: int,
     width: int,
     columns: tuple[int, ...] | None,
+    positions: frozenset[int] | None,
 ):
     take = np.asarray(columns, dtype=np.intp) if columns is not None else None
+    prefix = name + "\t"
     for raw in lines:
-        row = raw.split("\t", 9)
-        if len(row) != 10 or row[0] != name or row[9].count("\t") != width - 1:
-            raise ValueError(
-                "Indexed VCF record disagrees with contig or sample count."
-            )
-        if not (row[1].isascii() and row[1].isdecimal() and 1 <= int(row[1]) <= _MAX):
-            raise ValueError("Expected a placed VCF record.")
-        # A tabix overlap may start upstream. This is a POS scan.
-        if not start <= int(row[1]) <= stop:
+        # Inspect the small prefix before copying or counting any sample data.
+        limit = raw.find("\t", len(prefix))
+        field = raw[len(prefix) : limit]
+        if (
+            limit < 0
+            or not raw.startswith(prefix)
+            or not field.isascii()
+            or not field.isdecimal()
+            or not 1 <= (pos := int(field)) <= MAX_POS
+        ):
+            raise ValueError("Expected a placed VCF record on the selected contig.")
+        # Tabix can return an upstream record spanning more than one window.
+        if not start <= pos <= stop or (positions is not None and pos not in positions):
             continue
+        row = raw.split("\t", 9)
+        if len(row) != 10 or row[9].count("\t") != width - 1:
+            raise ValueError("Indexed VCF record disagrees with sample count.")
         if row[3] in {"", "."} or (
             row[4] != "." and any(a in {"", "."} for a in row[4].split(","))
         ):
@@ -190,11 +178,16 @@ class GenotypePanel:
         start: int = 1,
         end: int | None = None,
         *,
+        positions: Positions | None = None,
         batch_size: int = 512,
     ) -> Iterator[GenotypeBatch]:
         """Yield up to batch_size records at a time, by one-based inclusive POS.
 
-        No filtering, splitting, deduplication or filling of missing genotypes.
+        Use positions=[100, 5000] with a chromosome or positions={"1": [100],
+        "2": [5000]} across chromosomes. Select exact POS before decoding GT.
+        Input order and repeated requests do not change the output. Keep all
+        records starting at a selected position. Check REF and ALT separately.
+        No quality filtering, splitting or filling of missing genotypes.
         A chromosome request includes available chr aliases, separated by
         contig. With no arguments, scan the full index. A missing contig
         yields no rows. Absence does not establish a genotype.
@@ -214,13 +207,17 @@ class GenotypePanel:
             or batch_size < 1
         ):
             raise ValueError("batch_size must be a positive integer.")
-        start, stop = _region(chrom, start, end)
+        start, stop = panel_positions.region(chrom, start, end)
+        wanted = panel_positions.targets(chrom, start, stop, positions)
         reader.check()
         names = self.contigs if chrom is None else reader.aliases(str(chrom))
         for name in names:
             if reader is not self._open():
                 raise RuntimeError("Reopen the scan in this GenotypePanel context.")
-            stream = self._scan(reader, name, start, stop, int(batch_size))
+            sites = None if wanted is None else wanted.get(chromosome_key(name))
+            if wanted is not None and not sites:
+                continue
+            stream = self._scan(reader, name, start, stop, int(batch_size), sites)
             self._streams.add(stream)
             try:
                 yield from stream
@@ -237,6 +234,7 @@ class GenotypePanel:
         end: int | None = None,
         *,
         workspace: File,
+        positions: Positions | None = None,
         matrices: Sequence[str] | None = None,
         numeric_fields: Sequence[str] | None = None,
         max_bytes: int = 1 << 30,
@@ -246,6 +244,8 @@ class GenotypePanel:
 
         Use within a GenotypePanel context. Two scans select the same rows as
         batches(), padding across batches and contigs to the widest observed GT.
+        The optional positions selector is consumed once and reused across scans.
+        The manifest fingerprints distinct requested positions, including misses.
         The chosen workspace must be a private local directory. Its temporary
         subdirectory is removed on context exit. Finish reading before leaving.
 
@@ -266,7 +266,8 @@ class GenotypePanel:
         missing data, checksums and scope. No filters applied. Use batches()
         instead when the selected data would exceed max_bytes (default 1 GiB).
         """
-        start, stop = _region(chrom, start, end)
+        start, stop = panel_positions.region(chrom, start, end)
+        wanted = panel_positions.targets(chrom, start, stop, positions)
         selection = {
             "genome_build": self.genome_build,
             "header_build": self.header_build,
@@ -275,8 +276,16 @@ class GenotypePanel:
             "end": stop if end is not None else None,
         }
 
+        frozen: Positions | None = wanted
+        if wanted is not None:
+            selection["positions"] = panel_positions.receipt(wanted)
+            if chrom is not None:
+                frozen = wanted.get(chromosome_key(str(chrom)), ())
+
         def scan():
-            return self.batches(chrom, start, end, batch_size=batch_size)
+            return self.batches(
+                chrom, start, end, batch_size=batch_size, positions=frozen
+            )
 
         with panel_arrays(
             scan,
@@ -289,18 +298,28 @@ class GenotypePanel:
         ) as path:
             yield path
 
-    def _scan(self, reader: IndexedVCF, name: str, start: int, stop: int, size: int):
+    def _scan(
+        self,
+        reader: IndexedVCF,
+        name: str,
+        start: int,
+        stop: int,
+        size: int,
+        sites: frozenset[int] | None,
+    ):
         samples = self.samples
         rows = []
-        with closing(reader.lines(name, start, stop)) as stream:
-            for row in _records(
-                stream, name, start, stop, len(reader.samples), self._columns
-            ):
-                rows.append(row)
-                if len(rows) == size:
-                    reader.check()
-                    yield genotype_batch(rows, samples)
-                    rows.clear()
-            if rows:
-                reader.check()
-                yield genotype_batch(rows, samples)
+        regions = ((start, stop),) if sites is None else panel_positions.windows(sites)
+        for left, right in regions:
+            with closing(reader.lines(name, left, right)) as stream:
+                for row in _records(
+                    stream, name, left, right, len(reader.samples), self._columns, sites
+                ):
+                    rows.append(row)
+                    if len(rows) == size:
+                        reader.check()
+                        yield genotype_batch(rows, samples)
+                        rows.clear()
+        if rows:
+            reader.check()
+            yield genotype_batch(rows, samples)

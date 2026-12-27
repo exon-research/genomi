@@ -1,0 +1,111 @@
+"""Select exact, one-based VCF record positions before decoding sample fields."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from hashlib import sha256
+from numbers import Integral
+from typing import TypeAlias
+
+from ..coordinates import chromosome_key
+
+Positions: TypeAlias = Iterable[int] | Mapping[str | int, Iterable[int]]
+Targets: TypeAlias = dict[str, frozenset[int]]
+MAX_POS = 2**31 - 1
+
+
+def _chromosome(value: object) -> str:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (str, Integral))
+        or not str(value).strip()
+        or any(c.isspace() for c in str(value))
+        or str(value) in {".", "chr"}
+    ):
+        raise ValueError("Supply a chromosome name.")
+    return str(value)
+
+
+def region(chrom: str | int | None, start: int, end: int | None) -> tuple[int, int]:
+    stop = MAX_POS if end is None else end
+    if not all(
+        isinstance(x, Integral) and not isinstance(x, bool) for x in (start, stop)
+    ):
+        raise ValueError("Use one-based inclusive integer coordinates.")
+    start, stop = int(start), int(stop)
+    if not 1 <= start <= stop <= MAX_POS:
+        raise ValueError("Use one-based inclusive integer coordinates.")
+    if chrom is None and (start != 1 or end is not None):
+        raise ValueError("Provide a chromosome with coordinate limits.")
+    if chrom is not None:
+        _chromosome(chrom)
+    return start, stop
+
+
+def targets(
+    chrom: str | int | None, start: int, stop: int, positions: Positions | None
+) -> Targets | None:
+    """Consume iterators once. Positions select records without ordering or replicating them."""
+    if positions is None:
+        return None
+    if isinstance(positions, Mapping):
+        if chrom is not None:
+            raise ValueError(
+                "Omit chrom when supplying a chromosome to positions mapping."
+            )
+        entries = positions.items()
+    elif chrom is not None:
+        entries = ((chrom, positions),)
+    else:
+        raise ValueError(
+            "Provide a chromosome or a mapping of chromosome to positions."
+        )
+    groups: dict[str, set[int]] = {}
+    for key, values in entries:
+        name = chromosome_key(_chromosome(key))
+        if isinstance(values, (str, bytes, bytearray, Mapping)):
+            raise ValueError("Supply a collection of one-based integer positions.")
+        try:
+            it = iter(values)
+        except TypeError as exc:
+            raise ValueError(
+                "Supply an iterable of one-based integer positions."
+            ) from exc
+        group = groups.setdefault(name, set())
+        for value in it:
+            if (
+                not isinstance(value, Integral)
+                or isinstance(value, bool)
+                or not start <= int(value) <= stop
+            ):
+                raise ValueError(
+                    "Use one-based integer positions within the selected region."
+                )
+            group.add(int(value))
+    return {key: frozenset(group) for key, group in groups.items() if group}
+
+
+def windows(positions: frozenset[int]) -> Iterator[tuple[int, int]]:
+    """Share one cursor for nearby loci. Skip long gaps between tabix queries."""
+    ordered = iter(sorted(positions))
+    first = last = next(ordered)
+    for pos in ordered:
+        # Tabix linear index windows cover 16 Ki bases. This only affects I/O.
+        if pos - last > 1 << 14:
+            yield first, last
+            first = pos
+        last = pos
+    yield first, last
+
+
+def receipt(groups: Targets) -> dict:
+    """Fingerprint the selection, including targets with no corresponding record."""
+    digest = sha256()
+    for key in sorted(groups):
+        for pos in sorted(groups[key]):
+            digest.update(f"{key}\t{pos}\n".encode())
+    return {
+        "basis": "one_based_vcf_pos",
+        "count": sum(map(len, groups.values())),
+        "sha256": digest.hexdigest(),
+    }
