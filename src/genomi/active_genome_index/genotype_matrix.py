@@ -10,7 +10,12 @@ import numpy as np
 from .format_projection import format_projection
 from .numeric_format import NumericField, numeric_projection
 from .observations import is_non_ref_placeholder
-from .sample_fields import allele_cardinality, genotype_tokens
+from .sample_fields import allele_cardinality, format_keys, genotype_tokens
+
+try:
+    from ._panel_fields import genotypes as _genotypes
+except ImportError:
+    _genotypes = None
 
 _MISSING = -1
 _PAD = -2
@@ -235,6 +240,23 @@ def _decode(
     width: int,
     budget: PaddedCallLimit | None,
 ):
+    if _genotypes is not None:
+        layouts = {fmt: format_keys(fmt) for fmt in dict.fromkeys(formats)}
+        if all(keys[0] == "GT" for keys in layouts.values()):
+            decoded = _genotypes(
+                values,
+                tuple(len(layouts[f]) for f in formats),
+                tuple(counts.tolist()),
+                width,
+            )
+            if decoded is not None:
+                gt, phase = decoded
+                shape = (len(values), width, 2)
+                return (
+                    np.frombuffer(gt, dtype=np.int32).reshape(shape),
+                    np.frombuffer(phase, dtype=np.int8).reshape(shape),
+                )
+
     fast = [
         i
         for i, (fmt, raw) in enumerate(zip(formats, values, strict=True))

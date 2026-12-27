@@ -1,4 +1,4 @@
-/* Optional bounded decoder for numeric VCF FORMAT projections.
+/* Optional bounded decoders for VCF genotypes and numeric FORMAT projections.
  *
  * The caller supplies the same selected sample strings as the text reader.
  * Each byte of a layout is zero (skip) or a one-based output key number.
@@ -184,7 +184,93 @@ error:
     return NULL;
 }
 
+/* Decode one common one- or two-copy GT layout into the same typed buffers
+ * used by the portable parser. Leave diagnostics, leading phase indicators,
+ * wide allele numbers and higher ploidy to that parser. No data is shared
+ * across calls. The projection layer keeps the original sample strings. */
+static int decode_line(PyObject *line, Py_ssize_t fields, Py_ssize_t alleles,
+                       Py_ssize_t width, char *gt, char *phase, int *paired) {
+    if (fields < 1 || alleles < 1 || !PyUnicode_CheckExact(line) ||
+        !PyUnicode_IS_ASCII(line)) return 0;
+    const char *p = (const char *)PyUnicode_1BYTE_DATA(line);
+    const char *end = p + PyUnicode_GET_LENGTH(line);
+
+    for (Py_ssize_t j = 0; j < width; ++j) {
+        int32_t pair[2] = {-2, -2};
+        int8_t order[2] = {-1, -2};
+        for (int k = 0; k < 2; ++k) {
+            if (p == end) return 0;
+            if (*p == '.') pair[k] = -1;
+            else if (*p >= '0' && *p <= '9' && *p - '0' < alleles)
+                pair[k] = *p - '0';
+            else return 0;
+            ++p;
+            if (k || p == end || (*p != '/' && *p != '|')) break;
+            order[1] = (*p++ == '|');
+            *paired = 1;
+        }
+        /* GT must occupy the entire first field. Extra trailing values
+         * without corresponding FORMAT keys must still be rejected. */
+        if (p < end && *p == ':') {
+            Py_ssize_t count = 1;
+            for (; p < end && *p != '\t'; ++p)
+                if (*p == ':' && ++count > fields) return 0;
+        }
+        if (j + 1 < width) {
+            if (p == end || *p++ != '\t') return 0;
+        } else if (p != end) return 0;
+        memcpy(gt + j * sizeof(pair), pair, sizeof(pair));
+        memcpy(phase + j * sizeof(order), order, sizeof(order));
+    }
+    return 1;
+}
+
+static PyObject *genotypes(PyObject *self, PyObject *args) {
+    PyObject *lines, *fields, *alleles;
+    Py_ssize_t width;
+    if (!PyArg_ParseTuple(args, "O!O!O!n", &PyTuple_Type, &lines,
+                          &PyTuple_Type, &fields, &PyTuple_Type, &alleles,
+                          &width)) return NULL;
+    Py_ssize_t height = PyTuple_GET_SIZE(lines);
+    if (!height || width < 1 || height != PyTuple_GET_SIZE(fields) ||
+        height != PyTuple_GET_SIZE(alleles) ||
+        width > PY_SSIZE_T_MAX / 8 / height) Py_RETURN_NONE;
+    /* Even one bare allele per column needs 2*width-1 bytes. Check every
+     * row before allocating. Both result sizes are bounded above. */
+    for (Py_ssize_t i = 0; i < height; ++i) {
+        PyObject *line = PyTuple_GET_ITEM(lines, i);
+        if (!PyUnicode_CheckExact(line) || PyUnicode_GET_LENGTH(line) < 2 * width - 1)
+            Py_RETURN_NONE;
+    }
+    PyObject *gt = PyByteArray_FromStringAndSize(NULL, height * width * 8);
+    if (!gt) return NULL;
+    PyObject *phase = PyByteArray_FromStringAndSize(NULL, height * width * 2);
+    if (!phase) {
+        Py_DECREF(gt);
+        return NULL;
+    }
+    int paired = 0;
+    for (Py_ssize_t i = 0; i < height; ++i) {
+        Py_ssize_t n = PyLong_AsSsize_t(PyTuple_GET_ITEM(fields, i));
+        if (PyErr_Occurred()) goto fallback;
+        Py_ssize_t count = PyLong_AsSsize_t(PyTuple_GET_ITEM(alleles, i));
+        if (PyErr_Occurred()) goto fallback;
+        if (!decode_line(PyTuple_GET_ITEM(lines, i), n, count, width,
+                         PyByteArray_AS_STRING(gt) + i * width * 8,
+                         PyByteArray_AS_STRING(phase) + i * width * 2,
+                         &paired)) goto fallback;
+    }
+    /* Pure haploid batches have a one-copy axis. */
+    if (paired) return Py_BuildValue("NN", gt, phase);
+fallback:
+    Py_DECREF(phase);
+    Py_DECREF(gt);
+    if (PyErr_Occurred()) return NULL;
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef methods[] = {
+    {"genotypes", genotypes, METH_VARARGS, "Decode common GT fields into local buffers."},
     {"pack", pack, METH_VARARGS, "Decode numeric FORMAT fields into local buffers."},
     {NULL, NULL, 0, NULL}
 };
