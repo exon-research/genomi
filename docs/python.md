@@ -189,7 +189,8 @@ with Callsets(
   Older indexes require rebuilding or independent verification before allowing
   `allow_older_index=True`. Timestamps cannot establish index correctness.
 - Use one-based inclusive query coordinates. BED is zero-based, half-open.
-  `join_sites` accepts Python mappings, a TSV or an eight-column sites-only VCF.
+  `join_sites` accepts Python mappings, a pandas DataFrame, a TSV or an
+  eight-column sites-only VCF.
   Map other headers with `columns={"chrom": "chr", "pos": "position"}`. Include
   `ref` and `alt` together for allele links. Omit `end` for spans inferred from REF.
   A missing mapped endpoint yields `missing_coordinates`.
@@ -212,6 +213,34 @@ with Callsets(
   cannot establish a genotype. For a full scan of a large annotation table against
   one registered sample use `GenomeTables.join_sites`.
 
+
+## Join a pandas table without exporting a TSV
+
+Pass a DataFrame to either `Callsets.join_sites` or `GenomeTables.join_sites`.
+The reader streams the rows in order. Repeated rows keep separate one-based
+site numbers. Put any required identifiers in columns. The DataFrame index
+is ignored.
+
+```python
+import pandas as pd
+from genomi import Callsets
+
+sites = pd.DataFrame({
+    "chrom": ["1", "1", "2"],
+    "pos": pd.array([100, None, 300], dtype="Int64"),
+})
+with Callsets({"sample": "sample.vcf.gz"}, genome_build="GRCh38") as panel:
+    for row in panel.join_sites(sites):
+        group = row["samples"]["sample"]
+        print(row["site_number"], group.get("reason", group["coverage_state"]))
+```
+
+Use distinct string column names. Read coordinates as text or nullable
+integers to avoid rounding. A whole float64 coordinate is accepted. Lower
+precision floating columns can lose position information and are rejected.
+Missing cells become empty fields. For example, row 2 above yields
+`missing_coordinates`. Remaining cells follow the same plain text rules as
+mapping inputs. Other input formats work without pandas installed.
 
 ## Compare the sequences implied by a group of calls
 

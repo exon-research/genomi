@@ -16,17 +16,22 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self, Union
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 __all__ = ["EvidenceTable", "GenomeTables", "TableError"]
 
 Result = dict[str, Any]
 File = str | os.PathLike[str]
+SiteRows = Union[Iterable[Mapping[str, Any]], "pd.DataFrame"]
 
 
 class TableError(ValueError):
@@ -97,7 +102,45 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
-def _site_rows(rows: Iterable[Mapping[str, Any]], *, allow_empty: bool = False) -> Iterator[list[str]]:
+def _frame_rows(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> Iterator[Mapping[str, Any]]:
+    """Stream a pandas site table without materializing or upcasting whole records."""
+    import pandas as pd
+
+    names = list(frame.columns)
+    if not names or not all(isinstance(k, str) and k for k in names) or not frame.columns.is_unique:
+        raise ValueError("Supply unique nonempty string site column names.")
+    if columns is None:
+        coordinates = {"#CHROM", "POS"} if names[:2] == ["#CHROM", "POS"] else {"chrom", "pos", "end"}
+    else:
+        coordinates = {columns[k] for k in ("chrom", "pos", "end") if k in columns}
+    # itertuples converts some low-precision NumPy floats to Python floats.
+    # Once widened, a rounded coordinate can look like an exact integer.
+    for name, dtype in zip(names, frame.dtypes, strict=True):
+        if name in coordinates and dtype.kind == "f" and dtype.itemsize < 8:
+            raise ValueError("Read site coordinates as text, integers or float64 from the original source.")
+    for cells in frame.itertuples(index=False, name=None):
+        row = {}
+        for name, value in zip(names, cells, strict=True):
+            if not pd.api.types.is_scalar(value):
+                raise ValueError("Site cells must be single-line TSV scalars or None.")
+            if pd.isna(value):
+                value = None
+            elif name in coordinates and isinstance(value, float):
+                if not value.is_integer():
+                    raise ValueError("Site coordinates must be whole numbers.")
+                value = int(value)
+            row[name] = value
+        yield row
+
+
+def _site_rows(
+    rows: SiteRows, columns: Mapping[str, str] | None, *, allow_empty: bool = False,
+) -> Iterator[list[str]]:
+    # A DataFrame instance implies that pandas is already loaded. Regular site
+    # iterators must work even when pandas is not installed.
+    pandas = sys.modules.get("pandas")
+    if pandas is not None and isinstance(rows, pandas.DataFrame):
+        rows = _frame_rows(rows, columns)
     names: list[str] = []
     for row in rows:
         if not isinstance(row, Mapping) or not row:
@@ -117,10 +160,10 @@ def _site_rows(rows: Iterable[Mapping[str, Any]], *, allow_empty: bool = False) 
         raise ValueError("Provide at least one site.")
 
 
-def _write_sites(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+def _write_sites(path: Path, rows: SiteRows, columns: Mapping[str, str] | None) -> None:
     with path.open("x", encoding="utf-8", newline="") as stream:
         os.fchmod(stream.fileno(), 0o600)
-        for cells in _site_rows(rows):
+        for cells in _site_rows(rows, columns):
             stream.write("\t".join(cells) + "\n")
 
 
@@ -170,20 +213,21 @@ class GenomeTables:
         return Path(self._stack.enter_context(TemporaryDirectory(dir=self._folder)))
 
     def join_sites(
-        self, sites: File | Iterable[Mapping[str, Any]], *, genome_build: str, **params: Any,
+        self, sites: File | SiteRows, *, genome_build: str, **params: Any,
     ) -> EvidenceTable:
-        """Join an iterable of mappings, TSV or eight-column VCF to sample records.
+        """Join mappings, a pandas DataFrame, TSV or eight-column VCF to sample records.
 
         Use one-based chrom, pos and optional end, ref and alt or a columns mapping.
-        In-memory rows use TSV text cells (None becomes empty). Repeats, misses and
-        all overlapping observations are preserved by default. JSONL stays on disk.
+        In-memory rows use TSV text cells. Frame indexes are ignored and missing
+        cells become empty. All overlaps, repeated sites and misses are kept
+        by default. The JSONL export stays on disk.
         """
         folder = self._directory()
         if isinstance(sites, (str, os.PathLike)):
             path = Path(sites).expanduser().absolute()
         else:
             path = folder / "sites.tsv"
-            _write_sites(path, sites)
+            _write_sites(path, sites, params.get("columns"))
         return self._read("active_genome_index.join_sites", "joined_sites_export", folder,
                           dict(params, sites=str(path), genome_build=genome_build))
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Self
@@ -15,17 +15,17 @@ from .active_genome_index.site_table import Columns, Site, SiteTable, check_site
 from .active_genome_index.tabix_calls import TabixCalls, query_calls
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
-from .tables import File, _site_rows
+from .tables import File, SiteRows, _site_rows
 
 __all__ = ["Callsets"]
 
 
 def _mapped_sites(
-    rows: Iterable[Mapping[str, Any]],
+    rows: SiteRows,
     mapping: dict[str, str] | None,
     build: str,
 ) -> Iterator[tuple[tuple[str, ...], Site]]:
-    lines = _site_rows(rows, allow_empty=True)
+    lines = _site_rows(rows, mapping, allow_empty=True)
     header = next(lines, None)
     if header is None:
         return
@@ -259,15 +259,16 @@ class Callsets:
 
     def join_sites(
         self,
-        sites: File | Iterable[Mapping[str, Any]],
+        sites: File | SiteRows,
         *,
         columns: Mapping[str, str] | None = None,
         overlaps_only: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Stream a TSV, sites-only VCF or mappings, pairing each row with all callsets.
+        """Join a TSV, sites-only VCF, mappings or a pandas DataFrame to all callsets.
 
         Map chrom, pos and optional end, ref and alt to input column names.
-        Rows retain their original cells as text, one-based site_number and a
+        Frame indexes are ignored and missing cells become empty. Rows retain
+        their original cells as text, one-based site_number and a
         samples mapping as in query(). A missing position or mapped end
         yields an explicit reason. Omit end to infer the span from REF.
         overlaps_only drops sites without records in any callset. Leaving the
