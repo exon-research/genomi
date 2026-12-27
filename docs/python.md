@@ -52,43 +52,46 @@ A script, notebook or subprocess can read the same temporary NumPy files.
 Provide an existing private directory for the session. The example computes
 copy totals for each alternate allele in record order.
 
-§§§python
+```python
+from pathlib import Path
 import numpy as np
 from genomi import GenotypePanel
 
+private_dir = Path("analysis")
+private_dir.mkdir(mode=0o700, exist_ok=True)
 with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
     with panel.arrays("1", 100, 5000, workspace=private_dir) as folder:
         data = np.load(folder / "dosage.npy", mmap_mode="r", allow_pickle=False)
         called_samples = np.isfinite(data).sum(axis=1)
         copies = np.nansum(data, axis=1)
         del data
-§§§
+```
 
-§copies§ counts observed copies. Check §called_samples§ before interpreting
+`copies` counts observed copies. Check `called_samples` before interpreting
 a zero. A sample can have more or fewer than two copies. Check ploidy and
 filter status before computing a frequency.
 
 | File | Meaning |
 | --- | --- |
-| §samples.tsv§ | Sample names in array column order |
-| §records.tsv§ | Record number and original site columns, with one-based POS |
-| §gt.npy§, §phase.npy§ | Record by sample by copy, with the same codes as a batch and padding across all selected records |
-| §called.npy§ | Complete resolved genotypes by record and sample |
-| §alleles.tsv§ | One row per original alternate allele, with record number and the VCF allele index |
-| §dosage.npy§ | Copies of each allele row by sample, with NaN for incomplete or unresolved calls |
-| §format.tsv§ | Full sample text keyed by record and column number for records with extra FORMAT fields such as FT or PS |
-| §manifest.json§ | Selection, dimensions, interpretation and SHA-256 checksums |
+| `samples.tsv` | Sample names in array column order |
+| `records.tsv` | Record number and original site columns, with one-based POS |
+| `gt.npy`, `phase.npy` | Record by sample by copy, with the same codes as a batch and padding across all selected records |
+| `called.npy` | Complete resolved genotypes by record and sample |
+| `alleles.tsv` | One row per original alternate allele, with record number and the VCF allele index |
+| `dosage.npy` | Copies of each allele row by sample, with NaN for incomplete or unresolved calls |
+| `format.tsv` | Full sample text keyed by record and column number for records with extra FORMAT fields such as FT or PS |
+| `manifest.json` | Selection, dimensions, interpretation and SHA-256 checksums |
 
 TSV rows and sample columns are numbered from zero. Read the tab-separated
 fields literally, without quoting or automatic missing-value conversion.
-An ALT of §.§ contributes a record and no dosage row. Symbolic and spanning
+An ALT of `.` contributes a record and no dosage row. Symbolic and spanning
 deletion alleles keep their own indexes. Duplicates stay separate. The
 selection preserves filters and INFO, including original cohort statistics.
 Check sample filters and phase sets before using calls across records.
 
 The panel is scanned twice to establish the dimensions and then write arrays
-in batches. For a single pass use §batches()§. Array creation limits the total
-output to 1 GiB by default. Set §max_bytes§ explicitly to change the limit.
+in batches. For a single pass use `batches()`. Array creation limits the total
+output to 1 GiB by default. Set `max_bytes` explicitly to change the limit.
 Finish all reads and close memory maps inside the context. On exit, including
 after an exception, Genomi removes the temporary subdirectory. Do not reuse
 the data outside the authorized session.

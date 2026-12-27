@@ -210,7 +210,7 @@ def panel_arrays(
     max_bytes: int,
     selection: dict,
 ) -> Iterator[Path]:
-    """Keep all rows in index order. Publish only after both scans and the receipts succeed."""
+    """Keep all rows in scan order. Publish only after both scans and the receipts succeed."""
     if (
         not isinstance(max_bytes, Integral)
         or isinstance(max_bytes, bool)

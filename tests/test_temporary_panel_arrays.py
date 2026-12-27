@@ -172,3 +172,32 @@ def test_source_change_between_scans_prevents_exposure(source, tmp_path, monkeyp
             with panel.arrays(workspace=tmp_path):
                 pytest.fail("Published after a change")
         assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_directory_cap_includes_headers_and_manifest(tmp_path):
+    f = indexed(tmp_path, "calls", ["1 30 . A T 60 PASS . GT 1/1"])
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        with panel.arrays(workspace=tmp_path) as path:
+            size = sum(f.stat().st_size for f in path.iterdir())
+        with panel.arrays(workspace=tmp_path, max_bytes=size) as path:
+            assert read(path, "dosage").tolist() == [[2]]
+        with pytest.raises(ValueError, match="max_bytes"):
+            with panel.arrays(workspace=tmp_path, max_bytes=size - 1):
+                pytest.fail("Published an incomplete manifest")
+        assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_mixed_contig_aliases_match_scan_order(tmp_path):
+    f = indexed(
+        tmp_path,
+        "aliases",
+        ["chr1 1 x C A . PASS . GT 0/0", "1 1 y C G . PASS . GT 0/1"],
+    )
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        with panel.arrays(1, workspace=tmp_path) as p:
+            assert (
+                [r["chrom"] for r in rows(p, "records")]
+                == [b.chrom for b in panel.batches(1)]
+                == ["1", "chr1"]
+            )
+            assert read(p, "dosage").tolist() == [[1], [0]]
