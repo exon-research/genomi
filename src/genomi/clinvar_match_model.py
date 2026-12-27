@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
+from .coordinates import chromosome_key
+
 if TYPE_CHECKING:
     from .runtime.liftover import LiftOver
 
@@ -25,6 +27,38 @@ MATCH_BASIS_VALUES = {
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
+class ClinVarLifters(NamedTuple):
+    forward: LiftOver
+    reverse: LiftOver
+
+    @classmethod
+    def for_builds(cls, source: str, target: str) -> ClinVarLifters:
+        from .runtime.liftover import get_liftover
+
+        return cls(get_liftover(source, target), get_liftover(target, source))
+
+    @property
+    def digests(self) -> dict[str, str]:
+        return {"forward": self.forward.chain_sha256, "reverse": self.reverse.chain_sha256}
+
+    def reciprocal_span(self, chrom: str, pos: int, length: int) -> tuple[str, int, str] | None:
+        """Require a unique alignment in both directions across the entire probe."""
+        span = self.forward.lift_span(chrom, pos, length)
+        if span is None:
+            return None
+        target, left, strand = span
+        # Distinct sample loci may share a unique forward destination. Check
+        # the target's full span, including the far flank of a forward indel.
+        restored = self.reverse.lift_span(target, left, length)
+        if (
+            restored is None
+            or restored[1:] != (pos, strand)
+            or chromosome_key(restored[0]) != chromosome_key(chrom)
+        ):
+            return None
+        return span
+
+
 class LiftedProbe(NamedTuple):
     chrom: str
     pos: int
@@ -34,7 +68,7 @@ class LiftedProbe(NamedTuple):
 
 
 def lift_probe(
-    lifter: LiftOver, chrom: str, pos: int, ref: str | None, alt: str, *, array: bool = False,
+    lifter: ClinVarLifters, chrom: str, pos: int, ref: str | None, alt: str, *, array: bool = False,
 ) -> LiftedProbe | None:
     """Build a target lookup key, keeping the sample call in its native assembly.
 
@@ -47,12 +81,12 @@ def lift_probe(
     if array:
         if len(alt) != 1:
             return None
-        span = lifter.lift_span(chrom, pos, 1)
+        span = lifter.reciprocal_span(chrom, pos, 1)
         return LiftedProbe(*span, None, alt) if span and span[2] == "+" else None
     if not ref or ref.strip("ACGT"):
         return None
     indel = len(ref) != len(alt)
-    span = lifter.lift_span(chrom, pos, len(ref) + int(indel))
+    span = lifter.reciprocal_span(chrom, pos, len(ref) + int(indel))
     if span is None:
         return None
     if span[2] == "-":

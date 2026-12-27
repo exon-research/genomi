@@ -10,7 +10,7 @@ from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.identity import source_content_sha256
 from ...active_genome_index.observations import normalize_allele, observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
-from ...clinvar_match_model import lift_probe
+from ...clinvar_match_model import ClinVarLifters, lift_probe
 from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
@@ -95,9 +95,7 @@ def match_clinvar_variants(
     )
     lifter = None
     if cache_build != genome_build:
-        from ...runtime.liftover import get_liftover
-
-        lifter = get_liftover(genome_build, cache_build)
+        lifter = ClinVarLifters.for_builds(genome_build, cache_build)
     cache_expected = {
         "step": "match_clinvar",
         "rule_set_version": CLINVAR_MATCH_RULE_SET_VERSION,
@@ -114,7 +112,7 @@ def match_clinvar_variants(
         "max_evidence_per_allele": max_evidence_per_allele,
     }
     if lifter is not None:
-        cache_expected["chain_sha256"] = lifter.chain_sha256
+        cache_expected["chain_sha256"] = lifter.digests
     if not force:
         cached = cached_matches(output_path, cache_expected)
         if cached is not None:
@@ -326,9 +324,7 @@ def match_clinvar_variants_from_active_genome_index(
         raise ValueError("Sample padding comparison requires a same-build release.")
     lifter = None
     if cross_build:
-        from ...runtime.liftover import get_liftover
-
-        lifter = get_liftover(genome_build, cache_build)
+        lifter = ClinVarLifters.for_builds(genome_build, cache_build)
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
         "rule_set_version": CLINVAR_TRIMMED_QUERY_VERSION if include_trimmed_sample_alleles else CLINVAR_MATCH_RULE_SET_VERSION,
@@ -346,7 +342,7 @@ def match_clinvar_variants_from_active_genome_index(
         "batch_size": batch_size,
     }
     if lifter is not None:
-        cache_expected["chain_sha256"] = lifter.chain_sha256
+        cache_expected["chain_sha256"] = lifter.digests
     if not force:
         cached = cached_matches(output_path, cache_expected)
         if cached is not None:

@@ -4,7 +4,7 @@ import gzip
 import json
 
 from genomi.active_genome_index.active_genome_index import ActiveGenomeIndexNeed, create_active_genome_index, open_reader
-from genomi.clinvar_match_model import lift_probe
+from genomi.clinvar_match_model import ClinVarLifters, lift_probe
 from genomi.evidence import import_clinvar_vcf, match_clinvar_variants, match_clinvar_variants_from_active_genome_index
 from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.tables import GenomeTables
@@ -59,16 +59,19 @@ LIBRARY = """1 10 1 CG C . . RS=1
 
 
 class CrossBuildSpanTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
-    def setUp(self):
-        super().setUp()
-        for src, dst, chain in (("GRCh37", "GRCh38", FORWARD), ("GRCh38", "GRCh37", REVERSE)):
+    def install_chains(self, forward, reverse):
+        for src, dst, chain in (("GRCh37", "GRCh38", forward), ("GRCh38", "GRCh37", reverse)):
             path = chain_file_path(src, dst)
             path.parent.mkdir(parents=True, exist_ok=True)
             with gzip.open(path, "wt") as out:
                 out.write(chain)
         get_liftover.cache_clear()
+        self.mapper = ClinVarLifters(get_liftover("GRCh37", "GRCh38"), get_liftover("GRCh38", "GRCh37"))
+
+    def setUp(self):
+        super().setUp()
         self.addCleanup(get_liftover.cache_clear)
-        self.mapper = get_liftover("GRCh37", "GRCh38")
+        self.install_chains(FORWARD, REVERSE)
         self.library = self.genomi_home / "resources/clinvar/GRCh38/clinvar.vcf.gz"
         self.library.parent.mkdir(parents=True)
         with gzip.open(self.library, "wt") as out:
@@ -77,15 +80,65 @@ class CrossBuildSpanTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.vcf.write_text(HEADER + "\t" + SAMPLE.replace(" ", "\t"))
 
     def test_all_bases_must_be_unique_and_contiguous(self):
-        lift = self.mapper.lift_span
+        lift = self.mapper.forward.lift_span
         self.assertEqual(lift("1", 100, 1), ("1", 100, "+"))
         self.assertEqual(lift("1", 102, 1), ("1", 102, "+"))
         for pos, length in ((0, 1), (1, 0), (100, 3), (150, 7), (200, 2), (301, 1)):
             with self.subTest(pos=pos, length=length):
                 self.assertIsNone(lift("1", pos, length))
         self.assertEqual(lift("chr1", 210, 2), ("chr1", 590, "-"))
-        back = get_liftover("GRCh38", "GRCh37")
-        self.assertEqual(back.lift_span("chr1", 590, 2), ("chr1", 210, "-"))
+        self.assertEqual(self.mapper.reverse.lift_span("chr1", 590, 2), ("chr1", 210, "-"))
+
+    def test_return_span_must_restore_chromosome_position_and_orientation(self):
+        for target in ("chr2 1000 + 19 20", "chr1 1000 + 20 21", "chr1 1000 - 980 981"):
+            with self.subTest(target=target):
+                self.install_chains(FORWARD, f"chain 10 chr1 1000 + 19 20 {target} 1\n1\n\n")
+                self.assertIsNotNone(self.mapper.reverse.lift_span("1", 20, 1))
+                self.assertIsNone(lift_probe(self.mapper, "1", 20, "T", "A"))
+
+    def test_reverse_ambiguity_drops_both_sample_loci_and_overlapping_spans(self):
+        # Source positions 21 and 351 both map to target 21. Target 588
+        # lies inside a reversed substitution with unique endpoints.
+        self.install_chains(
+            FORWARD
+            + "chain 5 chr1 1000 + 350 400 chr1 1000 + 20 70 4\n50\n\n"
+            + "chain 5 chr2 1000 + 0 1 chr1 1000 + 587 588 5\n1\n\n",
+            REVERSE
+            + "chain 5 chr1 1000 + 20 70 chr1 1000 + 350 400 4\n50\n\n"
+            + "chain 5 chr1 1000 + 587 588 chr2 1000 + 0 1 5\n1\n\n",
+        )
+        for pos in (21, 351):
+            self.assertEqual(self.mapper.forward.lift_span("1", pos, 1), ("1", 21, "+"))
+            self.assertIsNone(lift_probe(self.mapper, "1", pos, None, "C", array=True))
+        self.assertIsNone(lift_probe(self.mapper, "1", 20, "A", "AT"))
+        self.assertIsNone(lift_probe(self.mapper, "1", 19, "CA", "C"))
+        self.assertEqual(self.mapper.forward.lift_span("1", 212, 3), ("1", 587, "-"))
+        self.assertIsNone(lift_probe(self.mapper, "1", 212, "ACT", "CGA"))
+
+        self.vcf.write_text(
+            HEADER + "\tFORMAT\tS\n"
+            + "".join(f"1\t{pos}\t.\tA\tC\t.\tPASS\t.\tGT\t0/1\n" for pos in (21, 201, 351))
+        )
+        with gzip.open(self.library, "wt") as out:
+            out.write(
+                HEADER.replace("GRCh37", "GRCh38") + "\n"
+                "1\t21\t1\tA\tC\t.\t.\tCLNSIG=Benign\n"
+                "1\t600\t2\tT\tG\t.\t.\tCLNSIG=Benign\n"
+            )
+        db = self.genomi_home / "archive.sqlite"
+        output = self.genomi_home / "direct.jsonl"
+        import_clinvar_vcf(self.library, db, genome_build="GRCh38")
+        result = match_clinvar_variants(self.vcf, db, output, genome_build="GRCh37", cache_genome_build="GRCh38")
+        self.assertEqual(result["stats"]["lift_dropped_alleles"], 2)
+        self.assertEqual(json.loads(output.read_text())["sample_variant"]["pos"], 201)
+        self.tool("genomi.parse_source", source=str(self.vcf), genome_build="GRCh37")
+        query = self.tool("clinvar.query_matches")
+        self.assertEqual(query["evidence_envelope"]["coverage"]["lift_dropped_alleles"], 2)
+        (row,) = query["match_records"]
+        self.assertEqual((row["sample_call"]["pos"], row["liftover"]["strand"]), (201, "-"))
+        (group,) = self.tool("clinvar.scan_candidates")["candidates_by_evidence_group"]
+        (candidate,) = group["candidates"]
+        self.assertEqual((candidate["variant"], candidate["clinvar_ids"]), ("1-201-A-C", ["2"]))
 
     def test_only_literal_supported_probes(self):
         self.assertEqual(lift_probe(self.mapper, "1", 10, None, "T", array=True), ("1", 10, "+", None, "T"))
@@ -141,7 +194,7 @@ class CrossBuildSpanTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         with gzip.open(path, "wt") as out:
             out.write("chain 10 chr1 1000 + 0 20 chr1 1000 + 0 20 1\n20\n\n")
         self.assertEqual(read_both(), (1, 1))
-        self.assertEqual(self.mapper.lift_span("1", 210, 2), ("1", 590, "-"))
+        self.assertEqual(self.mapper.forward.lift_span("1", 210, 2), ("1", 590, "-"))
         self.assertIsNone(get_liftover("GRCh37", "GRCh38").lift_span("1", 210, 2))
 
     def test_builds_follow_sample_and_release_in_both_readers(self):

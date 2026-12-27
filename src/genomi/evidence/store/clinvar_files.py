@@ -104,10 +104,11 @@ def match_release(
         return False, None, None
     # Lifted matches use the release on the library assembly.
     if cache_build != build:
-        from ...runtime.liftover import LiftoverConfigurationError, get_liftover
+        from ...clinvar_match_model import ClinVarLifters
+        from ...runtime.liftover import LiftoverConfigurationError
 
         try:
-            if manifest.get("chain_sha256") != get_liftover(build, cache_build).chain_sha256:
+            if manifest.get("chain_sha256") != ClinVarLifters.for_builds(build, cache_build).digests:
                 return False, None, None
         except (OSError, LiftoverConfigurationError):
             return False, None, None

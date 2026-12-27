@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Iterator
 
 if TYPE_CHECKING:
-    from ..runtime.liftover import LiftOver
+    from ..clinvar_match_model import ClinVarLifters
 
 from .coordinate_build import require_agi_build
 from .primary_reference import PrimaryReference, ReferenceSequenceError
@@ -474,7 +474,7 @@ class ActiveGenomeIndexReader:
         self,
         connection: sqlite3.Connection,
         *,
-        lifter: LiftOver,
+        lifter: ClinVarLifters,
         pass_only: bool,
         max_records: int | None,
     ) -> tuple[int, int]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from genomi.active_genome_index.active_genome_index import (
     ActiveGenomeIndexNeed,
@@ -246,9 +246,12 @@ class ClinVarCandidateReuseTests(EvidenceImportTestBase):
         self.support(pos=10250)
         self.support(pos=10257, min_depth=100)
         reader = open_reader(self.agi_path, need=ActiveGenomeIndexNeed.VARIANT, genome_build="GRCh38")
-        with patch("genomi.runtime.liftover.get_liftover") as get_liftover:
-            get_liftover.return_value.chain_sha256 = "a" * 64
-            get_liftover.return_value.lift_span.side_effect = lambda chrom, pos, length: (chrom, pos + 7, "+")
+
+        def lifter(source, target):
+            shift = {("GRCh38", "GRCh37"): 7, ("GRCh37", "GRCh38"): -7}[source, target]
+            return Mock(chain_sha256="a" * 64, lift_span=lambda chrom, pos, length: (chrom, pos + shift, "+"))
+
+        with patch("genomi.runtime.liftover.get_liftover", side_effect=lifter):
             match_clinvar_variants_from_active_genome_index(
                 reader, self.db, self.matches, genome_build="GRCh38", cache_genome_build="GRCh37"
             )
