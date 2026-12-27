@@ -403,8 +403,9 @@ class ActiveGenomeIndexReader:
             return [
                 dict(row)
                 for row in connection.execute(
-                    """
-                    select chrom, ref, alt, filter, is_variant, format, genotype, depth, genotype_quality
+                    f"""
+                    select chrom, ref, alt, filter, is_variant, format, genotype, depth, genotype_quality,
+                           ({passing_call_sql(connection)}) as is_passing_call
                     from records
                     order by chrom_sort, pos, offset, sample_index
                     limit ?

@@ -51,13 +51,13 @@ def _input_preflight(
             alts = [a for a in str(row["alt"] or "").split(",") if a not in ("", ".")]
             stats["records_scanned"] += 1
             stats["variant_records"] += int(bool(row["is_variant"]))
-            stats["pass_records"] += int(filt.upper() == "PASS")
-            stats["non_pass_filter_records"] += int(filt.upper() not in {"PASS", "."})
+            stats["pass_records"] += int(row["is_passing_call"])
+            stats["non_pass_filter_records"] += int(not row["is_passing_call"])
             stats["chr_prefixed_record_chroms"] += int(chrom.lower().startswith("chr"))
             stats["bare_record_chroms"] += int(not chrom.lower().startswith("chr"))
             stats["symbolic_alt_records"] += int(any(_is_symbolic_alt(alt) for alt in alts))
             stats["indel_records"] += int(_is_indel_record(str(row["ref"]), alts))
-            filters[filt or "."] = filters.get(filt or ".", 0) + 1
+            filters[filt] = filters.get(filt, 0) + 1
             for key in str(row["format"]).split(":") if row["format"] else []:
                 if key:
                     format_keys.add(key)

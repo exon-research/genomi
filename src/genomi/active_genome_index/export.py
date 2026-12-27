@@ -14,7 +14,7 @@ from .active_genome_index import (
     read_header_from_active_genome_index,
 )
 from .agi_info import InfoReader
-from .filtering import passing_filter_sql
+from .filtering import passing_call_sql
 from .vcf_info import format_vcf_info
 
 PRIMARY_CONTIGS_GRCH38 = tuple([str(number) for number in range(1, 23)] + ["X", "Y", "MT"])
@@ -24,7 +24,7 @@ PRIMARY_CONTIGS_GRCH38_WITH_ALIASES = tuple(
     + [f"chr{number}" for number in range(1, 23)]
     + ["chrX", "chrY", "chrM", "chrMT"]
 )
-EXPORT_VARIANTS_WRITER_VERSION = "export-variants-v2-vcf-info-format"
+EXPORT_VARIANTS_WRITER_VERSION = "export-variants-v3-sample-filters"
 
 
 def export_variants(
@@ -52,36 +52,6 @@ def export_variants(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     selected_contigs = _selected_contigs(primary_contigs_only=primary_contigs_only, contigs=contigs)
-    where, params = _where_clause(pass_only=pass_only, variants_only=variants_only, contigs=selected_contigs)
-    # Synthesize VCF records from the structured index columns — no reopening
-    # of the canonical bgzip. Multi-sample lines are reconstructed by grouping
-    # the per-(offset, sample_index) rows back together in column order.
-    #
-    # `where` qualifies a line through any variant *sample row* (is_variant is a
-    # per-sample property). A multi-sample line where only one sample carries the
-    # ALT therefore qualifies on that row alone, but the line must still emit a
-    # column for every declared sample or the row is narrower than the #CHROM
-    # header and strict parsers (PharmCAT) reject it. So select the qualifying
-    # offsets first, then pull back *all* sample rows at those offsets — the
-    # line-level filters (PASS, contig) hold for every sample row of a line.
-    if max_records is not None:
-        selected_offsets_sql = f"""
-            select offset from records where {where}
-            group by offset order by min(chrom_sort), min(pos), offset limit ?
-        """
-    else:
-        selected_offsets_sql = f"select distinct offset from records where {where}"
-    select_sql = f"""
-        select offset, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter, info,
-               format, sample, sample_index
-        from records
-        where offset in ({selected_offsets_sql})
-        order by chrom_sort, pos, offset, sample_index
-    """
-    count_sql = f"select count(distinct offset) as records from records where {where}"
-    select_params: list[Any] = list(params)
-    if max_records is not None:
-        select_params.append(max_records)
     filters = {
         "variants_only": variants_only,
         "pass_only": pass_only,
@@ -116,13 +86,12 @@ def export_variants(
             }
 
     with connect(agi_path) as connection:
-        candidate_records = int(connection.execute(count_sql, params).fetchone()["records"])
-        exported_records = _write_variant_vcf(
+        candidate_records, exported_records = _write_variant_vcf(
             connection,
-            select_sql,
-            select_params,
             output_path,
             pass_only=pass_only,
+            variants_only=variants_only,
+            max_records=max_records,
             selected_contigs=selected_contigs,
             chrom_style=chrom_style,
             sanitize_metadata=sanitize_metadata,
@@ -166,31 +135,65 @@ def _selected_contigs(*, primary_contigs_only: bool, contigs: list[str] | None) 
     return selected
 
 
-def _where_clause(*, pass_only: bool, variants_only: bool, contigs: list[str] | None) -> tuple[str, tuple[Any, ...]]:
-    clauses = ["is_variant = 1"] if variants_only else ["1 = 1"]
+def _export_rows(
+    connection: sqlite3.Connection,
+    *,
+    pass_only: bool,
+    variants_only: bool,
+    contigs: list[str] | None,
+    max_records: int | None,
+    multiple_samples: bool,
+) -> tuple[int | None, sqlite3.Cursor]:
+    passing = passing_call_sql(connection) if pass_only else "1"
+    clauses = [passing]
     params: list[Any] = []
-    if pass_only:
-        clauses.append(passing_filter_sql())
+    if variants_only:
+        clauses.append("is_variant = 1")
     if contigs:
         placeholders = ", ".join("?" for _ in contigs)
         clauses.append(f"chrom in ({placeholders})")
         params.extend(contigs)
-    return " and ".join(clauses), tuple(params)
+    where = " and ".join(clauses)
+    # Uncapped exports count each selected line as it is written. Avoid
+    # decoding every sample's FT a second time just to compute the count.
+    candidates = None
+    if max_records is not None:
+        count_sql = f"select count(distinct offset) from records where {where}"
+        candidates = int(connection.execute(count_sql, params).fetchone()[0])
+        params.append(max_records)
+
+    # Qualify and limit source lines using the same sample for FT and ALT.
+    # Restore passing sibling calls (including reference calls) at each chosen
+    # offset. The writer fills failed samples' original columns with dots.
+    if multiple_samples and (variants_only or max_records is not None):
+        offsets = f"select offset from records where {where}"
+        if max_records is not None:
+            offsets += " group by offset order by min(chrom_sort), min(pos), offset limit ?"
+        where = f"offset in ({offsets}) and {passing}"
+    sql = f"""
+        select offset, chrom, chrom_sort, pos, rsid, ref, alt, qual, filter, info,
+               format, sample, sample_index
+        from records where {where}
+        order by chrom_sort, pos, offset, sample_index
+    """
+    if max_records is not None and not multiple_samples:
+        sql += " limit ?"
+    return candidates, connection.execute(sql, params)
 
 
 def _write_variant_vcf(
     connection: sqlite3.Connection,
-    sql: str,
-    params: list[Any],
     output_path: Path,
     *,
     pass_only: bool,
+    variants_only: bool,
+    max_records: int | None,
     selected_contigs: list[str] | None,
     chrom_style: str,
     sanitize_metadata: bool,
     progress_every: int | None,
     progress: Callable[[int], None] | None,
-) -> int:
+) -> tuple[int, int]:
     # Synthesize each VCF record from the index's structured columns — no
     # reopening of the canonical bgzip. Rows are ordered by (chrom_sort, pos,
     # offset, sample_index); consecutive rows sharing an offset are one source
@@ -201,6 +204,14 @@ def _write_variant_vcf(
     # #CHROM POS ID REF ALT QUAL FILTER INFO [FORMAT sample...] — 8 fixed columns,
     # then FORMAT at index 8 and one column per declared sample from index 9 on.
     sample_count = max(0, len(header.columns) - 9)
+    candidates, rows = _export_rows(
+        connection,
+        pass_only=pass_only,
+        variants_only=variants_only,
+        contigs=selected_contigs,
+        max_records=max_records,
+        multiple_samples=sample_count > 1,
+    )
     with output_path.open("w", encoding="utf-8") as output:
         _write_header(
             header,
@@ -219,7 +230,7 @@ def _write_variant_vcf(
             output.write(_synthesize_record_line(group, chrom_style, sample_count, decode) + "\n")
             return 1
 
-        for row in connection.execute(sql, params):
+        for row in rows:
             if row["offset"] != current_offset and group:
                 exported += flush()
                 if progress is not None and progress_every is not None and exported % progress_every == 0:
@@ -228,7 +239,7 @@ def _write_variant_vcf(
             current_offset = row["offset"]
             group.append(row)
         exported += flush()
-    return exported
+    return (exported if candidates is None else candidates), exported
 
 
 def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_count: int, decode: InfoReader) -> str:
