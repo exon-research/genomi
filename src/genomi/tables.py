@@ -17,12 +17,13 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Self, Union
+from weakref import WeakKeyDictionary, WeakSet
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -196,6 +197,8 @@ class GenomeTables:
         self._stack = ExitStack()
         self._folder: Path | None = None
         self.agi_snapshot_id: str | None = None
+        self._queries: WeakKeyDictionary[EvidenceTable, tuple[str, str, str] | None] = WeakKeyDictionary()
+        self._streams = WeakSet()
 
     def __enter__(self) -> Self:
         if self._folder is not None:
@@ -213,6 +216,10 @@ class GenomeTables:
 
     def __exit__(self, *exc: Any) -> None:
         self._folder = None
+        self._queries.clear()
+        for stream in list(self._streams):
+            self._stack.callback(stream.close)
+        self._streams.clear()
         self._stack.close()
 
     def _directory(self) -> Path:
@@ -241,7 +248,44 @@ class GenomeTables:
 
     def query_matches(self, **params: Any) -> EvidenceTable:
         """Read all selected ClinVar match records, retaining release and filter scope."""
-        return self._read("clinvar.query_matches", "match_records_export", self._directory(), params)
+        from ._match_calls import match_scope
+
+        table = self._read("clinvar.query_matches", "match_records_export", self._directory(), params)
+        self._queries[table] = match_scope(table.result)
+        return table
+
+    def match_calls(self, matches: EvidenceTable, *, fields: Sequence[str] = ()) -> Iterator[Result]:
+        """Stream one flat row per ClinVar match in this block, including repeats.
+
+        matches = genome.query_matches(genes=["APOE"])
+        frame = pd.DataFrame.from_records(genome.match_calls(matches, fields=["AD", "FT"]))
+
+        For a single-sample VCF or gVCF, match_number links to the original
+        table. chrom, pos, ref and alt describe the native matched allele.
+        gt and filter are the stored GT and FILTER. record_alt preserves the
+        full ALT order for GT and depths. Requested format_* values retain
+        dots and omitted trailing values (""). Absent keys give None.
+        """
+        from ._match_calls import match_rows
+        from .active_genome_index.base_calls import field_names
+
+        if self._folder is None:
+            raise RuntimeError("Use GenomeTables inside a with block.")
+        if not isinstance(matches, EvidenceTable) or matches not in self._queries:
+            raise ValueError("Supply the table returned by query_matches in this GenomeTables block.")
+        scope = self._queries[matches]
+        if scope is None:
+            raise TableError("Match calls need the query's registered genome, build and snapshot.", matches.result)
+        rows = match_rows(self, matches, scope, field_names(fields))
+        self._streams.add(rows)
+
+        def stream() -> Iterator[Result]:
+            yield from rows
+            # Closing a paused iterator must not look like a complete selection.
+            if matches not in self._queries:
+                raise RuntimeError("Consume match_calls in its original GenomeTables block.")
+
+        return stream()
 
     def check_score_overlap(self, pgs_id: str, **params: Any) -> EvidenceTable:
         """Load the complete selected score term review in memory, including QC and provenance."""
