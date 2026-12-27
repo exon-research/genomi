@@ -8,23 +8,69 @@ from dataclasses import dataclass
 from .observations import is_non_ref_placeholder
 
 
+# A PS applies to ordered positions. A PSL names individual copies and has
+# its own namespace. Missing entries carry no alignment between calls.
+Copy = tuple[str, str, int]
+Phase = tuple[Copy | None, ...]
+
+
 @dataclass(frozen=True)
 class AnchorCall:
     bases: tuple[str, ...]
     ref: str | None
     alts: tuple[str, ...]
-    phase_set: str | None
+    phase: Phase | None
 
 
-def phase_set(genotype: str, sample: dict[str, str]) -> str | None:
-    """Compare copy positions only for fully phased calls in one phase set."""
-    copies = genotype[1:] if genotype.startswith(("/", "|")) else genotype
-    if "|" not in copies or "/" in copies:
+def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
+    """Return only copy identities comparable within this sample and contig.
+
+    VCF 4.5 sections GT, PS and PSL. This is a local consistency check.
+    It does not traverse a derivative chromosome or infer phase.
+    """
+    if "|" not in genotype:
         return None
-    # VCF defines one implicit phase set within a sample without FORMAT/PS.
-    # An explicitly missing PS cannot link observations.
-    value = sample.get("PS", "")
-    return None if value == "." else value
+    leading = genotype.startswith(("/", "|"))
+    gt = genotype[1:] if leading else genotype
+    ps = sample.get("PS")
+    psl = sample.get("PSL", "")
+    if psl.strip(".,"):
+        names = psl.split(",")
+        # PS and PSL are mutually exclusive. Repeated labels and PSO may
+        # describe a rearrangement rather than matching copies at an anchor.
+        if ps not in (None, "", ".") or sample.get("PSO", ".").strip(".,"):
+            return None
+        signs = [c for c in gt if c in "/|"]
+        if len(names) != 1 + len(signs):
+            return None
+        first = genotype[0] if leading else ("/" if "/" in gt else "|")
+        links = []
+        used = set()
+        for sign, name in zip([first, *signs], names, strict=True):
+            if name in ("", "."):
+                links.append(None)
+                continue
+            if sign != "|" or name in used:
+                return None
+            used.add(name)
+            links.append(("PSL", name, 0))
+        return tuple(links)
+    if "/" in genotype or "|" not in gt:
+        return None
+    if ps is None:
+        # FORMAT with a truncated sample value is different from an
+        # implicit phase set in a record without PS/PSL fields.
+        if "PSL" in sample:
+            return None
+        ps = ""
+    else:
+        value = ps.removeprefix("+")
+        if not value.isascii() or not value.isdecimal():
+            return None
+        ps = value.lstrip("0") or "0"
+        if len(ps) > 10 or int(ps) > 2**31 - 1:
+            return None
+    return tuple(("PS", ps, slot) for slot in range(1 + gt.count("|")))
 
 
 def calls_conflict(calls: list[AnchorCall]) -> bool:
@@ -51,8 +97,10 @@ def calls_conflict(calls: list[AnchorCall]) -> bool:
         if any(not base or set(base) - set("ACGT") for base in call.bases):
             return True
         bases = tuple(base + suffix for base in call.bases)
-        if call.phase_set is not None and phased.setdefault(call.phase_set, bases) != bases:
-            return True
+        if call.phase:
+            for copy, base in zip(call.phase, bases, strict=True):
+                if copy is not None and phased.setdefault(copy, base) != base:
+                    return True
         genotype = sorted(bases)
         if expected is not None and expected != genotype:
             return True
@@ -75,8 +123,8 @@ def reconcile_calls(calls: list[AnchorCall]) -> tuple[str, ...] | None:
     ref = next(iter(refs), None)
     complete = None
     dosage: dict[str, int] = {}
-    positions: dict[tuple[str, str], tuple[int, ...]] = {}
-    occupied: dict[tuple[str, int], str] = {}
+    seen: dict[tuple[Copy, str], bool] = {}
+    occupied: dict[Copy, str] = {}
     for call in calls:
         if len(call.bases) != ploidy:
             return None
@@ -91,13 +139,15 @@ def reconcile_calls(calls: list[AnchorCall]) -> tuple[str, ...] | None:
         for alt in declared:
             if dosage.setdefault(alt, counts[alt]) != counts[alt]:
                 return None
-            if call.phase_set is None or not counts[alt]:
+            if not call.phase or not counts[alt]:
                 continue
-            slots = tuple(i for i, allele in enumerate(call.bases) if allele == alt)
-            if positions.setdefault((call.phase_set, alt), slots) != slots:
-                return None
-            for slot in slots:
-                if occupied.setdefault((call.phase_set, slot), alt) != alt:
+            for copy, base in zip(call.phase, call.bases, strict=True):
+                if copy is None:
+                    continue
+                present = base == alt
+                if seen.setdefault((copy, alt), present) != present:
+                    return None
+                if present and occupied.setdefault(copy, alt) != alt:
                     return None
     if complete is not None:
         return complete if all(complete.count(alt) == n for alt, n in dosage.items()) else None

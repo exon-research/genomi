@@ -6,6 +6,21 @@ or `active_genome_index.summarize`. If a reference pass is still pending,
 wait for its final receipt. The summary uses the approved snapshot and works
 even when the original paths have changed.
 
+## Interpreting phased records
+
+When comparing calls for the same sample at a locus, check the original
+genotype and phase fields together. A fully phased genotype with a numeric
+`PS` uses the order of copies within that set. A `PSL` names each linked
+copy separately, so the same copy can move between positions. See the
+[VCF 4.5 specification](https://samtools.github.io/hts-specs/VCFv4.5.pdf).
+A disagreement about a shared copy can leave genotype support unresolved
+even when the total allele counts agree.
+
+Genomi uses the implicit set for fully phased calls without either field.
+Missing phase values, including omitted trailing values, do not establish
+a link. The comparison does not infer phase, interpret derivative chromosome
+order from `PSO` or connect named copies across chromosomes.
+
 ## Check each input
 
 `input_scope` identifies each member by number and format. A paired FASTQ

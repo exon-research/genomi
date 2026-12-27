@@ -15,7 +15,7 @@ from functools import lru_cache
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from .anchor_calls import AnchorCall, calls_conflict, phase_set
+from .anchor_calls import AnchorCall, calls_conflict, phase_links
 from .overlap_calls import AGREE, site_overlap
 from .event_masks import EventMasks
 from .observations import normalize_allele
@@ -230,7 +230,7 @@ def _anchor_call(row: sqlite3.Row) -> AnchorCall:
         return AnchorCall(bases, None, (), None)
     sample = parse_sample(row["phase_format"], row["phase_sample"])
     alts = tuple(normalize_allele(alt) for alt in (row["alt"] or ".").split(","))
-    return AnchorCall(bases, normalize_allele(row["anchor_ref"]), alts, phase_set(row["genotype"], sample))
+    return AnchorCall(bases, normalize_allele(row["anchor_ref"]), alts, phase_links(row["genotype"], sample))
 
 
 def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:

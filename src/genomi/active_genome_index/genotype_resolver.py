@@ -9,7 +9,7 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
 from .allele_depths import allele_depth_evidence
-from .anchor_calls import AnchorCall, calls_conflict, phase_set, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, phase_links, reconcile_calls
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -356,7 +356,7 @@ def _anchor_calls(
                 continue
             alleles = _genotype_allele_bases(genotype, row["ref"], row["alts"])
             call = AnchorCall(
-                tuple(alleles), row["ref"], tuple(row["alts"]), phase_set(genotype, row.get("sample") or {})
+                tuple(alleles), row["ref"], tuple(row["alts"]), phase_links(genotype, row.get("sample") or {})
             )
         if call.bases:
             sample = int(row.get("sample_index") or 0)
@@ -366,12 +366,14 @@ def _anchor_calls(
 
 def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -> dict[str, Any]:
     observed = {"/".join(sorted(call.bases)) for call in calls}
+    limitation = "Conflicting genotypes at the same locus."
     if len(observed) == 1:
-        phased = {"|".join(call.bases) for call in calls if call.phase_set is not None}
+        limitation = "The allele counts agree, but the phased calls assign different alleles to the same copy."
+        phased = {"|".join(call.bases) for call in calls if call.phase is not None}
         if len(phased) > 1:
             observed = phased
     return _support_payload(
-        "unknown", "genotype_support_unknown", "Conflicting genotypes at the same locus.",
+        "unknown", "genotype_support_unknown", limitation,
         record=None, alt_allele_count=None, matched_records=records,
         site_observation={
             "site_status": "conflicting_genotypes",
@@ -430,7 +432,7 @@ def _projection_conflict(
                 ),
             )
         calls.append(AnchorCall(
-            tuple(bases), ref, tuple(set(bases) - {ref}), phase_set(row["genotype"], row.get("sample") or {})
+            tuple(bases), ref, tuple(set(bases) - {ref}), phase_links(row["genotype"], row.get("sample") or {})
         ))
     if len(calls) > 1 and (
         len({tuple(sorted(call.bases)) for call in calls}) > 1 or reconcile_calls(calls) is None

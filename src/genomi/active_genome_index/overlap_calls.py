@@ -15,7 +15,7 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
-from .anchor_calls import AnchorCall, calls_conflict, phase_set, reconcile_calls
+from .anchor_calls import AnchorCall, Phase, calls_conflict, phase_links, reconcile_calls
 from .filtering import is_passing_call
 from .observations import called_indices, normalize_allele
 from .record_kinds import is_reference_block_record
@@ -43,19 +43,25 @@ def _whole_call(row: dict[str, Any]) -> AnchorCall | None:
     copies = tuple((ref, *alts)[i] for i in indices)
     if any(len(a) != len(ref) or set(a) - set("ACGT") for a in copies):
         return None
-    return AnchorCall(copies, ref, alts, phase_set(row["genotype"], row.get("sample") or {}))
+    return AnchorCall(copies, ref, alts, phase_links(row["genotype"], row.get("sample") or {}))
 
 
 def _phased_copies(
-    calls: list[AnchorCall], merged: tuple[str, ...], phase: str,
+    calls: list[AnchorCall], merged: tuple[str, ...], phase: Phase,
 ) -> tuple[str, ...] | None:
     """A split zero may denote a different ALT. Fill only forced copies."""
-    known = {}
+    # PSL can give the same copy another position in the next record.
+    # Reuse a whole call directly when its allele counts already agree.
     for call in calls:
-        if call.phase_set == phase:
-            for i, base in enumerate(call.bases):
-                if base != call.ref:
-                    known[i] = base
+        if call.phase == phase and tuple(sorted(call.bases)) == merged:
+            return call.bases
+    assigned = {
+        copy: base
+        for call in calls if call.phase
+        for copy, base in zip(call.phase, call.bases, strict=True)
+        if copy is not None and base != call.ref
+    }
+    known = {i: assigned[key] for i, key in enumerate(phase) if key in assigned}
     remaining = Counter(merged) - Counter(known.values())
     if len(remaining) > 1:
         return None
@@ -82,9 +88,9 @@ def _project_group(
         # complete calls with proven unchanged suffixes.
         if calls_conflict(calls):
             return None
-        copies = [(c.phase_set, c.bases) for c in calls]
+        copies = [(c.phase, c.bases) for c in calls]
     else:
-        phases = sorted({c.phase_set for c in calls if c.phase_set is not None})
+        phases = dict.fromkeys(c.phase for c in calls if c.phase)
         copies = [(ps, _phased_copies(calls, merged, ps)) for ps in phases] or [(None, merged)]
     segment = calls[0].ref[start:stop]
     projected = []
