@@ -126,6 +126,38 @@ class TestMatchCalls(McpTrajectoryMixin, GenomiRuntimeTestCase):
             assert frame.format_PS.isna().all()
         assert self.reads == [[("chr1", "201")]]
 
+    def test_native_carried_alt_keeps_placeholder_slots_and_ignores_partial_calls(self):
+        self.parse(
+            "sample.g.vcf",
+            "chr1 202 . C G,T,<NON_REF> . PASS . GT:AD:FT 0/2:10,0,7,0:PASS",
+            "chr1 202 . C G,T,<NON_REF> . PASS . GT:AD:FT ./2:1,0,3,0:.",
+            "chr1 202 . C G,T,<NON_REF> . PASS . GT:AD:FT 2/2:0,0,8,0:LowDP",
+            "chr1 230 . A <NON_REF> . PASS END=300 GT:DP 0/0:36",
+        )
+
+        def changed_alt(name, params):
+            result = self.host(name, params)
+            if "sites" not in params:
+                path = Path(params["output"])
+                row = json.loads(path.read_bytes())
+                row["sample_call"]["alt"] = "G"
+                result["match_records_export"] = _replace_row(path, row)
+            return result
+
+        with GenomeTables(workspace=self.genomi_home) as genome:
+            matches = genome.query_matches(variation_ids=["29"])
+            (row,) = genome.match_calls(matches, fields=["AD", "FT"])
+            assert (row["alt"], row["record_alt"], row["gt"]) == ("T", "G,T,<NON_REF>", "0/2")
+            assert (row["format_AD"], row["format_FT"]) == ("10,0,7,0", "PASS")
+            (site,) = genome.join_sites([row], genome_build="GRCh38")
+            partial = next(r for r in site["records"] if r["genotype"] == "./2")
+            assert partial["allele_counts"] is None
+
+        with GenomeTables(changed_alt, workspace=self.genomi_home) as genome:
+            matches = genome.query_matches(variation_ids=["29"])
+            with pytest.raises(TableError, match="disagrees"):
+                list(genome.match_calls(matches))
+
     def test_fields_export_identity_and_context_are_checked_before_follow_up(self):
         self.parse()
         with GenomeTables(self.host, workspace=self.genomi_home) as genome:
@@ -164,11 +196,16 @@ class TestMatchCalls(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.parse()
         with GenomeTables(self.host, workspace=self.genomi_home) as genome:
             table = genome.query_matches(variation_ids=["1"])
+            exported = iter(table)
+            assert next(exported)["clinvar"]["clinvar_id"] == "1"
             paused = genome.match_calls(table)
             unopened = genome.match_calls(table)
             assert next(paused)["clinvar_id"] == "1"
+        self.parse("new.vcf", "chr1 400 . A G . PASS . GT 0/1")
         with genome:
-            for rows in (paused, unopened):
+            current = genome.query_matches(variation_ids=["1"])
+            assert current.result["agi_snapshot_id"] != table.result["agi_snapshot_id"]
+            for rows in (paused, unopened, exported):
                 with pytest.raises(RuntimeError, match="original GenomeTables block"):
                     next(rows)
         assert len(self.reads) == 1

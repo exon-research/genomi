@@ -17,7 +17,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from numbers import Integral
 from pathlib import Path
@@ -47,6 +47,32 @@ def _fingerprint(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+class _TableStreams:
+    """Close paused readers before removing the files for one block."""
+
+    def __init__(self) -> None:
+        self._active: WeakSet[Generator[Result, None, None]] = WeakSet()
+        self._closed = False
+
+    def track(self, rows: Generator[Result, None, None]) -> Generator[Result, None, None]:
+        if not self._closed:
+            self._active.add(rows)
+            try:
+                yield from rows
+            finally:
+                self._active.discard(rows)
+        # Closing a paused reader must not look like a complete selection.
+        if self._closed:
+            raise RuntimeError("Consume rows in their original GenomeTables block.")
+
+    def close(self) -> None:
+        self._closed = True
+        with ExitStack() as stack:
+            for rows in self._active:
+                stack.callback(rows.close)
+            self._active.clear()
+
+
 class EvidenceTable:
     """Re-iterable within a GenomeTables context. Each row is an evidence dictionary.
 
@@ -55,7 +81,10 @@ class EvidenceTable:
     and settings without the row array. len(table) counts the complete selection.
     """
 
-    def __init__(self, result: Result, path: Path, receipt: Result, *, score: bool):
+    def __init__(
+        self, result: Result, path: Path, receipt: Result, *, score: bool, streams: _TableStreams | None = None,
+    ):
+        self._streams = streams if streams is not None else _TableStreams()
         self.result = result
         self.metadata: Result = {}
         self._path = path
@@ -80,7 +109,10 @@ class EvidenceTable:
     def __len__(self) -> int:
         return self._count
 
-    def __iter__(self) -> Iterator[Result]:
+    def __iter__(self) -> Generator[Result, None, None]:
+        return self._streams.track(self._read_rows())
+
+    def _read_rows(self) -> Generator[Result, None, None]:
         with self._path.open("rb") as stream:
             if (_fingerprint(os.fstat(stream.fileno())) != self._identity
                     or hashlib.file_digest(stream, "sha256").hexdigest() != self._digest):
@@ -198,7 +230,6 @@ class GenomeTables:
         self._folder: Path | None = None
         self.agi_snapshot_id: str | None = None
         self._queries: WeakKeyDictionary[EvidenceTable, tuple[str, str, str] | None] = WeakKeyDictionary()
-        self._streams = WeakSet()
 
     def __enter__(self) -> Self:
         if self._folder is not None:
@@ -212,14 +243,13 @@ class GenomeTables:
             self._folder = Path(path).absolute()
             self._stack = stack.pop_all()
         self.agi_snapshot_id = None
+        self._streams = _TableStreams()
         return self
 
     def __exit__(self, *exc: Any) -> None:
         self._folder = None
         self._queries.clear()
-        for stream in list(self._streams):
-            self._stack.callback(stream.close)
-        self._streams.clear()
+        self._stack.callback(self._streams.close)
         self._stack.close()
 
     def _directory(self) -> Path:
@@ -264,7 +294,7 @@ class GenomeTables:
         self._queries[table] = match_scope(table.result)
         return table
 
-    def match_calls(self, matches: EvidenceTable, *, fields: Sequence[str] = ()) -> Iterator[Result]:
+    def match_calls(self, matches: EvidenceTable, *, fields: Sequence[str] = ()) -> Generator[Result, None, None]:
         """Stream one flat row per ClinVar match in this block, including repeats.
 
         matches = genome.query_matches(genes=["APOE"])
@@ -287,15 +317,7 @@ class GenomeTables:
         if scope is None:
             raise TableError("Match calls need the query's registered genome, build and snapshot.", matches.result)
         rows = match_rows(self, matches, scope, field_names(fields))
-        self._streams.add(rows)
-
-        def stream() -> Iterator[Result]:
-            yield from rows
-            # Closing a paused iterator must not look like a complete selection.
-            if matches not in self._queries:
-                raise RuntimeError("Consume match_calls in its original GenomeTables block.")
-
-        return stream()
+        return self._streams.track(rows)
 
     def check_score_overlap(self, pgs_id: str, **params: Any) -> EvidenceTable:
         """Load the complete selected score term review in memory, including QC and provenance."""
@@ -311,7 +333,7 @@ class GenomeTables:
             raise TableError(str(result.get("error") or "No completed export."), result)
         if path.is_symlink() or not path.is_file():
             raise TableError("The operation did not publish a local file in the shared workspace.", result)
-        table = EvidenceTable(result, path, result[key], score=score)
+        table = EvidenceTable(result, path, result[key], score=score, streams=self._streams)
         snapshot = (table.metadata if score else result).get("agi_snapshot_id")
         if not isinstance(snapshot, str) or not snapshot or (
             self.agi_snapshot_id and snapshot != self.agi_snapshot_id

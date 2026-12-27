@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from genomi.tables import GenomeTables, TableError
 
@@ -50,8 +51,35 @@ class TableHostTests(unittest.TestCase):
                 with self.client:
                     self.read()
         self.assertEqual(list(self.workspace.iterdir()), [])
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaisesRegex(RuntimeError, "original GenomeTables block"):
             list(first)
+
+    def test_closing_a_reader_releases_only_its_file_and_exit_closes_the_rest(self):
+        with self.client:
+            table = self.read()
+            opened = []
+            original = Path.open
+
+            def observe(path, *args, **kwargs):
+                stream = original(path, *args, **kwargs)
+                if path == self.file:
+                    opened.append(stream)
+                return stream
+
+            with mock.patch.object(Path, "open", observe):
+                early, paused, unopened = iter(table), iter(table), iter(table)
+                self.assertEqual(next(early), next(paused))
+                early.close()
+                self.assertEqual([reader.closed for reader in opened], [True, False])
+            self.assertEqual(list(table), [{"records": []}])
+        self.assertTrue(all(reader.closed for reader in opened))
+        self.snapshot = "another"
+        with self.client:
+            self.assertEqual(self.read().result["agi_snapshot_id"], "another")
+            for rows in (paused, unopened, iter(table)):
+                with self.assertRaisesRegex(RuntimeError, "original GenomeTables block"):
+                    next(rows)
+        self.assertEqual(list(self.workspace.iterdir()), [])
 
     def test_receipt_damage_snapshot_change_and_paging_are_visible(self):
         with self.client:

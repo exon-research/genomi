@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from contextlib import closing
 from itertools import groupby, zip_longest
 
 from .tables import EvidenceTable, GenomeTables, Result, TableError
@@ -55,6 +56,22 @@ def _observations(group: Result, joined: EvidenceTable) -> dict[int, Result]:
     return records
 
 
+def _carried(record: Result, alt: str) -> bool:
+    # Counts include REF at index zero. Keep every original ALT slot, including
+    # gVCF placeholders. Partial genotypes have no resolved counts.
+    alts = record.get("alts")
+    counts = record.get("allele_counts")
+    return (
+        isinstance(alts, list)
+        and isinstance(counts, list)
+        and len(counts) == len(alts) + 1
+        and any(
+            allele == alt and type(counts[i]) is int and counts[i] > 0
+            for i, allele in enumerate(alts, 1)
+        )
+    )
+
+
 def _row(
     match: Result, record: Result, joined: EvidenceTable, fields: tuple[str, ...]
 ) -> Result:
@@ -67,7 +84,7 @@ def _row(
             for k in ("chrom", "pos", "ref", "genotype", "filter")
         )
         or record.get("alts") != call.get("genotype_alts", [call["alt"]])
-        or call["alt"] not in record["alts"]
+        or not _carried(record, call["alt"])
         or sample.get("GT") != call["genotype"]
         or (sample.get("FT") or None) != call.get("genotype_filter")
     ):
@@ -119,21 +136,22 @@ def match_rows(
         raise TableError(
             "The site join used a different genome, build or snapshot.", joined.result
         )
-    for batch, group in zip_longest(groupby(matches, _anchor), joined):
-        if (
-            batch is None
-            or group is None
-            or batch[0] != (group.get("chrom"), group.get("start"))
-        ):
-            raise TableError(
-                "The site join lost or reordered a matched coordinate.", joined.result
-            )
-        records = _observations(group, joined)
-        for match in batch[1]:
-            record = records.get(match["sample_call"]["record_offset"])
-            if record is None:
+    with closing(iter(matches)) as selected, closing(iter(joined)) as sites_read:
+        for batch, group in zip_longest(groupby(selected, _anchor), sites_read):
+            if (
+                batch is None
+                or group is None
+                or batch[0] != (group.get("chrom"), group.get("start"))
+            ):
                 raise TableError(
-                    "The matched record_offset is missing from the site join.",
-                    joined.result,
+                    "The site join lost or reordered a matched coordinate.", joined.result
                 )
-            yield _row(match, record, joined, fields)
+            records = _observations(group, joined)
+            for match in batch[1]:
+                record = records.get(match["sample_call"]["record_offset"])
+                if record is None:
+                    raise TableError(
+                        "The matched record_offset is missing from the site join.",
+                        joined.result,
+                    )
+                yield _row(match, record, joined, fields)

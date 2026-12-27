@@ -38,6 +38,10 @@ class ScoreExportTests(McpTrajectoryMixin, PolygenicScoreTestBase):
             self.assertEqual(table.metadata["score_terms"]["total"], len(table))
             self.assertEqual(list(table)[:2], table.result["score_terms"]["rows"][:2])
             self.assertEqual(list(table), list(table))
+            paused = iter(table)
+            self.assertEqual(next(paused), table.result["score_terms"]["rows"][0])
+        with genome, self.assertRaisesRegex(RuntimeError, "original GenomeTables block"):
+            next(paused)
 
     def audit(self, **options):
         response = call_operation("genomi.invoke", {
