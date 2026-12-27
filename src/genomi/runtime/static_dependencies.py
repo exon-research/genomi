@@ -91,27 +91,58 @@ _REFERENCE_PATTERNS = {
     for build, tokens in _BUILD_REFERENCE_TOKENS.items()
 }
 _ASSEMBLY_ACCESSION = re.compile(r"(?<![a-z0-9])GC([AF])_000001405\.([0-9]+)(?![a-z0-9])", re.I)
-_VCF_ATTRIBUTE = re.compile(r'(?:^|,)\s*([\w.-]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>"]*)\s*')
+_VCF_KEY = re.compile(r"\s*([\w.-]+)\s*=\s*")
 
 
 def vcf_attributes(body: str) -> tuple[list[tuple[str, str]], bool]:
-    """Read inside <...>, retaining quotes, repeated keys and whether parsing was complete."""
+    """Read top-level VCF attributes without promoting text inside lists or quotes."""
     pairs = []
-    end = 0
-    complete = True
-    for match in _VCF_ATTRIBUTE.finditer(body):
-        key, value = match.groups()
-        value = value.strip()
-        pairs.append((key, value))
-        if match.start() != end or not value:
-            complete = False
-        end = match.end()
-    return pairs, complete and end == len(body)
+    i = 0
+    while i < len(body):
+        key = _VCF_KEY.match(body, i)
+        if key is None:
+            return pairs, False
+        start = i = key.end()
+        quoted = False
+        depth = 0
+        while i < len(body):
+            char = body[i]
+            if quoted and char == "\\":
+                i += 2
+                continue
+            if char == '"':
+                if not depth and not quoted and i != start:
+                    return pairs, False
+                quoted = not quoted
+            elif not quoted:
+                if char == "[":
+                    if not depth and i != start:
+                        return pairs, False
+                    depth += 1
+                elif char == "]":
+                    if not depth:
+                        return pairs, False
+                    depth -= 1
+                elif not depth:
+                    if char == ",":
+                        break
+                    if char == ">" or (body[start] in '["' and not char.isspace()):
+                        return pairs, False
+            i += 1
+        if i == start or quoted or depth:
+            return pairs, False
+        pairs.append((key[1], body[start:i].rstrip()))
+        if i == len(body):
+            return pairs, True
+        i += 1
+    return pairs, False
 
 
 def contig_attributes(line: str) -> dict[str, str]:
     """Extract attributes from a VCF contig line, preserving quoted commas."""
-    pairs, _ = vcf_attributes(line.removeprefix("##contig=<").removesuffix(">"))
+    pairs, complete = vcf_attributes(line.removeprefix("##contig=<").removesuffix(">"))
+    if not complete or not line.endswith(">") or len(dict(pairs)) != len(pairs):
+        raise ValueError("Invalid VCF contig metadata.")
     return {k: v.strip('"') for k, v in pairs}
 
 

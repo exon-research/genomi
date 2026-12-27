@@ -197,3 +197,56 @@ def test_budget_covers_returned_arrays_only(tmp_path):
         for key in ("GT", "AD:AF", None):
             with pytest.raises(ValueError, match="FORMAT"):
                 calls.allele_field(key)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        'ID=AD,Note=[x,Number=R,Type=Integer,tail=x],Description="Depth"',
+        'Note=[x,ID=AD,Number=R,Type=Integer,tail=x],Description="Depth"',
+        "ID=AD,Number=R,Type=Integer,Note=[x,y",
+        "ID=AD,Number=R,Type=Integer,Note=x]",
+    ],
+)
+def test_allele_selection_requires_top_level_fields(tmp_path, metadata):
+    entry = single(tmp_path, header=f"GRCh38\n##FORMAT=<{metadata}>")
+    with pytest.raises(ValueError, match="FORMAT/AD"):
+        entry["a"].allele_field("AD")
+
+
+def test_header_lists_preserve_independent_declarations(tmp_path):
+    fields = r'Note=[x,[y,z],"a\",],b",Type=String],Type=Integer,ID=AD,Number=R'
+    block = single(tmp_path, header=f"GRCh38\n##FORMAT=<{fields}>")
+    np.testing.assert_equal(block["a"].allele_field("AD").alt, [[2]])
+    path = indexed(
+        tmp_path,
+        "bounded",
+        ["1 4 . A T . PASS . GT 0/1"],
+        build="GRCh38\n##contig=<ID=1,length=3,Note=[x,length=5,y]>",
+    )
+    with GenotypePanel(path, genome_build="GRCh38") as panel:
+        with pytest.raises(ValueError, match="contig"):
+            list(panel.batches("1"))
+
+
+def test_malformed_other_declaration_cannot_redefine_depth(tmp_path):
+    metadata = '##FORMAT=<ID=AF,Number=A,Type=Float,Description="bad,ID=AD>'
+    block = single(tmp_path, header=f"GRCh38\n{AD}\n{metadata}")
+    np.testing.assert_equal(block["a"].allele_field("AD").ref, [[1]])
+    with pytest.raises(ValueError, match="FORMAT/AF"):
+        block["a"].allele_field("AF")
+
+
+@pytest.mark.parametrize(
+    "attrs", ['length=15"garbage"', "length=5,length=10", "length=5,Note=[x,length=8"]
+)
+def test_malformed_bounds_cannot_authorize_a_position(tmp_path, attrs):
+    path = indexed(
+        tmp_path,
+        "bounds",
+        ["1 4 . A T . PASS . GT 0/1"],
+        build=f"GRCh38\n##contig=<ID=1,{attrs}>",
+    )
+    with pytest.raises(ValueError, match="contig"):
+        with GenotypePanel(path, genome_build="GRCh38") as panel:
+            list(panel.batches("1"))
