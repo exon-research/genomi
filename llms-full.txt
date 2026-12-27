@@ -1680,13 +1680,17 @@ arrays. Those methods use one-based inclusive positions where required.
 Use a matching adjacent `.tbi` or `.csi` file. Results depend on the
 supplied index and pysam's record spans. This reader makes no assembly
 or callability decision. One window stays in memory until the next miss or
-close. Each read expands to whole `window_size` blocks (default 16,384
-bases). Windows over `max_records` (default 2,048) use direct indexed
-queries. A VCF window containing a record whose span differs from its REF
-length also uses direct queries because tabix and pysam may disagree on
-its span. Lower the limit for wide rows. Finish iterators promptly because
-open iterators can keep earlier records alive. For sparse or single queries,
-direct pysam access usually needs less work.
+close. A miss normally reads whole `window_size` blocks (default 16,384
+bases). In dense regions the reader can reuse a shorter interval of up to
+`max_records` records (default 2,048) and adjust the next window to local
+density. It keeps records at the same start together. If the requested
+interval doesn't fit, it uses a direct indexed query. VCF windows containing
+records whose span differs from REF length also use direct queries because
+tabix and pysam may disagree on their span.
+
+Lower the limit for wide rows. Finish iterators promptly because open
+iterators can keep earlier records alive. For scattered queries or a single
+scan, direct pysam access usually needs less work.
 
 ## Compare samples and alleles across VCFs
 
