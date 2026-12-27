@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from .observations import called_indices, format_observed_genotype
+from .sample_fields import valid_format_key
 from .site_table import Site
 
 Fetch = Callable[[str, int, int], str]
@@ -17,10 +18,7 @@ def field_names(fields: Sequence[str]) -> tuple[str, ...]:
     if (
         not isinstance(fields, Sequence)
         or isinstance(fields, (str, bytes))
-        or not all(
-            isinstance(name, str) and name.isidentifier() and name.isascii()
-            for name in fields
-        )
+        or not all(isinstance(name, str) and valid_format_key(name) for name in fields)
         or len(set(fields)) != len(fields)
     ):
         raise ValueError("Supply a sequence of distinct FORMAT field names.")
@@ -85,6 +83,19 @@ def _resolve(
     return ("reference_block" if block else "literal"), bases
 
 
+def _block_extent(record: Row) -> str | None:
+    if record.get("span_basis") != "vcf_reference_block":
+        return None
+    if record["sample"].get("LEN") not in (None, "", "."):
+        return "FORMAT/LEN"
+    if any(
+        part.startswith("END=") and part != "END=."
+        for part in record["info_raw"].split(";")
+    ):
+        return "INFO/END"
+    return "REF"
+
+
 def base_rows(
     number: int,
     site: Site,
@@ -100,16 +111,19 @@ def base_rows(
         raise ValueError(f"Supply a point or a single SNV at site {number}.")
     fasta = (
         _reference(fetch, site.chrom, site.pos, 1)
-        if site.pos and fetch is not None
+        if fetch is not None
+        and any(g["records"] and not g.get("reason") for g in calls.values())
         else None
     )
     for label, group in calls.items():
         records = group["records"]
         for ordinal, record in enumerate(records or [{}], 1):
-            if record:
+            if group.get("reason"):
+                status, bases = group["reason"], []
+            elif record:
                 status, bases = _resolve(site, record, ref, fasta, fetch)
             else:
-                status, bases = group.get("reason", "no_record"), []
+                status, bases = "no_record", []
             # Even agreeing duplicates are separate evidence. A numerical
             # dosage is unsafe to aggregate until competing rows are reviewed.
             countable = bool(bases and ref and alt and len(records) == 1)
@@ -144,10 +158,11 @@ def base_rows(
                 "record_kind": record.get("record_kind"),
                 "span_basis": record.get("span_basis"),
                 "record_mask_overlap": record.get("mask_overlap"),
+                "block_extent": _block_extent(record),
                 "filter": record.get("filter"),
                 "qual": record.get("qual"),
                 "gt": record.get("genotype"),
             }
             for name in fields:
-                row[f"sample_{name}"] = record.get("sample", {}).get(name)
+                row[f"format_{name}"] = record.get("sample", {}).get(name)
             yield row

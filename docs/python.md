@@ -209,7 +209,7 @@ with pysam.FastaFile("reference.fa") as fasta, Callsets(
     rows = panel.base_calls(sites, reference=fasta.fetch, fields=["DP", "FT"])
     frame = pd.DataFrame.from_records(rows)
     print(frame[["site_number", "label", "status", "record_count",
-                 "bases", "alt_copies", "filter", "sample_DP", "sample_FT"]])
+                 "bases", "alt_copies", "filter", "format_DP", "format_FT"]])
 ```
 
 Each site and source appears even when the VCF has no record. `site_number`
@@ -224,6 +224,8 @@ starts at one and follows input order. `mask_overlap` describes the target,
   chromosome spelling. The callback checks the record anchor and target.
   Beyond the recorded REF, a block needs this reference to resolve the base.
   Genomi cannot establish the assembly or index integrity of a callback.
+  `block_extent` distinguishes sample-specific `FORMAT/LEN`, the legacy
+  `INFO/END` fallback for reference blocks, and the encoded REF span.
 - `ref_copies`, `alt_copies` and `other_copies` require a single resolved
   record and both requested alleles. Two overlapping records yield two rows
   and no aggregate counts, even if their observations agree. Inspect `status`,
@@ -231,7 +233,7 @@ starts at one and follows input order. `mask_overlap` describes the target,
   Missing calls, missing reference, conflicting bases and unresolved changes
   in sequence length remain uncounted. Use `join_sites` for indel targets.
 - No FILTER, depth, genotype quality or sample FT thresholds are applied.
-  `sample_` columns keep the selected FORMAT strings. A field absent from
+  `format_` columns keep the selected FORMAT strings. A field absent from
   FORMAT is `None`. Explicit dots and omitted trailing values remain `"."` and
   `""` respectively. Apply a quality policy before interpreting the counts.
 

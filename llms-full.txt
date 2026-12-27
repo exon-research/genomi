@@ -1225,6 +1225,8 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
 
 - `{"tools":{"match":"overlap"}}` searches names, titles, descriptions, input
   fields, choices and sources. Try a format or source such as `BAM` or `CPIC`.
+  `{"tools":{"match":"python"}}` lists local imports under `python_matches`.
+  Call those from Python only. They are separate from `operation_matches`.
   All terms must match. You can also search for an exact output identifier.
   If no tool matches literally, regular singular or plural forms in prose
   can match. See `matching_word_forms`. Broad results list names and
@@ -1871,7 +1873,7 @@ with pysam.FastaFile("reference.fa") as fasta, Callsets(
     rows = panel.base_calls(sites, reference=fasta.fetch, fields=["DP", "FT"])
     frame = pd.DataFrame.from_records(rows)
     print(frame[["site_number", "label", "status", "record_count",
-                 "bases", "alt_copies", "filter", "sample_DP", "sample_FT"]])
+                 "bases", "alt_copies", "filter", "format_DP", "format_FT"]])
 ```
 
 Each site and source appears even when the VCF has no record. `site_number`
@@ -1886,6 +1888,8 @@ starts at one and follows input order. `mask_overlap` describes the target,
   chromosome spelling. The callback checks the record anchor and target.
   Beyond the recorded REF, a block needs this reference to resolve the base.
   Genomi cannot establish the assembly or index integrity of a callback.
+  `block_extent` distinguishes sample-specific `FORMAT/LEN`, the legacy
+  `INFO/END` fallback for reference blocks, and the encoded REF span.
 - `ref_copies`, `alt_copies` and `other_copies` require a single resolved
   record and both requested alleles. Two overlapping records yield two rows
   and no aggregate counts, even if their observations agree. Inspect `status`,
@@ -1893,7 +1897,7 @@ starts at one and follows input order. `mask_overlap` describes the target,
   Missing calls, missing reference, conflicting bases and unresolved changes
   in sequence length remain uncounted. Use `join_sites` for indel targets.
 - No FILTER, depth, genotype quality or sample FT thresholds are applied.
-  `sample_` columns keep the selected FORMAT strings. A field absent from
+  `format_` columns keep the selected FORMAT strings. A field absent from
   FORMAT is `None`. Explicit dots and omitted trailing values remain `"."` and
   `""` respectively. Apply a quality policy before interpreting the counts.
 
@@ -2370,10 +2374,10 @@ and source release current when it runs. Check both before saving.
 name: active-genome-index
 description: |
   Register, parse, and digitize private genome source files into a local Active Genome Index and
-  supporting evidence stores. Use when the session explicitly supplies a VCF/gVCF, BAM/CRAM, paired FASTQ,
+  supporting evidence stores. Use for registration or work on an approved index from VCF/gVCF, BAM/CRAM, paired FASTQ,
   genome.computer .genome/1.0 bundle, 23andMe raw genotype export, AncestryDNA raw genotype export, MyHeritage raw
   genotype export, FamilyTreeDNA Family Finder export, Living DNA autosomal export, supported source zip/tar,
-  or known Active Genome Index.
+  or an existing Active Genome Index. For direct local file comparisons in Python see the Genomi skill.
 tools:
   - genomi.describe_context
   - active_genome_index.approve_access

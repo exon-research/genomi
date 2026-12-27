@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import __doc__ as package_help
 from .. import __version__
+from .._python_api import PYTHON_HELP
 from ..operations import (
     OperationError,
     call_operation,
@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="genomi",
-        epilog=package_help,
+        epilog=PYTHON_HELP,
         description="Agent-facing genomics runtime for local genome analysis and evidence-grounded DNA research.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")

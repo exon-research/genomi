@@ -85,18 +85,18 @@ def test_flat_calls_match_the_public_python_and_mcp_entry_points(sources):
     assert (
         full["ref_copies"] == 2
         and full["alt_copies"] == 0
-        and full["sample_MIN_DP"] == "13"
+        and full["format_MIN_DP"] == "13"
     )
     assert full["mask_overlap"] == "full" and full["record_mask_overlap"] == "partial"
     assert miss["status"] == "no_record" and miss["coverage_state"] == "in_scope_empty"
     assert miss["mask_overlap"] == "full" and miss["alt_copies"] is None
     assert mixed["record_chrom"] == "chr1" and mixed["record_alt"] == "A,C,<NON_REF>"
-    assert mixed["filter"] == "q10" and mixed["sample_FT"] == "q2"
+    assert mixed["filter"] == "q10" and mixed["format_FT"] == "q2"
     assert (mixed["gt"], mixed["alt_copies"], mixed["other_copies"]) == ("2|1", 1, 1)
     assert (
-        other["sample_DP"] == "5"
-        and other["sample_FT"] == ""
-        and other["sample_MIN_DP"] is None
+        other["format_DP"] == "5"
+        and other["format_FT"] == ""
+        and other["format_MIN_DP"] is None
     )
     assert all(r.keys() == full.keys() for r in rows)
     assert all(isinstance(x, (str, int)) or x is None for r in rows for x in r.values())
@@ -245,3 +245,113 @@ def test_invalid_input_and_early_exit(sources, tmp_path):
         stream = calls.base_calls(table)
         assert next(stream)["status"] == "reference_required"
     assert list(stream) == []
+
+
+def test_format_keys_are_disjoint_from_source_identifiers(tmp_path):
+    path = indexed(
+        tmp_path,
+        "fields",
+        [
+            "1 3 ab T C . PASS . GT:name:depth.read 1/0:alias:12",
+        ],
+        names=("original",),
+    )
+    with Callsets({"sample": path}, genome_build="GRCh38") as calls:
+        hit, miss = calls.base_calls(
+            [site(3, "T", "C"), site(4, "C", "T")], fields=["name", "depth.read"]
+        )
+        assert hit["sample_name"] == miss["sample_name"] == "original"
+        assert hit["format_name"] == "alias" and hit["format_depth.read"] == "12"
+        assert miss["format_name"] is None and miss["format_depth.read"] is None
+
+
+@pytest.mark.parametrize("csi", [True, False])
+def test_unknown_carried_symbolic_calls_preserve_possible_conflict(tmp_path, csi):
+    path = indexed(
+        tmp_path,
+        "repeat",
+        [
+            "1 10 repeat A C,<STR7>,<STR8> . PASS END=22;SVTYPE=STR GT 2/3 0/1",
+            "1 15 snv A C . PASS . GT 1/1 1/1",
+        ],
+        names=("repeat", "literal"),
+        csi=csi,
+    )
+    samples = {x: x for x in ("repeat", "literal")}
+    with Callsets(
+        dict.fromkeys(samples, path), genome_build="GRCh38", samples=samples
+    ) as calls:
+        rows = list(calls.base_calls([site(15, "A", "C")]))
+        assert [
+            (r["label"], r["status"], r["record_count"], r["alt_copies"]) for r in rows
+        ] == [
+            ("repeat", "unresolved_overlap", 2, None),
+            ("repeat", "literal", 2, None),
+            ("literal", "literal", 1, 2),
+        ]
+        assert rows[0]["record_end"] == 22
+
+
+@pytest.mark.parametrize(
+    ("chrom", "limit", "build"),
+    [
+        ("chrUn", 20, "GRCh38\n##contig=<ID=chrUn,length=20>"),
+        ("1", 248956422, "GRCh38"),
+    ],
+)
+def test_reference_spans_cannot_produce_dosage_beyond_contig(
+    tmp_path, chrom, limit, build
+):
+    paths = {
+        "mnp": indexed(
+            tmp_path, "mnp", [f"{chrom} {limit} . AA AC . PASS . GT 1/1"], build=build
+        ),
+        "block": indexed(
+            tmp_path,
+            "block",
+            [f"{chrom} {limit} . A <NON_REF> . PASS END={limit + 5} GT 0/0"],
+            build=build,
+        ),
+    }
+    with Callsets(paths, genome_build="GRCh38") as calls:
+        sites = [{"chrom": chrom, "pos": limit + 1, "ref": "A", "alt": "C"}]
+        rows = list(
+            calls.base_calls(
+                sites,
+                reference=lambda *args: pytest.fail("reference outside chromosome"),
+            )
+        )
+        assert len(rows) == 2
+        for row in rows:
+            assert row["status"] == (
+                "outside_assembly_contig" if chrom == "1" else "outside_declared_contig"
+            )
+            assert row["record_count"] == 1 and row["gt"]
+            assert row["bases"] is row["alt_copies"] is None
+
+
+@pytest.mark.parametrize("placeholder", ["<*>", "<NON_REF>"])
+def test_reference_block_retains_origin_of_span(tmp_path, placeholder):
+    path = indexed(
+        tmp_path,
+        "shared",
+        [
+            f"1 2 mix A {placeholder} . PASS END=7 GT:LEN 0/0:. 0/0:3",
+        ],
+        names=("legacy", "local"),
+    )
+    samples = {x: x for x in ("legacy", "local")}
+    with Callsets(
+        dict.fromkeys(samples, path), genome_build="GRCh38", samples=samples
+    ) as calls:
+        rows = list(
+            calls.base_calls(
+                [site(3, "T", "G"), site(6, "C", "A")], reference=reference
+            )
+        )
+        assert [(r["block_extent"], r["record_end"], r["bases"]) for r in rows] == [
+            ("INFO/END", 7, "T/T"),
+            ("FORMAT/LEN", 4, "T/T"),
+            ("INFO/END", 7, "C/C"),
+            (None, None, None),
+        ]

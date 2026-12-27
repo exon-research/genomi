@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
-from .. import __doc__ as package_help
+from .._python_api import PYTHON_HELP
 from ..operations import (
     OperationError,
     call_operation,
@@ -110,7 +110,7 @@ def handle_request(
                 "protocolVersion": MCP_PROTOCOL_VERSION_WITH_PROMPTS if with_prompts else MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "genomi", "version": "0.1.0"},
-                **({"instructions": package_help.strip()} if package_help else {}),
+                "instructions": PYTHON_HELP,
             },
         )
     if method == "ping":

@@ -243,17 +243,26 @@ def reference_end(
     elif (lengths or selected is not None) and "<" in alt:
         # A symbolic deletion consumes sequence after its anchor. An insertion does not.
         for i, allele in enumerate(alt.split(",")):
+            if selected is not None and i + 1 not in selected:
+                continue
             # Some panels declare a separate symbolic ID per copy number.
             if re.fullmatch(r"<(?:DEL|DUP|INV|CNV|CN[0-9]+)(?::[^>]+)?>", allele):
-                if selected is not None and i + 1 not in selected:
-                    continue
                 if lengths and i >= len(lengths):
                     raise ValueError("Missing SVLEN entry for a symbolic ALT.")
                 if lengths and (length := lengths[i]):
                     end = max(end, pos + abs(length))
                 elif explicit is not None:
                     # A symbolic allele without a length has only the row bound.
-                    end = explicit
+                    end = max(end, explicit)
+            elif (
+                explicit is not None and selected is not None
+                and allele.startswith("<") and allele.endswith(">")
+                and not is_non_ref_placeholder(allele)
+                and not re.fullmatch(r"<(?:INS|BND)(?::[^>]+)?>", allele)
+            ):
+                # A carried custom symbolic ALT can span the query. Preserve
+                # the outer bound as an overlap without inferring its sequence.
+                end = max(end, explicit)
     if end >= 2**31:
         raise ValueError("VCF reference span exceeds the coordinate range.")
     return end

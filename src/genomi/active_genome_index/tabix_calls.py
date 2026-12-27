@@ -70,6 +70,9 @@ class TabixCalls(IndexedVCF):
         allow_older_index: bool,
     ):
         super().__init__(stack, path, build, allow_older_index=allow_older_index)
+        # Repeated nearby point queries otherwise decompress the same BGZF
+        # block once per target. HTSlib owns this cache until the reader closes.
+        self.reader.add_hts_options([b"cache_size=1048576"])
         self._indices = {name: i for i, name in enumerate(self.samples)}
         self.columns: dict[str, Selection] = {}
 

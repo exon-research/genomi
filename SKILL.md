@@ -32,6 +32,8 @@ Call default tools directly. Discover focused tools with `genomi.list_resources`
 
 - `{"tools":{"match":"overlap"}}` searches names, titles, descriptions, input
   fields, choices and sources. Try a format or source such as `BAM` or `CPIC`.
+  `{"tools":{"match":"python"}}` lists local imports under `python_matches`.
+  Call those from Python only. They are separate from `operation_matches`.
   All terms must match. You can also search for an exact output identifier.
   If no tool matches literally, regular singular or plural forms in prose
   can match. See `matching_word_forms`. Broad results list names and

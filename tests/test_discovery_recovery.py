@@ -249,6 +249,26 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             worker.assert_not_called()
             inventory.assert_not_called()
 
+    def test_python_discovery_yields_local_callables_separately_from_operations(self):
+        import genomi
+
+        def find(text):
+            result = _call("genomi.list_resources", {"tools": {"match": text}}, failed=False)
+            return result["toolset_disclosure"]
+
+        names = {f"genomi.{name}" for name in genomi.__all__ if callable(getattr(genomi, name))}
+        result = find("python")
+        self.assertEqual(set(result["python_matches"]), names)
+        for query, name in (
+            ("NumPy", "GenotypePanel"), ("base_calls", "Callsets"), ("VCF BED", "Callsets"),
+            ("project_haplotypes", "project_haplotypes"), ("GenomeTables", "GenomeTables"),
+        ):
+            with self.subTest(query=query):
+                matches = find(query)
+                self.assertEqual(list(matches["python_matches"]), [f"genomi.{name}"])
+                self.assertTrue(set(matches["operation_matches"]).issubset({op.name for op in OPERATIONS}))
+        self.assertEqual(find("numpy unexpected_term").get("python_matches", {}), {})
+
     def test_literal_catalog_search_preserves_every_match_and_dispatch_scope(self):
         with (
             mock.patch("genomi.runtime.resources.list_resources") as inventory,

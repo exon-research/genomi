@@ -543,7 +543,11 @@ def _resources_list(params: JsonObject) -> JsonObject:
     if not selectors:
         disclosure = {"capability_index": capability_index()}
     elif "match" in selectors:
+        from ..._python_api import python_matches
+
         disclosure = match_operations(OPERATIONS, selectors["match"])
+        if local := python_matches(selectors["match"]):
+            disclosure["python_matches"] = local
     else:
         disclosure = operation_discovery_payload(**selectors)
     return {"toolset_disclosure": disclosure}

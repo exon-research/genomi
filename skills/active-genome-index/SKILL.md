@@ -2,10 +2,10 @@
 name: active-genome-index
 description: |
   Register, parse, and digitize private genome source files into a local Active Genome Index and
-  supporting evidence stores. Use when the session explicitly supplies a VCF/gVCF, BAM/CRAM, paired FASTQ,
+  supporting evidence stores. Use for registration or work on an approved index from VCF/gVCF, BAM/CRAM, paired FASTQ,
   genome.computer .genome/1.0 bundle, 23andMe raw genotype export, AncestryDNA raw genotype export, MyHeritage raw
   genotype export, FamilyTreeDNA Family Finder export, Living DNA autosomal export, supported source zip/tar,
-  or known Active Genome Index.
+  or an existing Active Genome Index. For direct local file comparisons in Python see the Genomi skill.
 tools:
   - genomi.describe_context
   - active_genome_index.approve_access

@@ -376,7 +376,7 @@
     "genomi.list_resources": {
       "capability": "genomi",
       "namespace": "genomi",
-      "description": "List public resources, search the genome analysis tool catalog by input, method or source, or inspect definitions and focused skills without reading genome data.",
+      "description": "Search MCP tools and local Python APIs by input, method or source. List public resources or inspect definitions and focused skills without reading genome data.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -389,7 +389,7 @@
                 "type": "string",
                 "pattern": "\\S",
                 "maxLength": 160,
-                "description": "Match all terms, ignoring case, in tool names, titles, descriptions, capabilities, input fields, choices or sources. Output identifiers match exactly. Empty searches can recover regular singular or plural words from titles and descriptions."
+                "description": "Match all terms ignoring case. Python names and descriptions are returned separately from MCP tools, which also match titles, capabilities, inputs, choices and sources. Output identifiers match exactly. Empty searches can recover regular singular or plural words from titles and descriptions."
               },
               "capability": {"type": "string", "enum": {"$ref": "#/capability_order"}},
               "namespace": {"type": "string", "enum": {"$ref": "#/namespace_order"}},

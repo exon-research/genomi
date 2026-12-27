@@ -9,13 +9,17 @@ from .allele_depths import depth_vector, measurement
 from .observations import called_indices
 
 
+def valid_format_key(key: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_][0-9A-Za-z_.]*", key))
+
+
 @lru_cache(maxsize=128)
 def format_keys(fmt: str) -> tuple[str, ...]:
     """FORMAT layouts recur across large callsets. Cache keys only, never sample data."""
     keys = tuple(fmt.split(":"))
     if len(keys) != len(set(keys)):
         raise ValueError("VCF FORMAT keys must be unique")
-    if fmt != "." and any(not re.fullmatch(r"[A-Za-z_][0-9A-Za-z_.]*", key) for key in keys):
+    if fmt != "." and any(not valid_format_key(key) for key in keys):
         raise ValueError("VCF FORMAT contains a missing or invalid key")
     if "GT" in keys and keys[0] != "GT":
         raise ValueError("VCF FORMAT must place GT first when present")
