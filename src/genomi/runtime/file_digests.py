@@ -13,6 +13,7 @@ import os
 import stat
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -23,6 +24,7 @@ _BUCKETS = 1024
 _WAYS = 4
 _WIDTH = 64
 _BUCKET_BYTES = _WAYS * _WIDTH
+_STAMP_TICK_NANOSECONDS = 50_000_000
 _lock = threading.Lock()
 _host: BinaryIO | None = None
 _current: ContextVar[int | None] = ContextVar("digest_cache_fd", default=None)
@@ -133,13 +135,20 @@ def remember(token: bytes | None, digest: str) -> None:
 
 def content_sha256(
     source: Path, scope: object, compute: Callable[[Path, tuple[int, ...]], str],
+    *, fresh_read: Callable[[Path], str] | None = None,
 ) -> str:
     """Check a file at both ends of a cached or fresh digest computation."""
     path = source.resolve(strict=True)
     identity = fingerprint(path)
-    token = key(path, identity, scope)
-    cached = lookup(token)
-    digest = cached or compute(path, identity)
+    # A mutable source can be rewritten within one filesystem tick without
+    # changing its stamps. Bypass both the worker and process caches then.
+    if fresh_read is not None and time.time_ns() - identity[-1] < _STAMP_TICK_NANOSECONDS:
+        token = cached = None
+        digest = fresh_read(path)
+    else:
+        token = key(path, identity, scope)
+        cached = lookup(token)
+        digest = cached or compute(path, identity)
     if fingerprint(path) != identity or source.resolve(strict=True) != path:
         raise OSError("File changed during verification")
     if cached is None:

@@ -19,8 +19,9 @@ from genomi.evidence.store import clinvar_import, clinvar_index
 from genomi.evidence.store.clinvar_compaction import bind_installed_clinvar
 from genomi.evidence.store.clinvar_index import IncompleteClinVarRelease
 from genomi.evidence.store.clinvar_records import clinvar_info_for_alleles, imported_clinvar_release
+from genomi.runtime import file_digests
 from genomi.runtime.external import file_metadata
-from genomi.runtime.libraries import manager
+from genomi.runtime.libraries import manager, transforms
 from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -60,6 +61,23 @@ class ClinVarImportIdentityTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
 
     def test_installed_replacement_invalidates_matches_and_cursor(self):
         self.check_replacement(self.managed)
+
+    def test_managed_rewrite_within_one_filesystem_tick_then_stable_reuse(self):
+        original = release(self.managed, 4001)
+        stamp = file_digests.fingerprint(self.managed)
+        with (
+            file_digests.host_scope(),
+            patch.object(file_digests, "fingerprint", return_value=stamp),
+            patch("time.time_ns", return_value=stamp[-1] + 1_000_000) as clock,
+        ):
+            self.assertEqual(manager.installed_clinvar_digest("GRCh38"), original)
+            replacement = release(self.managed, 8001)
+            self.assertEqual(manager.installed_clinvar_digest("GRCh38"), replacement)
+            clock.return_value = stamp[-1] + 5_000_000_000
+            with patch.object(transforms, "sha256_file", wraps=transforms.sha256_file) as read:
+                for _ in range(5):
+                    self.assertEqual(manager.installed_clinvar_digest("GRCh38"), replacement)
+                self.assertEqual(read.call_count, 1)
 
     def assert_release(self, digest, rsid):
         self.assertEqual(imported_clinvar_release(self.db)["source_sha256"], digest)

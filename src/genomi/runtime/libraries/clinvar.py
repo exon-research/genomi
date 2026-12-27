@@ -22,7 +22,12 @@ def _file_digest(path: Path, identity: tuple[int, ...]) -> str:
 
 
 def source_digest(source: Path) -> str:
-    return file_digests.content_sha256(source, "clinvar", _file_digest)
+    return file_digests.content_sha256(source, "clinvar", _file_digest, fresh_read=transforms.sha256_file)
+
+
+def _index_digest(path: Path) -> str:
+    """Immutable indexes are published by replacement, never rewritten in place."""
+    return file_digests.content_sha256(path, "clinvar", _file_digest)
 
 
 def index_path(build: str, digest: str) -> Path:
@@ -43,7 +48,7 @@ def verified_index(build: str, digest: str) -> dict[str, Any] | None:
 
     path = index_path(build, digest)
     try:
-        if path.is_symlink() or not path.is_file() or _checksum(path).read_bytes() != source_digest(path).encode():
+        if path.is_symlink() or not path.is_file() or _checksum(path).read_bytes() != _index_digest(path).encode():
             return None
     except OSError:
         return None
@@ -74,7 +79,7 @@ def materialize(source: Path, build: str) -> dict[str, Any]:
             except (gzip.BadGzipFile, EOFError, UnicodeError, zlib.error) as error:
                 raise IncompleteClinVarRelease("Invalid or truncated ClinVar release") from error
             metadata = read_index(staged, build, digest)
-            _checksum(staged).write_bytes(source_digest(staged).encode())
+            _checksum(staged).write_bytes(_index_digest(staged).encode())
             if metadata is None or source_digest(source) != digest:
                 raise IncompleteClinVarRelease("ClinVar source changed or index did not finish")
             os.replace(staged, target)
