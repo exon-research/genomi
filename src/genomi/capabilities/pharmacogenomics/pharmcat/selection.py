@@ -155,10 +155,14 @@ def publish(stage: Path, folder: Path, base: str, files: list[JsonObject]) -> No
         raise OSError("Unreadable PharmCAT output")
     vcf = f"{base}.pharmcat-input.vcf"
     manifest = f"{vcf}.genomi-manifest.json"
-    # Keep supporting files such as tabix indices beside the VCF. Only
-    # recognized evidence files participate in the reimport digest map.
+    # A wrapper may put logs and scratch files beside its reports. Publish
+    # only known companions, keeping them outside the evidence digest map.
+    companions = {vcf, manifest, f"{base}.match.html", f"{base}.match_warnings.txt"}
     for path in stage.iterdir():
-        if path.name.startswith(base + ".") and path.is_file() and not classify(path.name):
+        vcf_index = path.suffix in {".tbi", ".csi", ".idx"} and classify(path.stem) in {
+            (base, "missing_pgx_positions_vcf"), (base, "preprocessed_vcf"),
+        }
+        if (path.name in companions or vcf_index) and path.is_file():
             outputs[path.name] = path
     if (stage / manifest).is_file():
         data = read_private_json(stage / manifest)

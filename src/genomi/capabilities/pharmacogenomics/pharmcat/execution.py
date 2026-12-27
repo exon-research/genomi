@@ -294,6 +294,20 @@ def run_pharmcat(
         timeout = max(1, min(int(timeout_seconds or 7200), 604800))
         try:
             completed = _run_command(command, timeout=timeout)
+        except OSError as exc:
+            # A configured launcher can be missing or fail to start even
+            # after a successful probe. Keep unrelated filesystem errors distinct.
+            if exc.filename != command[0]:
+                raise
+            return _explicit_pharmcat_unavailable_result(
+                agi_path=agi,
+                output_dir=out_dir,
+                base_filename=base,
+                selected={**selected, "mode": "unavailable"},
+                input_preflight=input_preflight,
+                outside_call_validation=outside_call_validation,
+                version=version,
+            )
         except subprocess.TimeoutExpired as exc:
             return {
                 **_base_result(status="timeout", agi_path=agi, output_dir=out_dir, base_filename=base),

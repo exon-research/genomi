@@ -71,6 +71,7 @@ class PharmCATSelectionTests(unittest.TestCase):
         wrapper = self.root / "wrapper"
         wrapper.write_text(
             r'''#!/usr/bin/env python3
+import gzip
 import os
 import sys
 from pathlib import Path
@@ -87,10 +88,20 @@ if "--version" in sys.argv:
     sys.exit(0)
 if "-jar" in sys.argv:
     assert argument("-po").read_text().startswith("CYP2D6")
-assert (argument("-vcf") if "-jar" in sys.argv else Path(sys.argv[1])).is_file()
+vcf = argument("-vcf") if "-jar" in sys.argv else Path(sys.argv[1])
+assert vcf.is_file()
 assert argument("-S").read_text() == "Alpha"
 assert argument("-sm").read_text() == "{}"
-(argument("-o") / "pharmcat.report.tsv").write_text("Gene\tSource Diplotype\nVKORC1\tC/T\n")
+output = argument("-o")
+(output / "pharmcat.report.tsv").write_text("Gene\tSource Diplotype\nVKORC1\tC/T\n")
+(output / "pharmcat.log").write_text("stage log")
+(output / "pharmcat.log.1").write_text("rotated stage log")
+(output / "pharmcat.debug.txt").write_text("sample diagnostics")
+(output / "pharmcat.scratch.vcf").write_bytes(vcf.read_bytes())
+(output / "pharmcat.match.html").write_text("matcher")
+(output / "pharmcat.match_warnings.txt").write_text("matcher warnings")
+(output / "pharmcat.preprocessed.vcf.gz").write_bytes(gzip.compress(vcf.read_bytes()))
+(output / "pharmcat.preprocessed.vcf.gz.csi").write_bytes(b"index")
 ''',
             encoding="utf-8",
         )
@@ -99,6 +110,7 @@ assert argument("-sm").read_text() == "{}"
         (self.root / "bin" / "test-java").symlink_to(wrapper)
         for folder in (self.root, self.out):
             (folder / "pharmcat.log").write_text("keep", encoding="utf-8")
+            (folder / "pharmcat.log.1").write_text("keep rotated", encoding="utf-8")
         env = {"PATH": "bin" + os.pathsep + os.environ["PATH"], "PHARMCAT_JAR": "sample.jar"}
         with chdir(self.root), patch.dict(os.environ, env):
             Path("sample.jar").write_text("jar", encoding="utf-8")
@@ -122,6 +134,32 @@ assert argument("-sm").read_text() == "{}"
                         self.assertFalse(Path(step["stdout_tail"].strip()).exists())
                     for folder in (self.root, self.out):
                         self.assertEqual((folder / "pharmcat.log").read_text(encoding="utf-8"), "keep")
+                        self.assertEqual((folder / "pharmcat.log.1").read_text(encoding="utf-8"), "keep rotated")
+                    self.assertEqual({p.name for p in self.out.iterdir()}, {
+                        "pharmcat.log", "pharmcat.log.1", "pharmcat.report.tsv", "pharmcat.match.html",
+                        "pharmcat.match_warnings.txt", "pharmcat.preprocessed.vcf.gz",
+                        "pharmcat.preprocessed.vcf.gz.csi", "pharmcat.pharmcat-input.vcf",
+                        "pharmcat.pharmcat-input.vcf.genomi-manifest.json", "pharmcat.genomi-pharmcat.json",
+                    })
+
+    def test_missing_or_unlaunchable_executable_leaves_output_untouched(self):
+        agi = self.parse("Alpha", "0/1")
+        (self.out / "pharmcat.log").write_text("keep", encoding="utf-8")
+        (self.root / "test.jar").write_bytes(b"jar")
+        (self.root / "not-executable").write_bytes(b"no execute permission")
+        with chdir(self.root):
+            for params, probe in (
+                ({"mode": "pipeline", "pipeline_command": "./missing"}, True),
+                ({"mode": "jar", "java_command": "./not-executable", "pharmcat_jar": "test.jar"}, False),
+            ):
+                with self.subTest(mode=params["mode"]):
+                    result = run_pharmcat(
+                        agi_path=agi, output_dir="output", base_filename="pharmcat", probe_version=probe, **params,
+                    )
+                    self.assertEqual(result["status"], "explicit_pharmcat_executable_unavailable")
+                    self.assertEqual(result["availability"]["mode"], "unavailable")
+                    self.assertEqual(result["execution"]["version_probe"]["status"], "failed" if probe else "skipped")
+                    self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, {"pharmcat.log": b"keep"})
 
     def test_explicit_and_automatic_inputs_share_one_identity(self):
         matcher = self.out / "run.match.json"
