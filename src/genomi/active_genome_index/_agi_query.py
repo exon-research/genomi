@@ -185,6 +185,8 @@ def read_region(
     """Return overlapping rows, optionally restricting both spans and anchors to one sample."""
     if limit < 1 or start > end:
         return []
+    if start < -(2**63) or end >= 2**63:
+        raise ValueError("Region coordinates exceed the index integer range.")
     aliases = {f"chrom{i}": name for i, name in enumerate(chromosome_aliases(chrom))}
     marks = ", ".join(f":{key}" for key in aliases)
     where = f"r.chrom in ({marks})"

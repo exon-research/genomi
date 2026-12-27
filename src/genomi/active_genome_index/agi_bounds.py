@@ -13,11 +13,13 @@ from .coordinate_build import ContigBounds, require_agi_build
 
 def read_agi_bounds(
     connection: sqlite3.Connection, requested: str | None = None, *, default_build: str | None = None,
+    meta: Sequence[str] | None = None,
 ) -> tuple[str | None, ContigBounds]:
     """Resolve the assembly and declared lengths once for a batch of observations."""
     row = connection.execute("select value from metadata where key = 'genome_build'").fetchone()
     stored = json.loads(row[0]) if row else None
-    meta = read_header_from_active_genome_index(connection).meta
+    if meta is None:
+        meta = read_header_from_active_genome_index(connection).meta
     if not stored or stored == "auto":
         stored = infer_genome_build_from_metadata(meta)
     requested = (requested or "auto").strip()

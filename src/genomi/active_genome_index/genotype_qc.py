@@ -11,7 +11,7 @@ from ..runtime.external import utc_now
 from ..runtime.file_digests import fingerprint
 from ..runtime.handoff import evidence_context
 from ..runtime.paths import run_output_path, sample_slug_from_vcf
-from ..runtime.static_dependencies import _infer_genome_build_from_header, resolve_genome_build
+from ..runtime.static_dependencies import resolve_genome_build
 from . import genotype_support
 from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .event_masks import EventMasks
@@ -79,8 +79,8 @@ def assess_sample_qc_from_agi(
     # never the canonical/source.
     with connect_active_genome_index_existing(agi_path) as _conn:
         header = read_header_from_active_genome_index(_conn)
+        effective_build, _ = read_agi_bounds(_conn, genome_build, default_build="GRCh38", meta=header.meta)
         scan = _scan_record_profile(_conn, scan_records)
-    effective_build = _resolve_genome_build_from_agi_header(header, genome_build)
     counts = _active_genome_index_counts(agi_path)
     input_type = _classify_input_type(input_label or agi_path.name, header.to_dict(), counts)
     has_reference_blocks = counts["reference_records"] > 0
@@ -477,13 +477,6 @@ def _scan_record_profile(connection: Any, limit: int) -> dict[str, Any]:
         "scan_record_limit": limit,
         "format_key_counts": format_keys.most_common(),
     }
-
-
-def _resolve_genome_build_from_agi_header(header: Any, requested: str | None) -> str:
-    requested_normalized = (requested or "auto").strip()
-    if requested_normalized.lower() not in {"", "auto"}:
-        return resolve_genome_build("", requested_normalized)
-    return _infer_genome_build_from_header(header) or "GRCh38"
 
 
 def _default_agi_evidence_path(agi_path: Path) -> Path:

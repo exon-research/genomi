@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..coordinates import trim_allele
-from .coordinate_build import ContigBounds
 from .interval_mask import read_mask
 from .observations import is_non_ref_placeholder
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
@@ -85,8 +84,8 @@ def join_sites(
     mask_path: Path | None,
     overlaps_only: bool,
 ) -> JsonObject:
-    mask = read_mask(mask_path, None, genome_build=reader.genome_build) if mask_path else None
-    bounds = ContigBounds(reader.header().meta, reader.genome_build)
+    bounds = reader.contig_bounds
+    mask = read_mask(mask_path, None, genome_build=bounds.genome_build) if mask_path else None
     total = unplaced = outside_count = overlapping = hits = 0
     usable_overlap = False
     with reader.site_lookup() as lookup:
@@ -139,5 +138,5 @@ def join_sites(
             "uncompressed_sha256": sites.digest.hexdigest(),
         },
         "joined_sites_export": writer.receipt(),
-        **({"mask": {"uncompressed_sha256": mask.digest, "genome_build": reader.genome_build}} if mask else {}),
+        **({"mask": {"uncompressed_sha256": mask.digest, "genome_build": bounds.genome_build}} if mask else {}),
     }

@@ -17,7 +17,7 @@ class ContigBounds:
     """Resolve inclusive window limits once for a source or retained VCF header."""
 
     def __init__(self, header: Iterable[str], build: str | None):
-        self._build = build
+        self.genome_build = build
         self._lengths: dict[str, int] = {}
         for line in header:
             if not line.startswith("##contig=<"):
@@ -38,9 +38,9 @@ class ContigBounds:
             return "outside_declared_contig"
         # hg19 can carry an explicitly declared, older mitochondrial sequence
         # (NC_001807). Its length does not identify the nuclear assembly.
-        if key == "MT" and self._build == "GRCh37" and length == 16571:
+        if key == "MT" and self.genome_build == "GRCh37" and length == 16571:
             return None
-        if outside_primary_contig(chrom, end, self._build):
+        if outside_primary_contig(chrom, end, self.genome_build):
             return "outside_assembly_contig"
         return None
 

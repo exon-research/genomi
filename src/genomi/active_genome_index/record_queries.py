@@ -90,11 +90,11 @@ def query_records(
     if any(end > 2**31 - 1 for _, _, end in intervals):
         raise ValueError("Region coordinates must fit within a signed 32-bit integer.")
     groups = reader.for_personal_evidence().query_regions(intervals, complete_within=MAX_RECORDS)
+    bounds = reader.contig_bounds
     mask = None
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
-        mask = read_mask(mask_path, chain(intervals, spans), genome_build=reader.genome_build)
-    bounds = ContigBounds(reader.header().meta, reader.genome_build)
+        mask = read_mask(mask_path, chain(intervals, spans), genome_build=bounds.genome_build)
     entries = [
         record_group(coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds)
         for coords, rows in zip(intervals, groups, strict=True)
@@ -113,5 +113,5 @@ def query_records(
         "regions": entries,
     }
     if mask:
-        result["mask"] = {"uncompressed_sha256": mask.digest, "genome_build": reader.genome_build}
+        result["mask"] = {"uncompressed_sha256": mask.digest, "genome_build": bounds.genome_build}
     return result

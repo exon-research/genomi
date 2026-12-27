@@ -8,6 +8,8 @@ from genomi.active_genome_index.active_genome_index import (
     open_reader,
 )
 from genomi.active_genome_index.record_queries import query_records
+from genomi.active_genome_index.site_join import join_sites
+from genomi.active_genome_index.site_table import SiteTable
 from genomi.evidence import query_genotype_support
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -199,3 +201,70 @@ class EvidenceBoundsTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             assert not result["can_support_negative_or_reference_claim"]
             assert result["accepted_report_evidence_classes"] == []
             assert result["evidence_envelope"]["finding_state"] == "not_assessed"
+
+
+@pytest.mark.parametrize("hint", [None, "hg38", "auto"])
+@pytest.mark.parametrize("by_import", [False, True])
+def test_queries_and_joins_use_the_retained_assembly(tmp_path, hint, by_import):
+    class Rows:
+        def __init__(self):
+            self.count = 0
+
+        def write(self, entry):
+            self.count += 1
+            self.entry = entry
+
+        def receipt(self):
+            return {}
+
+    vcf = write_vcf(
+        tmp_path / "calls.vcf", "chrM 16570 . A G . PASS . GT 1",
+        header="##source=local" if by_import else "##reference=GRCh38",
+    )
+    path = tmp_path / "agi.sqlite"
+    create_active_genome_index(vcf, path, genome_build="GRCh38" if by_import else "auto")
+    reader = open_reader(path, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=hint)
+    mask = tmp_path / "track.bed"
+    mask.write_text("##reference=GRCh38\nMT\t16569\t16570\n")
+    table = tmp_path / "sites.tsv"
+    table.write_text("chrom\tpos\tref\talt\nMT\t16570\tA\tG\n")
+    writer = Rows()
+    raw = query_records(reader, ["MT:16570"], mask)
+    joined = join_sites(reader, SiteTable(table, "GRCh38", None), writer, mask_path=mask, overlaps_only=True)
+    for result, group in ((raw, raw["regions"][0]), (joined, writer.entry)):
+        assert result["coverage_state"] == group["coverage_state"] == OUTSIDE
+        assert result["mask"]["genome_build"] == "GRCh38"
+        assert group["records"][0]["allele_counts"] is None
+        assert group["reason"] == "outside_assembly_contig"
+    assert writer.entry["records"][0]["allele_links"][0]["copies"] is None
+    mask.write_text("##reference=GRCh37\nMT\t16569\t16570\n")
+    with pytest.raises(ValueError, match="genome build"):
+        query_records(reader, ["MT:16570"], mask)
+
+
+def test_sample_qc_retains_import_build_without_a_header_claim(tmp_path):
+    from genomi.active_genome_index.genotype_qc import assess_sample_qc_from_agi
+
+    path = tmp_path / "agi.sqlite"
+    vcf = write_vcf(tmp_path / "input.vcf", "1 99 . A G . PASS . GT 1", header="##source=local")
+    create_active_genome_index(vcf, path, genome_build="GRCh37")
+    qc = assess_sample_qc_from_agi(path, evidence_db=tmp_path / "qc.sqlite")
+    assert qc["genome_build"] == "GRCh37"
+    with pytest.raises(ValueError, match="genome build"):
+        assess_sample_qc_from_agi(path, genome_build="GRCh38")
+
+
+def test_unrepresentable_user_coordinates_are_handled_before_binding(tmp_path):
+    from genomi.active_genome_index.genotype_qc import assess_region_callability_from_agi
+
+    path = tmp_path / "agi.sqlite"
+    create_active_genome_index(write_vcf(tmp_path / "input.vcf", "1 99 . A G . PASS . GT 1"), path)
+    reader = open_reader(path, need=ActiveGenomeIndexNeed.REFERENCE)
+    pos = 2**63
+    assert reader.classify_site_calls([("1", pos)])[0]["state"] == OUTSIDE
+    with pytest.raises(ValueError, match="index integer range"):
+        reader.resolve_locus_genotype("1", pos, "A", "G")
+    with pytest.raises(ValueError, match="index integer range"):
+        reader.coverage("1", pos, pos)
+    with pytest.raises(ValueError, match="index integer range"):
+        assess_region_callability_from_agi(path, "1:" + str(pos))

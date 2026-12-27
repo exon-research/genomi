@@ -363,7 +363,7 @@ class ActiveGenomeIndexReader:
 
     def coverage(self, chrom: str, start: int, end: int, *, limit: int = 200) -> dict[str, Any]:
         self.ensure_ready()
-        return coverage_query(self.agi_path, chrom, start, end, limit=limit, bounds=self._agi_bounds)
+        return coverage_query(self.agi_path, chrom, start, end, limit=limit, bounds=self.contig_bounds)
 
     def iter_pass_variant_rsid_batches(self, *, batch_size: int) -> Iterator[dict[str, list[dict[str, Any]]]]:
         sample_by_rsid: dict[str, list[dict[str, Any]]] = {}
@@ -393,7 +393,7 @@ class ActiveGenomeIndexReader:
             return read_header_from_active_genome_index(connection)
 
     @cached_property
-    def _agi_bounds(self) -> ContigBounds:
+    def contig_bounds(self) -> ContigBounds:
         """Share retained coordinate limits across reads of this snapshot."""
         with self.connect() as connection:
             return read_agi_bounds(connection, self.genome_build)[1]
@@ -513,7 +513,7 @@ class ActiveGenomeIndexReader:
             return _dosage_for_variants(
                 connection,
                 variants,
-                bounds=self._agi_bounds,
+                bounds=self.contig_bounds,
                 skip_ambiguous_palindromic=skip_ambiguous_palindromic, reference=reference,
             )
 
@@ -524,7 +524,7 @@ class ActiveGenomeIndexReader:
             ensure_active_genome_index_complete(self.agi_path)
         with self.connect() as connection:
             connection.execute("begin")
-            yield LocusResolver(connection, self._agi_bounds)
+            yield LocusResolver(connection, self.contig_bounds)
 
     def resolve_locus_genotype(
         self,
@@ -565,7 +565,7 @@ class ActiveGenomeIndexReader:
             return _classify_site_calls(
                 connection,
                 sites,
-                bounds=self._agi_bounds,
+                bounds=self.contig_bounds,
                 min_depth=min_depth, min_block_depth=min_block_depth,
                 min_genotype_quality=min_genotype_quality,
             )
@@ -581,7 +581,7 @@ class ActiveGenomeIndexReader:
         """Assess whole closed spans for reference inference in input order."""
         with self.connect() as connection:
             return _classify_reference_intervals(
-                connection, intervals, bounds=self._agi_bounds, min_depth=min_depth, min_block_depth=min_block_depth,
+                connection, intervals, bounds=self.contig_bounds, min_depth=min_depth, min_block_depth=min_block_depth,
                 min_genotype_quality=min_genotype_quality,
             )
 

@@ -140,6 +140,7 @@ def classify_site_calls(
                 (
                     (site_index, chrom_value, int(pos))
                     for site_index, (chrom, pos) in enumerate(sites)
+                    if 1 <= pos < 2**31
                     for chrom_value in contigs[str(chrom)]
                 ),
             )
