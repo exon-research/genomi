@@ -1198,39 +1198,29 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 # Genomi
 
-Genomi supplies local genome observations and public genetics evidence through
-MCP and Python. Use the smallest investigation that answers the question.
+## Local Python
 
-## Work with supplied files in Python
+Use only files authorized this session. Try `import genomi` and
+`help(genomi.Callsets)` for examples.
 
-When `import genomi` works in the analysis environment, use the local API on
-files authorized in this session. These readers do not select a personal
-genome, read a registered index or grant access to past data.
+- `Callsets.base_calls` joins indexed VCFs, gVCFs and BED masks into flat
+  rows for pandas. Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
+- `GenotypePanel.batches` streams multi-sample genotypes into NumPy.
+  `arrays` shares temporary matrices.
+- `project_haplotypes` projects diploid calls onto reference text.
 
-- `genomi.Callsets` joins indexed VCFs and optional BED masks across samples.
-  `base_calls(sites, reference=fasta.fetch)` yields flat rows for pandas.
-  `join_sites(sites)` keeps the full overlapping records.
-- `genomi.GenotypePanel` streams multi-sample VCFs to NumPy with `batches`
-  or shares temporary arrays with local programs using `arrays`.
-- `genomi.project_haplotypes` projects diploid observations onto reference text.
-
-Read `help(genomi.Callsets)` or the corresponding Python help for examples.
-For a registered sample, `genomi.GenomeTables` reads sites, annotations and
-score evidence from the approved session. A separate Python process does
-not inherit MCP access.
+`GenomeTables` reads approved session evidence. Local readers neither
+select a genome nor inherit MCP access.
 
 ## Call tools
 
 Call default tools directly. Discover focused tools with `genomi.list_resources`.
 
-- `{"tools":{"match":"overlap"}}` searches names, titles, descriptions, input
-  fields, choices and sources. Try a format or source such as `BAM` or `CPIC`.
-  `{"tools":{"match":"python"}}` lists local imports under `python_matches`.
-  Call those from Python only. They are separate from `operation_matches`.
-  All terms must match. You can also search for an exact output identifier.
-  If no tool matches literally, regular singular or plural forms in prose
-  can match. See `matching_word_forms`. Broad results list names and
-  capabilities. Refine with another keyword.
+- `{"tools":{"match":"overlap"}}` matches all terms in tool metadata,
+  inputs, sources and output IDs. Try `BAM` or `CPIC`. Check
+  `matching_word_forms` for fallback matches. Refine broad searches.
+  `{"tools":{"match":"python"}}` lists `python_matches` for local Python
+  only, separate from `operation_matches`.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
   definition and focused skill for a known name. Read it before dispatch.
 - `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`
@@ -1271,16 +1261,13 @@ Check term hits and misses. Expansions and entities are search hints.
 
 ## Optional compact evidence
 
-Pass `"view":"compact"` beside `tool` and `params` in `genomi.invoke`, or
-beside `job_id` in `genomi.check_background_job`. Completed evidence jobs
-can return repeated records as `{"columns":[...],"rows":[[...]]}`.
-Pair each row with its table's ordered columns. Every value is retained.
-Small results, irregular records and inline calls keep their usual shape.
-
-For the original records, call `full_trace.operation` with `full_trace.params`
-in the same approved session and read `operation_result`. A changed result,
-lost job or changed authorization can prevent replay. For pending work
-use the returned `check` parameters to keep the view.
+Add `"view":"compact"` to `genomi.invoke` or `genomi.check_background_job`.
+Completed jobs may encode repeated records as `{"columns":[...],"rows":[[...]]}`.
+Pair rows with ordered columns. Inline results retain their shape.
+Follow `check` for pending work. For original records replay
+`full_trace.operation` with `full_trace.params` in the same approved
+session and read `operation_result`. Changed data, access or expired jobs
+can prevent replay.
 
 ## Continue from evidence
 
@@ -1315,12 +1302,10 @@ approved IDs. Restart the host if the server is missing.
 
 ## Continuing an investigation
 
-Use `journal.append_entry` with `scope` `genome` for what the person reports
-about themselves and for findings worth keeping. After access to the genome
-is approved in a later chat, `journal.summarize` with the same `target` or
-`tags` recovers the investigation. The host owns planning and subagents;
-each subagent writes entries under its own `created_by`, and a `summary`
-names the entries it rests on in `cited_entry_ids`.
+Use `journal.append_entry` with `scope` `genome` for self-reports and
+lasting findings. After renewed approval use `journal.summarize` with
+matching `target` or `tags`. The host plans and delegates. Each subagent
+uses its own `created_by`. A `summary` lists `cited_entry_ids`.
 
 ## Default Tools
 
