@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .numeric_format import NumericField, batch_numeric
 from .observations import is_non_ref_placeholder
 from .sample_fields import allele_cardinality, format_keys, genotype_tokens
 
@@ -104,6 +105,26 @@ class GenotypeBatch:
         values[~self.called] = np.nan
         values[self._allele_count <= int(allele), :] = np.nan
         return values
+
+    def numeric_fields(
+        self, *names: str, max_bytes: int = 1 << 30
+    ) -> dict[str, NumericField]:
+        """Project explicitly requested scalar or list FORMAT keys as float64.
+
+        field = batch.numeric_fields("DP", "AD")
+        depth = field["DP"].values[:, :, 0]
+        sizes = field["AD"].lengths
+
+        lengths counts tokens, including dots. Omitted fields have length
+        zero. Dots and padding are NaN. The last axis is padded to the
+        largest list for that key in this batch, with minimum width one.
+        Check the header for each key's units and indexing. No implicit
+        filtering or alignment to ALT. Use fields() for original text.
+
+        Non-numeric or non-finite data raise ValueError. max_bytes limits
+        the combined values and lengths arrays, excluding parsing scratch.
+        """
+        return batch_numeric(self, names, max_bytes)
 
     def field(self, name: str) -> np.ndarray:
         """Return one FORMAT field. Preserve literal dots. None means omitted."""

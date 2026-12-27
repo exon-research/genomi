@@ -238,6 +238,7 @@ class GenotypePanel:
         *,
         workspace: File,
         matrices: Sequence[str] | None = None,
+        numeric_fields: Sequence[str] | None = None,
         max_bytes: int = 1 << 30,
         batch_size: int = 512,
     ) -> Iterator[Path]:
@@ -250,7 +251,10 @@ class GenotypePanel:
 
         By default, write gt, phase, called and dosage. Set matrices to a list
         of names to write only those arrays. Keep all row, sample and FORMAT
-        tables for interpreting the selected values.
+        tables for interpreting the selected values. With numeric_fields,
+        write additional float64 FORMAT values and their original lengths as
+        in batch.numeric_fields(), padded across the selection. Pass
+        matrices=[] to request only numeric FORMAT fields.
 
         with panel.arrays("1", 100, 5000, workspace=work, matrices=["dosage"]) as folder:
             copies = np.load(folder / "dosage.npy", mmap_mode="r")
@@ -275,7 +279,13 @@ class GenotypePanel:
             return self.batches(chrom, start, end, batch_size=batch_size)
 
         with panel_arrays(
-            scan, self.samples, workspace, max_bytes, selection, matrices
+            scan,
+            self.samples,
+            workspace,
+            max_bytes,
+            selection,
+            matrices,
+            numeric_fields,
         ) as path:
             yield path
 

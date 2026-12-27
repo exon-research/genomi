@@ -50,6 +50,41 @@ establish a genotype.
 Both readers require one adjacent tabix or CSI index and a declared genome
 build. See the index checks below.
 
+## Analyze numeric sample fields
+
+Use `batch.numeric_fields("DP", "AD")` to request numeric FORMAT values in
+one pass. For instance, compare depth with the sum of a sample's reported
+allele depths. Check the source header for the field definitions and units.
+
+```python
+import numpy as np
+
+fields = batch.numeric_fields("DP", "AD")
+depth = fields["DP"].values[:, :, 0]
+counts = fields["AD"]
+complete = (counts.lengths > 0) & (
+    np.isfinite(counts.values).sum(axis=2) == counts.lengths
+)
+total = np.where(complete, np.nansum(counts.values, axis=2), np.nan)
+difference = depth - total
+```
+
+Values are float64 with axes for record, selected sample and list component,
+even for scalar fields. Each key uses its widest list in the batch, with at
+least one slot. Lengths count components in the source. For example,
+`4,.,7` has length three, a dot has length one and an omitted value has
+length zero. Both explicit dots and unused slots contain NaN. These lengths
+do not certify that the caller supplied every expected entry.
+
+The reader preserves component order and applies no quality filters. Choose
+numeric fields explicitly. It does not infer the meaning, type or expected
+length from a key. Use `batch.gt` for GT. Invalid numbers, nonfinite values,
+nonzero values rounded to zero and integer tokens that lose precision raise
+`ValueError`. Decimal and exponent notation use float64 rounding. Use
+`batch.fields("DP", "AD")` to keep the original text. The
+`max_bytes` parameter limits the combined size of the returned numeric arrays
+(default 1 GiB). Use smaller batches for long lists.
+
 ## Reuse a panel in local programs
 
 A script, notebook or subprocess can read the same temporary NumPy files.
@@ -101,6 +136,14 @@ NumPy files are created. The example writes just `dosage.npy`. Every
 selection keeps the TSV tables, including any additional sample fields,
 and a manifest listing the files present. Selecting fewer matrices saves
 space. It does not redact sample information.
+
+To share numeric sample fields across programs, pass
+`numeric_fields=["DP", "AD"]` to `panel.arrays()`. To skip the four standard
+matrices, also pass `matrices=[]`. Each requested key adds two files. For AD,
+`format.AD.npy` holds values and `length.AD.npy` holds lengths. Look up the
+filenames and padding width in the manifest's `numeric_fields` entry.
+Each field is padded across the entire selection. Both files count against
+the output limit. The original sample text remains in `format.tsv`.
 
 The panel is scanned twice to establish the dimensions and then write arrays
 in batches. For a single pass use `batches()`. Array creation limits the total

@@ -8,7 +8,7 @@ import os
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +17,7 @@ from typing import BinaryIO
 import numpy as np
 
 from .genotype_matrix import GenotypeBatch
+from .numeric_format import column_width, decode_numeric, numeric_keys, numeric_size
 
 _SCAN = Callable[[], Iterator[GenotypeBatch]]
 _PHASE_CODES = "Pipe 1, slash 0, omitted first separator -1, padding -2."
@@ -28,14 +29,16 @@ _AXES = {
 }
 
 
-def _requested(matrices: Sequence[str] | None) -> frozenset[str]:
+def _requested(matrices: Sequence[str] | None, *, allow_empty: bool) -> frozenset[str]:
     if matrices is None:
         return frozenset(_AXES)
-    if not isinstance(matrices, Sequence) or isinstance(matrices, (str, bytes)):
+    if not isinstance(matrices, Sequence) or isinstance(
+        matrices, (str, bytes, bytearray)
+    ):
         raise ValueError("Supply a sequence of matrix names.")
     names = tuple(matrices)
     if (
-        not names
+        (not names and not allow_empty)
         or not all(isinstance(name, str) and name in _AXES for name in names)
         or len(set(names)) != len(names)
     ):
@@ -51,6 +54,7 @@ class _Layout:
     alternatives: int = 0
     copies: int = 1
     largest: int = 0
+    widths: dict[str, int] = field(default_factory=dict)
 
     @property
     def gt_dtype(self):
@@ -64,6 +68,9 @@ class _Layout:
         yield "phase", "i1", shape
         yield "called", "?", shape[:2]
         yield "dosage", "<f4", (self.alternatives, samples)
+        for key, width in self.widths.items():
+            yield f"format.{key}", "<f8", (*shape[:2], width)
+            yield f"length.{key}", "<u4", shape[:2]
 
 
 class _Sink:
@@ -113,8 +120,10 @@ class _Files:
         self.receipts[name] = {"bytes": size, "sha256": writer.digest.hexdigest()}
 
 
-def _metadata(files: _Files, samples: tuple[str, ...], scan: _SCAN) -> _Layout:
-    layout = _Layout()
+def _metadata(
+    files: _Files, samples: tuple[str, ...], scan: _SCAN, keys: tuple[str, ...]
+) -> _Layout:
+    layout = _Layout(widths=dict.fromkeys(keys, 1))
     with files.file("samples.tsv") as table:
         table.write(b"column\tsample\n")
         for i, sample in enumerate(samples):
@@ -131,6 +140,11 @@ def _metadata(files: _Files, samples: tuple[str, ...], scan: _SCAN) -> _Layout:
             ("record\t" + "\t".join(map(str, range(len(samples)))) + "\n").encode()
         )
         for batch in scan():
+            if keys:
+                # Reject oversized requests before allocating any sample field tables.
+                files.require(numeric_size(len(keys) * len(batch.pos) * len(samples)))
+                for key, raw in batch.fields(*keys).items():
+                    layout.widths[key] = max(layout.widths[key], column_width(raw))
             layout.largest = max(layout.largest, int(batch.gt.max()))
             layout.copies = max(layout.copies, batch.gt.shape[2])
             for i, alt in enumerate(batch.alt):
@@ -201,7 +215,7 @@ def _matrices(
         outputs = {}
         sizes = {}
         for name, dtype, shape in layout.arrays(samples):
-            if name not in selected:
+            if name in _AXES and name not in selected:
                 continue
             f = stack.enter_context(files.file(name + ".npy"))
             np.lib.format.write_array_header_2_0(
@@ -234,6 +248,12 @@ def _matrices(
                     outputs["called"].write(np.ascontiguousarray(called))
                 if "dosage" in outputs:
                     _dosages(batch, called, outputs["dosage"])
+            if layout.widths:
+                for key, raw in batch.fields(*layout.widths).items():
+                    numeric = decode_numeric(key, raw, layout.widths[key])
+                    outputs[f"format.{key}"].write(numeric.values)
+                    outputs[f"length.{key}"].write(numeric.lengths)
+                    del numeric
         # A projection may omit every array on one axis (e.g. only dosage).
         if (
             records != layout.records
@@ -251,6 +271,7 @@ def panel_arrays(
     max_bytes: int,
     selection: dict,
     matrices: Sequence[str] | None,
+    numeric_fields: Sequence[str] | None = None,
 ) -> Iterator[Path]:
     """Keep all rows in scan order. Publish only after both scans and the receipts succeed."""
     if (
@@ -259,7 +280,8 @@ def panel_arrays(
         or max_bytes < 1
     ):
         raise ValueError("max_bytes must be a positive integer.")
-    selected = _requested(matrices)
+    keys = () if numeric_fields is None else numeric_keys(numeric_fields)
+    selected = _requested(matrices, allow_empty=bool(keys))
     axes = {k: description for k, description in _AXES.items() if k in selected}
     if "phase" in selected and "gt" not in selected:
         axes["phase"] = f"records.tsv by samples.tsv by copy. {_PHASE_CODES}"
@@ -267,7 +289,7 @@ def panel_arrays(
         prefix="genomi-", dir=Path(workspace).expanduser().resolve(strict=True)
     ) as root:
         files = _Files(Path(root), int(max_bytes))
-        layout = _metadata(files, samples, scan)
+        layout = _metadata(files, samples, scan, keys)
         _matrices(files, layout, len(samples), scan, selected)
         receipt = {
             "selection": selection,
@@ -282,6 +304,20 @@ def panel_arrays(
                 "Check FILTER, FT and phase sets. INFO may describe the original cohort."
             ),
         }
+        if keys:
+            receipt["numeric_fields"] = {
+                key: {
+                    "values": f"format.{key}.npy",
+                    "lengths": f"length.{key}.npy",
+                    "width": width,
+                }
+                for key, width in layout.widths.items()
+            }
+            receipt["numeric_axes"] = (
+                "Values by record, sample, component in original order. Dot and padding are NaN. "
+                "Lengths by record and sample count explicit components including dots, zero if omitted. "
+                "Interpretation and ordering are defined by the source FORMAT declaration."
+            )
         with files.file("manifest.json") as stream:
             stream.write((json.dumps(receipt, indent=2) + "\n").encode())
         yield files.directory
