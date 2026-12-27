@@ -339,3 +339,51 @@ def test_abandoned_alignment_releases_position_input_after_panel_close(tmp_path)
         gc.collect()
         assert ref() is None
         assert list(stream) == []
+
+
+def test_selected_order_is_composed_across_headers_and_preserves_panel_state(tmp_path):
+    x, y = files(tmp_path)
+    with (
+        GenotypePanel(x, genome_build="GRCh38", samples=["beta", "one", "alpha"]) as a,
+        GenotypePanel(y, genome_build="GRCh38", samples=["two", "alpha", "beta"]) as b,
+        GenotypePanel(x, genome_build="GRCh38", samples=["alpha", "beta"]) as c,
+    ):
+        sources = {"first": a, "second": b, "last": c}
+        (block,) = GenotypePanel.align(sources, 1, positions=[4], shared=True)
+        assert block.shared_samples == ("beta", "alpha")
+        assert block["first"].batch.field("GT")[0].tolist() == ["2/2", "0|2"]
+        assert block["second"].batch.field("GT")[0].tolist() == ["1/1", "1|0"]
+        for name in sources:
+            assert block[name].samples == block.shared_samples
+            np.testing.assert_equal(block[name].dosage(), [[0, 0], [2, 1]])
+        assert a.samples == ("beta", "one", "alpha")
+        assert b.samples == ("two", "alpha", "beta")
+        assert c.samples == ("alpha", "beta")
+        assert next(b.batches(1)).field("GT")[0].tolist() == ["0/1", "1|0", "1/1"]
+
+
+def test_shared_selection_requires_an_explicit_boolean_and_some_overlap(tmp_path):
+    x, y = files(tmp_path)
+    with (
+        GenotypePanel(x, genome_build="GRCh38", samples=["one"]) as a,
+        GenotypePanel(y, genome_build="GRCh38", samples=["two"]) as b,
+    ):
+        sources = {"a": a, "b": b}
+        with pytest.raises(ValueError, match="No common sample"):
+            list(GenotypePanel.align(sources, 1, shared=True))
+        with pytest.raises(ValueError, match="boolean"):
+            list(GenotypePanel.align(sources, 1, shared="false"))
+        assert next(GenotypePanel.align(sources, 1)).shared_samples == ()
+
+
+def test_unshared_alleles_do_not_affect_decode_or_shape(tmp_path):
+    x = indexed(tmp_path, "x", ["1 1 . G A . PASS . GT 0/1 0/0/1/0"], names=("s", "q"))
+    y = indexed(tmp_path, "y", ["1 1 . G A . PASS . GT 0|1"], names=("s",))
+    with (
+        GenotypePanel(x, genome_build="GRCh38") as a,
+        GenotypePanel(y, genome_build="GRCh38") as b,
+    ):
+        (block,) = GenotypePanel.align({"a": a, "b": b}, 1, shared=True)
+        assert block["a"].batch.gt.shape == (1, 1, 2)
+        assert block["b"].batch.phased.tolist() == [[True]]
+        assert next(a.batches(1)).gt.shape == (1, 2, 4)

@@ -20,12 +20,12 @@ with (
     GenotypePanel("second.vcf.gz", genome_build="GRCh38") as second,
 ):
     sources = {"a": first, "b": second}
-    for block in GenotypePanel.align(sources, "1"):
+    for block in GenotypePanel.align(sources, "1", shared=True):
         a, b = block["a"], block["b"]
-        x = a.dosage(shared=True)
-        y = b.dosage(shared=True)
+        x = a.dosage()
+        y = b.dosage()
         comparable = np.isfinite(x) & np.isfinite(y)
-        comparable &= a.called_ploidy(shared=True) == b.called_ploidy(shared=True)
+        comparable &= a.called_ploidy() == b.called_ploidy()
         differences = comparable & (x != y)
         print(block.shared_samples, block.pos, block.ref, block.alt)
         print(differences.sum(axis=1), comparable.sum(axis=1))
@@ -45,8 +45,14 @@ at the position, even those with other alleles. `a.match_count` counts records
 matching the exact key. Missing and duplicate matches yield NaN, as do
 unresolved genotypes. `a.dosage()` counts copies of the matched ALT in each
 selected sample. `a.called_ploidy()` gives the corresponding denominators.
-Both use the source's column order unless `shared=True` selects the common
-names in first-panel order. A zero dosage can include other ALTs.
+A zero dosage can include other ALTs.
+
+Pass `shared=True` to `align` to select names present in all panels in the
+first panel's selected order. This applies before decoding, so each batch's
+GT, phase, dosage and FORMAT columns agree. An empty intersection raises
+`ValueError`. Without this option each panel keeps its selected columns.
+You can still pass `shared=True` to an individual dosage or FORMAT method
+to project just that result. Site INFO can describe the full source cohort.
 
 Use a separate mask for each source when you need only unique positions
 and biallelic records. Counts include other records at the same start even
@@ -57,8 +63,8 @@ values. Combine them across sources for a complete-case analysis.
 keep = (a.position_count == 1) & a.biallelic & (a.filters == "PASS")
 keep &= (b.position_count == 1) & b.biallelic & (b.filters == "PASS")
 for calls in (a, b):
-    print(calls.fields("FT", shared=True)["FT"][keep])
-    depth = calls.numeric_fields("DP", shared=True)["DP"]
+    print(calls.fields("FT")["FT"][keep])
+    depth = calls.numeric_fields("DP")["DP"]
     print(depth.values[keep], depth.lengths[keep])
 ```
 

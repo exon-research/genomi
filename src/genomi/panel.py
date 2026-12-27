@@ -139,18 +139,19 @@ class GenotypePanel:
         *,
         positions: Iterable[int] | None = None,
         join: str = "inner",
+        shared: bool = False,
         batch_size: int = 512,
     ) -> Iterator[PanelAlignment]:
         """Stream aligned literal ALT rows across two or more open panels.
 
         with GenotypePanel(a, genome_build="GRCh38") as x, GenotypePanel(b, genome_build="GRCh38") as y:
-            for block in GenotypePanel.align({"x": x, "y": y}, "1"):
+            for block in GenotypePanel.align({"x": x, "y": y}, "1", shared=True):
                 print(block.pos, block.ref, block.alt, block.shared_samples)
                 left = block["x"]
-                print(left.dosage(shared=True), block["y"].dosage(shared=True))
-                print(left.filters, left.fields("FT", shared=True))
-                print(left.numeric_fields("DP", shared=True)["DP"].values)
-                depth = left.allele_field("AD", shared=True)  # Number=R
+                print(left.dosage(), block["y"].dosage())
+                print(left.filters, left.fields("FT"))
+                print(left.numeric_fields("DP")["DP"].values)
+                depth = left.allele_field("AD")  # Number=R
                 print(depth.ref, depth.alt)
                 keep = (left.position_count == 1) & left.biallelic
 
@@ -162,8 +163,10 @@ class GenotypePanel:
         those with other alleles. Use the mask above per file to exclude
         duplicate positions and multiallelic records. match_count counts
         exact matches. Absent or duplicate matches have no dosage or fields.
-        shared=True aligns common samples in first-panel order for dosage(),
-        called_ploidy() and FORMAT methods. Otherwise use source sample order.
+        Pass shared=True here to decode only common sample names in first-panel
+        order, including batch.gt, phase and all FORMAT fields. No common
+        names then raises ValueError. Otherwise each source keeps its selected
+        columns and individual methods can project with shared=True.
         fields() and numeric_fields() keep source lists. allele_field() selects
         the matched ALT for numeric Number=A or R, plus REF for Number=R.
         See source.batch and source.indices for original genotypes and phase.
@@ -196,7 +199,14 @@ class GenotypePanel:
             k: Source(p._open(), p.samples, p._columns) for k, p in inputs.items()
         }
         stream = aligned_batches(
-            sources, str(chrom), start, stop, sites, join == "outer", size
+            sources,
+            str(chrom),
+            start,
+            stop,
+            sites,
+            join == "outer",
+            size,
+            shared_only=shared,
         )
         # Only the tracked stream should retain a large position selection.
         del wanted, sites, positions

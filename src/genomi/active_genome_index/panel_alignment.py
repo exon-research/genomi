@@ -179,6 +179,19 @@ def _shared(sources):
     }
 
 
+def _project(source: Source, names: tuple[str, ...], columns: np.ndarray) -> Source:
+    """Compose the panel's selection with the common order before decoding."""
+    if source.samples == names:
+        return source
+    if source.reader.samples == names:
+        return Source(source.reader, names, None)
+    if source.columns is None:
+        take = tuple(map(int, columns))
+    else:
+        take = tuple(source.columns[i] for i in columns)
+    return Source(source.reader, names, take)
+
+
 def aligned_batches(
     sources: Mapping[str, Source],
     chrom: str,
@@ -187,8 +200,20 @@ def aligned_batches(
     sites: frozenset[int] | None,
     outer: bool,
     size: int,
+    *,
+    shared_only: bool,
 ) -> Iterator[PanelAlignment]:
+    if not isinstance(shared_only, bool):
+        raise ValueError("shared must be boolean.")
     shared, columns = _shared(sources)
+    if shared_only:
+        if not shared:
+            raise ValueError("No common sample names across selected panels.")
+        sources = {
+            key: _project(src, shared, columns[key]) for key, src in sources.items()
+        }
+        common = np.arange(len(shared), dtype=np.intp)
+        columns = dict.fromkeys(sources, common)
 
     def check():
         for source in sources.values():

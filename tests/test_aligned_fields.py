@@ -156,3 +156,50 @@ def test_projection_limits_validation_to_requested_shared_fields(tmp_path):
         assert a.fields("X", shared=True)["X"].tolist() == [["22", "21"]]
         with pytest.raises(ValueError, match="FORMAT/X"):
             a.numeric_fields("X")
+
+
+@pytest.mark.parametrize("join", ["inner", "outer"])
+def test_shared_selection_matches_fields_and_full_sample_order(overlap, join):
+    # Compare with projections made after decoding by each individual accessor.
+    sources = GenotypePanel.align(overlap, "1", join=join, batch_size=2)
+    common = GenotypePanel.align(overlap, "1", join=join, shared=True, batch_size=2)
+    for full, block in zip(sources, common, strict=True):
+        assert block.shared_samples == ("s", "t")
+        np.testing.assert_equal(block.pos, full.pos)
+        np.testing.assert_equal(block.alt, full.alt)
+        for name in overlap:
+            actual, expected = block[name], full[name]
+            assert actual.samples == block.shared_samples
+            np.testing.assert_equal(actual.shared_columns, [0, 1])
+            np.testing.assert_equal(actual.indices, expected.indices)
+            np.testing.assert_equal(actual.match_count, expected.match_count)
+            np.testing.assert_equal(actual.position_count, expected.position_count)
+            np.testing.assert_equal(actual.dosage(), expected.dosage(shared=True))
+            np.testing.assert_equal(
+                actual.called_ploidy(), expected.called_ploidy(shared=True)
+            )
+            np.testing.assert_equal(
+                actual.fields("FT")["FT"], expected.fields("FT", shared=True)["FT"]
+            )
+            obs = actual.numeric_fields("V")["V"]
+            ref = expected.numeric_fields("V", shared=True)["V"]
+            np.testing.assert_equal(obs.lengths, ref.lengths)
+            np.testing.assert_equal(obs.values, ref.values)
+            if expected.batch is None:
+                assert actual.batch is None
+            else:
+                assert actual.batch.samples == block.shared_samples
+                for field in ("GT", "V", "FT"):
+                    np.testing.assert_equal(
+                        actual.batch.field(field),
+                        expected.batch.field(field)[:, expected.shared_columns],
+                    )
+                # Ploidy can be narrower when wide calls are excluded.
+                n = actual.batch.gt.shape[-1]
+                np.testing.assert_equal(
+                    actual.batch.gt, expected.batch.gt[:, expected.shared_columns, :n]
+                )
+                np.testing.assert_equal(
+                    actual.batch.phase,
+                    expected.batch.phase[:, expected.shared_columns, :n],
+                )
