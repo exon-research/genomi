@@ -366,6 +366,12 @@ def _dosage_from_record(
             # a second score term that refers to another position in this block.
             record = {**record, "reference_base": ref, "reference_base_source": "verified_fasta"}
         elif variant_ref:
+            # Compare shared literal bases before using the supplied sequence.
+            # An END field extends the span but supplies no additional bases.
+            offset = int(variant["pos"]) - int(record["pos"])
+            shared = ref[offset:offset + len(variant_ref)]
+            if not variant_ref.startswith(shared):
+                return _missing(variant, "reference_mismatch", record=record)
             ref = variant_ref
         else:
             return _missing(variant, "unresolved_reference_base", record=record)

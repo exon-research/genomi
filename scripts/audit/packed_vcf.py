@@ -410,14 +410,35 @@ class WindowReader:
                 for c, lo, hi in intervals
             ]
 
+    @contextmanager
+    def _evidence(self, intervals):
+        # First load the explicit target spans. A site or a term without REF
+        # can also depend on secondary edits inside the actual anchor's REF.
+        wanted = {(c, p, end) for c, p, end in intervals if 0 <= p <= end < 2**31}
+        anchors = {(a, p) for c, p, _ in wanted for a in chromosome_aliases(c)}
+        with self._stage(wanted) as db:
+            extra = {
+                (chrom, pos, pos + width - 1)
+                for chrom, pos, width in db.execute(
+                    "select chrom, pos, length(ref) from records where length(ref) > 1"
+                )
+                if (chrom, pos) in anchors
+            }
+        with self._stage(wanted | extra) as db:
+            yield db
+
     def classify_site_calls(self, sites, *, min_depth=10, min_genotype_quality=20):
-        with self._stage([(c, p, p) for c, p in sites]) as db:
+        with self._evidence((c, p, p) for c, p in sites) as db:
             return classify_site_calls(
                 db, sites, bounds=self.pin.bounds, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
             )
 
     def dosage_for_variants(self, variants, *, skip_ambiguous_palindromic=True):
-        with self._stage([(v["chrom"], int(v["pos"]), int(v["pos"])) for v in variants]) as db:
+        intervals = (
+            (v["chrom"], int(v["pos"]), int(v["pos"]) + len(v.get("reference_allele") or "N") - 1)
+            for v in variants
+        )
+        with self._evidence(intervals) as db:
             return dosage_for_variants(
                 db, variants, bounds=self.pin.bounds, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
             )

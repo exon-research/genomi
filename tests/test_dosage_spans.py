@@ -121,3 +121,17 @@ def test_outsize_anchors_do_not_block_valid_insertions_in_either_orientation(tmp
     for result in [low, high]:
         assert (result["status"], result["reason"]) == ("excluded", "invalid_coordinate")
     assert [alt["effect_allele_dosage"], ref["effect_allele_dosage"]] == [2, 0]
+
+
+def test_interior_reference_keeps_evidence_of_the_block_literal_bases(tmp_path):
+    reader = reader_for(tmp_path, "1 2 . ACCC <NON_REF> . PASS END=6 GT:DP:GQ 0/0:23:60")
+    full, mismatch, inside, point, overlap, invalid = reader.dosage_for_variants([
+        term(3, "CCC", "G", "CCC"), term(3, "AAA", "G", "AAA"),
+        term(4, "G", "C", "C"), term(4, "A", "G", "A"),
+        term(5, "CT", "G", "CT"), term(5, "TT", "G", "TT"),
+    ])
+    assert full["effect_allele_dosage"] == overlap["effect_allele_dosage"] == 2
+    assert inside["effect_allele_dosage"] == 0
+    for bad in (mismatch, point, invalid):
+        assert bad["status"] == "missing"
+        assert bad["reason"] == "reference_mismatch"

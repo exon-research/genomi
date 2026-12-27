@@ -182,3 +182,23 @@ def test_compact_reader_keeps_declared_spans_and_assembly(register, tmp_path):
         panel = [dict(chrom="MT", pos=16570, effect_allele="G", other_allele="A",
                       reference_allele="A", effect_weight=1, variant_index=1)]
         assert reader.dosage_for_variants(panel) == agi.dosage_for_variants(panel)
+
+
+def test_compact_reader_includes_secondary_anchors_independently_of_prior_queries(register, tmp_path):
+    source, agi = register([
+        "chr1 9 . AA GG . PASS . GT:DP:GQ 1:23:60",
+        "chr1 10 . A G . PASS . GT:DP:GQ 0:23:60",
+    ])
+    pin = Pin.create(source, tmp_path / "compact")
+    v = dict(chrom="1", pos=9, effect_allele="GG", other_allele="AA", effect_weight=1, variant_index=1)
+    for ref in ("AA", None):
+        panel = [dict(v, reference_allele=ref), dict(v, pos=2**63)]
+        with pin.open() as reader:
+            expected = agi.dosage_for_variants(panel)
+            assert expected[0]["reason"] == "conflicting_genotype_calls"
+            assert reader.dosage_for_variants(panel) == expected
+            sites = [("1", 9), ("1", 10), ("1", 2**63)]
+            assert reader.classify_site_calls(sites) == agi.classify_site_calls(sites)
+            assert reader.dosage_for_variants(panel) == expected
+        with pin.open() as reader:
+            assert reader.classify_site_calls([("1", 9)]) == agi.classify_site_calls([("1", 9)])
