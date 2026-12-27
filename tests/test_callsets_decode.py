@@ -203,3 +203,21 @@ def test_discover_record_projection():
         "Callsets.decode"
         in python_matches("raw VCF sequence projection")["genomi.Callsets"]
     )
+
+
+@pytest.mark.parametrize("text", [False, True])
+def test_supplied_live_header_cannot_change_during_filtering(text):
+    record = live_record()
+
+    def changed():
+        if text:
+            yield str(record)
+        record.header.add_meta("reference", "GRCh37")
+
+    with pytest.raises(ValueError, match="header"):
+        Callsets.decode(changed(), 1, 102, header=record.header, sample="B", genome_build=BUILD)
+
+
+def test_discover_filtered_inputs():
+    assert "Callsets.decode" in python_matches("BCF projection")["genomi.Callsets"]
+    assert "Callsets.decode" in python_matches("filtered VCF haplotypes")["genomi.Callsets"]

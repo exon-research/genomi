@@ -129,4 +129,9 @@ def decode_calls(
         row = observation(fields, selection, site.pos, site.end)
         if row is not None:
             rows.append(row)
+    # A mutable supplied header can change even when filtering emits only
+    # text or removes every record. Check it after exhausting the source.
+    if header is not None and not isinstance(header, (str, Iterable)):
+        if str(header).splitlines() != lines:
+            raise ValueError("The supplied pysam header changed during decoding.")
     return selection.query_group(bounds, site, rows)

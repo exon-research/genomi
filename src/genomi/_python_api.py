@@ -28,7 +28,8 @@ _APIS = {
 _DETAILS = {
     "genomi.Callsets": (
         "Callsets.decode(records, chrom, pos, end, genome_build=build) takes raw VCF lines and a header "
-        "or filtered pysam VariantRecord objects. Select one sample for inspection or sequence projection.",
+        "or filtered pysam VariantRecord objects from VCF or BCF. Select one sample for inspection "
+        "or sequence projection of local haplotypes.",
         "Callsets.query(chrom, pos, end) reads a region with allele_counts, raw sample fields, "
         "mask_overlap and mask_covered_bases for interval coverage.",
         "Callsets.join_sites(sites) accepts a TSV, sites VCF, mappings or DataFrame. "

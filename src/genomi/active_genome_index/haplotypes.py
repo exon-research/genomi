@@ -96,8 +96,9 @@ def project_haplotypes(
 ) -> HaplotypeProjection:
     """Apply one sample's nonoverlapping literal calls to an exact A/C/G/T window.
 
-    Pass a single group from Callsets.query(), Callsets.join_sites(), or a
-    region from active_genome_index.query_records. Supply all reference bases
+    Pass the result of Callsets.decode(), one group from Callsets.query()
+    or Callsets.join_sites(), or a region from active_genome_index.query_records.
+    Supply all reference bases
     from group["start"] through group["end"] inclusive on the same assembly.
     Returns all distinct unordered pairs consistent with the observed diploid
     edits and supported phase sets. Unlinked sets can swap independently.
