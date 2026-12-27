@@ -82,6 +82,7 @@ def _write_clinvar_active_genome_index_direct_matches(
             handle,
             rows,
             panel=panel,
+            sample_count=reader.readiness.get("agi_sample_count", 1),
             clinvar_sites_only=clinvar_sites_only,
             sample_build=sample_build,
             cache_build=genome_build if cross_build else None,

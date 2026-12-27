@@ -33,12 +33,19 @@ class CandidateCatalog:
     variants: int = 0
     exact: int = 0
     inferred: int = 0
+    multiple_samples: bool = False
 
 
 def matched_alleles(path: Path) -> Iterator[tuple[Allele, dict[str, Any]]]:
     grouped: dict[Allele, dict[str, Any]] = {}
+    # Determine scope before grouping or filtering. Different samples can
+    # contribute disjoint alleles, even to the same gene and condition.
+    # A combined single-person index can retain different source labels for
+    # the same sample column. The column index identifies the sample.
+    sample_indices = set()
     for item in iter_clinvar_matches(path):
         sample = item.get("sample_variant") or {}
+        sample_indices.add(sample.get("sample_index"))
         allele = candidate_allele_from_match(item, sample)
         key = (chromosome_key(str(allele["chrom"])), int(allele["pos"] or 0), str(allele["ref"]), str(allele["alt"]))
         if key not in grouped:
@@ -56,14 +63,15 @@ def matched_alleles(path: Path) -> Iterator[tuple[Allele, dict[str, Any]]]:
             # traversal orders, even for distinct records without IDs.
             group["records"].sort(key=lambda item: json.dumps(item, sort_keys=True))
         # Preserve a single spelling in downstream frequency queries and reports.
-        yield (str(group["candidate_allele"]["chrom"]), *key[1:]), _build_clinvar_annotation(group)
+        annotation = _build_clinvar_annotation(group, multiple_samples=len(sample_indices) > 1)
+        yield (str(group["candidate_allele"]["chrom"]), *key[1:]), annotation
 
 
-def _build_clinvar_annotation(group: dict[str, Any]) -> dict[str, Any]:
+def _build_clinvar_annotation(group: dict[str, Any], *, multiple_samples: bool) -> dict[str, Any]:
     """Project source-linked records once for both static and scored inventories."""
     candidate_allele = group["candidate_allele"]
     records = group["records"]
-    sample, match_provenance = resolve_sample_calls(records)
+    sample, match_provenance = resolve_sample_calls(records, multiple_samples=multiple_samples)
     clinvar_records = source_records(records)
     clinical_significance = Counter(record.get("clinical_significance") or "missing" for record in clinvar_records)
     review_status: Counter[str] = Counter(record.get("review_status") or "missing" for record in clinvar_records)
@@ -122,6 +130,7 @@ def select_matches(path: Path, evidence_groups: list[str]) -> CandidateCatalog:
     catalog = CandidateCatalog()
     for key, group in matched_alleles(path):
         clinvar = group["clinvar"]
+        catalog.multiple_samples |= group["match_provenance"].get("sample_call_state") == "multiple_samples"
         bases = dict(group["match_provenance"]["match_basis_counts"])
         catalog.variants += 1
         catalog.exact += MATCH_BASIS_EXACT_ALLELE in bases or MATCH_BASIS_LIFTOVER_EXACT_ALLELE in bases

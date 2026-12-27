@@ -28,6 +28,7 @@ def build_clinvar_match_payload(
     sample_variant: dict[str, Any],
     clinvar: dict[str, Any],
     match_basis: str,
+    sample_count: int = 1,
     source_format: str | None = None,
     source_record: dict[str, Any] | None = None,
     agi_record: dict[str, Any] | None = None,
@@ -69,6 +70,9 @@ def build_clinvar_match_payload(
             "alt": sample.get("alt"),
         },
     }
+    # A file with several samples can have just one passing ClinVar match.
+    if sample_count > 1:
+        provenance["sample_count"] = sample_count
     if source_format is not None:
         provenance["source_format"] = source_format
     if source:
@@ -141,6 +145,7 @@ def _write_clinvar_match_rows(
     *,
     panel: LocusResolver,
     clinvar_sites_only: bool,
+    sample_count: int,
     sample_build: str | None = None,
     cache_build: str | None = None,
     default_source_format: str | None = None,
@@ -149,8 +154,8 @@ def _write_clinvar_match_rows(
     # can be absent from the allele join. Ask the index before presenting
     # the matched row as the sample genotype. Never infer dosage from quality.
     @lru_cache(maxsize=128)
-    def locus_issue(chrom: str, pos: int, ref: str, alt: str) -> str | None:
-        support = panel.resolve_locus_genotype(chrom, pos, ref, alt)
+    def locus_issue(chrom: str, pos: int, ref: str, alt: str, sample_index: int) -> str | None:
+        support = panel.resolve_locus_genotype(chrom, pos, ref, alt, sample_index=sample_index)
         observation = support["sample_observation"]
         if observation.get("alt_allele_count"):
             return None
@@ -240,6 +245,7 @@ def _write_clinvar_match_rows(
             }
         payload = build_clinvar_match_payload(
             sample_variant=sample_variant,
+            sample_count=sample_count,
             clinvar={field: row[field] for field in clinvar_fields},
             match_basis=_row_value(row, row_keys, "match_basis"),
             source_format=source_format,
@@ -259,7 +265,7 @@ def _write_clinvar_match_rows(
             }
         else:
             allele = candidate_allele_from_match(payload, sample_variant)
-        if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"]):
+        if issue := locus_issue(allele["chrom"], allele["pos"], allele["ref"], allele["alt"], row["sample_index"]):
             payload["match_provenance"]["locus_issue"] = issue
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
         written_records += 1

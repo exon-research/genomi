@@ -18,7 +18,7 @@ from .helpers import _optional_int_value
 Record = dict[str, Any]
 
 
-def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
+def resolve_sample_calls(records: list[Record], *, multiple_samples: bool = False) -> tuple[Record, Record]:
     """Choose one intact concordant call, or withhold ambiguous sample fields.
 
     A match line is a join of a sample observation and a ClinVar record.
@@ -26,8 +26,9 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
     """
     provenance = _candidate_match_provenance(records)
     sample = records[0]["sample_variant"]
+    multiple_samples = multiple_samples or any(item["match_provenance"].get("sample_count", 1) > 1 for item in records)
     issues = sorted({p["locus_issue"] for item in records if (p := item["match_provenance"]).get("locus_issue")})
-    if len(records) == 1 and not issues:
+    if len(records) == 1 and not issues and not multiple_samples:
         return sample, provenance
 
     calls: dict[str, Record] = {}
@@ -36,7 +37,7 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
         observation = {k: v for k, v in item["sample_variant"].items() if k != "agi_record_offset"}
         key = json.dumps([observation, item["match_provenance"]], sort_keys=True)
         calls[key] = item
-    if len(calls) == 1 and not issues:
+    if len(calls) == 1 and not issues and not multiple_samples:
         return sample, provenance
 
     # Stable ties, including different QUAL, FORMAT or source annotations.
@@ -44,7 +45,7 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
     ordered.sort(key=_call_preference)
     samples = [item["sample_variant"] for item in ordered]
     identities = {(row.get("sample_index"), row.get("sample_name")) for row in samples}
-    if len(identities) > 1:
+    if multiple_samples or len(identities) > 1:
         state = "multiple_samples"
     elif "conflicting_genotypes" in issues or not _compatible_calls(samples):
         state = "discordant"
@@ -53,10 +54,10 @@ def resolve_sample_calls(records: list[Record]) -> tuple[Record, Record]:
     else:
         state = "concordant"
 
-    if issues:
+    if issues and state != "multiple_samples":
         provenance["locus_issues"] = issues
     provenance["sample_call_state"] = state
-    provenance["sample_calls"] = [_call_summary(item) for item in ordered]
+    provenance["sample_calls"] = [_call_summary(item, multiple_samples=state == "multiple_samples") for item in ordered]
     if state == "concordant":
         provenance["primary_match_basis"] = match_basis_from_record(ordered[0])
         provenance["primary_source_format"] = _record_source_format(ordered[0])
@@ -132,13 +133,18 @@ def _call_preference(item: Record) -> tuple:
     return call_sort_key(record, min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
 
 
-def _call_summary(item: Record) -> Record:
+def _call_summary(item: Record, *, multiple_samples: bool) -> Record:
     sample = item["sample_variant"]
     summary = {key: sample[key] for key in (
         "sample_index", "id", "genotype", "depth", "genotype_quality", "filter", "genotype_filter", "qual",
         "record_kind", "agi_record_alt", "source_record_alt",
     ) if sample.get(key) is not None}
     summary["match_basis"] = match_basis_from_record(item)
+    if multiple_samples:
+        if "sample_index" in summary:
+            summary["sample_index"] = int(summary["sample_index"])
+        if issue := item["match_provenance"].get("locus_issue"):
+            summary["locus_issue"] = issue
     if source_format := _record_source_format(item):
         summary["source_format"] = source_format
     if copies := _observed_copies(sample):

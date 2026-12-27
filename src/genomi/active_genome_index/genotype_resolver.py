@@ -57,10 +57,11 @@ class LocusResolver:
         min_depth: int = 10,
         min_genotype_quality: int = 20,
         include_allele_depths: bool = False,
+        sample_index: int | None = None,
     ) -> dict[str, Any]:
         records = read_region(
             self._connection, chrom, pos, pos + len(ref) - 1, variants_only=False, pass_only=False, limit=MAX_LOCUS_RECORDS + 1,
-            sequencing_blocks=self._blocks,
+            sequencing_blocks=self._blocks, sample_index=sample_index,
         )
         if len(records) > MAX_LOCUS_RECORDS:
             # Another record could contradict every visible call.

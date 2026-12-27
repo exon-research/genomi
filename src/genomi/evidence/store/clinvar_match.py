@@ -249,6 +249,7 @@ def match_clinvar_variants(
                             }
                         payload = build_clinvar_match_payload(
                             sample_variant=sample_variant,
+                            sample_count=len(sample_records),
                             clinvar=dict(row),
                             match_basis=match_basis,
                             source_format="vcf",

@@ -178,13 +178,16 @@ def read_region(
     pass_only: bool,
     limit: int,
     sequencing_blocks: BlockPolicy,
+    sample_index: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Return distinct source rows, retaining every sample and alternate."""
+    """Return overlapping rows, optionally restricting both spans and anchors to one sample."""
     if limit < 1 or start > end:
         return []
     aliases = {f"chrom{i}": name for i, name in enumerate(chromosome_aliases(chrom))}
     marks = ", ".join(f":{key}" for key in aliases)
     where = f"r.chrom in ({marks})"
+    if sample_index is not None:
+        where += " and r.sample_index = :sample_index"
     if variants_only:
         where += " and r.is_variant = 1"
     if pass_only:
@@ -203,7 +206,7 @@ def read_region(
         )
         select * from hits order by {order}, offset, sample_index limit :limit
     """
-    rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit))
+    rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit, sample_index=sample_index))
     decode = InfoReader(connection)
     records = [_index_record_to_dict(row, decode, sequencing_blocks) for row in rows]
     if start == end:

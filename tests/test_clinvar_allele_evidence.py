@@ -88,6 +88,24 @@ class CandidateEvidenceTests(EvidenceImportTestBase):
         self.assertEqual(first["genotype_support"]["support_status"], "supported")
         self.assertEqual(first["population_evidence"]["max_global_allele_frequency"], 0.4)
 
+    def test_filtering_to_one_sample_cannot_attach_unscoped_genotype_support(self) -> None:
+        first, second = _match("1", "G"), _match("1", "C")
+        first["sample_variant"]["sample_index"] = 0
+        second["sample_variant"]["sample_index"] = 1
+        second["clinvar"]["clinical_significance"] = "Benign"
+        self._write(first, second)
+        _insert_genotype_support(self.db, "1", 100, "A", "G")
+        output = self.matches.with_suffix(".json")
+        for status in ("completed", "cached"):
+            scan = extract_clinvar_candidates(self.matches, self.db, output, evidence_groups=["clinvar_p_lp"])
+            self.assertEqual(scan["status"], status)
+            (candidate,) = scan["candidate_inventory"]
+            self.assertEqual(candidate["match_provenance"]["sample_call_state"], "multiple_samples")
+            (call,) = candidate["match_provenance"]["sample_calls"]
+            self.assertEqual((call["sample_index"], call["genotype"]), (0, "0/1"))
+            self.assertEqual(candidate["genotype_support"]["support_status"], "unknown")
+            self.assertEqual(candidate["genotype_support"]["stored_support"], {"status": "missing"})
+
     def test_population_cap_is_per_allele_after_source_and_population_filters(self) -> None:
         self._write(_match("1", "G"), _match("1", "C"))
         shared = self._link_shared_store()

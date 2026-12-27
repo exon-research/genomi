@@ -164,7 +164,7 @@ def _build_inventory(
         candidate = _build_candidate(
             group,
             population_query=evidence.population_query(index, key) if evidence else None,
-            latest_support=evidence.support.get(index) if evidence else None,
+            latest_support=evidence.support.get(index) if evidence and not catalog.multiple_samples else None,
         )
         candidate["buckets"] = _candidate_buckets(candidate)
         candidates.append(candidate)
@@ -184,11 +184,14 @@ def _build_inventory(
     candidate_evidence = _clinvar_candidate_evidence_view(
         emitted_candidates,
         genome_build=genome_build,
+        multiple_samples=catalog.multiple_samples,
         selected_evidence_groups=selected_evidence_groups,
         population_source=population_source,
         population=population,
     )
-    candidate_review_groups = build_candidate_review_groups(candidates)
+    # The source groups describe alleles. Clinical review groups would imply
+    # those observations co-occurred in one person.
+    candidate_review_groups = build_candidate_review_groups([] if catalog.multiple_samples else candidates)
 
     payload = {
         "status": "completed",
@@ -274,12 +277,12 @@ def _clinvar_candidate_evidence_view(
     candidates: list[dict[str, Any]],
     *,
     genome_build: str,
+    multiple_samples: bool,
     selected_evidence_groups: list[str],
     population_source: str | None,
     population: str | None,
 ) -> dict[str, Any]:
     matrix = [_clinvar_candidate_matrix_row(candidate, rank=index + 1) for index, candidate in enumerate(candidates)]
-    selected = matrix[0] if matrix else None
     decision_policy = {
         "policy_id": "clinvar_candidate_scan_v1",
         "ranking_order": [
@@ -299,12 +302,13 @@ def _clinvar_candidate_evidence_view(
         task_profile=CLINVAR_CANDIDATE_SCAN,
         query={
             "genome_build": genome_build,
+            **({"sample_call_state": "multiple_samples"} if multiple_samples else {}),
             "selected_evidence_groups": selected_evidence_groups,
             "population_source": population_source,
             "population": population,
         },
         candidate_matrix=matrix,
-        top_observed_candidate=selected,
+        infer_top_observed_candidate=not multiple_samples,
         evidence_policy=decision_policy,
         warnings=warnings,
     )

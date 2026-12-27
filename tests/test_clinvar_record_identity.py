@@ -13,6 +13,7 @@ from genomi.active_genome_index.active_genome_index import (
     create_active_genome_index,
     open_reader,
 )
+from genomi.active_genome_index.source_intake import parse_source
 from genomi.evidence import (
     build_clinvar_annotation_index,
     extract_clinvar_candidates,
@@ -23,6 +24,7 @@ from genomi.evidence import (
 from genomi.evidence.store.clinvar_compaction import bind_installed_clinvar
 from genomi.interfaces.presentation import present_result
 from genomi.runtime.libraries import manager
+from tests import test_multi_intake as multi
 from tests.support.capabilities.external_layers import EvidenceImportTestBase
 
 LOW = "criteria_provided,_single_submitter"
@@ -232,13 +234,107 @@ class ClinVarRecordIdentityTests(EvidenceImportTestBase):
 
     def test_matching_samples_are_not_pooled_as_one_patient(self) -> None:
         self.import_records(assertion(100, "Pathogenic", HIGH, "ONE", "first"))
-        _, reader = self.sample(SITE + "0/1:40:90\t0/1:44:88", samples="FIRST\tSECOND")
+        vcf, reader = self.sample(SITE + "0/1:40:90\t0/1:44:88", samples="FIRST\tSECOND")
+        for match, source in ((match_clinvar_variants, vcf), (match_clinvar_variants_from_active_genome_index, reader)):
+            with self.subTest(matcher=match.__name__):
+                match(source, self.db, self.matches)
+                scan = extract_clinvar_candidates(self.matches)
+                (row,) = scan["candidates_by_evidence_group"][0]["candidates"]
+                self.assertEqual(row["sample_call_state"], "multiple_samples")
+                self.assertEqual({call["sample_index"] for call in row["sample_calls"]}, {0, 1})
+                self.assertIsNone(row["genotype"])
+
+    def test_disjoint_matches_keep_sample_calls_without_a_personal_carrier_summary(self) -> None:
+        info = f"CLNSIG=Pathogenic;CLNREVSTAT={HIGH};GENEINFO=ONE:1;CLNDN=first"
+        self.import_records(
+            f"1\t201\t11\tA\tC\t.\tPASS\t{info}",
+            f"1\t210\t12\tAC\tTT\t.\tPASS\t{info}",
+            f"1\t210\t13\tAC\tGA\t.\tPASS\t{info}",
+        )
+        vcf, reader = self.sample(
+            "1\t201\t.\tA\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:70:99\t0/0:50:80",
+            "1\t210\t.\tAC\tTT,GA\t.\tPASS\t.\tGT:DP:GQ\t0/1:70:99\t0/2:50:80",
+            samples="A\tB",
+        )
+        expected = {"C": (0, "0/1", ["A", "C"]), "TT": (0, "0/1", ["AC", "TT"]), "GA": (1, "0/2", ["AC", "GA"])}
+        for match, source in ((match_clinvar_variants, vcf), (match_clinvar_variants_from_active_genome_index, reader)):
+            with self.subTest(matcher=match.__name__):
+                match(source, self.db, self.matches)
+                pairs = [json.loads(line) for line in self.matches.read_text().splitlines()]
+                self.assertEqual(
+                    {p["sample_variant"]["alt"]: p["match_provenance"].get("locus_issue") for p in pairs},
+                    dict.fromkeys(expected),
+                )
+                scan = extract_clinvar_candidates(self.matches, self.db)
+                public = present_result("clinvar.scan_candidates", scan)
+                self.assertEqual(public["evidence_envelope"]["query_scope"]["sample_call_state"], "multiple_samples")
+                self.assertIsNone(scan["top_observed_candidate"])
+                self.assertEqual(public["candidate_review_groups"]["group_count"], 0)
+                (group,) = public["candidates_by_evidence_group"]
+                self.assertEqual((group["group"], group["selected"]), ("clinvar_p_lp", 3))
+                observed = {}
+                for row in group["candidates"]:
+                    self.assertEqual(row["sample_call_state"], "multiple_samples")
+                    self.assertEqual(row["genotype_support"], "unknown")
+                    self.assertIsNone(row["genotype"])
+                    self.assertIsNone(row["homozygous_alternate"])
+                    (call,) = row["sample_calls"]
+                    observed[row["variant"].split("-")[-1]] = (call["sample_index"], call["genotype"], call["observed_alleles"])
+                self.assertEqual(observed, expected)
+                annotations = build_clinvar_annotation_index(self.matches)["annotations"]
+                for record in [*annotations, *scan["candidate_inventory"]]:
+                    self.assertIsNone(record["variant"]["genotype"])
+                    self.assertEqual(record["match_provenance"]["sample_call_state"], "multiple_samples")
+
+    def test_one_matching_sample_does_not_turn_a_cohort_into_a_personal_scan(self) -> None:
+        self.import_records(assertion(100, "Pathogenic", HIGH, "ONE", "first"))
+        vcf, reader = self.sample(SITE + "0/0:40:90\t1/1:44:88", samples="A\tB")
+        for match, source in ((match_clinvar_variants, vcf), (match_clinvar_variants_from_active_genome_index, reader)):
+            with self.subTest(matcher=match.__name__):
+                match(source, self.db, self.matches)
+                scan = extract_clinvar_candidates(self.matches)
+                (row,) = scan["candidates_by_evidence_group"][0]["candidates"]
+                self.assertEqual(row["sample_call_state"], "multiple_samples")
+                self.assertIsNone(row["genotype"])
+                (call,) = row["sample_calls"]
+                self.assertEqual((call["sample_index"], call["genotype"]), (1, "1/1"))
+
+    def test_combined_one_person_index_keeps_calls_from_different_source_labels(self) -> None:
+        self.import_records(
+            assertion(11, "Pathogenic", HIGH, "ONE", "first"),
+            assertion(12, "Pathogenic", HIGH, "ONE", "first").replace("\t101\t", "\t201\t"),
+        )
+        sources = multi.group(
+            multi.vcf(self.root / "one.vcf", "1 101 . A C . PASS . GT:DP:GQ 0/1:35:90", sample="SAMPLE"),
+            multi.vcf(self.root / "two.vcf", "1 201 . A C . PASS . GT:DP:GQ 0/1:45:80", sample="synthetic"),
+        )
+        reader = multi.opened(parse_source(sources, genome_build="GRCh38", auto_reference_fasta=False))
         match_clinvar_variants_from_active_genome_index(reader, self.db, self.matches)
         scan = extract_clinvar_candidates(self.matches)
+        rows = scan["candidates_by_evidence_group"][0]["candidates"]
+        self.assertEqual([(row["genotype"], row["depth"]) for row in rows], [("0/1", 35), ("0/1", 45)])
+        review = next(g for g in scan["candidate_review_groups"]["groups"] if g["group_type"] == "carrier_relevance")
+        self.assertEqual(review["zygosity_counts"], [["heterozygous", 2]])
+
+    def test_locus_conflict_is_bound_to_the_sample_even_when_both_carry_the_same_alt(self) -> None:
+        self.import_records(assertion(100, "Pathogenic", HIGH, "ONE", "first"))
+        _, reader = self.sample(
+            SITE + "0/1:40:90\t0/1:44:88",
+            SITE + "0/0:40:90\t0/1:44:88",
+            samples="A\tB",
+        )
+        match_clinvar_variants_from_active_genome_index(reader, self.db, self.matches)
+        pairs = [json.loads(line) for line in self.matches.read_text().splitlines()]
+        self.assertEqual(
+            {p["sample_variant"]["sample_index"]: p["match_provenance"].get("locus_issue") for p in pairs},
+            {0: "conflicting_genotypes", 1: None},
+        )
+        scan = extract_clinvar_candidates(self.matches)
         (row,) = scan["candidates_by_evidence_group"][0]["candidates"]
-        self.assertEqual(row["sample_call_state"], "multiple_samples")
-        self.assertEqual({call["sample_index"] for call in row["sample_calls"]}, {0, 1})
-        self.assertIsNone(row["genotype"])
+        self.assertEqual(
+            {call["sample_index"]: call.get("locus_issue") for call in row["sample_calls"]},
+            {0: "conflicting_genotypes", 1: None},
+        )
 
     def test_historical_conflict_terms_filter_like_current_terms_and_preserve_source_labels(self) -> None:
         labels = ("Conflicting_interpretations_of_pathogenicity|protective", "Conflicting_classifications_of_pathogenicity")
