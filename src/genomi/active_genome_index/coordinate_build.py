@@ -32,8 +32,14 @@ class ContigBounds:
                 raise ValueError("Invalid or conflicting VCF contig lengths.")
 
     def exclusion(self, chrom: str, end: int) -> str | None:
-        if end > self._lengths.get(chromosome_key(chrom), end):
+        key = chromosome_key(chrom)
+        length = self._lengths.get(key)
+        if length is not None and end > length:
             return "outside_declared_contig"
+        # hg19 can carry an explicitly declared, older mitochondrial sequence
+        # (NC_001807). Its length does not identify the nuclear assembly.
+        if key == "MT" and self._build == "GRCh37" and length == 16571:
+            return None
         if outside_primary_contig(chrom, end, self._build):
             return "outside_assembly_contig"
         return None

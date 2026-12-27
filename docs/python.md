@@ -179,7 +179,11 @@ at another coordinate. Both `GenotypePanel` and `Callsets`
 reject padded positions they encounter, but an index can miss them entirely.
 They check observed record starts against declared contig lengths and known
 assembly bounds. This does not check the reference sequence or structural
-variant endpoints.
+variant endpoints. The two supported sequence dictionaries use a 16,569-base
+mitochondrial reference. An explicit 16,571-base mitochondrial length on
+GRCh37 uses the declared bound for [legacy UCSC hg19](https://www.genome.ucsc.edu/FAQ/FAQgenes.html).
+Check sequence identity before comparing these records across files.
+Mitochondrial length alone cannot identify the nuclear assembly.
 
 Positions must lie within any explicit start and end. Repeating a request
 selects that position once. A shared iterator in a mapping supplies the
