@@ -1,0 +1,123 @@
+"""Panel dosage must account for the complete reference span of each term."""
+
+import pytest
+
+from genomi.active_genome_index.active_genome_index import (
+    ActiveGenomeIndexNeed,
+    create_active_genome_index,
+    open_reader,
+)
+from tests.test_agi_evidence_bounds import write_vcf
+
+
+def reader_for(tmp_path, *rows):
+    source = write_vcf(
+        tmp_path / "sample.vcf", *rows, header="##contig=<ID=chr1,length=10>"
+    )
+    index = tmp_path / "index.sqlite"
+    create_active_genome_index(source, index)
+    return open_reader(index, need=ActiveGenomeIndexNeed.REFERENCE)
+
+
+def term(pos, effect, other, ref=None):
+    return dict(
+        chrom="1", pos=pos, effect_allele=effect, other_allele=other,
+        reference_allele=ref, variant_index=pos, effect_weight=2,
+    )
+
+
+@pytest.mark.parametrize("ref", [None, "AA"])
+def test_later_anchor_must_fit_even_when_the_score_omits_ref(tmp_path, ref):
+    reader = reader_for(
+        tmp_path,
+        "1 9 . AA GG . PASS . GT:DP:GQ 1:23:60",
+        "chr1 10 . AC GC . PASS . GT:DP:GQ 1:23:60",
+    )
+    for effect, other in [("GG", "AA"), ("AA", "GG")]:
+        (result,) = reader.dosage_for_variants([term(9, effect, other, ref)])
+        assert (result["status"], result["reason"]) == ("excluded", "outside_declared_contig")
+
+
+@pytest.mark.parametrize("gt,status,reason", [
+    ("1", "matched", None),
+    ("0", "excluded", "conflicting_genotype_calls"),
+    (".", "missing", "no_call"),
+])
+def test_multi_base_call_must_agree_with_secondary_anchor(tmp_path, gt, status, reason):
+    reader = reader_for(
+        tmp_path,
+        "1 9 . AA GG . PASS . GT:DP:GQ 1:23:60",
+        f"1 10 . A G . PASS . GT:DP:GQ {gt}:23:60",
+    )
+    forward, reverse = reader.dosage_for_variants([term(9, "GG", "AA"), term(9, "AA", "GG")])
+    for result in (forward, reverse):
+        assert (result["status"], result.get("reason")) == (status, reason)
+    if status == "matched":
+        assert [forward["effect_allele_dosage"], reverse["effect_allele_dosage"]] == [1, 0]
+
+
+@pytest.mark.parametrize("phase_set,expected", [("5", "excluded"), ("6", "matched")])
+def test_overlapping_calls_preserve_their_own_phase_sets(tmp_path, phase_set, expected):
+    reader = reader_for(
+        tmp_path,
+        "1 9 . AA GG . PASS . GT:PS 0|1:5",
+        f"1 10 . A G . PASS . GT:PS 1|0:{phase_set}",
+    )
+    (result,) = reader.dosage_for_variants([term(9, "AA", "GG")])
+    assert result["status"] == expected
+
+
+def test_truncated_span_cannot_supply_a_dosage(tmp_path):
+    reader = reader_for(
+        tmp_path,
+        "1 9 . AA GG . PASS . GT 1",
+        *(["1 10 . A G . PASS . GT 1"] * 500),
+    )
+    (result,) = reader.dosage_for_variants([term(9, "AA", "GG")])
+    assert (result["status"], result["reason"]) == ("missing", "locus_records_truncated")
+
+
+def test_interior_reference_inference_requires_complete_span(tmp_path):
+    reader = reader_for(tmp_path, "1 2 . A <NON_REF> . PASS END=5 GT:DP:GQ 0/0:23:60")
+    full, partial, reverse, point = reader.dosage_for_variants([
+        term(3, "G", "AAA", "AAA"),
+        term(5, "G", "AAA", "AAA"),
+        term(3, "AAA", "G", "AAA"),
+        term(5, "A", "G", "A"),
+    ])
+    assert [full["contribution"], reverse["contribution"], point["contribution"]] == [0, 4, 4]
+    assert (partial["status"], partial["reason"]) == ("missing", "incomplete_reference_interval")
+    assert (partial["record"]["pos"], partial["record"]["end"]) == (2, 5)
+
+
+@pytest.mark.parametrize("row,reason", [
+    ("C G . PASS . GT:DP:GQ 0/0:23:60", "reference_mismatch"),
+    ("A G . PASS . GT:DP:GQ 0/0:0:60", "zero_depth_reference_block"),
+    ("A G . PASS . GT:DP:GQ 0:23:60", "conflicting_genotype_calls"),
+    ("A G . PASS . GT:DP:GQ 0/1:23:60", "overlapping_variant"),
+    ("A G . PASS . GT:DP:GQ 0/0:23:60", None),
+])
+def test_interior_reference_inference_accounts_for_other_observations(tmp_path, row, reason):
+    reader = reader_for(
+        tmp_path,
+        "1 2 . A <NON_REF> . PASS END=5 GT:DP:GQ 0/0:23:60",
+        f"1 4 . {row}",
+    )
+    (result,) = reader.dosage_for_variants([term(3, "AAA", "G", "AAA")])
+    if reason:
+        assert result["reason"] == reason
+    else:
+        assert result["effect_allele_dosage"] == 2
+
+
+def test_outsize_anchors_do_not_block_valid_insertions_in_either_orientation(tmp_path):
+    reader = reader_for(tmp_path, "1 10 . A AGGG . PASS . GT:DP:GQ 1/1:23:60")
+    huge = dict(term(2**63, "G", "A"), chrom="Un_x")
+    low, alt, high, ref, repeated = reader.dosage_for_variants([
+        dict(huge, pos=-(2**63) - 1), term(10, "AGGG", "A"), huge,
+        term(10, "A", "AGGG"), huge,
+    ])
+    assert high == repeated
+    for result in [low, high]:
+        assert (result["status"], result["reason"]) == ("excluded", "invalid_coordinate")
+    assert [alt["effect_allele_dosage"], ref["effect_allele_dosage"]] == [2, 0]

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-import json
 import sqlite3
 from typing import Any
 
@@ -9,13 +8,14 @@ from ..coordinates import chromosome_aliases, chromosome_key
 from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
 from .coordinate_build import ContigBounds
+from .dosage_records import fetch_panel_records, span_anchors
 from .event_masks import CONFLICT, EventMasks
-from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
-from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
+from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps
+from .reference_quality import BlockPolicy, block_policy
 from .primary_reference import PrimaryReference
-from .vcf import alt_is_reference_only, parse_sample
+from .vcf import alt_is_reference_only
 from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
@@ -24,13 +24,6 @@ from .record_kinds import (
 )
 
 JsonObject = dict[str, Any]
-
-_MINIMAL_COLUMNS = (
-    "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, r.depth, "
-    "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort, "
-    "r.genotype_quality, case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) "
-    "then r.sample end as filtered_sample"
-)
 
 
 def dosage_for_variants(
@@ -90,9 +83,16 @@ def _batch(
             results[i] = _excluded(variant, "identical_score_alleles")
             candidates_per_variant.append([])
             continue
+        pos = int(variant["pos"])
+        # Retain out-of-scope records for inspection when SQLite can represent
+        # their anchors. Larger Python integers cannot be bound to a query.
+        if not -(2**63) <= pos < 2**63:
+            reason = bounds.span_exclusion(str(variant["chrom"]), pos, pos)
+            results[i] = _excluded(variant, reason or "invalid_coordinate")
+            candidates_per_variant.append([])
+            continue
         candidates = chromosome_aliases(str(variant["chrom"]))
         candidates_per_variant.append(candidates)
-        pos = int(variant["pos"])
         for candidate in candidates:
             key = (candidate, pos)
             if key in sites_seen:
@@ -106,12 +106,17 @@ def _batch(
                 results[i] = _missing(variant, "no_record_at_locus")
         return [item for item in results if item is not None]
 
-    records_by_key = _bulk_fetch_records(connection, sites)
+    blocks = block_policy(connection)
+    records_by_key = fetch_panel_records(connection, sites, blocks)
 
     for i, variant in enumerate(variants):
         if results[i] is not None:
             continue
         pos = int(variant["pos"])
+        # Either score allele can be REF. Without an explicit reference, use
+        # only the indexed anchor's literal REF, never a long inserted ALT.
+        reference = variant.get("reference_allele")
+        width = len(reference) if reference else 1
         seen_records: set[tuple[int, int]] = set()
         candidate_records: list[JsonObject] = []
         for candidate in candidates_per_variant[i]:
@@ -121,10 +126,17 @@ def _batch(
                     continue
                 seen_records.add(dedupe)
                 candidate_records.append(record)
-        end = pos + max(1, len(variant.get("reference_allele") or "")) - 1
+                if not reference and record["pos"] == pos:
+                    width = max(width, len(record["ref"] or ""))
+        end = pos + width - 1
         if reason := evidence_exclusion(bounds, str(variant["chrom"]), pos, end, candidate_records):
             results[i] = _excluded(variant, reason, record=candidate_records[0] if len(candidate_records) == 1 else None)
             continue
+        if width > 1 and candidate_records:
+            issue = _span_issue(connection, variant, pos, end, candidate_records, bounds, blocks)
+            if issue:
+                results[i] = issue
+                continue
         mask = masks.reason(str(variant["chrom"]), pos, end)
         if mask:
             no_call = next((r for r in candidate_records if r["record_kind"] in (
@@ -218,87 +230,58 @@ def dosage_for_variant(
     )[0]
 
 
-def _bulk_fetch_records(
-    connection: sqlite3.Connection,
-    sites: list[tuple[str, int]],
-) -> dict[tuple[str, int], list[JsonObject]]:
-    connection.execute("drop table if exists _agi_dosage_sites")
-    connection.execute("create temp table _agi_dosage_sites (chrom text not null, pos integer not null)")
-    try:
-        connection.executemany("insert into _agi_dosage_sites(chrom, pos) values (?, ?)", sites)
-
-        records_by_key: dict[tuple[str, int], list[JsonObject]] = {}
-        seen_keys: set[tuple[str, int, int, int]] = set()
-
-        # Drive exact seeks from the panel. SQLite otherwise scans the whole
-        # callset to probe the temporary index even for a handful of sites.
-        blocks = block_policy(connection)
-        point_rows = connection.execute(
-            f"""
-            select {_MINIMAL_COLUMNS}
-            from _agi_dosage_sites s
-            cross join records r on r.chrom = s.chrom and r.pos = s.pos
-            order by r.chrom_sort, r.pos, r.offset, r.sample_index
-            """, {"blocks": blocks.enabled},
-        )
-        for row in point_rows:
-            chrom = str(row["chrom"])
-            pos = int(row["pos"])
-            offset = int(row["offset"])
-            sample_index = int(row["sample_index"] or 0)
-            dedupe_key = (chrom, pos, offset, sample_index)
-            if dedupe_key in seen_keys:
-                continue
-            seen_keys.add(dedupe_key)
-            records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row, blocks))
-
-        # Interior deletions and no-calls both mask reference inference.
-        span_rows = connection.execute(
-            f"""
-            select s.chrom as query_chrom, s.pos as query_pos, {_MINIMAL_COLUMNS}
-            {panel_span_join(connection, "_agi_dosage_sites", len(sites))}
-            order by r.pos desc, r.offset, r.sample_index
-            """, {"blocks": blocks.enabled},
-        )
-        for row in span_rows:
-            query_chrom = str(row["query_chrom"])
-            query_pos = int(row["query_pos"])
-            offset = int(row["offset"])
-            sample_index = int(row["sample_index"] or 0)
-            dedupe_key = (query_chrom, query_pos, offset, sample_index)
-            if dedupe_key in seen_keys:
-                continue
-            seen_keys.add(dedupe_key)
-            records_by_key.setdefault((query_chrom, query_pos), []).append(_row_to_record_dict(row, blocks))
-
-        return records_by_key
-    finally:
-        connection.execute("drop table if exists _agi_dosage_sites")
+def _span_issue(
+    connection: sqlite3.Connection, variant: JsonObject, pos: int, end: int,
+    records: list[JsonObject], bounds: ContigBounds, blocks: BlockPolicy,
+) -> JsonObject | None:
+    """Check additional anchors only for score terms consuming several bases."""
+    chrom = str(variant["chrom"])
+    span = span_anchors(connection, chrom, pos, end, blocks, limit=MAX_LOCUS_RECORDS + 1)
+    if reason := evidence_exclusion(bounds, chrom, pos, end, span):
+        return _excluded(variant, reason)
+    if len(span) > MAX_LOCUS_RECORDS:
+        return _missing(variant, "locus_records_truncated")
+    later = [row for row in span if row["pos"] > pos]
+    for row in later:
+        if row["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
+            return _missing(variant, "no_call", record=row)
+    if later:
+        for sample in {row["sample_index"] for row in records}:
+            overlap = compare_overlaps(span, pos, end, sample)
+            if overlap and overlap.status != AGREE:
+                issue = "conflicting_genotype_calls" if overlap.status == "conflicting_genotypes" else overlap.status
+                return _excluded(variant, issue)
+    for row in records:
+        if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK or row["pos"] >= pos:
+            continue
+        # Only a supplied REF can resolve a multi-base target inside a
+        # block. Its bases cannot fill a gap or overrule another observation.
+        if row["end"] < end:
+            return _missing(variant, "incomplete_reference_interval", record=row)
+        ref = str(variant.get("reference_allele") or "").upper()
+        for other in later:
+            if other["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
+                return _missing(variant, "overlapping_variant", record=other)
+            if not is_passing_call(other["filter"], other["sample"]):
+                return _excluded(variant, "filter_fail", record=other)
+            if issue := _block_issue(other):
+                return _missing(variant, issue, record=other)
+            if len(other["observed_alleles"]) != len(row["observed_alleles"]):
+                return _excluded(variant, "conflicting_genotype_calls")
+            start = other["pos"] - pos
+            shared = other["ref"][:end - other["pos"] + 1].upper()
+            if ref and ref[start:start + len(shared)] != shared:
+                return _missing(variant, "reference_mismatch", record=other)
+    return None
 
 
-def _row_to_record_dict(row: sqlite3.Row, sequencing_blocks: BlockPolicy) -> JsonObject:
-    alt = "" if row["alt"] == "." else str(row["alt"] or "")
-    record = {
-        "chrom": row["chrom"],
-        "pos": int(row["pos"]),
-        "end": int(row["end"]),
-        "ref": row["ref"],
-        "alt": alt,
-        "alts": alt.split(",") if alt else [],
-        "filter": row["filter"],
-        "sample": parse_sample(row["format"], row["filtered_sample"]) if row["filtered_sample"] else None,
-        "format": row["format"],
-        "genotype": row["genotype"],
-        "depth": row["depth"],
-        "genotype_quality": row["genotype_quality"],
-        "record_kind": row["record_kind"],
-        "observed_alleles": _json_list(row["observed_alleles"]),
-        "offset": int(row["offset"]),
-        "sample_index": int(row["sample_index"] or 0),
-    }
-    if sequencing_blocks.applies(row["offset"]) and record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and record["genotype_quality"] == 0:
-        mark_reference_quality(record)
-    return record
+def _block_issue(record: JsonObject) -> str | None:
+    # A block minimum of zero leaves the particular uncovered base unknown.
+    if record["depth"] == 0:
+        return "zero_depth_reference_block"
+    if record["genotype_quality"] == 0 and not record.get("reference_quality_basis"):
+        return "unconfirmed_reference_block"
+    return None
 
 
 def _interior_base(
@@ -396,11 +379,8 @@ def _dosage_from_record(
         return _missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
     if record_is_reference_block and not any(indices):
-        # A block minimum of zero leaves the particular uncovered base unknown.
-        if record["depth"] == 0:
-            return _missing(variant, "zero_depth_reference_block", record=record)
-        if record.get("genotype_quality") == 0 and not record.get("reference_quality_basis"):
-            return _missing(variant, "unconfirmed_reference_block", record=record)
+        if issue := _block_issue(record):
+            return _missing(variant, issue, record=record)
         if ref in {effect, other}:
             return _matched(
                 variant,
@@ -495,13 +475,3 @@ def _nonmatch(status: str, variant: JsonObject, reason: str, *, record: JsonObje
     if record:
         payload["record"] = _sample_record(record)
     return payload
-
-
-def _json_list(value: Any) -> list[str]:
-    if not value:
-        return []
-    try:
-        parsed = json.loads(str(value))
-    except (TypeError, json.JSONDecodeError):
-        return []
-    return [str(item) for item in parsed] if isinstance(parsed, list) else []
