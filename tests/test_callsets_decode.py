@@ -221,3 +221,68 @@ def test_supplied_live_header_cannot_change_during_filtering(text):
 def test_discover_filtered_inputs():
     assert "Callsets.decode" in python_matches("BCF projection")["genomi.Callsets"]
     assert "Callsets.decode" in python_matches("filtered VCF haplotypes")["genomi.Callsets"]
+
+
+def test_decode_many_text_windows_from_a_single_header_iterator():
+    header = HEADER + "\tB"
+    rows = [ROW + "\t1/1"]
+    decode = Callsets.decoder(iter(header.splitlines()), sample="A", genome_build="hg38")
+    for left, right in [(104, 117), (102, 102), (1, 103), (121, 122)]:
+        group = decode(iter(rows), 1, left, right, ref="C", alt="G")
+        expected = Callsets.decode(
+            iter(rows), 1, left, right, ref="C", alt="G", header=header,
+            sample="A", genome_build=BUILD,
+        )
+        assert group == expected
+        group["records"].clear()
+    chosen = decode(rows, "chr1", 102)
+    assert chosen["records"][0]["sample"]["GT"] == "0|2"
+    assert project_haplotypes(chosen, "C").pairs == (("C", "G"),)
+    assert decode([], 1, 102)["coverage_state"] == "in_scope_empty"
+
+
+@pytest.mark.parametrize("when", ["between", "first", "empty", "last"])
+def test_decoder_validates_live_header_at_each_use(when):
+    record = live_record()
+    decode = Callsets.decoder(record.header, genome_build=BUILD, sample="B")
+    group = decode([record], 1, 102)
+    assert group["records"][0]["allele_counts"] == [1, 1]
+    record.samples["B"]["GT"] = (1, 1)
+    assert decode([record], 1, 102)["records"][0]["allele_counts"] == [0, 2]
+    assert group["records"][0]["allele_counts"] == [1, 1]
+
+    def mutate():
+        record.header.add_meta("source", "changed")
+
+    def source():
+        if when == "first":
+            mutate()
+        if when != "empty":
+            yield str(record)
+        if when in ("last", "empty"):
+            mutate()
+
+    if when == "between":
+        mutate()
+    with pytest.raises(ValueError, match="header"):
+        decode(source(), 1, 102)
+
+
+def test_decoder_enforces_source_and_rejects_invalid_windows():
+    with pytest.raises(ValueError, match="sample"):
+        Callsets.decoder(HEADER + "\tB", genome_build=BUILD)
+    with pytest.raises(ValueError):
+        Callsets.decoder(HEADER, genome_build="hg19")
+    with pytest.raises(ValueError, match="header"):
+        Callsets.decoder([], genome_build=BUILD)
+    decode = Callsets.decoder(HEADER, genome_build=BUILD)
+    for rows in ([COLUMNS, ROW], [ROW + "\t0/0"], [live_record()]):
+        with pytest.raises(ValueError, match="header"):
+            decode(rows, 1, 102)
+    for chrom, pos in [("#chr1", 102), ("1\tx", 102), ("", 102), ("1", 0), ("1", 1.5)]:
+        with pytest.raises(ValueError):
+            decode([ROW], chrom, pos)
+    with pytest.raises(ValueError, match="span"):
+        decode([], 1, 102, 102, ref="CT", alt="T")
+    assert decode([ROW], 1, 102)["sample_name"] == "A"
+    assert "Callsets.decoder" in python_matches("reuse header VCF")["genomi.Callsets"]

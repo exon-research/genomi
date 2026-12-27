@@ -3,16 +3,51 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from functools import lru_cache
 from itertools import chain
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..coordinates import chromosome_aliases
+from ..tables import _cell
+from .coordinate_build import ContigBounds
 from .indexed_vcf import vcf_layout, vcf_position
-from .site_table import Site
+from .site_table import Columns, Site, check_site_build
 from .tabix_calls import Selection, observation
 
 if TYPE_CHECKING:
     from pysam import VariantHeader, VariantRecord
+
+
+@lru_cache(maxsize=16)
+def _query_columns(header: tuple[str, ...], build: str) -> Columns:
+    # Only static field names and the normalized build are shared.
+    columns = Columns.parse(header, None, build)
+    check_site_build([], build, columns.names)
+    return columns
+
+
+def query_site(
+    chrom: str | int,
+    pos: int,
+    end: int | None,
+    ref: str | None,
+    alt: str | None,
+    build: str,
+) -> Site:
+    target: dict[str, Any] = {"chrom": chrom, "pos": pos}
+    if end is not None:
+        target["end"] = end
+    if ref is not None or alt is not None:
+        if not ref or not alt:
+            raise ValueError("Supply both genomic REF and ALT.")
+        target.update(ref=ref, alt=alt)
+    cells = [_cell(value) for value in target.values()]
+    if cells[0].startswith("#"):
+        raise ValueError("The first site field cannot start with a comment marker.")
+    site = _query_columns(tuple(target), build).site(cells, 2)
+    if not site.pos:
+        raise ValueError("Supply a chromosome and positive position.")
+    return site
 
 
 def _line(value: str) -> str:
@@ -62,10 +97,8 @@ def _live_lines(
 
 def _stream(
     records: Iterable[str] | Iterable[VariantRecord],
-    header: str | Iterable[str] | VariantHeader | None,
+    supplied: list[str] | None,
 ) -> tuple[list[str], Iterable[str]]:
-    # A caller's iterator can modify a live header even before its first yield.
-    supplied = _header_lines(header) if header is not None else None
     source = iter(records.splitlines() if isinstance(records, str) else records)
     try:
         first = next(source)
@@ -98,14 +131,13 @@ def _stream(
     return lines, _live_lines(chain((first,), source), live, text, len(live.samples))
 
 
-def decode_calls(
-    records: Iterable[str] | Iterable[VariantRecord],
-    site: Site,
-    build: str,
-    sample: str | None,
-    header: str | Iterable[str] | VariantHeader | None,
-) -> dict[str, Any]:
-    lines, source = _stream(records, header)
+class _Layout(NamedTuple):
+    width: int
+    bounds: ContigBounds
+    selection: Selection
+
+
+def _layout(lines: list[str], build: str, sample: str | None) -> _Layout:
     if (
         not lines
         or not lines[-1].startswith("#CHROM\t")
@@ -114,12 +146,17 @@ def decode_calls(
         raise ValueError("Supply one VCF header ending in a #CHROM line.")
     _, names, bounds = vcf_layout(lines, build)
     selection = Selection.select({name: i for i, name in enumerate(names)}, sample)
+    return _Layout(9 + len(names), bounds, selection)
+
+
+def _group(source: Iterable[str], site: Site, layout: _Layout) -> dict[str, Any]:
+    width, bounds, selection = layout
     contigs = chromosome_aliases(site.chrom)
     rows = []
     for raw in source:
         fields = _line(raw).split("\t")
         chrom = fields[0]
-        if len(fields) != 9 + len(names) or chrom.startswith("#"):
+        if len(fields) != width or chrom.startswith("#"):
             raise ValueError("VCF record disagrees with the supplied header.")
         if not chrom or chrom == "." or not chrom.isprintable() or " " in chrom:
             raise ValueError("Expected a placed VCF record with a contig.")
@@ -129,9 +166,58 @@ def decode_calls(
         row = observation(fields, selection, site.pos, site.end)
         if row is not None:
             rows.append(row)
-    # A mutable supplied header can change even when filtering emits only
-    # text or removes every record. Check it after exhausting the source.
-    if header is not None and not isinstance(header, (str, Iterable)):
-        if str(header).splitlines() != lines:
-            raise ValueError("The supplied pysam header changed during decoding.")
     return selection.query_group(bounds, site, rows)
+
+
+def _check_header(header: VariantHeader | None, lines: list[str]) -> None:
+    if header is not None and str(header).splitlines() != lines:
+        raise ValueError("The supplied pysam header changed during decoding.")
+
+
+def decode_calls(
+    records: Iterable[str] | Iterable[VariantRecord],
+    site: Site,
+    build: str,
+    sample: str | None,
+    header: str | Iterable[str] | VariantHeader | None,
+) -> dict[str, Any]:
+    # Snapshot before iteration, including a caller's first yield.
+    supplied = _header_lines(header) if header is not None else None
+    lines, source = _stream(records, supplied)
+    group = _group(source, site, _layout(lines, build, sample))
+    if not isinstance(header, (str, Iterable)):
+        _check_header(header, lines)
+    return group
+
+
+class CallDecoder:
+    """Reuse the layout of one VCF header without holding on to any records."""
+
+    def __init__(
+        self,
+        header: str | Iterable[str] | VariantHeader,
+        build: str,
+        sample: str | None,
+    ) -> None:
+        self._lines = _header_lines(header)
+        self._live = None if isinstance(header, (str, Iterable)) else header
+        self._layout = _layout(self._lines, build, sample)
+        self._build = build
+
+    def __call__(
+        self,
+        records: Iterable[str] | Iterable[VariantRecord],
+        chrom: str | int,
+        pos: int,
+        end: int | None = None,
+        *,
+        ref: str | None = None,
+        alt: str | None = None,
+    ) -> dict[str, Any]:
+        """Decode the supplied data rows for one one-based inclusive window."""
+        site = query_site(chrom, pos, end, ref, alt, self._build)
+        _check_header(self._live, self._lines)
+        _, source = _stream(records, self._lines)
+        group = _group(source, site, self._layout)
+        _check_header(self._live, self._lines)
+        return group

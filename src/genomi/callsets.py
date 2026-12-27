@@ -11,6 +11,7 @@ from weakref import WeakSet
 
 from .active_genome_index.allele_sweep import sweep
 from .active_genome_index.base_calls import Fetch, base_rows, field_names
+from .active_genome_index.call_stream import CallDecoder, decode_calls, query_site
 from .active_genome_index.interval_mask import IntervalMask, read_mask
 from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
 from .active_genome_index.tabix_calls import TabixCalls, query_calls
@@ -46,27 +47,6 @@ def _file_sites(
     with closing(iter(table)) as stream:
         for site in stream:
             yield table.columns.header, site
-
-
-def _query_site(
-    chrom: str | int,
-    pos: int,
-    end: int | None,
-    ref: str | None,
-    alt: str | None,
-    build: str,
-) -> Site:
-    target: dict[str, Any] = {"chrom": chrom, "pos": pos}
-    if end is not None:
-        target["end"] = end
-    if ref is not None or alt is not None:
-        if not ref or not alt:
-            raise ValueError("Supply both genomic REF and ALT.")
-        target.update(ref=ref, alt=alt)
-    _, site = next(_mapped_sites([target], None, build))
-    if not site.pos:
-        raise ValueError("Supply a chromosome and positive position.")
-    return site
 
 
 class Callsets:
@@ -218,7 +198,7 @@ class Callsets:
         can omit long events with implicit spans. Missing calls, absent contigs
         and BED coverage by themselves never establish a genotype.
         """
-        site = _query_site(chrom, pos, end, ref, alt, self.genome_build)
+        site = query_site(chrom, pos, end, ref, alt, self.genome_build)
         return query_calls(self._open(), site)
 
     @staticmethod
@@ -251,11 +231,28 @@ class Callsets:
         together for allele links. No index, BED or quality filtering.
         Empty results describe only the supplied records.
         """
-        from .active_genome_index.call_stream import decode_calls
-
         build = normalize_build(genome_build)
-        site = _query_site(chrom, pos, end, ref, alt, build)
+        site = query_site(chrom, pos, end, ref, alt, build)
         return decode_calls(records, site, build, sample, header)
+
+    @staticmethod
+    def decoder(
+        header: str | Iterable[str] | VariantHeader,
+        *,
+        genome_build: str,
+        sample: str | None = None,
+    ) -> CallDecoder:
+        """Bind a VCF header and sample once for many caller-selected windows.
+
+        decode = Callsets.decoder(vcf.header, genome_build="GRCh38", sample="A")
+        group = decode(records, "1", 101, 120)
+
+        Each call takes data lines or live records and the same coordinates
+        and optional ref, alt as decode(). Text headers are snapshotted.
+        A supplied pysam header must remain unchanged. Drop the decoder
+        when done with this source.
+        """
+        return CallDecoder(header, normalize_build(genome_build), sample)
 
     def iter_alleles(
         self,

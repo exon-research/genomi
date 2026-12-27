@@ -177,6 +177,18 @@ coordinates and optional `ref` and `alt` of `query`. Include upstream records
 that may span the interval. An empty group means no overlap among the
 supplied rows. It provides no evidence about omitted records or callability.
 
+To reuse one sample selection across windows, validate the header once
+with `Callsets.decoder`. Pass just the data rows for each window.
+The decoder retains a copy of text headers. If you pass a live pysam
+header, it also checks for changes on each call. Each group stands alone.
+
+```python
+decode = Callsets.decoder(header, genome_build="GRCh38", sample="A")
+for left, right, records in [(101, 103, rows), (150, 160, [])]:
+    group = decode(records, "1", left, right)
+    print(group["coverage_state"], len(group["records"]))
+```
+
 ## Read a multi-sample VCF into NumPy
 
 ```python
