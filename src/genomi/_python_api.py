@@ -7,10 +7,11 @@ _APIS = {
         "join_sites returns full records. iter_alleles scans ALT observations."
     ),
     "genomi.GenotypePanel": (
-        "Read selected samples and positions in a local multi-sample VCF. "
-        "batches streams genotype, phase, dosage and FORMAT values into NumPy. "
-        "align joins alleles, samples and FORMAT fields across files and flags duplicate positions. "
-        "arrays shares temporary matrices with local programs."
+        "Indexed VCF to NumPy. Use `with genomi.GenotypePanel(path, genome_build=build) as p` and "
+        "`p.batches(chrom, positions=sites)` for genotypes, dosage and FORMAT. "
+        "p.phase_blocks(chrom) links reported copies. "
+        "GenotypePanel.align joins samples and alleles across files, flags duplicates and exposes allele_field for depths. "
+        "p.arrays shares temporary matrices."
     ),
     "genomi.project_haplotypes": (
         "Project local diploid VCF calls onto supplied reference sequence, allowing uncertain phase."

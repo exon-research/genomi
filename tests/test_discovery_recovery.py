@@ -260,7 +260,8 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         result = find("python")
         self.assertEqual(set(result["python_matches"]), names)
         for query, name in (
-            ("NumPy", "GenotypePanel"), ("base_calls", "Callsets"), ("VCF BED", "Callsets"),
+            ("NumPy", "GenotypePanel"), ("phase blocks", "GenotypePanel"), ("allele_field", "GenotypePanel"),
+            ("base_calls", "Callsets"), ("VCF BED", "Callsets"),
             ("project_haplotypes", "project_haplotypes"), ("GenomeTables", "GenomeTables"),
         ):
             with self.subTest(query=query):
