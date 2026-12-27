@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from numbers import Integral
@@ -19,6 +19,30 @@ import numpy as np
 from .genotype_matrix import GenotypeBatch
 
 _SCAN = Callable[[], Iterator[GenotypeBatch]]
+_PHASE_CODES = "Pipe 1, slash 0, omitted first separator -1, padding -2."
+_AXES = {
+    "gt": "records.tsv by samples.tsv by copy. REF 0, ALT indexes 1 and up, missing -1, padding -2.",
+    "phase": f"Same axes as gt. {_PHASE_CODES}",
+    "called": "Record by sample. Complete GT without a non-reference placeholder.",
+    "dosage": "alleles.tsv by samples.tsv. Copies of this ALT, NaN for unresolved GT.",
+}
+
+
+def _requested(matrices: Sequence[str] | None) -> frozenset[str]:
+    if matrices is None:
+        return frozenset(_AXES)
+    if not isinstance(matrices, Sequence) or isinstance(matrices, (str, bytes)):
+        raise ValueError("Supply a sequence of matrix names.")
+    names = tuple(matrices)
+    if (
+        not names
+        or not all(isinstance(name, str) and name in _AXES for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise ValueError(
+            "Choose one or more distinct matrices from gt, phase, called and dosage."
+        )
+    return frozenset(names)
 
 
 @dataclass
@@ -170,11 +194,15 @@ def _dosages(batch: GenotypeBatch, called: np.ndarray, out: _Sink) -> None:
         write(batch.gt[rows], alts[:, None], called[rows])
 
 
-def _matrices(files: _Files, layout: _Layout, samples: int, scan: _SCAN) -> None:
+def _matrices(
+    files: _Files, layout: _Layout, samples: int, scan: _SCAN, selected: frozenset[str]
+) -> None:
     with ExitStack() as stack:
         outputs = {}
         sizes = {}
         for name, dtype, shape in layout.arrays(samples):
+            if name not in selected:
+                continue
             f = stack.enter_context(files.file(name + ".npy"))
             np.lib.format.write_array_header_2_0(
                 f,
@@ -187,18 +215,31 @@ def _matrices(files: _Files, layout: _Layout, samples: int, scan: _SCAN) -> None
         files.require(sum(sizes.values()) - sum(f.tell() for f in outputs.values()))
         if sum(sizes.values()) > shutil.disk_usage(files.directory).free:
             raise OSError("Insufficient free space for the selected panel arrays.")
+        records = alternatives = 0
         for batch in scan():
+            records += len(batch.pos)
+            alternatives += int(batch._allele_count.sum()) - len(batch.pos)
             if batch.gt.max() > layout.largest or batch.gt.shape[2] > layout.copies:
                 raise ValueError("Panel changed between passes.")
-            gt = _padded(batch.gt, layout.copies)
-            outputs["gt"].write(np.ascontiguousarray(gt, dtype=layout.gt_dtype))
-            outputs["phase"].write(
-                np.ascontiguousarray(_padded(batch.phase, layout.copies))
-            )
-            called = batch.called
-            outputs["called"].write(np.ascontiguousarray(called))
-            _dosages(batch, called, outputs["dosage"])
-        if any(f.tell() != sizes[name] for name, f in outputs.items()):
+            if "gt" in outputs:
+                gt = _padded(batch.gt, layout.copies)
+                outputs["gt"].write(np.ascontiguousarray(gt, dtype=layout.gt_dtype))
+            if "phase" in outputs:
+                outputs["phase"].write(
+                    np.ascontiguousarray(_padded(batch.phase, layout.copies))
+                )
+            if "called" in outputs or "dosage" in outputs:
+                called = batch.called
+                if "called" in outputs:
+                    outputs["called"].write(np.ascontiguousarray(called))
+                if "dosage" in outputs:
+                    _dosages(batch, called, outputs["dosage"])
+        # A projection may omit every array on one axis (e.g. only dosage).
+        if (
+            records != layout.records
+            or alternatives != layout.alternatives
+            or any(f.tell() != sizes[name] for name, f in outputs.items())
+        ):
             raise ValueError("Panel dimensions changed between passes.")
 
 
@@ -209,6 +250,7 @@ def panel_arrays(
     workspace: str | os.PathLike[str],
     max_bytes: int,
     selection: dict,
+    matrices: Sequence[str] | None,
 ) -> Iterator[Path]:
     """Keep all rows in scan order. Publish only after both scans and the receipts succeed."""
     if (
@@ -217,24 +259,23 @@ def panel_arrays(
         or max_bytes < 1
     ):
         raise ValueError("max_bytes must be a positive integer.")
+    selected = _requested(matrices)
+    axes = {k: description for k, description in _AXES.items() if k in selected}
+    if "phase" in selected and "gt" not in selected:
+        axes["phase"] = f"records.tsv by samples.tsv by copy. {_PHASE_CODES}"
     with TemporaryDirectory(
         prefix="genomi-", dir=Path(workspace).expanduser().resolve(strict=True)
     ) as root:
         files = _Files(Path(root), int(max_bytes))
         layout = _metadata(files, samples, scan)
-        _matrices(files, layout, len(samples), scan)
+        _matrices(files, layout, len(samples), scan, selected)
         receipt = {
             "selection": selection,
             "records": layout.records,
             "samples": len(samples),
             "alleles": layout.alternatives,
             "files": files.receipts,
-            "axes": {
-                "gt": "records.tsv by samples.tsv by copy. REF 0, ALT indexes 1 and up, missing -1, padding -2.",
-                "phase": "Same axes as gt. Pipe 1, slash 0, omitted first separator -1, padding -2.",
-                "called": "Record by sample. Complete GT without a non-reference placeholder.",
-                "dosage": "alleles.tsv by samples.tsv. Copies of this ALT, NaN for unresolved GT.",
-            },
+            "axes": axes,
             "scope": (
                 "Zero-based rows and columns. One-based POS. No quality filtering. "
                 "format.tsv retains full sample fields for records with additional FORMAT data. "

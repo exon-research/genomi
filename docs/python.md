@@ -60,7 +60,9 @@ from genomi import GenotypePanel
 private_dir = Path("analysis")
 private_dir.mkdir(mode=0o700, exist_ok=True)
 with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
-    with panel.arrays("1", 100, 5000, workspace=private_dir) as folder:
+    with panel.arrays(
+        "1", 100, 5000, workspace=private_dir, matrices=["dosage"]
+    ) as folder:
         data = np.load(folder / "dosage.npy", mmap_mode="r", allow_pickle=False)
         called_samples = np.isfinite(data).sum(axis=1)
         copies = np.nansum(data, axis=1)
@@ -88,6 +90,13 @@ An ALT of `.` contributes a record and no dosage row. Symbolic and spanning
 deletion alleles keep their own indexes. Duplicates stay separate. The
 selection preserves filters and INFO, including original cohort statistics.
 Check sample filters and phase sets before using calls across records.
+
+By default, `arrays()` writes all four matrices. Pass a nonempty list of
+distinct names from `gt`, `phase`, `called` and `dosage` to limit which
+NumPy files are created. The example writes just `dosage.npy`. Every
+selection keeps the TSV tables, including any additional sample fields,
+and a manifest listing the files present. Selecting fewer matrices saves
+space. It does not redact sample information.
 
 The panel is scanned twice to establish the dimensions and then write arrays
 in batches. For a single pass use `batches()`. Array creation limits the total

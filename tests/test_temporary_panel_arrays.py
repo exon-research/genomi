@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import itertools
 import json
 import os
 import stat
@@ -201,3 +202,127 @@ def test_mixed_contig_aliases_match_scan_order(tmp_path):
                 == ["1", "chr1"]
             )
             assert read(p, "dosage").tolist() == [[1], [0]]
+
+
+def test_all_nonempty_matrix_projections_preserve_evidence(source, tmp_path):
+    with GenotypePanel(source, genome_build="GRCh38", samples=["z", "α"]) as panel:
+        with panel.arrays(workspace=tmp_path, batch_size=3) as full:
+            reference = json.loads((full / "manifest.json").read_text())
+            names = ("gt", "phase", "called", "dosage")
+            assert set(reference["axes"]) == set(names)
+            for size in range(1, len(names) + 1):
+                for group in itertools.combinations(reversed(names), size):
+                    with panel.arrays(
+                        workspace=tmp_path, batch_size=1, matrices=group
+                    ) as path:
+                        manifest = json.loads((path / "manifest.json").read_text())
+                        assert set(manifest["axes"]) == set(group)
+                        if "phase" in group and "gt" not in group:
+                            assert "records.tsv" in manifest["axes"]["phase"]
+                        expected = {
+                            key: entry
+                            for key, entry in reference["files"].items()
+                            if key.endswith(".tsv") or key[:-4] in group
+                        }
+                        assert manifest["files"] == expected
+                        assert {f.name for f in path.iterdir()} == {
+                            *expected,
+                            "manifest.json",
+                        }
+                        for file in expected:
+                            assert (path / file).read_bytes() == (
+                                full / file
+                            ).read_bytes()
+                        for field in (
+                            "selection",
+                            "samples",
+                            "alleles",
+                            "records",
+                            "scope",
+                        ):
+                            assert manifest[field] == reference[field]
+                    assert not path.exists()
+
+
+def test_matrix_names_checked_before_reading_any_calls(source, tmp_path, monkeypatch):
+    with GenotypePanel(source, genome_build="GRCh38") as panel:
+        monkeypatch.setattr(panel, "batches", lambda *a, **k: pytest.fail("read"))
+        for value in (
+            [],
+            "gt",
+            b"gt",
+            [["gt"]],
+            [None],
+            ["gt", "gt"],
+            ["gt", "dp"],
+            ["../gt"],
+            ["GT"],
+            {"gt": 1},
+        ):
+            with pytest.raises(ValueError, match="matri"):
+                with panel.arrays(workspace=tmp_path, matrices=value):
+                    pytest.fail("Published invalid data")
+        assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_projected_budget_omits_unrequested_writes_and_computation(
+    source, tmp_path, monkeypatch
+):
+    from genomi.active_genome_index import panel_arrays
+
+    with GenotypePanel(source, genome_build="GRCh38") as panel:
+        with panel.arrays(workspace=tmp_path, matrices=["gt"]) as path:
+            size = sum(f.stat().st_size for f in path.iterdir())
+        with pytest.raises(ValueError, match="max_bytes"):
+            with panel.arrays(workspace=tmp_path, max_bytes=size):
+                pytest.fail("All arrays cannot fit inside a single array budget")
+        monkeypatch.setattr(panel_arrays, "_dosages", lambda *a: pytest.fail("dosage"))
+        with panel.arrays(workspace=tmp_path, matrices=["gt"], max_bytes=size) as path:
+            assert read(path, "gt").shape == (8, 3, 3)
+        with pytest.raises(ValueError, match="max_bytes"):
+            with panel.arrays(workspace=tmp_path, matrices=["gt"], max_bytes=size - 1):
+                pytest.fail("Incomplete manifest")
+        assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_projection_does_not_hide_changed_row_count(tmp_path, monkeypatch):
+    f = indexed(tmp_path, "mono", ["1 1 . T . 42 PASS . GT 0/0"])
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+
+        def scans(*args, **kwargs):
+            yield from next(streams)
+
+        streams = iter((list(panel.batches()), []))
+        monkeypatch.setattr(panel, "batches", scans)
+        with pytest.raises(ValueError, match="dimensions"):
+            with panel.arrays(workspace=tmp_path, matrices=["dosage"]):
+                pytest.fail("Missing record")
+        assert not list(tmp_path.glob("genomi-*"))
+
+
+def test_empty_projection_keeps_declared_axes_and_samples(source, tmp_path):
+    with GenotypePanel(source, genome_build="GRCh38", samples=["z", "α"]) as panel:
+        with panel.arrays(
+            "2", 100, 200, workspace=tmp_path, matrices=["phase", "dosage"]
+        ) as path:
+            assert [row["sample"] for row in rows(path, "samples")] == ["z", "α"]
+            assert not rows(path, "records") and not rows(path, "alleles")
+            assert read(path, "phase").shape == (0, 2, 1)
+            assert read(path, "dosage").shape == (0, 2)
+            assert not (path / "gt.npy").exists()
+        assert not path.exists()
+
+
+def test_projected_gt_still_checks_alternative_count(tmp_path, monkeypatch):
+    f = indexed(tmp_path, "one", ["1 1 . T C 42 PASS . GT 0/1"])
+    g = indexed(tmp_path, "two", ["1 1 . T C,G 42 PASS . GT 0/1"])
+    with (
+        GenotypePanel(f, genome_build="GRCh38") as first,
+        GenotypePanel(g, genome_build="GRCh38") as second,
+    ):
+        streams = iter([first.batches(), second.batches()])
+        monkeypatch.setattr(first, "batches", lambda *a, **k: next(streams))
+        with pytest.raises(ValueError, match="dimensions"):
+            with first.arrays(workspace=tmp_path, matrices=["gt"]):
+                pytest.fail("Alternate count changed between scans")
+        assert not list(tmp_path.glob("genomi-*"))
