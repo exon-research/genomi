@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -59,15 +60,21 @@ class RealPharmCATJarTests(unittest.TestCase):
         )
         parsed = call_operation("genomi.parse_source", {"source": str(vcf), "genome_build": "GRCh38"})
         out = root / "artifacts"
-        result = run_pharmcat(
-            agi_path=parsed["outputs"]["agi_path"],
-            output_dir=out,
-            base_filename="sparse",
-            mode="jar",
-            pharmcat_jar=_REAL_PHARMCAT_JAR,
-            timeout_seconds=600,
-        )
+        caller = root / "caller"
+        caller.mkdir()
+        jar = Path(_REAL_PHARMCAT_JAR).absolute()
+        with chdir(caller):
+            result = run_pharmcat(
+                agi_path=parsed["outputs"]["agi_path"],
+                output_dir="../artifacts",
+                base_filename="sparse",
+                mode="jar",
+                pharmcat_jar=os.path.relpath(jar),
+                timeout_seconds=600,
+            )
         self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["execution"]["version_probe"]["status"], "completed")
+        self.assertEqual(list(caller.iterdir()), [])
         raw = json.loads((out / "sparse.match.json").read_text(encoding="utf-8"))
         missing = {
             (p["chromosome"], p["position"])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from ....active_genome_index.export import export_variants
@@ -212,6 +213,7 @@ def run_pharmcat(
 
     input_preflight = _input_preflight(agi)
     with run_directory(out_dir, dry_run=dry_run) as stage:
+        stage = stage.absolute()
         pharmcat_input = _prepare_pharmcat_input(
             agi_path=agi,
             out_dir=stage,
@@ -291,13 +293,7 @@ def run_pharmcat(
 
         timeout = max(1, min(int(timeout_seconds or 7200), 604800))
         try:
-            completed = subprocess.run(
-                command,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
+            completed = _run_command(command, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             return {
                 **_base_result(status="timeout", agi_path=agi, output_dir=out_dir, base_filename=base),
@@ -433,18 +429,28 @@ def _explicit_pharmcat_unavailable_result(
     }
 
 
+def _run_command(command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    # PharmCAT writes pharmcat.log in its working directory, even with -o.
+    # Keep it separate from both caller files and publishable stage artifacts.
+    with tempfile.TemporaryDirectory(prefix="genomi-pharmcat-") as cwd:
+        env = os.environ.copy()
+        env["PWD"] = cwd
+        # Wrappers may locate dependencies relative to the caller.
+        if "PATH" in env:
+            env["PATH"] = os.pathsep.join(str(Path(entry).absolute()) for entry in os.get_exec_path(env))
+        if env.get("PHARMCAT_JAR"):
+            env["PHARMCAT_JAR"] = str(Path(env["PHARMCAT_JAR"]).expanduser().absolute())
+        return subprocess.run(
+            command, cwd=cwd, env=env, check=False, capture_output=True, text=True, timeout=timeout,
+        )
+
+
 def _version_probe(selected: JsonObject, *, timeout_seconds: int) -> JsonObject:
     command = _version_command(selected)
     if command is None:
         return {"status": "skipped", "reason": "pharmcat executable unavailable"}
     try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=max(1, min(int(timeout_seconds or 15), 120)),
-        )
+        completed = _run_command(command, timeout=max(1, min(int(timeout_seconds or 15), 120)))
     except subprocess.TimeoutExpired as exc:
         return {
             "status": "timeout",
@@ -523,11 +529,11 @@ def _build_command(
     if sample:
         command.extend(["-s", str(sample)])
     if sample_file:
-        command.extend(["-S", str(Path(sample_file).expanduser())])
+        command.extend(["-S", str(Path(sample_file).expanduser().absolute())])
     if sample_metadata:
-        command.extend(["-sm", str(Path(sample_metadata).expanduser())])
+        command.extend(["-sm", str(Path(sample_metadata).expanduser().absolute())])
     if outside_call_file and selected.get("mode") == "jar":
-        command.extend(["-po", str(Path(outside_call_file).expanduser())])
+        command.extend(["-po", str(Path(outside_call_file).expanduser().absolute())])
     if reporter_sources:
         command.extend(["-rs", str(reporter_sources)])
     if research_mode:
@@ -751,11 +757,12 @@ def _pharmcat_run_summary(record_payloads: list[JsonObject], artifacts: JsonObje
 
 
 def _resolve_executable(value: str | Path | None, *, default_name: str) -> str | None:
-    if value:
-        path = Path(value).expanduser()
-        return str(path) if path.exists() else str(value)
-    found = shutil.which(default_name)
-    return found
+    candidate = value or shutil.which(default_name)
+    if not candidate:
+        return None
+    if os.path.dirname(candidate) or (isinstance(candidate, Path) and candidate.exists()):
+        return str(Path(candidate).expanduser().absolute())
+    return str(candidate)  # Bare command names use PATH.
 
 
 def _resolve_jar(value: str | Path | None) -> str | None:
@@ -763,19 +770,20 @@ def _resolve_jar(value: str | Path | None) -> str | None:
     if candidate:
         path = Path(candidate).expanduser()
         if path.exists():
-            return str(path)
+            return str(path.absolute())
     # Fall back to the Genomi-managed install path populated by the
     # `pharmcat` library installer.
     from ....runtime.paths import pharmcat_jar_path  # local import to avoid cycle
 
     managed = pharmcat_jar_path()
-    return str(managed) if managed.exists() else None
+    return str(managed.absolute()) if managed.exists() else None
 
 
 def _redact_command(command: list[str], redactions: dict[Path, str]) -> list[str]:
     hidden: dict[str, str] = {}
     for private_path, placeholder in redactions.items():
         hidden[str(private_path)] = placeholder
+        hidden[str(private_path.absolute())] = placeholder
         hidden[str(private_path.expanduser().resolve(strict=False))] = placeholder
     return [hidden.get(item, item) for item in command]
 

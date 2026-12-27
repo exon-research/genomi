@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,6 +65,63 @@ class PharmCATSelectionTests(unittest.TestCase):
         self.assertEqual(result["record_research_payloads"], [])
         self.assertEqual(result["sample_pgx_matrix"]["row_count"], 0)
         self.assertEqual(result["medication_review_targets"]["target_count"], 0)
+
+    def test_wrappers_use_caller_paths_and_discard_probe_and_run_logs(self):
+        agi = self.parse("Alpha", "0/1")
+        wrapper = self.root / "wrapper"
+        wrapper.write_text(
+            r'''#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+def argument(flag):
+    return Path(sys.argv[sys.argv.index(flag) + 1])
+
+Path("pharmcat.log").write_text("wrapper log")
+print(Path.cwd())
+assert Path(os.environ["PHARMCAT_JAR"]).read_text() == "jar"
+if "-jar" in sys.argv:
+    assert argument("-jar").read_text() == "jar"
+if "--version" in sys.argv:
+    sys.exit(0)
+if "-jar" in sys.argv:
+    assert argument("-po").read_text().startswith("CYP2D6")
+assert (argument("-vcf") if "-jar" in sys.argv else Path(sys.argv[1])).is_file()
+assert argument("-S").read_text() == "Alpha"
+assert argument("-sm").read_text() == "{}"
+(argument("-o") / "pharmcat.report.tsv").write_text("Gene\tSource Diplotype\nVKORC1\tC/T\n")
+''',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o700)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "test-java").symlink_to(wrapper)
+        for folder in (self.root, self.out):
+            (folder / "pharmcat.log").write_text("keep", encoding="utf-8")
+        env = {"PATH": "bin" + os.pathsep + os.environ["PATH"], "PHARMCAT_JAR": "sample.jar"}
+        with chdir(self.root), patch.dict(os.environ, env):
+            Path("sample.jar").write_text("jar", encoding="utf-8")
+            Path("sample ids").write_text("Alpha", encoding="utf-8")
+            Path("metadata.json").write_text("{}", encoding="utf-8")
+            Path("calls.tsv").write_text("CYP2D6\t*1/*4\tIntermediate Metabolizer\t1.0\n", encoding="utf-8")
+            for mode, params in (
+                ("pipeline", {"pipeline_command": "./wrapper"}),
+                ("jar", {"java_command": "test-java", "outside_call_file": "calls.tsv"}),
+            ):
+                with self.subTest(mode=mode):
+                    result = run_pharmcat(
+                        agi_path=os.path.relpath(agi), output_dir="output", base_filename="pharmcat",
+                        mode=mode, sample_file="sample ids", sample_metadata="metadata.json", **params,
+                    )
+                    execution = result["execution"]
+                    self.assertEqual(result["status"], "completed", execution)
+                    self.assertEqual(execution["version_probe"]["status"], "completed")
+                    self.assertEqual(execution["command"].count("[hidden_private_path]"), 3 if mode == "jar" else 2)
+                    for step in (execution["version_probe"], execution):
+                        self.assertFalse(Path(step["stdout_tail"].strip()).exists())
+                    for folder in (self.root, self.out):
+                        self.assertEqual((folder / "pharmcat.log").read_text(encoding="utf-8"), "keep")
 
     def test_explicit_and_automatic_inputs_share_one_identity(self):
         matcher = self.out / "run.match.json"
