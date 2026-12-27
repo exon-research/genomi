@@ -6,6 +6,66 @@ changing the active genome. Only open data you have permission to read.
 For a registered genome, [GenomeTables](architecture-audit/README.md) reads
 the approved snapshot and exports annotation matches and score evidence.
 
+## Compare samples and alleles across VCFs
+
+Open a panel for each file. Use one assembly. Choose samples separately
+per file and verify their identities before comparing shared names.
+
+```python
+from genomi import GenotypePanel
+import numpy as np
+
+with (
+    GenotypePanel("first.vcf.gz", genome_build="GRCh38") as first,
+    GenotypePanel("second.vcf.gz", genome_build="GRCh38") as second,
+):
+    sources = {"a": first, "b": second}
+    for block in GenotypePanel.align(sources, "1"):
+        a, b = block["a"], block["b"]
+        x = a.dosage(shared=True)
+        y = b.dosage(shared=True)
+        comparable = np.isfinite(x) & np.isfinite(y)
+        differences = comparable & (x != y)
+        print(block.shared_samples, block.pos, block.ref, block.alt)
+        print(differences.sum(axis=1), comparable.sum(axis=1))
+```
+
+Each row is a literal REF and individual ALT at an exact POS, in coordinate
+and allele order. ALT order may differ by file. Only A, C, G and T sequences
+participate, ignoring case. Symbolic alleles and reference blocks supply no
+literal ALT rows. Representations must already agree. No strand correction,
+liftover, normalization or quality filtering is performed. There must be at
+most one spelling of the requested contig per file. As with `batches`, use
+one-based inclusive limits and optionally `positions`.
+
+The default `join="inner"` keeps allele keys found in every source.
+Use `join="outer"` for the union. `a.position_count` counts records starting
+at the position, even those with other alleles. `a.match_count` counts records
+matching the exact key. Missing and duplicate matches yield NaN, as do
+unresolved genotypes. `a.dosage()` counts copies of the matched ALT in each
+selected sample. `a.called_ploidy()` gives the corresponding denominators.
+Both use the source's column order unless `shared=True` selects the common
+names in first-panel order. A zero dosage can include other ALTs.
+
+For unique matches, `a.batch` retains original genotype indices, phase,
+FILTER and FORMAT fields in matched row order. It is `None` if there are
+no unique matches. `a.indices` maps these rows to the shared allele axis.
+`a.alt_index` gives the target ALT's one-based index in each original record.
+A record can appear once per matched allele. `a.shared_columns` indexes its
+shared samples. For example, given a nonempty batch, apply a record filter
+to a new mask and compare only equal ploidies when that matters.
+
+```python
+passed = np.zeros(len(block.pos), dtype=bool)
+if a.batch is not None:
+    passed[a.indices] = a.batch.filters == "PASS"
+    phase = a.batch.phase[:, a.shared_columns]
+```
+
+The merge buffers the current position and up to `batch_size` allele rows.
+Only emitted unique matches are decoded into genotype arrays. Use smaller
+batches for wide cohorts.
+
 ## Read a multi-sample VCF into NumPy
 
 ```python

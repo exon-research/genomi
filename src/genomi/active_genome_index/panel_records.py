@@ -4,12 +4,32 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from contextlib import closing
+
 import numpy as np
 
 from .indexed_vcf import IndexedVCF
+from .panel_positions import windows
 
 
-def panel_records(
+def region_records(
+    reader: IndexedVCF,
+    name: str,
+    start: int,
+    stop: int,
+    columns: tuple[int, ...] | None,
+    sites: frozenset[int] | None,
+) -> Iterator[list[str]]:
+    """Stream selected raw records, closing each cursor as its window ends."""
+    if sites is not None and not sites:
+        return
+    regions = ((start, stop),) if sites is None else windows(sites)
+    for left, right in regions:
+        with closing(reader.lines(name, left, right)) as stream:
+            yield from _records(reader, stream, name, left, right, columns, sites)
+
+
+def _records(
     reader: IndexedVCF,
     lines: Iterator[str],
     name: str,

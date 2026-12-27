@@ -13,7 +13,7 @@ Use only files authorized this session. Try `import genomi` and
 - `Callsets.base_calls` joins indexed VCFs, gVCFs and BED masks into flat
   rows for pandas. Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
 - `GenotypePanel.batches` streams multi-sample genotypes into NumPy.
-  `arrays` shares temporary matrices.
+  `align` matches ALTs and sample columns across VCFs. `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
 
 `GenomeTables` reads approved session evidence. Local readers neither

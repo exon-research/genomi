@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from numbers import Integral
 from pathlib import Path
@@ -12,14 +12,21 @@ from weakref import WeakSet
 from .active_genome_index import panel_positions
 from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
+from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned_batches
 from .active_genome_index.panel_arrays import panel_arrays
 from .active_genome_index.panel_positions import Positions
-from .active_genome_index.panel_records import panel_records
+from .active_genome_index.panel_records import region_records
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File
 
 __all__ = ["GenotypePanel"]
+
+
+def _batch_size(value: int) -> int:
+    if not isinstance(value, Integral) or isinstance(value, bool) or value < 1:
+        raise ValueError("batch_size must be a positive integer.")
+    return int(value)
 
 
 class GenotypePanel:
@@ -35,7 +42,8 @@ class GenotypePanel:
     includes every sample. Only supply data you are authorized to read.
     The index and VCF must correspond. Explicitly verify the pair before
     overriding allow_older_index. No approval, registry or network state
-    is read or changed. Use Callsets for cross-file joins and BED masks.
+    is read or changed. Use GenotypePanel.align for shared allele rows and sample
+    columns across cohorts. Callsets handles per-sample overlaps and BED masks.
     """
 
     def __init__(
@@ -117,6 +125,68 @@ class GenotypePanel:
         """Assembly inferred from the header when available."""
         return self._open().header_build
 
+    @staticmethod
+    def align(
+        panels: Mapping[str, GenotypePanel],
+        chrom: str | int,
+        start: int = 1,
+        end: int | None = None,
+        *,
+        positions: Iterable[int] | None = None,
+        join: str = "inner",
+        batch_size: int = 512,
+    ) -> Iterator[PanelAlignment]:
+        """Stream aligned literal ALT rows across two or more open panels.
+
+        with GenotypePanel(a, genome_build="GRCh38") as x, GenotypePanel(b, genome_build="GRCh38") as y:
+            for block in GenotypePanel.align({"x": x, "y": y}, "1"):
+                print(block.pos, block.ref, block.alt, block.shared_samples)
+                print(block["x"].dosage(shared=True), block["y"].dosage(shared=True))
+
+        Match exact POS, REF and individual ALT sequences (ACGT, case insensitive)
+        before decoding GT. Use join="outer" for the union. No normalization,
+        strand flips, filtering, block expansion or missing-to-reference fill.
+        A shared name is an ID match only. Confirm identity before comparing.
+        dosage() keeps each panel's sample order. shared=True selects common IDs
+        in first-panel order. For phase and FILTER use source.batch and
+        source.indices. See help(type(block["x"])) for match counts and indexing.
+        """
+        if (
+            not isinstance(panels, Mapping)
+            or len(panels) < 2
+            or not all(
+                isinstance(k, str) and k.strip() and isinstance(v, GenotypePanel)
+                for k, v in panels.items()
+            )
+        ):
+            raise ValueError("Supply two or more named, open GenotypePanel instances.")
+        inputs = dict(panels)
+        if len({p.genome_build for p in inputs.values()}) != 1:
+            raise ValueError("Panels must use the same genome build.")
+        if join not in ("inner", "outer"):
+            raise ValueError("join must be 'inner' or 'outer'.")
+        if chrom is None:
+            raise ValueError("Provide one chromosome for alignment.")
+        start, stop = panel_positions.region(chrom, start, end)
+        wanted = panel_positions.targets(chrom, start, stop, positions)
+        sites = (
+            None
+            if wanted is None
+            else wanted.get(chromosome_key(str(chrom)), frozenset())
+        )
+        size = _batch_size(batch_size)
+        sources = {
+            k: Source(p._open(), p.samples, p._columns) for k, p in inputs.items()
+        }
+        stream = aligned_batches(
+            sources, str(chrom), start, stop, sites, join == "outer", size
+        )
+        with ExitStack() as stack:
+            for p in inputs.values():
+                p._streams.add(stream)
+                stack.callback(p._streams.discard, stream)
+            yield from stack.enter_context(closing(stream))
+
     def batches(
         self,
         chrom: str | int | None = None,
@@ -160,12 +230,7 @@ class GenotypePanel:
     ) -> Iterator[GenotypeBatch]:
         """Reuse a validated selection without reinterpreting canonical contig keys."""
         reader = self._open()
-        if (
-            not isinstance(batch_size, Integral)
-            or isinstance(batch_size, bool)
-            or batch_size < 1
-        ):
-            raise ValueError("batch_size must be a positive integer.")
+        batch_size = _batch_size(batch_size)
         reader.check()
         names = self.contigs if chrom is None else reader.aliases(str(chrom))
         for name in names:
@@ -174,7 +239,7 @@ class GenotypePanel:
             sites = None if wanted is None else wanted.get(chromosome_key(name))
             if wanted is not None and not sites:
                 continue
-            stream = self._scan(reader, name, start, stop, int(batch_size), sites)
+            stream = self._scan(reader, name, start, stop, batch_size, sites)
             self._streams.add(stream)
             try:
                 yield from stream
@@ -261,17 +326,15 @@ class GenotypePanel:
     ):
         samples = self.samples
         rows = []
-        regions = ((start, stop),) if sites is None else panel_positions.windows(sites)
-        for left, right in regions:
-            with closing(reader.lines(name, left, right)) as stream:
-                for row in panel_records(
-                    reader, stream, name, left, right, self._columns, sites
-                ):
-                    rows.append(row)
-                    if len(rows) == size:
-                        reader.check()
-                        yield genotype_batch(rows, samples)
-                        rows.clear()
+        with closing(
+            region_records(reader, name, start, stop, self._columns, sites)
+        ) as stream:
+            for row in stream:
+                rows.append(row)
+                if len(rows) == size:
+                    reader.check()
+                    yield genotype_batch(rows, samples)
+                    rows.clear()
         if rows:
             reader.check()
             yield genotype_batch(rows, samples)

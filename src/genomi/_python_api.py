@@ -9,6 +9,7 @@ _APIS = {
     "genomi.GenotypePanel": (
         "Read selected samples and positions in a local multi-sample VCF. "
         "batches streams genotype, phase, dosage and FORMAT values into NumPy. "
+        "align joins allele rows and shared sample columns across files. "
         "arrays shares temporary matrices with local programs."
     ),
     "genomi.project_haplotypes": (
