@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Self
 from weakref import WeakSet
 
 from .active_genome_index.allele_sweep import sweep
+from .active_genome_index.base_calls import Fetch, base_rows, field_names
 from .active_genome_index.interval_mask import IntervalMask, read_mask
 from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
 from .active_genome_index.tabix_calls import TabixCalls, query_calls
@@ -53,6 +54,7 @@ class Callsets:
         for record in calls["a"]["records"]:
             print(record["sample"], record["allele_counts"], record["allele_links"])
 
+    base_calls() produces flat SNV and gVCF rows for DataFrames.
     iter_alleles() scans without a target list. join_sites() takes a table
     or Python iterable. query() returns overlapping observations by label.
 
@@ -274,6 +276,60 @@ class Callsets:
         overlaps_only drops sites without records in any callset. Leaving the
         Callsets context releases open input files even for a partial join.
         """
+        with closing(self._joined(sites, columns, overlaps_only)) as rows:
+            for number, header, site, calls in rows:
+                yield {
+                    "site_number": number,
+                    "site": dict(zip(header, site.fields, strict=True)),
+                    "samples": calls,
+                }
+
+    def base_calls(
+        self,
+        sites: File | SiteRows,
+        *,
+        columns: Mapping[str, str] | None = None,
+        reference: Fetch | None = None,
+        fields: Sequence[str] = (),
+    ) -> Iterator[dict[str, Any]]:
+        """Stream flat base observations for points or single REF/ALT SNVs.
+
+        rows = panel.base_calls(sites, reference=fasta.fetch, fields=["DP", "GQ"])
+        frame = pandas.DataFrame.from_records(rows)
+
+        Use join_sites inputs. One row per site, source and overlapping record,
+        including explicit misses. bases preserves GT order, separators and
+        ploidy. Only a single resolved record with target REF and ALT supplies
+        ref_copies, alt_copies and other_copies. Filter on record_count, status,
+        filter, mask_overlap and sample fields yourself. A count is an observed
+        genotype, not a callability or quality decision.
+
+        Provide a matching reference fetch(chrom, start, stop) returning text
+        for a zero-based half-open slice using the site's chromosome spelling.
+        This checks record REF and is needed for gVCF bases beyond the anchor.
+        No substitution of a block anchor, target REF or BED for missing calls.
+        Indels, symbolic calls and ambiguous overlaps need separate review.
+        """
+        names = field_names(fields)
+        if reference is not None and not callable(reference):
+            raise ValueError("Supply a reference fetch function such as fasta.fetch.")
+
+        def project():
+            with closing(self._joined(sites, columns, False)) as rows:
+                for number, _, site, calls in rows:
+                    yield from base_rows(number, site, calls, reference, names)
+
+        # A partially consumed site may still hold another label and an
+        # external reference callback. Stop before either can outlive us.
+        with self._tracked(project()) as stream:
+            yield from stream
+
+    def _joined(
+        self,
+        sites: File | SiteRows,
+        columns: Mapping[str, str] | None,
+        overlaps_only: bool,
+    ):
         readers = self._open()
         mapping = dict(columns) if columns is not None else None
         if mapping is not None and (
@@ -307,8 +363,4 @@ class Callsets:
                 if not overlaps_only or any(
                     group["records"] for group in calls.values()
                 ):
-                    yield {
-                        "site_number": number,
-                        "site": dict(zip(header, site.fields, strict=True)),
-                        "samples": calls,
-                    }
+                    yield number, header, site, calls

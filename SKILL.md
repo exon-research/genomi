@@ -5,8 +5,26 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 # Genomi
 
-Genomi supplies local genome observations and public genetics evidence through MCP.
-Use the smallest investigation that answers the question.
+Genomi supplies local genome observations and public genetics evidence through
+MCP and Python. Use the smallest investigation that answers the question.
+
+## Work with supplied files in Python
+
+When `import genomi` works in the analysis environment, use the local API on
+files authorized in this session. These readers do not select a personal
+genome, read a registered index or grant access to past data.
+
+- `genomi.Callsets` joins indexed VCFs and optional BED masks across samples.
+  `base_calls(sites, reference=fasta.fetch)` yields flat rows for pandas.
+  `join_sites(sites)` keeps the full overlapping records.
+- `genomi.GenotypePanel` streams multi-sample VCFs to NumPy with `batches`
+  or shares temporary arrays with local programs using `arrays`.
+- `genomi.project_haplotypes` projects diploid observations onto reference text.
+
+Read `help(genomi.Callsets)` or the corresponding Python help for examples.
+For a registered sample, `genomi.GenomeTables` reads sites, annotations and
+score evidence from the approved session. A separate Python process does
+not inherit MCP access.
 
 ## Call tools
 
@@ -41,7 +59,7 @@ Check term hits and misses. Expansions and entities are search hints.
   `genomi.describe_context`. Check user, approval, readiness and
   `active_response_profile.guidance`. Recheck after changes. Use one approved
   genome per answer. Profile and default selections supply metadata only.
-- A path supplied in this chat authorizes that file this session. Reuse its
+- A path supplied in this chat authorizes that file this session. For MCP, reuse its
   approved complete Active Genome Index or call `genomi.parse_source` with
   the path and any stated build. A request about "my genome" permits a
   context check. Get explicit current-session approval to search imports

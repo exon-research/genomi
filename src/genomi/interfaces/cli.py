@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .. import __doc__ as package_help
 from .. import __version__
 from ..operations import (
     OperationError,
@@ -55,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="genomi",
+        epilog=package_help,
         description="Agent-facing genomics runtime for local genome analysis and evidence-grounded DNA research.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")

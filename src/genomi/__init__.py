@@ -1,9 +1,12 @@
-"""Genomi for local genome analysis.
+"""Genomi provides genome evidence through MCP and a local Python library.
 
-GenotypePanel streams multi-sample VCFs or shares temporary NumPy arrays.
-Callsets compares indexed VCFs and BED masks directly in Python. GenomeTables
-joins sites and exports annotation and score evidence for one approved genome.
-project_haplotypes applies diploid VCF observations to a supplied reference.
+When `import genomi` works locally, `genomi.Callsets` joins authorized indexed
+VCFs and BED masks. `Callsets.base_calls` streams flat genotype, dosage and
+reference-block rows for pandas.
+`GenotypePanel.batches` reads selected VCF samples and positions into NumPy.
+`project_haplotypes` applies diploid calls to supplied reference sequence.
+These work without a registered genome. `GenomeTables` needs an approved
+genome in its own session. See Python `help` for signatures and examples.
 """
 
 from typing import TYPE_CHECKING

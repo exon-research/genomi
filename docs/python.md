@@ -189,6 +189,52 @@ Finish all reads and close memory maps inside the context. On exit, including
 after an exception, Genomi removes the temporary subdirectory. Do not reuse
 the data outside the authorized session.
 
+## Make a table of observed bases
+
+`Callsets.base_calls` returns ordinary dictionaries. Supply one-based point
+coordinates and optional genomic REF and ALT bases. The site inputs and
+column mappings are the same as for `join_sites` below.
+
+```python
+import pandas as pd
+import pysam
+from genomi import Callsets
+
+sites = [{"chrom": "1", "pos": 125, "ref": "A", "alt": "C"}]
+with pysam.FastaFile("reference.fa") as fasta, Callsets(
+    {"first": "first.vcf.gz", "second": "second.vcf.gz"},
+    beds={"first": "first.bed"},
+    genome_build="GRCh38",
+) as panel:
+    rows = panel.base_calls(sites, reference=fasta.fetch, fields=["DP", "FT"])
+    frame = pd.DataFrame.from_records(rows)
+    print(frame[["site_number", "label", "status", "record_count",
+                 "bases", "alt_copies", "filter", "sample_DP", "sample_FT"]])
+```
+
+Each site and source appears even when the VCF has no record. `site_number`
+starts at one and follows input order. `mask_overlap` describes the target,
+`record_mask_overlap` the record span. A mask alone supplies no bases.
+
+- `literal` means the called alleles map base for base to the requested
+  position. `reference_block` means a complete reference GT covers it.
+  `bases` preserves the original `gt` separator and copy order.
+- An optional `reference(chrom, start, stop)` must return sequence text from
+  the same assembly, using zero-based half-open coordinates and the target
+  chromosome spelling. The callback checks the record anchor and target.
+  Beyond the recorded REF, a block needs this reference to resolve the base.
+  Genomi cannot establish the assembly or index integrity of a callback.
+- `ref_copies`, `alt_copies` and `other_copies` require a single resolved
+  record and both requested alleles. Two overlapping records yield two rows
+  and no aggregate counts, even if their observations agree. Inspect `status`,
+  `coverage_state`, `record_pos`, `record_end`, `record_ref` and `record_alt`.
+  Missing calls, missing reference, conflicting bases and unresolved changes
+  in sequence length remain uncounted. Use `join_sites` for indel targets.
+- No FILTER, depth, genotype quality or sample FT thresholds are applied.
+  `sample_` columns keep the selected FORMAT strings. A field absent from
+  FORMAT is `None`. Explicit dots and omitted trailing values remain `"."` and
+  `""` respectively. Apply a quality policy before interpreting the counts.
+
 ## Compare records across files
 
 ```python
