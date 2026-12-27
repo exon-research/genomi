@@ -6,6 +6,36 @@ changing the active genome. Only open data you have permission to read.
 For a registered genome, [GenomeTables](architecture-audit/README.md) reads
 the approved snapshot and exports annotation matches and score evidence.
 
+## Reuse nearby pysam reads
+
+If you query overlapping regions of a local indexed VCF or BCF many
+times, `VariantWindows` reads nearby records together. Keep your existing
+pysam record logic. Its `fetch` method takes the exact contig name and
+**zero-based, half-open** coordinates, as in `pysam.VariantFile.fetch`.
+
+```python
+from genomi import VariantWindows
+
+with VariantWindows("samples.vcf.gz") as vcf:
+    for start, stop in [(100, 200), (150, 205)]:
+        for row in vcf.fetch("chr1", start, stop):
+            print(row.pos, row.alleles, row.samples[0]["GT"])
+```
+
+You can edit the returned records without affecting a later query.
+Keep their shared header unchanged. Pass a single result stream to
+`Callsets.decode` or `GenotypePanel.decode` to work with observations or
+arrays. Those methods use one-based inclusive positions where required.
+
+Use a matching adjacent `.tbi` or `.csi` file. Results depend on the
+supplied index and pysam's record spans. This reader makes no assembly
+or callability decision. One window stays in memory until the next miss or
+close. Each read expands to whole `window_size` blocks (default 16,384
+bases). Windows over `max_records` (default 2,048) use direct indexed
+queries. Lower this limit for wide rows. Finish iterators promptly because
+open iterators can keep earlier records alive. For sparse or single queries,
+direct pysam access usually needs less work.
+
 ## Compare samples and alleles across VCFs
 
 Open a panel for each file. Use one assembly. Choose samples separately

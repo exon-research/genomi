@@ -9,6 +9,8 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
 
+- `VariantWindows(path).fetch(contig, start, stop)` reuses nearby reads.
+  It returns pysam records and uses zero-based, half-open intervals.
 - `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
   Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
 - `GenotypePanel.batches` streams NumPy genotypes. `GenotypePanel.decode`

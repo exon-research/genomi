@@ -95,7 +95,36 @@ def vcf_position(bounds: ContigBounds, contig: str, field: str) -> int:
     return pos
 
 
-class IndexedVCF:
+class IndexedPair:
+    """Pin a local data file and its unique index for the reader's lifetime."""
+
+    def __init__(self, path: Path, allow_older_index: bool, *, kind: str = "BGZF VCF"):
+        if not isinstance(allow_older_index, bool):
+            raise ValueError("allow_older_index must be boolean.")
+        self.path = path.expanduser().absolute()
+        candidates = [Path(str(self.path) + suffix) for suffix in (".tbi", ".csi")]
+        indexes = [p for p in candidates if p.is_file()]
+        if not self.path.is_file() or len(indexes) != 1:
+            raise ValueError(
+                f"Supply a local {kind} with one adjacent .tbi or .csi index."
+            )
+        self.index = indexes[0]
+        self.version, self.index_version = _version(self.path), _version(self.index)
+        if self.index_version[3] < self.version[3] and not allow_older_index:
+            raise ValueError(
+                "Index is older than its VCF. Rebuild it or verify the pair independently "
+                "before setting allow_older_index=True."
+            )
+
+    def check(self) -> None:
+        if (
+            _version(self.path) != self.version
+            or _version(self.index) != self.index_version
+        ):
+            raise ValueError("The VCF or index changed. Reopen a consistent pair.")
+
+
+class IndexedVCF(IndexedPair):
     """File pairing, assembly, sample metadata and indexed region access."""
 
     def __init__(
@@ -108,20 +137,7 @@ class IndexedVCF:
     ):
         import pysam
 
-        self.path = path.expanduser().absolute()
-        candidates = [Path(str(self.path) + suffix) for suffix in (".tbi", ".csi")]
-        indexes = [p for p in candidates if p.is_file()]
-        if not self.path.is_file() or len(indexes) != 1:
-            raise ValueError(
-                "Supply a local BGZF VCF with one adjacent .tbi or .csi index."
-            )
-        self.index = indexes[0]
-        self.version, self.index_version = _version(self.path), _version(self.index)
-        if self.index_version[3] < self.version[3] and not allow_older_index:
-            raise ValueError(
-                "Index is older than its VCF. Rebuild it or verify the pair independently "
-                "before setting allow_older_index=True."
-            )
+        super().__init__(path, allow_older_index)
         self.reader = stack.enter_context(
             pysam.TabixFile(
                 os.fspath(self.path), index=os.fspath(self.index), encoding="utf-8"
@@ -134,13 +150,6 @@ class IndexedVCF:
         self.contigs = frozenset(self.reader.contigs)
         self._scanning = False
         self.check()
-
-    def check(self) -> None:
-        if (
-            _version(self.path) != self.version
-            or _version(self.index) != self.index_version
-        ):
-            raise ValueError("The VCF or index changed. Reopen a consistent pair.")
 
     def position(self, contig: str, field: str) -> int:
         return vcf_position(self.bounds, contig, field)

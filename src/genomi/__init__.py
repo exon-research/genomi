@@ -11,11 +11,13 @@ if TYPE_CHECKING:
     from .callsets import Callsets
     from .panel import GenotypePanel
     from .tables import GenomeTables
+    from .variant_windows import VariantWindows
 
 __all__ = [
     "Callsets",
     "GenomeTables",
     "GenotypePanel",
+    "VariantWindows",
     "project_haplotypes",
     "__version__",
 ]
@@ -39,6 +41,10 @@ def __getattr__(name: str):
         from .panel import GenotypePanel
 
         return GenotypePanel
+    if name == "VariantWindows":
+        from .variant_windows import VariantWindows
+
+        return VariantWindows
     raise AttributeError(name)
 
 

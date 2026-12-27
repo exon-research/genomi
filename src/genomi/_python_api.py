@@ -1,6 +1,10 @@
 """Discover local Python entry points without importing scientific packages or opening a session."""
 
 _APIS = {
+    "genomi.VariantWindows": (
+        "Reuse nearby VCF or BCF reads. With VariantWindows(path) as v, "
+        "v.fetch(contig, start, stop) returns pysam records on zero-based half-open intervals."
+    ),
     "genomi.Callsets": (
         "Compare local indexed VCFs, gVCFs and BED masks. Callsets.decode reads one sample from VCF lines or pysam records. "
         "query returns overlaps, join_sites keeps records and misses, "
@@ -26,6 +30,10 @@ _APIS = {
 # Expand on demand. Keep a match tied to one supported method, so keywords
 # from unrelated field lists cannot combine into an apparent capability.
 _DETAILS = {
+    "genomi.VariantWindows": (
+        "Repeat overlapping indexed queries with a bounded in-memory cache. "
+        "Each call yields editable pysam VariantRecord copies in source order.",
+    ),
     "genomi.Callsets": (
         "Callsets.decode(records, chrom, pos, end, genome_build=build) takes raw VCF lines and a header "
         "or filtered pysam VariantRecord objects from VCF or BCF. Select one sample for inspection "
