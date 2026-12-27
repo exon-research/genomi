@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .anchor_calls import AnchorCall
@@ -64,6 +65,74 @@ def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
         if len(ps) > 10 or int(ps) > 2**31 - 1:
             return None
     return tuple(("PS", ps, slot) for slot in range(1 + gt.count("|")))
+
+
+def diploid_links(
+    gt: str, sample: dict[str, str]
+) -> Phase | None | Literal["unsupported_phase"]:
+    """Distinguish an independent diploid call from unsupported annotations."""
+    links = phase_links(gt, sample)
+    if sample.get("PSO", "").strip(".,") or (
+        not links
+        and (
+            sample.get("PSL", "").strip(".,")
+            or ("|" in gt and "/" not in gt and sample.get("PS") not in (None, "", "."))
+        )
+    ):
+        return "unsupported_phase"
+    return links
+
+
+def diploid_orientations(phases: Iterable[Phase | None]) -> tuple[list[int], list[int]]:
+    """Return a root row and GT slot offset for each call in one sample and contig.
+
+    A shared label fixes the XOR of two slot orders. Union by size keeps
+    paths short even when a late homozygous call bridges two long PSL chains.
+    Contradictions give offset -1 throughout just that component.
+    """
+    first: dict[Copy, tuple[int, int]] = {}
+    parents: list[int] = []
+    offsets: list[int] = []
+    sizes: list[int] = []
+    conflicts: list[bool] = []
+
+    def root(i: int) -> int:
+        j = parents[i]
+        if i != j:
+            parents[i] = root(j)
+            offsets[i] ^= offsets[j]
+        return parents[i]
+
+    for i, phase in enumerate(phases):
+        parents.append(i)
+        offsets.append(0)
+        sizes.append(1)
+        conflicts.append(False)
+        for slot, name in enumerate(phase or ()):
+            if name is None:
+                continue
+            j, other = first.setdefault(name, (i, slot))
+            if i == j:
+                continue
+            a, b = root(i), root(j)
+            delta = slot ^ other ^ offsets[i] ^ offsets[j]
+            if a == b:
+                conflicts[a] |= bool(delta)
+                continue
+            if sizes[a] > sizes[b]:
+                a, b = b, a
+            parents[a] = b
+            offsets[a] = delta
+            sizes[b] += sizes[a]
+            conflicts[b] |= conflicts[a]
+
+    # Finish compressing paths before replacing any offset with a sentinel.
+    for i in range(len(parents)):
+        root(i)
+    for i, group in enumerate(parents):
+        if conflicts[group]:
+            offsets[i] = -1
+    return parents, offsets
 
 
 def _fits(

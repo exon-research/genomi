@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from ..coordinates import chromosome_key
 from .observations import called_indices
-from .phase_sets import Copy, Phase, phase_links
+from .phase_sets import Phase, diploid_links, diploid_orientations
 
 _BASES = re.compile("[ACGTacgt]+")
 
@@ -64,62 +64,25 @@ def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
     a, b = (alts[i - 1] if i else ref for i in copies)
     if not _BASES.fullmatch(a) or not _BASES.fullmatch(b):
         return "nonliteral_allele"
-    sample = row["sample"]
-    links = phase_links(gt, sample)
-    if sample.get("PSO", "").strip(".,") or (
-        not links
-        and (
-            sample.get("PSL", "").strip(".,")
-            or ("|" in gt and "/" not in gt and sample.get("PS") not in (None, "", "."))
-        )
-    ):
-        return "unsupported_phase"
+    links = diploid_links(gt, row["sample"])
+    if isinstance(links, str):
+        return links
     return _Edit(left, right, (a.upper(), b.upper()), links)
 
 
 def _orientations(edits: list[_Edit]) -> tuple[list[int], list[int], int] | None:
-    # A shared phase label fixes the XOR of two local allele orders. Retain
-    # homozygous vertices too: their two PSL links can connect distant edits.
-    first: dict[Copy, tuple[int, int]] = {}
-    edges: list[list[tuple[int, int]]] = [[] for _ in edits]
-    for i, edit in enumerate(edits):
-        for slot, link in enumerate(edit.links or ()):
-            if link is None:
-                continue
-            j, other = first.setdefault(link, (i, slot))
-            if i != j:
-                edges[i].append((j, slot ^ other))
-                edges[j].append((i, slot ^ other))
-
-    offsets = [-1] * len(edits)
-    flips = [-1] * len(edits)
-    components = 0
-    for root, edit in enumerate(edits):
-        if offsets[root] >= 0:
-            continue
-        offsets[root] = 0
-        todo = [root]
-        # Only heterozygous components affect the sequences. One global
-        # exchange of the two copies gives the same unordered pair.
-        variable = edit.bases[0] != edit.bases[1]
-        members = []
-        while todo:
-            i = todo.pop()
-            members.append(i)
-            for j, delta in edges[i]:
-                parity = offsets[i] ^ delta
-                if offsets[j] == -1:
-                    offsets[j] = parity
-                    variable |= edits[j].bases[0] != edits[j].bases[1]
-                    todo.append(j)
-                elif offsets[j] != parity:
-                    return None
-        if variable:
-            if components:
-                for i in members:
-                    flips[i] = components - 1
-            components += 1
-    return offsets, flips, max(components - 1, 0)
+    groups, offsets = diploid_orientations(edit.links for edit in edits)
+    if -1 in offsets:
+        return None
+    # Only heterozygous components affect the sequences. One global
+    # exchange of the two copies gives the same unordered pair.
+    variables: dict[int, int] = {}
+    flips = []
+    for edit, group in zip(edits, groups, strict=True):
+        if edit.bases[0] != edit.bases[1]:
+            variables.setdefault(group, len(variables) - 1)
+        flips.append(variables.get(group, -1))
+    return offsets, flips, max(len(variables) - 1, 0)
 
 
 def project_haplotypes(

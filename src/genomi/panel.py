@@ -14,6 +14,7 @@ from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
 from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned_batches
 from .active_genome_index.panel_arrays import panel_arrays
+from .active_genome_index.panel_phase import PhaseBlocks, collect_phase_blocks
 from .active_genome_index.panel_positions import Positions
 from .active_genome_index.panel_records import region_records
 from .coordinates import chromosome_key
@@ -230,6 +231,67 @@ class GenotypePanel:
         start, stop = panel_positions.region(chrom, start, end)
         wanted = panel_positions.targets(chrom, start, stop, positions)
         yield from self._batches(chrom, start, stop, batch_size, wanted)
+
+    def phase_blocks(
+        self,
+        chrom: str | int,
+        start: int = 1,
+        end: int | None = None,
+        *,
+        positions: Iterable[int] | None = None,
+        max_calls: int = 1_000_000,
+        batch_size: int = 512,
+    ) -> PhaseBlocks:
+        """Compare reported diploid copies across one contig in a single result.
+
+        import numpy as np
+        p = panel.phase_blocks("1", 100, 5000)
+        for i, j in np.argwhere(p.block >= 0):
+            a, b = p.gt[i, j, :2]
+            if p.offset[i, j]:
+                a, b = b, a
+            print(p.samples[j], p.block[i, j], p.pos[i], a, b)
+
+        Compare the two allele columns only within equal nonnegative block
+        IDs in this result. Check p.block against p.UNLINKED, p.CONFLICT,
+        p.UNSUPPORTED, p.INCOMPLETE and p.NON_DIPLOID for other calls.
+        Source allele indices are local to each row. Inspect p.ref, p.alt,
+        p.filters, p.formats and p.fields("FT", "PS", "PSL") alongside p.gt.
+
+        Uses the inclusive POS selection of batches(). Only selected records
+        can bridge or contradict a block, including homozygotes. Ordered GT
+        without PS or PSL shares an implicit set per sample. A missing value
+        for a declared set gives no such link. Conflicts concern copy order
+        only. No quality filtering, allele reconciliation or inference of
+        physical phase.
+
+        max_calls bounds the selection to that many diploid calls (records
+        times samples). Wider GTs count their padded slots against twice this
+        limit. For larger panels select fewer samples, a region or positions.
+        batch_size affects reading only. Ambiguous contig aliases raise.
+        """
+        if chrom is None:
+            raise ValueError("Provide one chromosome for phase blocks.")
+        if (
+            not isinstance(max_calls, Integral)
+            or isinstance(max_calls, bool)
+            or max_calls < 1
+        ):
+            raise ValueError("max_calls must be a positive integer.")
+        max_calls = int(max_calls)
+        start, stop = panel_positions.region(chrom, start, end)
+        wanted = panel_positions.targets(chrom, start, stop, positions)
+        names = self._open().aliases(str(chrom))
+        if len(names) > 1:
+            raise ValueError(
+                "Multiple contig aliases. Resolve the contig before comparing copies."
+            )
+        samples = self.samples
+        size = min(_batch_size(batch_size), max(1, max_calls // len(samples)))
+        with closing(self._batches(chrom, start, stop, size, wanted)) as stream:
+            return collect_phase_blocks(
+                stream, names[0] if names else str(chrom), samples, max_calls
+            )
 
     def _batches(
         self,
