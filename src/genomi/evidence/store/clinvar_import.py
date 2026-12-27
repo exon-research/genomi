@@ -187,6 +187,7 @@ def _import_clinvar_vcf_unlocked(
             _insert_clinvar_batch(connection, batch)
         if not inserted:
             raise IncompleteClinVarRelease("The ClinVar VCF contains no alleles")
+        _upsert_metadata(connection, "clinvar_imported_alleles", inserted)
         # Rebuild indexes now that all rows are present — one B-tree sort pass
         # is far cheaper than per-row maintenance across 4M+ inserts.
         connection.execute(

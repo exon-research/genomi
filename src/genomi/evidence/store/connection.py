@@ -13,7 +13,7 @@ from ...runtime.sqlite_support import connect_sqlite
 from ..gnomad_dataset import register_frequency_check
 
 from . import clinvar_binding
-from .clinvar_index import require_cached_build
+from .clinvar_index import IncompleteClinVarRelease, require_cached_build
 from .constants import (
     RESEARCH_FINDING_COLUMNS,
     SHARED_EVIDENCE_ALIAS,
@@ -308,6 +308,8 @@ def _clinvar_cache_identity(connection: sqlite3.Connection) -> dict[str, Any]:
     record_count = metadata.get("clinvar_counts", {}).get("alleles")
     if record_count is None:
         record_count = connection.execute("select count(*) from clinvar_variants").fetchone()[0]
+        if record_count != metadata.get("clinvar_imported_alleles", record_count):
+            raise IncompleteClinVarRelease("Stored allele count differs from the ClinVar import.")
     return {
         "source": metadata.get("clinvar_source"),
         **({"source_sha256": metadata["clinvar_source_sha256"]} if "clinvar_source_sha256" in metadata else {}),
@@ -563,7 +565,7 @@ def _clinvar_import_cache(
 
     row = connection.execute("select count(*) as records from clinvar_variants").fetchone()
     inserted = int(row["records"])
-    if inserted == 0:
+    if not inserted or inserted != metadata.get("clinvar_imported_alleles"):
         return None
     upgraded = clinvar_binding.prepare_import(connection, "main", materialize=True)
     return {

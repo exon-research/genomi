@@ -272,6 +272,25 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 result = self.tool(operation, db=str(db))
                 self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
 
+    def test_incomplete_local_rows_cannot_be_reused_as_a_verified_release(self):
+        source = self.library.rename(self.genomi_home / "local.vcf.gz")
+        db = self.genomi_home / "manual.sqlite"
+        import_clinvar_vcf(source, db)
+        query = {"db": str(db), "variation_ids": ["1001"]}
+        self.assertEqual(self.tool(QUERY, **query)["page"]["total"], 1)
+        with connect_sqlite(db) as connection:
+            connection.execute("delete from clinvar_variants where clinvar_id = '1001'")
+            connection.commit()
+        for operation in (QUERY, "clinvar.match_variants", "clinvar.scan_candidates"):
+            with self.subTest(operation=operation):
+                result = self.tool(operation, **(query if operation == QUERY else {"db": str(db)}))
+                self.assertEqual(result["status"], "source_unavailable")
+                self.assertEqual(result["reason"], "incomplete_clinvar_release")
+        with self.assertRaisesRegex(RuntimeError, "force"):
+            import_clinvar_vcf(source, db)
+        import_clinvar_vcf(source, db, force=True)
+        self.assertEqual(self.tool(QUERY, **query)["page"]["total"], 1)
+
     def test_capped_reference_blocks_both_present_and_omitted_records_until_reimport(self):
         source = self.library.rename(self.genomi_home / "local.vcf.gz")
         db = self.genomi_home / "custom.sqlite"

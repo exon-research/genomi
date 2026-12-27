@@ -20,6 +20,7 @@ _IMPORT_KEYS = (
     "clinvar_genome_build", "clinvar_max_records", "clinvar_normalized_sequences",
     "clinvar_gene_index", "clinvar_rsid_index",
 )
+_LOCAL_KEYS = (*_IMPORT_KEYS, "clinvar_imported_alleles")
 _TABLES = {
     "clinvar_variants": (
         "chrom", "pos", "ref", "alt", "genome_build", "clinvar_id", "allele_id",
@@ -71,7 +72,7 @@ def _private_digest(db: sqlite3.Connection) -> bytes:
         quoted = name.replace('"', '""')
         digest.update(name.encode())
         for row in db.execute(f'select * from main."{quoted}" not indexed'):
-            if name == "metadata" and row[0] in (*_IMPORT_KEYS, clinvar_binding.BINDING_KEY):
+            if name == "metadata" and row[0] in (*_LOCAL_KEYS, clinvar_binding.BINDING_KEY):
                 continue
             digest.update(repr(tuple(row)).encode())
             digest.update(b"\n")
@@ -153,7 +154,7 @@ def _switch(
     _drop_linked_shared_views(db)
     for table in _TABLES:
         db.execute(f"delete from main.{table}")
-    db.executemany("delete from main.metadata where key = ?", ((key,) for key in _IMPORT_KEYS))
+    db.executemany("delete from main.metadata where key = ?", ((key,) for key in _LOCAL_KEYS))
     # Commit the retry marker with the switch. A crash after this point
     # leaves a usable binding and no need to repeat the row comparison.
     binding["reclaim_from_bytes"] = before_bytes
