@@ -157,3 +157,28 @@ def test_require_index_and_check_age(source):
     index.unlink()
     with pytest.raises(ValueError, match="index"):
         VariantWindows(source)
+
+
+@pytest.mark.parametrize("csi", [False, True])
+@pytest.mark.parametrize("info", ["SVLEN=16384", "END=16385", "SVLEN=16384;END=16385"])
+def test_symbolic_span_matches_the_index_independent_of_cache_history(
+    tmp_path, csi, info
+):
+    vcf = tmp_path / "sv.vcf"
+    header = HEADER.replace("VCFv4.3", "VCFv4.5").replace(
+        "#CHROM", '##INFO=<ID=SVLEN,Number=A,Type=Integer,Description="Length">\n#CHROM'
+    )
+    vcf.write_text(
+        header
+        + f"chr1\t1\tdel\tA\t<DEL>\t.\tPASS\t{info}\tGT\t0/1\t0/0\n"
+        + "chr1\t100\tsnv\tA\tC\t.\tPASS\t.\tGT\t0/1\t1/1\n"
+    )
+    path = pysam.tabix_index(str(vcf), preset="vcf", csi=csi)
+    query = ("chr1", 16384, 16385)
+    with pysam.VariantFile(path) as src:
+        indexed = list(map(str, src.fetch(*query)))
+    for cap in (1, 100):
+        with VariantWindows(path, max_records=cap) as windows:
+            assert list(map(str, windows.fetch(*query))) == indexed
+            assert len(list(windows.fetch("chr1", 0, 16385))) == 2
+            assert list(map(str, windows.fetch(*query))) == indexed

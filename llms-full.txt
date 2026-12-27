@@ -1684,7 +1684,9 @@ supplied index and pysam's record spans. This reader makes no assembly
 or callability decision. One window stays in memory until the next miss or
 close. Each read expands to whole `window_size` blocks (default 16,384
 bases). Windows over `max_records` (default 2,048) use direct indexed
-queries. Lower this limit for wide rows. Finish iterators promptly because
+queries. A VCF window containing a record whose span differs from its REF
+length also uses direct queries because tabix and pysam may disagree on
+its span. Lower the limit for wide rows. Finish iterators promptly because
 open iterators can keep earlier records alive. For sparse or single queries,
 direct pysam access usually needs less work.
 

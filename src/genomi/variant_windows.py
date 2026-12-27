@@ -67,7 +67,8 @@ class VariantWindows:
 
     Use exact contig names and pysam's zero-based half-open coordinates.
     Each reader retains its most recent aligned window in memory. Densely
-    populated windows exceeding max_records use direct indexed access.
+    populated windows exceeding max_records and VCF windows with spans
+    differing from REF length use direct indexed access.
     Use a smaller limit for very wide records. No on-disk cache is created.
 
     Provide one adjacent .tbi or .csi index. Verify the pair before setting
@@ -156,9 +157,13 @@ class VariantWindows:
         source = self._reader.fetch(contig, left, right)
         rows = list(islice(source, self._limit + 1))
         self._check()
-        window = _Window(
-            contig, left, right, rows if len(rows) <= self._limit else None
+        # Tabix can index a narrower span than pysam derives from a VCF
+        # record (for example SVLEN without END). A broader prefetch must
+        # never add a call that a direct fetch for this interval would miss.
+        direct = len(rows) > self._limit or (
+            self._reader.is_vcf and any(r.rlen != len(r.ref) for r in rows)
         )
+        window = _Window(contig, left, right, None if direct else rows)
         self._window = window
         return window
 
@@ -174,7 +179,7 @@ class VariantWindows:
         if window.rows is not None:
             rows = window.matching(start, stop)
         else:
-            # A dense query may stay open while another iterator advances.
+            # A direct query may stay open while another iterator advances.
             source = self._reader.fetch(contig, start, stop, reopen=True)
             rows = (r for r in source if r.start < stop and r.stop > start)
         for row in rows:
