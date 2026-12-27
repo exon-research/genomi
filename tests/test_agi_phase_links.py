@@ -107,3 +107,82 @@ def test_named_copies_persist_through_projection_and_padding(
     )
     check(reader, 100, conflict)
     check(reader, 200, conflict)
+
+
+@pytest.mark.parametrize(
+    "left,right,conflict",
+    [
+        (("|0/1", "a,."), ("|0/1", "a,."), True),
+        (("|0/1", "a,."), ("1|0", "b,a"), True),
+        (("|0/1", "a,."), ("0|1", "b,a"), False),
+        (("|0/1/1", "a,.,."), ("|0/1/0", "a,.,."), True),
+        (("|0|0/1", "a,b,."), ("|0|0/1", "b,a,."), True),
+        (("|0|0/1", "a,b,."), ("|0|1/0", "b,a,."), False),
+    ],
+)
+def test_all_split_alts_need_room_in_the_same_genotype(
+    read_calls, left, right, conflict
+):
+    # The zero on a split row excludes that ALT from a named copy. Two
+    # distinct names on one record cannot occupy the same remaining slot.
+    rows = [
+        (100, "A", alt, gt, ":PSL", ":" + links)
+        for alt, (gt, links) in zip("CG", (left, right), strict=True)
+    ]
+    reader = read_calls(rows)
+    check(reader, 100, conflict)
+
+
+@pytest.mark.parametrize(
+    "first,second,fmt,labels",
+    [
+        ("0|1", "0|1", ":PS", (":7", ":7")),
+        ("0|1", "1|0", ":PSL", (":a,b", ":b,a")),
+        ("0/1", "1/0", "", ("", "")),
+        ("0|1", "1|0", ":PS", (":7", ":7")),
+    ],
+)
+def test_projected_dosage_cannot_come_from_one_of_two_split_rows(
+    read_calls, first, second, fmt, labels
+):
+    # No record begins at the queried position. The upstream ALT alleles
+    # either conflict or both encode C. Neither can justify just one C.
+    reader = read_calls(
+        [
+            (98, "TGA", "TGC", first, fmt, labels[0]),
+            (98, "TGA", "TAC", second, fmt, labels[1]),
+        ]
+    )
+    result = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert result["support_status"] == "unknown"
+    assert result["sample_observation"]["alt_allele_count"] is None
+    assert result["accepted_report_evidence_classes"] == []
+
+
+def test_compatible_projection_of_a_single_source_anchor(read_calls):
+    reader = read_calls(
+        [
+            (98, "TGA", "TGC", "0|1", ":PSL", ":a,b"),
+            (98, "TGA", "TGC", "1|0", ":PSL", ":b,a"),
+        ]
+    )
+    result = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert result["support_status"] == "supported"
+    assert result["sample_observation"]["alt_allele_count"] == 1
+
+
+@pytest.mark.parametrize("last,conflict", [("|1/0", False), ("|0/1", True)])
+def test_a_shared_copy_cannot_switch_alleles_between_partial_lists(
+    read_calls, last, conflict
+):
+    # Copy t carries C. The co-observed pairs t,s and s,u must each fit
+    # the same diploid genotype. Therefore u must also carry C.
+    reader = read_calls(
+        [
+            (100, "A", "C", "|1/0", ":PSL", ":t,."),
+            (100, "A", "G", "0|0", ":PSL", ":t,s"),
+            (100, "A", "T", "0|0", ":PSL", ":s,u"),
+            (100, "A", "C", last, ":PSL", ":u,."),
+        ]
+    )
+    check(reader, 100, conflict)

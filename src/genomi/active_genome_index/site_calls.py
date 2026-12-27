@@ -15,7 +15,8 @@ from functools import lru_cache
 from typing import Any
 
 from ..coordinates import chromosome_aliases
-from .anchor_calls import AnchorCall, calls_conflict, phase_links
+from .anchor_calls import AnchorCall, calls_conflict
+from .phase_sets import phase_links
 from .overlap_calls import AGREE, site_overlap
 from .event_masks import EventMasks
 from .observations import normalize_allele

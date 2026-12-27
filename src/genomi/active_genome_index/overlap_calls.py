@@ -15,7 +15,8 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
-from .anchor_calls import AnchorCall, Phase, calls_conflict, phase_links, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
+from .phase_sets import Phase, constrained_copies, phase_links
 from .filtering import is_passing_call
 from .observations import called_indices, normalize_allele
 from .record_kinds import is_reference_block_record
@@ -55,12 +56,9 @@ def _phased_copies(
     for call in calls:
         if call.phase == phase and tuple(sorted(call.bases)) == merged:
             return call.bases
-    assigned = {
-        copy: base
-        for call in calls if call.phase
-        for copy, base in zip(call.phase, call.bases, strict=True)
-        if copy is not None and base != call.ref
-    }
+    assigned = constrained_copies(calls, merged)
+    if assigned is None:
+        return None
     known = {i: assigned[key] for i, key in enumerate(phase) if key in assigned}
     remaining = Counter(merged) - Counter(known.values())
     if len(remaining) > 1:
@@ -119,10 +117,9 @@ def _compare(groups: list[list[dict[str, Any]]], left: int, right: int) -> Overl
     return Overlap(AGREE, tuple(calls))
 
 
-def compare_overlaps(
+def _groups(
     records: list[dict[str, Any]], pos: int, end: int, sample: int | None,
-) -> Overlap | None:
-    """Assess independent passing calls on and inside the queried REF span."""
+) -> dict[int, list[dict[str, Any]]]:
     groups = defaultdict(list)
     for row in records:
         if row.get("sample_index") != sample or not is_passing_call(row.get("filter"), row.get("sample")):
@@ -135,6 +132,24 @@ def compare_overlaps(
             if is_reference_block_record(row):
                 row = {**row, "end": row["pos"] + max(1, len(row["ref"] or "")) - 1}
             groups[row["pos"]].append(row)
+    return groups
+
+
+def compare_projection(
+    records: list[dict[str, Any]], pos: int, sample: int | None,
+) -> Overlap | None:
+    """Reconcile split calls even if every record has the same upstream anchor."""
+    groups = _groups(records, pos, pos, sample)
+    if sum(map(len, groups.values())) < 2:
+        return None
+    return _compare(list(groups.values()), pos, pos)
+
+
+def compare_overlaps(
+    records: list[dict[str, Any]], pos: int, end: int, sample: int | None,
+) -> Overlap | None:
+    """Assess independent passing calls on and inside the queried REF span."""
+    groups = _groups(records, pos, end, sample)
     if len(groups) < 2:
         return None
 

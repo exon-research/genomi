@@ -9,7 +9,8 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
 from .allele_depths import allele_depth_evidence
-from .anchor_calls import AnchorCall, calls_conflict, phase_links, reconcile_calls
+from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
+from .phase_sets import phase_links
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -18,7 +19,7 @@ from .array_genotypes import (
     is_array_genotype_record,
 )
 from .event_masks import CONFLICT, EventMasks
-from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, UNRESOLVED, compare_overlaps
+from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, UNRESOLVED, compare_overlaps, compare_projection
 from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
@@ -214,7 +215,7 @@ def resolve_locus_genotype_from_records(
     if overlapping_complex_variants:
         record = preferred_call(overlapping_complex_variants)
         if len(records) > 1 and len(ref) == len(alt) == 1:
-            conflict = _projection_conflict(records, record, pos, ref)
+            conflict = _projection_conflict(records, record, pos)
             if conflict:
                 return conflict
         return _classify_projected_variant_record(
@@ -385,60 +386,32 @@ def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -
 
 
 def _projection_conflict(
-    records: list[dict[str, Any]], selected: dict[str, Any], pos: int, ref: str,
+    records: list[dict[str, Any]], selected: dict[str, Any], pos: int,
 ) -> dict[str, Any] | None:
-    """Independent overlapping substitutions must agree on the whole projected GT."""
-    overlap = compare_overlaps(records, pos, pos, selected.get("sample_index"))
-    if overlap and overlap.status == AGREE:
-        # Multiple anchors may agree only after assembling split rows.
-        # The selected source GT cannot supply that merged observation.
+    """A single source row must support the full projected genotype."""
+    overlap = compare_projection(records, pos, selected.get("sample_index"))
+    if overlap is None:
+        return None
+    if overlap.status == "reference_mismatch":
+        return _reference_mismatch(selected, records)
+    if overlap.status == "conflicting_genotypes":
+        return _conflicting_calls(records, list(overlap.calls))
+    if overlap.status == AGREE:
         bases = _project_genotype_bases_at_locus(
             selected["genotype"], selected["ref"], selected["alts"],
             record_pos=selected["pos"], target_pos=pos,
         )
         if sorted(bases) == sorted(overlap.calls[0].bases):
             return None
-        return _unresolved_complex_projection(
-            selected, records, _site_observation(
-                selected, matched_by="overlapping_variant_projection", allele_bases=[], alt_allele_count=None,
-                reference_call_supported=False, status="complex_projection_unresolved",
-                limitation="overlapping_variant", record_type="complex_projection",
-            ),
-        )
-    if overlap and overlap.status == "conflicting_genotypes":
-        return _conflicting_calls(records, list(overlap.calls))
-    calls = []
-    for row in records:
-        # PASS 0/0 is stored as a reference block. Only the explicit anchor
-        # has a known REF base without an external sequence.
-        anchored_ref = row.get("pos") == pos and is_reference_block_record(row)
-        if (not (row.get("is_variant") or anchored_ref) or row.get("sample_index") != selected.get("sample_index")
-                or not row["pos"] <= pos <= row["end"]
-                or not is_passing_call(row.get("filter"), row.get("sample"))):
-            continue
-        offset = pos - row["pos"]
-        if row["ref"][offset:offset + 1] != ref:
-            return _reference_mismatch(row, records, row["ref"][offset:offset + 1])
-        bases = _project_genotype_bases_at_locus(
-            row["genotype"], row["ref"], row["alts"], record_pos=row["pos"], target_pos=pos
-        )
-        if not bases:
-            return _unresolved_complex_projection(
-                row, records,
-                _site_observation(
-                    row, matched_by="overlapping_variant_projection", allele_bases=[], alt_allele_count=None,
-                    reference_call_supported=False, status="complex_projection_unresolved",
-                    limitation="overlapping_variant", record_type="complex_projection",
-                ),
-            )
-        calls.append(AnchorCall(
-            tuple(bases), ref, tuple(set(bases) - {ref}), phase_links(row["genotype"], row.get("sample") or {})
-        ))
-    if len(calls) > 1 and (
-        len({tuple(sorted(call.bases)) for call in calls}) > 1 or reconcile_calls(calls) is None
-    ):
-        return _conflicting_calls(records, calls)
-    return None
+    # Comparing already sliced rows can conceal inconsistent phases or
+    # collapse two different original alleles to a single observed copy.
+    return _unresolved_complex_projection(
+        selected, records, _site_observation(
+            selected, matched_by="overlapping_variant_projection", allele_bases=[], alt_allele_count=None,
+            reference_call_supported=False, status="complex_projection_unresolved",
+            limitation="overlapping_variant", record_type="complex_projection",
+        ),
+    )
 
 
 def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:

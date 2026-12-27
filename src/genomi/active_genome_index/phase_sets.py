@@ -1,0 +1,184 @@
+"""Local per-copy constraints from VCF phase annotations."""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .anchor_calls import AnchorCall
+
+
+# A PS applies to ordered positions. A PSL names individual copies and has
+# its own namespace. Missing entries carry no alignment between calls.
+Copy = tuple[str, str, int]
+Phase = tuple[Copy | None, ...]
+
+
+def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
+    """Return only copy identities comparable within this sample and contig.
+
+    VCF 4.5 sections GT, PS and PSL. This is a local consistency check.
+    It does not traverse a derivative chromosome or infer phase.
+    """
+    if "|" not in genotype:
+        return None
+    leading = genotype.startswith(("/", "|"))
+    gt = genotype[1:] if leading else genotype
+    ps = sample.get("PS")
+    psl = sample.get("PSL", "")
+    if psl.strip(".,"):
+        names = psl.split(",")
+        # PS and PSL are mutually exclusive. Repeated labels and PSO may
+        # describe a rearrangement rather than matching copies at an anchor.
+        if ps not in (None, "", ".") or sample.get("PSO", ".").strip(".,"):
+            return None
+        signs = [c for c in gt if c in "/|"]
+        if len(names) != 1 + len(signs):
+            return None
+        first = genotype[0] if leading else ("/" if "/" in gt else "|")
+        links = []
+        used = set()
+        for sign, name in zip([first, *signs], names, strict=True):
+            if name in ("", "."):
+                links.append(None)
+                continue
+            if sign != "|" or name in used:
+                return None
+            used.add(name)
+            links.append(("PSL", name, 0))
+        return tuple(links)
+    if "/" in genotype or "|" not in gt:
+        return None
+    if ps is None:
+        # FORMAT with a truncated sample value is different from an
+        # implicit phase set in a record without PS/PSL fields.
+        if "PSL" in sample:
+            return None
+        ps = ""
+    else:
+        value = ps.removeprefix("+")
+        if not value.isascii() or not value.isdecimal():
+            return None
+        ps = value.lstrip("0") or "0"
+        if len(ps) > 10 or int(ps) > 2**31 - 1:
+            return None
+    return tuple(("PS", ps, slot) for slot in range(1 + gt.count("|")))
+
+
+def _fits(
+    copies: frozenset[Copy], options: dict[Copy, set[str]], genotype: tuple[str, ...]
+) -> bool:
+    """Find distinct GT slots for the names that actually occur together.
+
+    An augmenting path can move a previous name to another compatible slot.
+    The matching only tests feasibility. Never expose it as inferred phase.
+    """
+    assigned: dict[int, Copy] = {}
+    for name in sorted(copies, key=lambda x: len(options[x])):
+        queue = deque([name])
+        previous: dict[Copy, tuple[int, Copy]] = {}
+        visited = set()
+        while queue:
+            copy = queue.popleft()
+            for i, allele in enumerate(genotype):
+                if i in visited or allele not in options[copy]:
+                    continue
+                visited.add(i)
+                if i in assigned:
+                    previous[assigned[i]] = (i, copy)
+                    queue.append(assigned[i])
+                    continue
+                # Move the chain of assignments back to the new name.
+                while copy != name:
+                    assigned[i] = copy
+                    i, copy = previous[copy]
+                assigned[i] = name
+                break
+            else:
+                continue
+            break
+        else:
+            return False
+    return True
+
+
+def _consistent(
+    groups: set[frozenset[Copy]],
+    options: dict[Copy, set[str]],
+    genotype: tuple[str, ...],
+) -> bool:
+    """The same name must work in all its records simultaneously."""
+    memberships = defaultdict(list)
+    for group in groups:
+        if not _fits(group, options, genotype):
+            return False
+        for name in group:
+            if len(group) > 1 and len(options[name]) > 1:
+                memberships[name].append(group)
+
+    # A complete PS, an unlinked name or a fixed allele needs no search.
+    # For overlapping partial PSL lists, constrain only their shared names.
+    shared = {key for key, rows in memberships.items() if len(rows) > 1}
+    choices = options.copy()
+
+    def priority(key: Copy) -> tuple[int, int, Copy]:
+        return len(options[key]), -len(memberships[key]), key
+
+    for root in sorted(shared, key=priority):
+        if root not in shared:
+            continue
+        shared.remove(root)
+        # Resolve disconnected sets independently. Visit adjacent names
+        # first so a long chain of two-copy links constrains the next step.
+        component = [root]
+        for key in component:
+            neighbours = set().union(*memberships[key]) & shared
+            shared.difference_update(neighbours)
+            component.extend(sorted(neighbours, key=priority))
+        remaining = [iter(sorted(options[component[0]]))]
+        while remaining:
+            key = component[len(remaining) - 1]
+            base = next(remaining[-1], None)
+            if base is None:
+                choices[key] = options[key]
+                remaining.pop()
+                continue
+            choices[key] = {base}
+            if all(_fits(g, choices, genotype) for g in memberships[key]):
+                if len(remaining) == len(component):
+                    break
+                remaining.append(iter(sorted(options[component[len(remaining)]])))
+        else:
+            return False
+    return True
+
+
+def constrained_copies(
+    calls: list[AnchorCall], genotype: tuple[str, ...]
+) -> dict[Copy, str] | None:
+    """Check the supplied local phase constraints and return only forced alleles.
+
+    A zero on a split row excludes *all* ALTs declared on that row. Several
+    exclusions may leave no place for an ALT even if each dosage is legal.
+    Names in unrelated sets do not imply different copies.
+    """
+    options: dict[Copy, set[str]] = {}
+    groups = set()
+    for call in calls:
+        if not call.phase:
+            continue
+        groups.add(frozenset(k for k in call.phase if k is not None))
+        other = set(genotype).difference(call.alts)
+        for key, base in zip(call.phase, call.bases, strict=True):
+            if key is None:
+                continue
+            values = options.setdefault(key, set(genotype))
+            values.intersection_update(other if base == call.ref else (base,))
+            if not values:
+                return None
+    if not _consistent(groups, options, genotype):
+        return None
+    return {
+        key: next(iter(values)) for key, values in options.items() if len(values) == 1
+    }
