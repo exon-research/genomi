@@ -153,7 +153,9 @@ static PyObject *pack(PyObject *self, PyObject *args) {
     Py_ssize_t cells = b.height * b.width;
     for (int k = 1; k <= b.keys; ++k) {
         if (budget / cells < 4 || b.fields[k].width > (budget / cells - 4) / 8)
-            return PyErr_Format(PyExc_ValueError, "Numeric FORMAT arrays exceed max_bytes.");
+            return PyErr_Format(PyExc_ValueError,
+                                "Numeric FORMAT arrays exceed max_bytes. "
+                                "Reduce batch_size or request fewer fields.");
         budget -= cells * (b.fields[k].width * 8 + 4);
     }
     PyObject *out = PyTuple_New(b.keys * 2);

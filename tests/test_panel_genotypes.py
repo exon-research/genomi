@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from genomi.active_genome_index import genotype_matrix as gm
+from genomi.active_genome_index import numeric_format
 
 
 def record(pos, fmt, data, alt="T,G"):
@@ -135,3 +136,14 @@ def test_buffer_shape_contract_and_projection(monkeypatch):
     np.testing.assert_equal(
         batch.numeric_fields("AD")["AD"].values, [[[7, 6, np.nan], [np.nan, 0, 4]]]
     )
+
+
+def test_numeric_budget_diagnostic_matches_portable_reader(monkeypatch):
+    batch = gm.genotype_batch([record(1, "GT:AD", ["1|0:3,7"], "C")], ("s",))
+    # Two float64 components and a uint32 length need 20 bytes.
+    with pytest.raises(ValueError, match="max_bytes.*batch_size") as observed:
+        batch.numeric_fields("AD", max_bytes=19)
+    monkeypatch.setattr(numeric_format, "_panel_fields", None)
+    with pytest.raises(ValueError, match="max_bytes") as reference:
+        batch.numeric_fields("AD", max_bytes=19)
+    assert str(observed.value) == str(reference.value)
