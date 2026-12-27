@@ -12,7 +12,7 @@ from weakref import WeakSet
 from .active_genome_index.allele_sweep import sweep
 from .active_genome_index.interval_mask import IntervalMask, read_mask
 from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
-from .active_genome_index.tabix_calls import TabixCalls
+from .active_genome_index.tabix_calls import TabixCalls, query_calls
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File, _site_rows
@@ -55,8 +55,9 @@ class Callsets:
     iter_alleles() scans without a target list. join_sites() takes a table
     or Python iterable. query() returns overlapping observations by label.
 
-    Pass samples={"label": "column"} for multi-sample files. For many columns
-    at once, use GenotypePanel.batches instead. Supply only files you
+    Pass samples={"label": "column"} for multi-sample files. Labels sharing a
+    VCF path share one indexed read per region and contig. Use GenotypePanel
+    for rectangular genotype arrays. Supply only files you
     are authorized to read. Each label is independent. No profile, registry,
     network or stored session is consulted or changed. Use GenomeTables for a
     registered genome. Check index provenance before use. Older indexes are
@@ -98,6 +99,7 @@ class Callsets:
             raise RuntimeError("Callsets is already open.")
         with ExitStack() as stack:
             readers = {}
+            sources: dict[Path, TabixCalls] = {}
             masks: dict[Path, IntervalMask] = {}
             for label, path in self._files.items():
                 bed = self._beds.get(label)
@@ -105,14 +107,22 @@ class Callsets:
                     masks[bed] = read_mask(
                         bed.expanduser(), None, genome_build=self.genome_build
                     )
-                readers[label] = TabixCalls(
-                    stack,
-                    path,
-                    self.genome_build,
+                # The adjacent index belongs to this path, even for a symlink.
+                path = path.expanduser().absolute()
+                if path not in sources:
+                    sources[path] = TabixCalls(
+                        stack,
+                        path,
+                        self.genome_build,
+                        allow_older_index=self._allow_older_index,
+                    )
+                reader = sources[path]
+                reader.select(
+                    label,
                     self._samples.get(label),
                     masks[bed] if bed is not None else None,
-                    allow_older_index=self._allow_older_index,
                 )
+                readers[label] = reader
             self._stack = stack.pop_all()
             self._readers = readers
         return self
@@ -133,13 +143,17 @@ class Callsets:
         """Sample and index metadata, including uncompressed BED hashes when supplied."""
         return {
             label: {
-                "sample_name": reader.name,
+                "sample_name": reader.columns[label].name,
                 "genome_build": self.genome_build,
                 "header_build": reader.header_build,
                 "vcf_bytes": reader.version[2],
                 "index_type": reader.index.suffix[1:],
                 "index_older_than_vcf": reader.index_version[3] < reader.version[3],
-                **({"bed_sha256": reader.mask.digest} if reader.mask else {}),
+                **(
+                    {"bed_sha256": mask.digest}
+                    if (mask := reader.columns[label].mask)
+                    else {}
+                ),
             }
             for label, reader in self._open().items()
         }
@@ -175,7 +189,7 @@ class Callsets:
         _, site = next(_mapped_sites([target], None, self.genome_build))
         if not site.pos:
             raise ValueError("Supply a chromosome and positive position.")
-        return {label: reader.query(site) for label, reader in self._open().items()}
+        return query_calls(self._open(), site)
 
     def iter_alleles(
         self,
@@ -206,7 +220,11 @@ class Callsets:
             if start != 1 or end is not None:
                 raise ValueError("Provide a chromosome with coordinate limits.")
             contigs = sorted(
-                {chromosome_key(c) for r in readers.values() for c in r.contigs}
+                {
+                    chromosome_key(c)
+                    for r in dict.fromkeys(readers.values())
+                    for c in r.contigs
+                }
             )
             stop = 2**31 - 1
         else:
@@ -264,11 +282,11 @@ class Callsets:
             if readers is not self._open():
                 raise RuntimeError("Reopen the query in this Callsets context.")
             if site.pos:
-                calls = {label: reader.query(site) for label, reader in readers.items()}
+                calls = query_calls(readers, site)
             else:
                 calls = {
                     label: {
-                        "sample_name": reader.name,
+                        "sample_name": reader.columns[label].name,
                         "records": [],
                         "reason": "missing_coordinates",
                         "coverage_state": "out_of_scope_for_input",

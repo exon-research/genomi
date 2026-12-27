@@ -138,7 +138,8 @@ with Callsets(
 
 - Use one local BGZF VCF and one adjacent `.tbi` or `.csi` per label. To compare
   columns in one VCF, reuse its path and pass `samples={"first": "A", "second": "B"}`.
-  A BED is optional for each label. It describes exactly the intervals supplied.
+  Genomi opens that path once and reads each requested region once per contig.
+  Each label keeps its own sample and optional BED intervals.
 - All coordinates must use the same assembly. Check `panel.inputs` for the selected
   samples and `header_build`. A missing value means the header gave no recognized
   assembly. Genomi rejects conflicting recognized declarations. It does no liftover.

@@ -16,9 +16,9 @@ Key = tuple[int, str, str]
 Matches = dict[str, list[tuple[int, Record]]]
 
 
-def _ordered(reader: TabixCalls, label: str, name: str, start: int, end: int):
+def _ordered(reader: TabixCalls, name: str, start: int, end: int):
     previous = 0
-    for row in reader.rows(name, start, end):
+    for label, row in reader.rows(name, start, end):
         pos = row["pos"]
         if pos < previous:
             raise ValueError(
@@ -68,13 +68,13 @@ def sweep(
     end: int,
     trim: bool,
 ) -> Iterator[Record]:
-    aliases = {label: reader.aliases(chrom) for label, reader in readers.items()}
+    aliases = {
+        reader: reader.aliases(chrom) for reader in dict.fromkeys(readers.values())
+    }
     streams = []
-    for label, reader in readers.items():
+    for reader, names in aliases.items():
         reader.check()
-        streams.extend(
-            _ordered(reader, label, contig, start, end) for contig in aliases[label]
-        )
+        streams.extend(_ordered(reader, contig, start, end) for contig in names)
     for (pos, ref, alt), matches in _groups(streams, start, end, trim):
         if trim:
             _validate_padding(matches)
@@ -83,7 +83,7 @@ def sweep(
         for label, reader in readers.items():
             pairs = matches.get(label, [])
             group = reader.group(
-                chrom, pos, stop, [row for _, row in pairs], aliases[label]
+                label, chrom, pos, stop, [row for _, row in pairs], aliases[reader]
             )
             for record, (ix, row) in zip(group["records"], pairs, strict=True):
                 # The same source record may appear in more than one ALT group.
@@ -101,8 +101,8 @@ def sweep(
             samples[label] = group
         # A consumer can stop after any result. Check even a buffered row
         # after resuming, before returning it from a replaced VCF or index.
-        for reader in readers.values():
+        for reader in aliases:
             reader.check()
         yield {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "samples": samples}
-    for reader in readers.values():
+    for reader in aliases:
         reader.check()
