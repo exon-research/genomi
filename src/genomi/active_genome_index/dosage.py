@@ -8,6 +8,7 @@ from ..coordinates import chromosome_aliases, chromosome_key
 from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
 from .coordinate_build import ContigBounds
+from .dosage_evidence import excluded, matched, missing
 from .dosage_records import fetch_panel_records, span_anchors
 from .event_masks import CONFLICT, EventMasks
 from .filtering import is_passing_call, is_passing_filter
@@ -75,12 +76,12 @@ def _batch(
 
     for i, variant in enumerate(variants):
         if skip_ambiguous_palindromic and variant.get("palindromic") and not variant.get("harmonized"):
-            results[i] = _excluded(variant, "ambiguous_palindromic_unharmonized")
+            results[i] = excluded(variant, "ambiguous_palindromic_unharmonized")
             candidates_per_variant.append([])
             continue
         other = variant.get("other_allele")
         if other and str(other).upper() == str(variant["effect_allele"]).upper():
-            results[i] = _excluded(variant, "identical_score_alleles")
+            results[i] = excluded(variant, "identical_score_alleles")
             candidates_per_variant.append([])
             continue
         pos = int(variant["pos"])
@@ -88,7 +89,7 @@ def _batch(
         # their anchors. Larger Python integers cannot be bound to a query.
         if not -(2**63) <= pos < 2**63:
             reason = bounds.span_exclusion(str(variant["chrom"]), pos, pos)
-            results[i] = _excluded(variant, reason or "invalid_coordinate")
+            results[i] = excluded(variant, reason or "invalid_coordinate")
             candidates_per_variant.append([])
             continue
         candidates = chromosome_aliases(str(variant["chrom"]))
@@ -103,7 +104,7 @@ def _batch(
     if not sites:
         for i, variant in enumerate(variants):
             if results[i] is None:
-                results[i] = _missing(variant, "no_record_at_locus")
+                results[i] = missing(variant, "no_record_at_locus")
         return [item for item in results if item is not None]
 
     blocks = block_policy(connection)
@@ -130,7 +131,7 @@ def _batch(
                     width = max(width, len(record["ref"] or ""))
         end = pos + width - 1
         if reason := evidence_exclusion(bounds, str(variant["chrom"]), pos, end, candidate_records):
-            results[i] = _excluded(variant, reason, record=candidate_records[0] if len(candidate_records) == 1 else None)
+            results[i] = excluded(variant, reason, record=candidate_records[0] if len(candidate_records) == 1 else None)
             continue
         if width > 1 and candidate_records:
             issue = _span_issue(connection, variant, pos, end, candidate_records, bounds, blocks)
@@ -143,10 +144,10 @@ def _batch(
                 RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL
             )), None)
             if no_call:
-                results[i] = _missing(variant, "no_call", record=no_call)
+                results[i] = missing(variant, "no_call", record=no_call)
                 continue
             if mask == CONFLICT:
-                results[i] = _excluded(variant, mask)
+                results[i] = excluded(variant, mask)
                 continue
             alleles = {str(variant.get(k) or "").upper() for k in ("effect_allele", "other_allele")}
             if not any(
@@ -154,10 +155,10 @@ def _batch(
                 any(base != r["ref"] and base in alleles for base in r["observed_alleles"])
                 for r in candidate_records
             ):
-                results[i] = _missing(variant, mask)
+                results[i] = missing(variant, mask)
                 continue
         if not candidate_records:
-            results[i] = _missing(variant, "no_record_at_locus")
+            results[i] = missing(variant, "no_record_at_locus")
             continue
         results[i] = _resolve_dosage(candidate_records, variant, bases)
 
@@ -186,9 +187,9 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
     for record in records:
         kind = record["record_kind"]
         if kind in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
-            return _missing(variant, "no_call", record=record)
+            return missing(variant, "no_call", record=record)
         if record["pos"] != int(variant["pos"]) and kind != RECORD_KIND_REFERENCE_BLOCK:
-            return _missing(variant, "overlapping_variant", record=record)
+            return missing(variant, "overlapping_variant", record=record)
         resolved = _dosage_from_record(record, variant, bases)
         if resolved["status"] == "excluded":
             return resolved
@@ -203,7 +204,7 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
             )
             if ((ref and reference and ref != reference)
                     or (observed is not None and observed != alleles)):
-                return _excluded(variant, "conflicting_genotype_calls")
+                return excluded(variant, "conflicting_genotype_calls")
             reference = ref or reference
             observed = alleles
         if match is None:
@@ -213,8 +214,8 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
         # Preserve that uncertainty until both calls can be compared.
         if gap["reason"] in {"unresolved_reference_base", "unconfirmed_reference_block", "zero_depth_reference_block"}:
             return gap
-        return _excluded(variant, "conflicting_genotype_calls")
-    return match or gap or _missing(variant, "alleles_not_observed_at_locus")
+        return excluded(variant, "conflicting_genotype_calls")
+    return match or gap or missing(variant, "alleles_not_observed_at_locus")
 
 
 def dosage_for_variant(
@@ -238,40 +239,52 @@ def _span_issue(
     chrom = str(variant["chrom"])
     span = span_anchors(connection, chrom, pos, end, blocks, limit=MAX_LOCUS_RECORDS + 1)
     if reason := evidence_exclusion(bounds, chrom, pos, end, span):
-        return _excluded(variant, reason)
+        return excluded(variant, reason)
     if len(span) > MAX_LOCUS_RECORDS:
-        return _missing(variant, "locus_records_truncated")
+        return missing(variant, "locus_records_truncated")
     later = [row for row in span if row["pos"] > pos]
     for row in later:
         if row["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
-            return _missing(variant, "no_call", record=row)
+            return missing(variant, "no_call", record=row)
     if later:
         for sample in {row["sample_index"] for row in records}:
             overlap = compare_overlaps(span, pos, end, sample)
             if overlap and overlap.status != AGREE:
                 issue = "conflicting_genotype_calls" if overlap.status == "conflicting_genotypes" else overlap.status
-                return _excluded(variant, issue)
-    for row in records:
+                return excluded(variant, issue)
+    for i, row in enumerate(records):
         if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK or row["pos"] >= pos:
             continue
         # Only a supplied REF can resolve a multi-base target inside a
         # block. Its bases cannot fill a gap or overrule another observation.
-        if row["end"] < end:
-            return _missing(variant, "incomplete_reference_interval", record=row)
+        covered = row["end"]
+        support = []
         ref = str(variant.get("reference_allele") or "").upper()
-        for other in later:
+        for other in sorted(later, key=lambda x: x["pos"]):
+            if other["sample_index"] != row["sample_index"]:
+                continue
+            if other["pos"] > covered + 1:
+                break
             if other["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
-                return _missing(variant, "overlapping_variant", record=other)
+                return missing(variant, "overlapping_variant", record=other)
             if not is_passing_call(other["filter"], other["sample"]):
-                return _excluded(variant, "filter_fail", record=other)
+                return excluded(variant, "filter_fail", record=other)
             if issue := _block_issue(other):
-                return _missing(variant, issue, record=other)
+                return missing(variant, issue, record=other)
             if len(other["observed_alleles"]) != len(row["observed_alleles"]):
-                return _excluded(variant, "conflicting_genotype_calls")
+                return excluded(variant, "conflicting_genotype_calls")
             start = other["pos"] - pos
             shared = other["ref"][:end - other["pos"] + 1].upper()
             if ref and ref[start:start + len(shared)] != shared:
-                return _missing(variant, "reference_mismatch", record=other)
+                return missing(variant, "reference_mismatch", record=other)
+            if covered < end and other["end"] > covered:
+                covered = other["end"]
+                support.append(other)
+        if covered < end:
+            return missing(variant, "incomplete_reference_interval", record=row)
+        if support:
+            # Never alter the batch's shared row or lend evidence to another term.
+            records[i] = {**row, "additional_reference_records": support}
     return None
 
 
@@ -317,9 +330,9 @@ def _dosage_from_record(
     genotype = str(record.get("genotype") or "")
     if is_array_genotype_record(record):
         if record.get("record_kind") == RECORD_KIND_ARRAY_NO_CALL:
-            return _missing(variant, "no_call", record=record)
+            return missing(variant, "no_call", record=record)
         if not is_passing_filter(record.get("filter")):
-            return _excluded(variant, "filter_fail", record=record)
+            return excluded(variant, "filter_fail", record=record)
         effect = str(variant["effect_allele"]).upper()
         other = str(variant.get("other_allele") or "").upper()
         allowed = [effect, other] if other else None
@@ -334,8 +347,8 @@ def _dosage_from_record(
                 reason = "effect_allele_not_supported_by_array_genotype"
             elif reason == "missing_genotype":
                 reason = "no_call"
-            return _missing(variant, reason, record=record)
-        return _matched(
+            return missing(variant, reason, record=record)
+        return matched(
             variant,
             effect_allele_dosage=float(array_dosage["dosage"]),
             ploidy=int(array_dosage["ploidy"]),
@@ -343,25 +356,25 @@ def _dosage_from_record(
             match_type="consumer_array_letter_count",
         )
     if not is_passing_filter(record.get("filter")):
-        return _excluded(variant, "filter_fail", record=record)
+        return excluded(variant, "filter_fail", record=record)
     if not is_passing_call(record["filter"], record["sample"]):
-        return _excluded(variant, "genotype_filter_fail", record=record)
+        return excluded(variant, "genotype_filter_fail", record=record)
     if not genotype or "." in genotype:
-        return _missing(variant, "missing_genotype", record=record)
+        return missing(variant, "missing_genotype", record=record)
     effect = str(variant["effect_allele"]).upper()
     other = str(variant.get("other_allele") or "").upper()
     record_is_reference_block = record.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
     if not record_is_reference_block and record["depth"] == 0:
-        return _missing(variant, "zero_depth_variant_call", record=record)
+        return missing(variant, "zero_depth_variant_call", record=record)
     variant_ref = str(variant.get("reference_allele") or "").upper()
     ref = str(record.get("ref") or "").upper()
     if int(record["pos"]) != int(variant["pos"]):
         if not record_is_reference_block:
-            return _missing(variant, "unresolved_reference_base", record=record)
+            return missing(variant, "unresolved_reference_base", record=record)
         if bases is not None:
             ref, issue = _interior_base(record, int(variant["pos"]), bases, effect, other)
             if issue or (variant_ref and variant_ref != ref):
-                return _missing(variant, issue or "reference_mismatch", record=record)
+                return missing(variant, issue or "reference_mismatch", record=record)
             # Never overwrite the record's own REF, or leak a resolved base to
             # a second score term that refers to another position in this block.
             record = {**record, "reference_base": ref, "reference_base_source": "verified_fasta"}
@@ -371,24 +384,24 @@ def _dosage_from_record(
             offset = int(variant["pos"]) - int(record["pos"])
             shared = ref[offset:offset + len(variant_ref)]
             if not variant_ref.startswith(shared):
-                return _missing(variant, "reference_mismatch", record=record)
+                return missing(variant, "reference_mismatch", record=record)
             ref = variant_ref
         else:
-            return _missing(variant, "unresolved_reference_base", record=record)
+            return missing(variant, "unresolved_reference_base", record=record)
     elif bases is not None and bases[record["pos"] - 1:record["pos"] - 1 + len(ref)] != ref.encode():
-        return _missing(variant, "reference_mismatch", record=record)
+        return missing(variant, "reference_mismatch", record=record)
     elif variant_ref and variant_ref != ref:
-        return _missing(variant, "reference_mismatch", record=record)
+        return missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
     indices = called_indices(genotype, alts)
     if not indices:
-        return _missing(variant, "unparseable_genotype", record=record)
+        return missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
     if record_is_reference_block and not any(indices):
         if issue := _block_issue(record):
-            return _missing(variant, issue, record=record)
+            return missing(variant, issue, record=record)
         if ref in {effect, other}:
-            return _matched(
+            return matched(
                 variant,
                 effect_allele_dosage=float(len(indices) if effect == ref else 0),
                 ploidy=len(indices),
@@ -399,85 +412,17 @@ def _dosage_from_record(
     other_in_record = other and other in {ref, *alts}
     if other:
         if not other_in_record:
-            return _missing(variant, "other_allele_not_in_record", record=record)
+            return missing(variant, "other_allele_not_in_record", record=record)
         score_alleles = {effect, other}
         if any(allele not in score_alleles for allele in allele_bases):
-            return _missing(variant, "genotype_allele_outside_score_alleles", record=record)
+            return missing(variant, "genotype_allele_outside_score_alleles", record=record)
     elif not effect_in_record:
-        return _missing(variant, "effect_allele_not_in_record", record=record)
+        return missing(variant, "effect_allele_not_in_record", record=record)
     dosage = float(sum(1 for allele in allele_bases if allele == effect))
-    return _matched(
+    return matched(
         variant,
         effect_allele_dosage=dosage,
         ploidy=len(allele_bases),
         record=record,
         match_type="direct_allele_count",
     )
-
-
-def _sample_record(record: JsonObject) -> JsonObject:
-    """Project the indexed call used for this decision, never unrelated FORMAT fields."""
-    evidence = {
-        key: record[key] for key in (
-            "chrom", "pos", "end", "ref", "alt", "genotype", "record_kind",
-            "filter", "depth", "genotype_quality", "observed_alleles", "reference_quality_basis",
-            "sample_index", "reference_base", "reference_base_source",
-        ) if record.get(key) not in (None, "", [])
-    }
-    if ft := (record.get("sample") or {}).get("FT"):
-        evidence["sample_filter"] = ft
-    if record.get("offset") is not None:
-        evidence["record_offset"] = record["offset"]
-    return evidence
-
-
-def _matched(
-    variant: JsonObject,
-    *,
-    effect_allele_dosage: float,
-    ploidy: int,
-    record: JsonObject,
-    match_type: str,
-) -> JsonObject:
-    return {
-        "status": "matched",
-        "variant_index": variant["variant_index"],
-        "variant_id": variant.get("variant_id"),
-        "rsid": variant.get("rsid"),
-        "chrom": variant["chrom"],
-        "pos": variant["pos"],
-        "effect_allele": str(variant["effect_allele"]).upper(),
-        "other_allele": str(variant.get("other_allele") or "").upper() or None,
-        "effect_weight": float(variant["effect_weight"]),
-        "effect_allele_dosage": effect_allele_dosage,
-        "ploidy": ploidy,
-        "contribution": effect_allele_dosage * float(variant["effect_weight"]),
-        "record": _sample_record(record),
-        "match_type": match_type,
-    }
-
-
-def _missing(variant: JsonObject, reason: str, *, record: JsonObject | None = None) -> JsonObject:
-    return _nonmatch("missing", variant, reason, record=record)
-
-
-def _excluded(variant: JsonObject, reason: str, *, record: JsonObject | None = None) -> JsonObject:
-    return _nonmatch("excluded", variant, reason, record=record)
-
-
-def _nonmatch(status: str, variant: JsonObject, reason: str, *, record: JsonObject | None = None) -> JsonObject:
-    payload: JsonObject = {
-        "status": status,
-        "reason": reason,
-        "variant_index": variant["variant_index"],
-        "variant_id": variant.get("variant_id"),
-        "rsid": variant.get("rsid"),
-        "chrom": variant["chrom"],
-        "pos": variant["pos"],
-        "effect_allele": variant["effect_allele"],
-        "other_allele": variant.get("other_allele"),
-        "effect_weight": float(variant["effect_weight"]),
-    }
-    if record:
-        payload["record"] = _sample_record(record)
-    return payload

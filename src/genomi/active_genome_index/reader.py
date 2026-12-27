@@ -503,7 +503,14 @@ class ActiveGenomeIndexReader:
         skip_ambiguous_palindromic: bool = True,
         reference: PrimaryReference | None = None,
     ) -> list[dict[str, Any]]:
-        """Return per-variant sample dosages using AGI-owned read access."""
+        """Return per-variant dosages from retained observations.
+
+        For an interior reference call, additional_reference_records on the
+        returned record identifies any other retained blocks needed to cover
+        the supplied REF. A retained block can combine adjacent raw rows.
+        Literal checks cover retained bases only. Beyond them the sequence
+        depends on the supplied reference, never an END field alone.
+        """
         if reference:
             if not self.genome_build or self.genome_build == "auto":
                 raise ReferenceSequenceError("FASTA resolution requires a known active genome assembly.")

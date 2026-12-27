@@ -135,3 +135,31 @@ def test_interior_reference_keeps_evidence_of_the_block_literal_bases(tmp_path):
     for bad in (mismatch, point, invalid):
         assert bad["status"] == "missing"
         assert bad["reason"] == "reference_mismatch"
+
+
+@pytest.mark.parametrize("depth", [23, 24])
+def test_adjacent_reference_segments_support_full_span_only(tmp_path, depth):
+    reader = reader_for(
+        tmp_path,
+        "1 2 . A <NON_REF> . PASS END=3 GT:DP:GQ 0/0:23:60",
+        f"1 4 . A <NON_REF> . PASS END=6 GT:DP:GQ 0/0:{depth}:60",
+    )
+    full, point, long = reader.dosage_for_variants([
+        term(3, "AAA", "G", "AAA"), term(3, "A", "G", "A"), term(3, "AAAAA", "G", "AAAAA"),
+    ])
+    assert full["effect_allele_dosage"] == point["effect_allele_dosage"] == 2
+    assert long["reason"] == "incomplete_reference_interval"
+    if depth == 24:
+        (other,) = full["record"]["additional_reference_records"]
+        assert (other["pos"], other["end"], other["depth"]) == (4, 6, 24)
+        assert point["record"].get("additional_reference_records", []) == []
+
+
+def test_separate_reference_segments_do_not_fill_internal_gap(tmp_path):
+    reader = reader_for(
+        tmp_path,
+        "1 2 . A <NON_REF> . PASS END=3 GT:DP:GQ 0/0:23:60",
+        "1 5 . A <NON_REF> . PASS END=6 GT:DP:GQ 0/0:24:60",
+    )
+    (gap,) = reader.dosage_for_variants([term(3, "AAA", "G", "AAA")])
+    assert gap["reason"] == "incomplete_reference_interval"
