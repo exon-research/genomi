@@ -7,7 +7,7 @@ from collections.abc import Generator, Iterator
 from itertools import accumulate, islice
 from numbers import Integral
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, NamedTuple, Self
 from weakref import WeakSet
 
 from .active_genome_index.indexed_vcf import MAX_POS, IndexedPair
@@ -27,6 +27,29 @@ def _integer(value: int, minimum: int) -> int:
     ):
         raise ValueError(f"Expected an integer from {minimum} through {MAX_POS}.")
     return int(value)
+
+
+class _Overflow(NamedTuple):
+    """Estimate a local window width from the last full buffer."""
+
+    contig: str
+    left: int
+    boundary: int
+    query: int
+
+    def origin(self, start: int, stop: int) -> int | None:
+        width = self.boundary - self.left
+        spare = width - (stop - start)
+        # Stream wide scans across this dense interval without probing again.
+        # A pileup at one position says nothing about its neighbors.
+        if spare < 0:
+            if start <= self.boundary and self.left < stop:
+                return None
+            return start
+        # Center around nearby misses to avoid bouncing between two windows.
+        if abs(start - self.query) <= spare:
+            return (start + self.query - spare) // 2
+        return start - spare // 2
 
 
 class _Window:
@@ -66,8 +89,8 @@ class VariantWindows:
             print(record.pos, record.alleles)
 
     Use exact contig names and pysam's zero-based half-open coordinates.
-    Each reader retains its most recent aligned window in memory. Densely
-    populated windows exceeding max_records and VCF windows with spans
+    Each reader retains a single window, shrinking it in dense regions to
+    stay within max_records. Oversized requests and VCF windows with spans
     differing from REF length use direct indexed access.
     Use a smaller limit for very wide records. No on-disk cache is created.
 
@@ -91,6 +114,7 @@ class VariantWindows:
         self._limit = _integer(max_records, 1)
         self._files = IndexedPair(Path(path), allow_older_index, kind="BGZF VCF or BCF")
         self._window: _Window | None = None
+        self._overflow: _Overflow | None = None
         self._streams: WeakSet[Generator[VariantRecord, None, None]] = WeakSet()
         self._reader = pysam.VariantFile(
             str(self._files.path), index_filename=str(self._files.index)
@@ -150,19 +174,36 @@ class VariantWindows:
         self._streams.add(stream)
         return stream
 
-    def _load(self, contig: str, start: int, stop: int) -> _Window:
+    def _load(self, contig: str, start: int, stop: int) -> _Window | None:
         left = start // self._size * self._size
         right = min(MAX_POS, ((stop - 1) // self._size + 1) * self._size)
+        hint = self._overflow
+        if hint and hint.contig == contig and left <= hint.left < right:
+            origin = hint.origin(start, stop)
+            if origin is None:
+                return None
+            left = max(left, origin)
+
         self._window = None
         source = self._reader.fetch(contig, left, right)
         rows = list(islice(source, self._limit + 1))
         self._check()
+        if len(rows) > self._limit:
+            # Only the interval before the first omitted start is complete.
+            # Never split a group of records that share that coordinate.
+            right = max(left, rows.pop().start)
+            self._overflow = _Overflow(contig, left, right, start)
+            if stop > right:
+                # The next nearby read can use the density estimate. Avoid
+                # retrying this miss, which might itself exceed the limit.
+                return None
+            while rows and rows[-1].start == right:
+                rows.pop()
+
         # Tabix can index a narrower span than pysam derives from a VCF
         # record (for example SVLEN without END). A broader prefetch must
         # never add a call that a direct fetch for this interval would miss.
-        direct = len(rows) > self._limit or (
-            self._reader.is_vcf and any(r.rlen != len(r.ref) for r in rows)
-        )
+        direct = self._reader.is_vcf and any(r.rlen != len(r.ref) for r in rows)
         window = _Window(contig, left, right, None if direct else rows)
         self._window = window
         return window
@@ -173,10 +214,11 @@ class VariantWindows:
         if start == stop:
             return
         self._check()
-        window = self._window
-        if window is None or not window.covers(contig, start, stop):
+        if self._window is not None and self._window.covers(contig, start, stop):
+            window = self._window
+        else:
             window = self._load(contig, start, stop)
-        if window.rows is not None:
+        if window is not None and window.rows is not None:
             rows = window.matching(start, stop)
         else:
             # A direct query may stay open while another iterator advances.

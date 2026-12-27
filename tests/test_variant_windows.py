@@ -32,11 +32,10 @@ chr2\t101\tother\tA\tT\t.\tPASS\t.\tGT\t1/1\t0/0
 """
 
 
-@pytest.fixture(params=("tbi", "csi", "bcf"))
-def source(tmp_path, request):
+def _indexed(tmp_path, kind, rows):
     vcf = tmp_path / "cohort.vcf"
-    vcf.write_text(HEADER + ROWS)
-    if request.param == "bcf":
+    vcf.write_text(HEADER + rows)
+    if kind == "bcf":
         bcf = tmp_path / "cohort.bcf"
         with pysam.VariantFile(str(vcf)) as src:
             with pysam.VariantFile(str(bcf), "wb", header=src.header) as dst:
@@ -44,7 +43,98 @@ def source(tmp_path, request):
                     dst.write(record)
         pysam.bcftools.index(str(bcf))
         return bcf
-    return Path(pysam.tabix_index(str(vcf), preset="vcf", csi=request.param == "csi"))
+    return Path(pysam.tabix_index(str(vcf), preset="vcf", csi=kind == "csi"))
+
+
+@pytest.fixture(params=("tbi", "csi", "bcf"))
+def source(tmp_path, request):
+    return _indexed(tmp_path, request.param, ROWS)
+
+
+@pytest.fixture(params=("tbi", "csi", "bcf"))
+def dense(tmp_path, request):
+    rows = "".join(
+        f"chr1\t{i}\tid{i}\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n" for i in range(1, 129)
+    )
+    return _indexed(tmp_path, request.param, rows)
+
+
+def _watch_reads(monkeypatch):
+    reads = []
+
+    class CountingFile(pysam.VariantFile):
+        def fetch(self, *args, **kwargs):
+            i = len(reads)
+            reads.append(0)
+            for row in super().fetch(*args, **kwargs):
+                reads[i] += 1
+                yield row
+
+    monkeypatch.setattr(pysam, "VariantFile", CountingFile)
+    return reads
+
+
+def test_nearby_dense_queries_reuse_complete_records_in_both_directions(
+    dense, monkeypatch
+):
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(dense, max_records=8) as reader:
+        for i in [0, 1, 2, 7, 64, 63, 62, 65, 66]:
+            (row,) = reader.fetch("chr1", i, i + 1)
+            assert row.id == f"id{i + 1}"
+            row.id = "edited"
+        assert reads == [9, 9]
+        assert next(reader.fetch("chr1", 64, 65)).id == "id65"
+
+
+def test_dense_misses_far_from_the_aligned_start_can_share_a_window(dense, monkeypatch):
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(dense, max_records=8) as reader:
+        for i in [95, 101, 95, 101, 97]:
+            (row,) = reader.fetch("chr1", i, i + 1)
+            assert row.id == f"id{i + 1}"
+        # One bounded probe and direct read, then one fill covering both sites.
+        assert reads == [9, 1, 9]
+
+
+def test_windows_that_fit_still_read_one_full_aligned_block(dense, monkeypatch):
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(dense, window_size=16, max_records=16) as reader:
+        for i in [31, 16, 20, 17, 30]:
+            assert next(reader.fetch("chr1", i, i + 1)).pos == i + 1
+        assert reads == [16]
+
+
+def test_oversized_scans_stream_once_and_allow_nested_cache_fills(dense, monkeypatch):
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(dense, max_records=8) as reader:
+        for _ in range(2):
+            assert len(list(reader.fetch("chr1", 0, 128))) == 128
+        assert reads == [9, 128, 128]
+        scan = reader.fetch("chr1", 0, 128)
+        assert next(scan).pos == 1
+        assert [r.pos for r in reader.fetch("chr1", 72, 74)] == [73, 74]
+        assert [r.pos for r in reader.fetch("chr1", 73, 75)] == [74, 75]
+        assert [r.pos for r in scan] == list(range(2, 129))
+        assert reads == [9, 128, 128, 128, 9]
+
+
+@pytest.mark.parametrize("kind", ("tbi", "csi", "bcf"))
+def test_dense_boundary_preserves_duplicate_groups_and_overlapping_deletions(
+    tmp_path, kind
+):
+    rows = (
+        "chr1\t1\tspan\tAAAAAAA\tA\t.\tPASS\t.\tGT\t0/1\t1/1\n"
+        + "chr1\t3\tx\tA\tC\t.\tPASS\t.\tGT\t0/1\t0/0\n" * 5
+        + "chr1\t5\ty\tT\tG\t.\tPASS\t.\tGT\t0/1\t0/0\n"
+    )
+    path = _indexed(tmp_path, kind, rows)
+    with VariantWindows(path, max_records=3) as reader, pysam.VariantFile(path) as src:
+        for i in (0, 1, 2, 4, 5, 6, 7, 2, 0):
+            query = ("chr1", i, i + 1)
+            assert list(map(str, reader.fetch(*query))) == list(
+                map(str, src.fetch(*query))
+            )
 
 
 @pytest.mark.parametrize("limit", (1, 100))
@@ -160,9 +250,17 @@ def test_require_index_and_check_age(source):
 
 
 @pytest.mark.parametrize("csi", [False, True])
-@pytest.mark.parametrize("info", ["SVLEN=16384", "END=16385", "SVLEN=16384;END=16385"])
+@pytest.mark.parametrize(
+    ("alt", "info"),
+    [
+        ("<DEL>", "SVLEN=16384"),
+        ("<DEL>", "END=16385"),
+        ("<DEL>", "SVLEN=16384;END=16385"),
+        ("<NON_REF>", "END=16385"),
+    ],
+)
 def test_symbolic_span_matches_the_index_independent_of_cache_history(
-    tmp_path, csi, info
+    tmp_path, csi, alt, info
 ):
     vcf = tmp_path / "sv.vcf"
     header = HEADER.replace("VCFv4.3", "VCFv4.5").replace(
@@ -170,14 +268,15 @@ def test_symbolic_span_matches_the_index_independent_of_cache_history(
     )
     vcf.write_text(
         header
-        + f"chr1\t1\tdel\tA\t<DEL>\t.\tPASS\t{info}\tGT\t0/1\t0/0\n"
+        + f"chr1\t1\tdel\tA\t{alt}\t.\tPASS\t{info}\tGT\t0/1\t0/0\n"
         + "chr1\t100\tsnv\tA\tC\t.\tPASS\t.\tGT\t0/1\t1/1\n"
+        + "chr1\t17000\tedge\tA\tT\t.\tPASS\t.\tGT\t0/1\t1/1\n"
     )
     path = pysam.tabix_index(str(vcf), preset="vcf", csi=csi)
     query = ("chr1", 16384, 16385)
     with pysam.VariantFile(path) as src:
         indexed = list(map(str, src.fetch(*query)))
-    for cap in (1, 100):
+    for cap in (1, 2, 100):
         with VariantWindows(path, max_records=cap) as windows:
             assert list(map(str, windows.fetch(*query))) == indexed
             assert len(list(windows.fetch("chr1", 0, 16385))) == 2
