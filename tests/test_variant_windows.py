@@ -97,6 +97,48 @@ def test_dense_misses_far_from_the_aligned_start_can_share_a_window(dense, monke
         assert reads == [9, 1, 9]
 
 
+@pytest.mark.parametrize("kind", ("tbi", "csi", "bcf"))
+def test_offset_pileup_avoids_repeated_probes_on_both_sides(
+    tmp_path, kind, monkeypatch
+):
+    rows = (
+        "chr1\t15001\tspan\tAAAA\tA\t.\tPASS\t.\tGT\t0/1\t1/1\n"
+        + "chr1\t15001\tx\tA\tC\t.\tPASS\t.\tGT\t0/1\t0/0\n" * 6
+        + "chr1\t15006\ty\tT\tG\t.\tPASS\t.\tGT\t0/1\t0/0\n"
+    )
+    path = _indexed(tmp_path, kind, rows)
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(path, max_records=4) as reader:
+        for _ in range(2):
+            ids = [r.id for r in reader.fetch("chr1", 15000, 15001)]
+            assert ids == ["span"] + ["x"] * 6
+        assert reads == [5, 7, 7]
+        tail = [["span"], ["span"], ["span"], [], ["y"]]
+        for i, expected in enumerate(tail, 15001):
+            assert [r.id for r in reader.fetch("chr1", i, i + 1)] == expected
+        assert reads == [5, 7, 7, 2]
+        for i in range(14999, 14989, -1):
+            assert list(reader.fetch("chr1", i, i + 1)) == []
+        assert reads == [5, 7, 7, 2, 5]
+
+
+@pytest.mark.parametrize("kind", ("tbi", "csi", "bcf"))
+def test_reverse_scan_reuses_the_gaps_between_pileups(tmp_path, kind, monkeypatch):
+    sites = (15051, 15076)
+    rows = "".join(
+        f"chr1\t{pos}\tx\tA\tC\t.\tPASS\t.\tGT\t0/1\t0/0\n" * 18 for pos in sites
+    )
+    path = _indexed(tmp_path, kind, rows)
+    reads = _watch_reads(monkeypatch)
+    with VariantWindows(path, max_records=8) as reader:
+        for i in range(15135, 14991, -1):
+            expected = [i + 1] * 18 if i + 1 in sites else []
+            assert [r.pos for r in reader.fetch("chr1", i, i + 1)] == expected
+        # Each pileup streams once. The 142 empty sites share bounded probes.
+        assert reads.count(18) == 2
+        assert len(reads) <= 24
+
+
 def test_windows_that_fit_still_read_one_full_aligned_block(dense, monkeypatch):
     reads = _watch_reads(monkeypatch)
     with VariantWindows(dense, window_size=16, max_records=16) as reader:

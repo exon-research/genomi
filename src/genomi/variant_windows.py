@@ -45,6 +45,10 @@ class _Overflow(NamedTuple):
         if spare < 0:
             if start <= self.boundary and self.left < stop:
                 return None
+            if width == 0:
+                # Keep room for reverse reads on either side of a pileup.
+                # Before it, reuse the aligned start. After it, skip the pileup.
+                return 0 if stop <= self.left else (start + self.boundary + 1) // 2
             return start
         # Center around nearby misses to avoid bouncing between two windows.
         if abs(start - self.query) <= spare:
@@ -192,7 +196,9 @@ class VariantWindows:
             # Only the interval before the first omitted start is complete.
             # Never split a group of records that share that coordinate.
             right = max(left, rows.pop().start)
-            self._overflow = _Overflow(contig, left, right, start)
+            # A leading gap says nothing about the density of the records.
+            first = max(left, rows[0].start)
+            self._overflow = _Overflow(contig, first, right, start)
             if stop > right:
                 # The next nearby read can use the density estimate. Avoid
                 # retrying this miss, which might itself exceed the limit.
