@@ -37,7 +37,8 @@ class MedicationReviewTargetBindingTests(PGxMedicationReviewTestBase):
             "params": {"report_json": str(path)},
         })
         finding, = imported["record_research_payloads"]
-        return {**finding, "scope": "private"}
+        self.assertEqual(finding["scope"], "private")
+        return finding
 
     def _review(self, **params):
         return call_operation("genomi.invoke", {
