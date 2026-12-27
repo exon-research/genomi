@@ -286,3 +286,28 @@ def test_decoder_enforces_source_and_rejects_invalid_windows():
         decode([], 1, 102, 102, ref="CT", alt="T")
     assert decode([ROW], 1, 102)["sample_name"] == "A"
     assert "Callsets.decoder" in python_matches("reuse header VCF")["genomi.Callsets"]
+
+
+def test_validate_before_advancing_caller_iterator():
+    header = HEADER + "\tB"
+    rows = iter([ROW + "\t1/1"])
+    options = {"header": header, "genome_build": BUILD}
+    with pytest.raises(ValueError, match="sample"):
+        Callsets.decode(rows, 1, 102, **options)
+    for chrom in (True, 1.1):
+        with pytest.raises(ValueError, match="contig"):
+            Callsets.decode(rows, chrom, 102, sample="A", **options)
+    group = Callsets.decode(rows, 1, 102, sample="B", **options)
+    assert group["records"][0]["allele_counts"] == [0, 2, 0]
+
+
+def test_blank_sample_name_is_invalid_in_both_readers(tmp_path):
+    bad = HEADER[:-1] + "  "
+    with pytest.raises(ValueError, match="sample"):
+        Callsets.decoder(bad, genome_build=BUILD)
+    path = tmp_path / "calls.vcf"
+    path.write_text("##fileformat=VCFv4.2\n" + bad + "\n" + ROW + "\n")
+    indexed = pysam.tabix_index(str(path), preset="vcf")
+    with pytest.raises(ValueError, match="sample"):
+        with Callsets({"s": indexed}, genome_build=BUILD) as panel:
+            panel.query("1", 102)

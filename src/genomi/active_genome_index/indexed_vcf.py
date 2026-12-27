@@ -39,7 +39,11 @@ def _samples(header: list[str]) -> tuple[str, ...]:
     ]:
         raise ValueError("Expected a VCF with FORMAT and one or more samples.")
     samples = columns[0][9:]
-    if not samples or not all(samples) or len(samples) != len(set(samples)):
+    if (
+        not samples
+        or any(not name.strip() for name in samples)
+        or len(samples) != len(set(samples))
+    ):
         raise ValueError("A VCF requires unique, nonempty sample names.")
     return tuple(samples)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from itertools import chain
+from numbers import Integral
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..coordinates import chromosome_aliases
@@ -34,6 +35,8 @@ def query_site(
     alt: str | None,
     build: str,
 ) -> Site:
+    if isinstance(chrom, bool) or not isinstance(chrom, (str, Integral)):
+        raise ValueError("Supply a contig name or integer chromosome.")
     target: dict[str, Any] = {"chrom": chrom, "pos": pos}
     if end is not None:
         target["end"] = end
@@ -181,10 +184,15 @@ def decode_calls(
     sample: str | None,
     header: str | Iterable[str] | VariantHeader | None,
 ) -> dict[str, Any]:
-    # Snapshot before iteration, including a caller's first yield.
-    supplied = _header_lines(header) if header is not None else None
-    lines, source = _stream(records, supplied)
-    group = _group(source, site, _layout(lines, build, sample))
+    if header is None:
+        lines, source = _stream(records, None)
+        layout = _layout(lines, build, sample)
+    else:
+        # Reject a bad header or sample before consuming a one-shot source.
+        lines = _header_lines(header)
+        layout = _layout(lines, build, sample)
+        _, source = _stream(records, lines)
+    group = _group(source, site, layout)
     if not isinstance(header, (str, Iterable)):
         _check_header(header, lines)
     return group
