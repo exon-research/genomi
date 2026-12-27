@@ -1200,31 +1200,28 @@ description: Use this skill for genetics, genome source, variant, gene, phenotyp
 
 ## Local Python
 
-Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
+Use authorized files only. Local readers neither grant MCP access nor
+select a genome. Try `import genomi` and `help(genomi.Callsets)`.
 
-- `VariantWindows(path).fetch(contig, start, stop)` reuses nearby reads.
-  It returns pysam records and uses zero-based, half-open intervals.
-- `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
-  Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
-- `GenotypePanel.batches` streams NumPy genotypes. `GenotypePanel.decode`
-  accepts filtered pysam records from VCF or BCF. `batch.alleles()` gives
-  REF or ALT text per GT slot. `phase_blocks` links
-  copies. `align` joins samples and ALTs with `allele_field` for depths.
-  `arrays` shares matrices.
-- `project_haplotypes` projects diploid calls onto reference text.
-- `GenomeTables` reads an approved genome. `query_matches` selects ClinVar
-  INFO and `match_calls` adds FORMAT. Pass the host call function to share
-  its session. Local readers do not select a genome or inherit MCP access.
+- `VariantWindows.fetch` reuses pysam reads (0-based, half-open).
+- `Callsets.base_calls` joins VCF/gVCF and BED for pandas. Pass
+  `reference=fasta.fetch` for blocks. `join_sites` keeps records.
+- `GenotypePanel.batches` streams NumPy GT. `GenotypePanel.decode` reads
+  pysam records. `batch.alleles()` gives GT text alleles. `phase_blocks`
+  links copies. `align` joins samples and ALTs. `arrays` shares matrices.
+- `project_haplotypes` applies diploid calls to reference text.
+- `GenomeTables` reads an approved genome. Pass the host call function
+  to share its session. `query_matches` selects ClinVar INFO.
+  `match_calls` adds FORMAT.
 
 ## Call tools
 
-Discover focused tools with `genomi.list_resources`.
+Search `genomi.list_resources`.
 
-- `{"tools":{"match":"overlap"}}` matches all terms in tool metadata,
-  inputs, sources and output IDs. Try `BAM` or `CPIC`. Check
-  `matching_word_forms` for fallback matches. Refine broad searches.
-  `{"tools":{"match":"python"}}` lists `python_matches` for local Python
-  only, separate from `operation_matches`.
+- `{"tools":{"match":"overlap"}}` matches all terms in metadata,
+  inputs, sources and output IDs. See `matching_word_forms` for fallbacks.
+  `{"tools":{"match":"python"}}` separates local `python_matches`
+  from `operation_matches`.
 - `{"tools":{"operation":"ancestry.check_sample_overlap"}}` returns the full
   definition and skill. Read before dispatch.
 - `{"tools":{"operations":["ancestry.check_sample_overlap","ancestry.project_pca"]}}`
