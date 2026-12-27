@@ -22,15 +22,8 @@ from ._common import (
 from .calls import call_label, value as result_value
 from .positions import MissingSites
 from .selection import FileState, classify, conflict, select_files
-from .record_payloads import (
-    _has_imported_pharmcat_evidence,
-    _readiness,
-    _record_payloads_from_calls,
-    _record_payloads_from_match,
-    _record_payloads_from_phenotype,
-    _record_payloads_from_report,
-)
-from .matrix import build_medication_review_targets, build_sample_pgx_matrix
+from .record_payloads import _has_imported_pharmcat_evidence
+from .projection import project
 
 
 def import_pharmcat_artifacts(
@@ -54,26 +47,16 @@ def import_pharmcat_artifacts(
         phenotype_json=phenotype_json,
         missing_pgx_positions_vcf=missing_pgx_positions_vcf,
     )
-    record_payloads = [
-        *_record_payloads_from_calls(artifacts.get("calls_only") or {}, captured_by="genomi call pharmacogenomics.import_pharmcat_artifacts"),
-        *_record_payloads_from_match(artifacts.get("named_allele_match_json") or {}, captured_by="genomi call pharmacogenomics.import_pharmcat_artifacts"),
-        *_record_payloads_from_phenotype(artifacts.get("phenotype_json") or {}, captured_by="genomi call pharmacogenomics.import_pharmcat_artifacts"),
-        *_record_payloads_from_report(artifacts.get("report_json") or {}, captured_by="genomi call pharmacogenomics.import_pharmcat_artifacts"),
-    ]
     status = artifacts.get("selection_issue") or ("completed" if _has_imported_pharmcat_evidence(artifacts) else "no_pharmcat_artifacts")
-    sample_pgx_matrix = build_sample_pgx_matrix(artifacts)
-    medication_review_targets = build_medication_review_targets(sample_pgx_matrix)
+    evidence = project(artifacts, status=status, captured_by="genomi call pharmacogenomics.import_pharmcat_artifacts")
     return {
         "status": status,
         "summary": {
-            "record_count": len(record_payloads),
+            "record_count": len(evidence["record_research_payloads"]),
             "artifact_count": int((artifacts.get("file_count") or 0) if isinstance(artifacts, dict) else 0),
         },
         "artifacts": _hide_private_paths(artifacts),
-        "sample_pgx_matrix": sample_pgx_matrix,
-        "medication_review_targets": medication_review_targets,
-        "record_research_payloads": record_payloads,
-        "interpretation_readiness": _readiness(0 if status == "completed" else 1, artifacts),
+        **evidence,
         "traceability": {
             "source_tool": "PharmCAT",
             "import_mode": "existing_artifacts",
@@ -248,6 +231,7 @@ def _artifact_type(name: str) -> str:
 
 def _parse_calls_only_tsv(path: Path, *, max_calls: int) -> JsonObject:
     rows = []
+    truncated = False
     try:
         with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
             lines = handle.readlines()
@@ -258,9 +242,10 @@ def _parse_calls_only_tsv(path: Path, *, max_calls: int) -> JsonObject:
         if header_index is not None:
             reader = csv.DictReader(lines[header_index:], delimiter="\t")
             for row in reader:
-                rows.append({key: value for key, value in row.items() if key is not None and value not in {None, ""}})
                 if len(rows) >= max_calls:
+                    truncated = True
                     break
+                rows.append({key: value for key, value in row.items() if key is not None and value not in {None, ""}})
     except OSError as exc:
         return {"available": False, "path": str(path), "artifact": _artifact_fingerprint(path, "calls_only_tsv"), "error": str(exc), "rows": []}
     genes = sorted({str(row.get("Gene") or row.get("gene")) for row in rows if row.get("Gene") or row.get("gene")})
@@ -269,6 +254,7 @@ def _parse_calls_only_tsv(path: Path, *, max_calls: int) -> JsonObject:
         "path": str(path.expanduser().resolve(strict=False)),
         "artifact": _artifact_fingerprint(path, "calls_only_tsv"),
         "row_count": len(rows),
+        "truncated": truncated,
         "genes": genes,
         "rows": rows,
     }
@@ -386,7 +372,7 @@ def _summarize_match_json(path: Path, *, max_results: int = 100, positions: Miss
                 "phased": result.get("phased"),
                 "diplotypes": [
                     _without_none({"name": diplotype.get("name"), "score": diplotype.get("score")})
-                    for diplotype in _as_dicts(result.get("diplotypes"))[:8]
+                    for diplotype in _as_dicts(result.get("diplotypes"))
                 ],
                 "variant_count": len(_as_list(result.get("variants"))),
                 "variant_of_interest_count": len(_as_list(result.get("variantsOfInterest"))),
@@ -466,7 +452,7 @@ def _matcher_metadata(value: JsonObject) -> JsonObject:
 
 def _phenotype_diplotype_summaries(value: object) -> list[JsonObject]:
     summaries = []
-    for diplotype in _as_dicts(value)[:8]:
+    for diplotype in _as_dicts(value):
         summaries.append(
             _without_none(
                 {

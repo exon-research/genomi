@@ -3946,8 +3946,9 @@ no separate PGx capability-listing tool.
 
 Select one output set per import. In a directory with several sets, specify
 its exact `base_filename` or supply individual files from one sample.
-Only reported calls reach the sample matrix. Inspect the artifacts for
-uncalled genes. Report annotations keep each phenotype with its diplotype in
+The sample matrix retains competing calls as `ambiguous_sample_call`.
+Only resolved rows can supply known inputs for medication review or private
+research payloads. Inspect the artifacts for uncalled genes. Report annotations keep each phenotype with its diplotype in
 `gene_calls`. Matcher records include per-gene missing counts when supplied.
 `interpretation_readiness.missing_pgx_position_count` counts distinct
 chromosome and position pairs across the listed sources. An unavailable count

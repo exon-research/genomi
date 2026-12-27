@@ -18,15 +18,8 @@ from ._common import (
 )
 from .artifacts import _summarize_outputs, _unselected
 from .selection import snapshot
-from .matrix import build_medication_review_targets, build_sample_pgx_matrix
 from .preflight import _input_preflight
-from .record_payloads import (
-    _readiness,
-    _record_payloads_from_calls,
-    _record_payloads_from_match,
-    _record_payloads_from_phenotype,
-    _record_payloads_from_report,
-)
+from .projection import project
 
 
 def pharmcat_status(
@@ -329,14 +322,7 @@ def run_pharmcat(
     status = artifacts.get("selection_issue") or ("completed" if completed.returncode == 0 else "failed")
     if status == "completed" and not artifacts.get("file_count"):
         status = "missing_pharmcat_output"
-    record_payloads = [
-        *_record_payloads_from_calls(artifacts.get("calls_only") or {}),
-        *_record_payloads_from_match(artifacts.get("named_allele_match_json") or {}),
-        *_record_payloads_from_phenotype(artifacts.get("phenotype_json") or {}),
-        *_record_payloads_from_report(artifacts.get("report_json") or {}),
-    ]
-    sample_pgx_matrix = build_sample_pgx_matrix(artifacts)
-    medication_review_targets = build_medication_review_targets(sample_pgx_matrix)
+    evidence = project(artifacts, status=status, captured_by="genomi call pharmacogenomics.run_pharmcat")
     return {
         **_base_result(
             status=status,
@@ -344,7 +330,7 @@ def run_pharmcat(
             output_dir=out_dir,
             base_filename=base,
         ),
-        "summary": _pharmcat_run_summary(record_payloads, artifacts),
+        "summary": _pharmcat_run_summary(evidence["record_research_payloads"], artifacts),
         "input_preflight": input_preflight,
         "pharmcat_input": surfaced_pharmcat_input,
         "outside_call_validation": outside_call_validation,
@@ -358,11 +344,8 @@ def run_pharmcat(
             "stderr_tail": _tail(completed.stderr),
         },
         "artifacts": artifacts,
-        "sample_pgx_matrix": sample_pgx_matrix,
-        "medication_review_targets": medication_review_targets,
+        **evidence,
         "warnings": warnings,
-        "record_research_payloads": record_payloads,
-        "interpretation_readiness": _readiness(0 if status == "completed" else 1, artifacts),
     }
 
 

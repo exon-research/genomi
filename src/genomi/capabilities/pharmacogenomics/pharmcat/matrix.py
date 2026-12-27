@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from ....evidence import envelope as _env
+from .ambiguity import classify
 from .calls import call_fields, match_results, phenotype_results
 from ._common import JsonObject, _as_dicts, _as_list, _without_none
 
@@ -20,7 +21,9 @@ def build_sample_pgx_matrix(artifacts: JsonObject) -> JsonObject:
     rows.extend(_rows_from_calls(artifacts.get("calls_only") if isinstance(artifacts.get("calls_only"), dict) else {}))
     rows.extend(_rows_from_match(artifacts.get("named_allele_match_json") if isinstance(artifacts.get("named_allele_match_json"), dict) else {}))
     rows = _dedupe_rows(rows)
+    ambiguous = classify(rows, artifacts)
     return {
+        "ambiguous_genes": sorted(ambiguous),
         "policy_id": SAMPLE_PGX_MATRIX_POLICY_ID,
         "row_count": len(rows),
         "rows": rows,
@@ -37,6 +40,8 @@ def build_medication_review_targets(
     targets: list[JsonObject] = []
     seen: set[tuple[str, ...]] = set()
     for row in rows:
+        if (row.get("sample_relevance") or {}).get("state") == "ambiguous_sample_call":
+            continue
         if not _has_medication_scope(row):
             continue
         target = _medication_review_target_from_row(row)
@@ -47,9 +52,10 @@ def build_medication_review_targets(
             continue
         seen.add(key)
         targets.append(target)
-        if len(targets) >= max(1, int(limit)):
-            break
+    count = len(targets)
+    targets = targets[:max(1, int(limit))]
     return {
+        "truncated": count > len(targets),
         "policy_id": MEDICATION_REVIEW_TARGETS_POLICY_ID,
         "target_count": len(targets),
         "targets": targets,
@@ -70,7 +76,14 @@ def _rows_from_report(report_json: JsonObject) -> list[JsonObject]:
     artifact_ids = _artifact_ids(report_json)
     rows: list[JsonObject] = []
     recommendations = report_json.get("recommendations") if isinstance(report_json.get("recommendations"), dict) else {}
-    for record in _as_dicts(recommendations.get("records")):
+    for index, record in enumerate(_as_dicts(recommendations.get("records"))):
+        annotation = _without_none({
+            "index": index,
+            "genes": [str(g).strip().upper() for g in record.get("genes", [])],
+            **{key: record.get(key) for key in (
+                "source_group", "guideline_id", "guideline_source", "population", "source_url", "classification"
+            )},
+        })
         for call in _as_dicts(record.get("gene_calls")):
             diplotype = call.get("diplotype")
             phenotypes = _as_list(call.get("phenotypes"))
@@ -82,6 +95,7 @@ def _rows_from_report(report_json: JsonObject) -> list[JsonObject]:
                     diplotype=diplotype,
                     phenotype=phenotypes[0] if len(phenotypes) == 1 else None,
                     activity_score=call.get("activity_score"),
+                    annotation={**annotation, "genotype_index": call.get("genotype_index")},
                     recommendation_text=record.get("recommendation") or _first_string(record.get("implications")),
                     evidence_classes=["pharmcat_sample_pgx_recommendation"],
                     source_artifact_ids=artifact_ids,
@@ -104,7 +118,8 @@ def _rows_from_phenotype(phenotype_json: JsonObject) -> list[JsonObject]:
         ]
         for diplotype in diplotypes:
             label = _clean(diplotype.get("label"))
-            phenotype = _first_string(diplotype.get("phenotypes"))
+            phenotypes = diplotype["phenotypes"]
+            phenotype = phenotypes[0] if len(phenotypes) == 1 else None
             activity_score = diplotype.get("activity_score")
             rows.append(
                 _row(
@@ -176,6 +191,7 @@ def _row(
     phenotype: object = None,
     activity_score: object = None,
     recommendation_text: object = None,
+    annotation: JsonObject | None = None,
     evidence_classes: list[str],
     source_artifact_ids: list[str],
     clinical_boundary: list[str],
@@ -191,6 +207,7 @@ def _row(
             "phenotype": _clean(phenotype),
             "activity_score": activity_score,
             "recommendation_text": _clean(recommendation_text),
+            "annotation": annotation,
             "evidence_classes": evidence_classes,
             "source_artifact_ids": source_artifact_ids,
             "source_evidence_ids": [],
@@ -232,6 +249,8 @@ def _row_id(row: JsonObject) -> str:
         "diplotype": row.get("diplotype"),
         "phenotype": row.get("phenotype"),
         "activity_score": row.get("activity_score"),
+        "recommendation_text": row.get("recommendation_text"),
+        "annotation": row.get("annotation"),
         "evidence_classes": row.get("evidence_classes"),
         "source_artifact_ids": row.get("source_artifact_ids"),
     }
@@ -298,7 +317,7 @@ def _medication_review_target_from_row(row: JsonObject) -> JsonObject:
     ):
         value = row.get(source_key)
         if value not in (None, "", []):
-            target[target_key] = value
+            target[target_key] = str(value)
     if not target:
         return {}
     target["known_pgx_source"] = "pharmcat_sample_pgx_matrix"

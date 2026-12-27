@@ -154,7 +154,9 @@ class PharmCATIntegrationTests(unittest.TestCase):
         for exit_code, write, genes in ((0, False, []), (1, True, []), (0, True, ["CURRENT"])):
             def run(command, *, code=exit_code, create=write, **_kwargs):
                 if create:
-                    calls.write_text("Gene\tSource Diplotype\nCURRENT\t*1/*2\n", encoding="utf-8")
+                    output = Path(command[command.index("-o") + 1])
+                    output.mkdir(parents=True, exist_ok=True)
+                    (output / calls.name).write_text("Gene\tSource Diplotype\nCURRENT\t*1/*2\n", encoding="utf-8")
                 return subprocess.CompletedProcess(command, code, "", "")
 
             with (
@@ -198,7 +200,7 @@ class PharmCATIntegrationTests(unittest.TestCase):
                     "dataVersion": "2026.01",
                     "matcherMetadata": {
                         "genomeBuild": "GRCh38",
-                        "sampleId": "sample",
+                        "sampleId": "SAMPLE",
                     },
                     "drugs": {
                         "CPIC Guideline Annotation": {

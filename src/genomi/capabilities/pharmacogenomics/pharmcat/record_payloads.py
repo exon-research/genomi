@@ -36,13 +36,12 @@ def _record_payloads_from_report(report_json: JsonObject, *, captured_by: str = 
             continue
         drug = record.get("drug")
         genes = sorted({call["gene"] for call in calls})
-        recommendation = record.get("recommendation")
-        implications = record.get("implications") or []
         text = _report_finding_text(record)
         if not text:
             continue
         payloads.append(
             {
+                "scope": "private",
                 "target": {
                     "type": "drug" if drug else "topic",
                     "drug": drug,
@@ -59,7 +58,7 @@ def _record_payloads_from_report(report_json: JsonObject, *, captured_by: str = 
                 "finding": {
                     "type": "pharmcat_sample_pgx_recommendation",
                     "text": text,
-                    "summary": recommendation or "; ".join(str(item) for item in implications),
+                    "summary": text,
                 },
                 "searched_query": json.dumps({"drug": drug, "genes": genes, "source": "pharmcat_report_json"}, sort_keys=True),
                 "captured_by": captured_by,
@@ -77,6 +76,7 @@ def _record_payloads_from_match(match_json: JsonObject, *, captured_by: str = "g
             continue
         payloads.append(
             {
+                "scope": "private",
                 "target": {"type": "gene", "gene": gene},
                 "source": _without_none({
                     "title": "PharmCAT named allele matcher JSON artifact",
@@ -108,6 +108,7 @@ def _record_payloads_from_phenotype(phenotype_json: JsonObject, *, captured_by: 
             continue
         payloads.append(
             {
+                "scope": "private",
                 "target": {"type": "gene", "gene": gene},
                 "source": _without_none({
                     "title": "PharmCAT phenotyper JSON artifact",
@@ -140,6 +141,11 @@ def _report_finding_text(record: JsonObject) -> str:
     for call in _as_dicts(record.get("gene_calls")):
         labels = _diplotype_texts([{**call, "label": call.get("diplotype")}])
         pieces.append(f"{call['gene']} {' '.join(labels)}".strip())
+    for key in ("guideline_source", "guideline_id", "population"):
+        if record.get(key):
+            pieces.append(f"{key.replace('_', ' ')} {record[key]}")
+    if record.get("implications"):
+        pieces.append("; ".join(str(s) for s in record["implications"]))
     if record.get("recommendation"):
         pieces.append(f"recommendation {record['recommendation']}")
     if record.get("classification"):
@@ -206,14 +212,17 @@ def _diplotype_texts(value: object) -> list[str]:
     return texts
 
 
-def _readiness(returncode: int, artifacts: JsonObject) -> JsonObject:
+def _readiness(returncode: int, artifacts: JsonObject, matrix: JsonObject) -> JsonObject:
     calls = artifacts.get("calls_only") or {}
     match = artifacts.get("named_allele_match_json") or {}
     phenotype = artifacts.get("phenotype_json") or {}
     has_calls = bool(calls.get("available") and calls.get("row_count"))
     has_match = bool(match.get("available") and match.get("result_count"))
     has_phenotype = bool(phenotype.get("available") and phenotype.get("gene_report_count"))
-    has_report = any(item.get("artifact_type") in {"report_json", "report_html"} for item in artifacts.get("files") or [])
+    has_report = bool((artifacts.get("report_json") or {}).get("available")) or any(
+        item.get("artifact_type") == "report_html" and item.get("size_bytes")
+        for item in artifacts.get("files") or []
+    )
     missing_count, position_sources = reported_missing(artifacts)
     requirements = [
         "Confirm VCF build, normalization, included PGx positions, sample identity, and clinical context before medication decisions.",
@@ -225,15 +234,12 @@ def _readiness(returncode: int, artifacts: JsonObject) -> JsonObject:
     if returncode == 0 and not has_report and (has_calls or has_match or has_phenotype):
         requirements.append("Use report JSON or report HTML for drug recommendation text when medication-specific guidance is needed.")
     personal_support = "needs_more_evidence"
-    has_result = (
-        any(any(v is not None for v in call_fields(row)) for row in _as_dicts(calls.get("rows")))
-        or any(match_results(row) for row in _as_dicts(match.get("records")))
-        or any(_phenotype_record_has_result(row) for row in _as_dicts(phenotype.get("records")))
-        or any(r.get("gene_calls") for r in (artifacts.get("report_json") or {}).get("recommendations", {}).get("records", []))
-    )
-    if returncode == 0 and has_report and has_result:
+    if matrix["ambiguous_genes"]:
+        requirements.append("Resolve alternative sample calls before using a particular diplotype or phenotype.")
+    resolved = [row for row in matrix["rows"] if row["sample_relevance"]["state"] == "sample_target_observed"]
+    if returncode == 0 and has_report and any(row.get("annotation") for row in resolved):
         personal_support = "pharmcat_report_available"
-    elif returncode == 0 and has_result:
+    elif returncode == 0 and resolved:
         personal_support = "pharmcat_sample_call_available"
     return {
         "status": "pharmcat_completed" if returncode == 0 else "pharmcat_failed",
@@ -266,6 +272,7 @@ def _record_payloads_from_calls(calls: JsonObject, *, captured_by: str = "genomi
         text = _call_finding_text(gene=gene, diplotype=diplotype, phenotype=phenotype, activity=activity)
         payloads.append(
             {
+                "scope": "private",
                 "target": {"type": "gene", "gene": gene},
                 "source": _without_none({
                     "title": "PharmCAT sample PGx call artifact",

@@ -170,3 +170,105 @@ class PharmCATResultTests(unittest.TestCase):
                 self.assertEqual(
                     result["interpretation_readiness"]["personal_statement_support"], "needs_more_evidence"
                 )
+
+    def test_alternatives_stay_visible_without_becoming_separate_known_results(self):
+        options = [f"*1/*{i}" for i in range(1, 12)]
+        self.write("a.match.json", {"results": [{"gene": "TEST", "diplotypes": [{"name": name} for name in options]}]})
+        self.write(
+            "a.phenotype.json", {"geneReports": {"TEST": {"sourceDiplotypes": [{"label": name} for name in options]}}}
+        )
+        self.write("a.report.tsv", "Gene\tSource Diplotype\nTEST\t" + " OR ".join(options) + "\n")
+        self.write(
+            "a.report.json",
+            {
+                "drugs": {
+                    "group": {
+                        "example": {
+                            "guidelines": [
+                                {
+                                    "annotations": [
+                                        {
+                                            "drugRecommendation": "conditional",
+                                            "genotypes": [
+                                                {
+                                                    "diplotypes": [
+                                                        {"gene": "TEST", "label": name, "phenotypes": ["A"]}
+                                                        for name in options
+                                                    ]
+                                                }
+                                            ],
+                                        }
+                                    ]
+                                },
+                            ]
+                        }
+                    }
+                }
+            },
+        )
+        result = import_pharmcat_artifacts(output_dir=self.root)
+        self.assertEqual(len(result["artifacts"]["named_allele_match_json"]["records"][0]["diplotypes"]), len(options))
+        self.assertEqual(len(result["artifacts"]["phenotype_json"]["records"][0]["source_diplotypes"]), len(options))
+        self.assertEqual(result["sample_pgx_matrix"]["ambiguous_genes"], ["TEST"])
+        self.assertEqual(
+            {r["sample_relevance"]["state"] for r in result["sample_pgx_matrix"]["rows"]}, {"ambiguous_sample_call"}
+        )
+        self.assertEqual(result["medication_review_targets"]["targets"], [])
+        self.assertEqual(result["record_research_payloads"], [])
+        self.assertEqual(result["interpretation_readiness"]["personal_statement_support"], "needs_more_evidence")
+
+    def test_private_findings_and_review_inputs_preserve_distinct_annotation_context(self):
+        calls = [{"gene": "TEST", "label": "*1/*3", "activityScore": 0}]
+        annotations = [
+            {"population": pop, "drugRecommendation": text, "genotypes": [{"diplotypes": calls}]}
+            for pop, text in (("group one", "rule A"), ("group two", "rule B"))
+        ]
+        path = self.write(
+            "a.report.json",
+            {
+                "drugs": {
+                    "group": {
+                        "example": {
+                            "guidelines": [
+                                {"source": "S", "id": "A", "annotations": annotations},
+                            ]
+                        }
+                    }
+                }
+            },
+        )
+        result = import_pharmcat_artifacts(report_json=path)
+        rows = result["sample_pgx_matrix"]["rows"]
+        self.assertEqual(len({r["row_id"] for r in rows}), 2)
+        self.assertEqual(
+            [(r["annotation"]["population"], r["recommendation_text"]) for r in rows],
+            [("group one", "rule A"), ("group two", "rule B")],
+        )
+        self.assertEqual(
+            [t["known_activity_score"] for t in result["medication_review_targets"]["targets"]], ["0", "0"]
+        )
+        for payload, annotation in zip(result["record_research_payloads"], annotations, strict=True):
+            self.assertEqual(payload["scope"], "private")
+            self.assertIn(annotation["population"], payload["finding"]["summary"])
+            self.assertIn(annotation["drugRecommendation"], payload["finding"]["summary"])
+
+    def test_missing_report_and_missing_gene_do_not_supply_results(self):
+        calls = self.write("x.report.tsv", "Gene\tSource Diplotype\nTEST\t*1/*3\n")
+        for report in (self.root / "missing.json", self.write("bad.json", "{")):
+            result = import_pharmcat_artifacts(calls_only_tsv=calls, report_json=report)
+            self.assertFalse(result["interpretation_readiness"]["has_report_artifact"])
+            self.assertEqual(
+                result["interpretation_readiness"]["personal_statement_support"], "pharmcat_sample_call_available"
+            )
+        result = import_pharmcat_artifacts(
+            calls_only_tsv=self.write("null.report.tsv", "Gene\tSource Diplotype\n\t*1/*3\n")
+        )
+        self.assertEqual(result["sample_pgx_matrix"]["row_count"], 0)
+        self.assertEqual(result["interpretation_readiness"]["personal_statement_support"], "needs_more_evidence")
+
+    def test_alternative_tsv_does_not_hide_unrelated_clear_calls(self):
+        calls = self.write("a.report.tsv", "Gene\tSource Diplotype\nA\t*2/*3 OR *1/*1\nB\t*1/*1\n")
+        result = import_pharmcat_artifacts(calls_only_tsv=calls)
+        self.assertEqual(result["sample_pgx_matrix"]["ambiguous_genes"], ["A"])
+        self.assertEqual([p["target"]["gene"] for p in result["record_research_payloads"]], ["B"])
+        self.assertEqual({p["scope"] for p in result["record_research_payloads"]}, {"private"})
