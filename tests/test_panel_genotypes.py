@@ -147,3 +147,11 @@ def test_numeric_budget_diagnostic_matches_portable_reader(monkeypatch):
     with pytest.raises(ValueError, match="max_bytes") as reference:
         batch.numeric_fields("AD", max_bytes=19)
     assert str(observed.value) == str(reference.value)
+
+
+def test_malformed_layout_cannot_mask_earlier_allele_error(monkeypatch):
+    rows = [record(1, "GT", ["0/3"]), record(2, "GT:GT", ["1/1:0/0"])]
+    for decoder in (gm._genotypes, None):
+        monkeypatch.setattr(gm, "_genotypes", decoder)
+        with pytest.raises(ValueError, match="allele index exceeds"):
+            gm.genotype_batch(rows, ("sample",))

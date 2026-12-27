@@ -241,8 +241,13 @@ def _decode(
     budget: PaddedCallLimit | None,
 ):
     if _genotypes is not None:
-        layouts = {fmt: format_keys(fmt) for fmt in dict.fromkeys(formats)}
-        if all(keys[0] == "GT" for keys in layouts.values()):
+        try:
+            layouts = {fmt: format_keys(fmt) for fmt in dict.fromkeys(formats)}
+        except ValueError:
+            # Let the portable path identify the first error using its
+            # usual row and allele validation order.
+            layouts = {}
+        if layouts and all(keys[0] == "GT" for keys in layouts.values()):
             decoded = _genotypes(
                 values,
                 tuple(len(layouts[f]) for f in formats),
