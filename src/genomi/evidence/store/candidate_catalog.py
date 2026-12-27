@@ -19,7 +19,8 @@ from .clinvar_match_provenance import (
     MATCH_BASIS_LIFTOVER_EXACT_ALLELE,
     candidate_allele_from_match,
 )
-from .helpers import _iter_jsonl, _ordered_unique
+from .clinvar_records import iter_clinvar_matches
+from .helpers import _ordered_unique
 
 
 @dataclass
@@ -36,7 +37,7 @@ class CandidateCatalog:
 
 def matched_alleles(path: Path) -> Iterator[tuple[Allele, dict[str, Any]]]:
     grouped: dict[Allele, dict[str, Any]] = {}
-    for item in _iter_jsonl(path):
+    for item in iter_clinvar_matches(path):
         sample = item.get("sample_variant") or {}
         allele = candidate_allele_from_match(item, sample)
         key = (chromosome_key(str(allele["chrom"])), int(allele["pos"] or 0), str(allele["ref"]), str(allele["alt"]))

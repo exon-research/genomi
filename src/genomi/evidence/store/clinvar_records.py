@@ -8,6 +8,7 @@ would not themselves qualify for the screen.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -29,12 +30,31 @@ from .helpers import _iter_jsonl
 
 JsonObject = dict[str, Any]
 Allele = tuple[str, int, str, str]
+COMPACT_INFO_FIELDS = ("AF_ESP", "AF_EXAC", "AF_TGP", "CLNSIGCONF", "CN", "MC", "RS", "SVTYPE")
 
 
-def iter_clinvar_matches(matches_path: str | Path) -> Iterator[JsonObject]:
-    """Yield each materialized ClinVar match line of one genome."""
+def has_sites_only_source(release: JsonObject) -> bool:
+    """Both writers check eight columns per row. A capped import can leave rows unchecked."""
+    digest = release.get("source_sha256")
+    return (
+        release.get("max_records") is None
+        and isinstance(digest, str)
+        and re.fullmatch("[0-9a-f]{64}", digest) is not None
+    )
 
-    yield from _iter_jsonl(Path(matches_path))
+
+def project_info(info: JsonObject, fields: Sequence[str] = COMPACT_INFO_FIELDS) -> JsonObject:
+    """Preserve VCF text and flags exactly, including dots and unsplit allele vectors."""
+    return {field: info[field] for field in fields if field in info}
+
+
+def iter_clinvar_matches(matches_path: str | Path, *, full_info: bool = False) -> Iterator[JsonObject]:
+    """Read one genome's matches. Keep ordinary evidence consumers on the compact projection."""
+    for match in _iter_jsonl(Path(matches_path)):
+        record = match["clinvar"]
+        if not full_info and "info" in record:
+            record["info"] = project_info(record["info"])
+        yield match
 
 
 def imported_clinvar_release(evidence_db: str | Path, *, matched: JsonObject | None = None) -> JsonObject:

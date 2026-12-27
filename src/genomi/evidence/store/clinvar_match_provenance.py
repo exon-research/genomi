@@ -16,6 +16,7 @@ from ...clinvar_match_model import (
     MATCH_BASIS_VALUES as MATCH_BASIS_VALUES,
     evidence_scope_for_match_basis as _evidence_scope_for_match_basis,
 )
+from .clinvar_records import project_info
 from .helpers import _json_object, _string_value
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ def build_clinvar_match_payload(
     agi_record: dict[str, Any] | None = None,
     inferred_clinvar_allele: dict[str, Any] | None = None,
     liftover: dict[str, Any] | None = None,
+    clinvar_sites_only: bool = False,
 ) -> dict[str, Any]:
     basis = _require_match_basis(match_basis)
     sample = dict(sample_variant)
@@ -113,10 +115,8 @@ def build_clinvar_match_payload(
         # These annotations belong to this source record. Neither coordinates
         # nor the nullable variation and allele IDs uniquely identify it.
         info = _json_object(clinical_record.pop("clinvar_info_json"))
-        # Preserve source-reported frequencies as supplied, including vectors.
-        # They are record annotations, not patient dosages or inferred population estimates.
-        fields = ("MC", "RS", "CLNSIGCONF", "SVTYPE", "CN", "AF_ESP", "AF_EXAC", "AF_TGP")
-        clinical_record["info"] = {key: info[key] for key in fields if key in info}
+        # Only verified sites-only imports may supply arbitrary release annotations.
+        clinical_record["info"] = info if clinvar_sites_only else project_info(info)
         identifiers = info.get("CLNDISDB")
         if isinstance(identifiers, list):
             identifiers = ",".join(str(value) for value in identifiers)
@@ -140,6 +140,7 @@ def _write_clinvar_match_rows(
     rows: Iterable[sqlite3.Row],
     *,
     panel: LocusResolver,
+    clinvar_sites_only: bool,
     sample_build: str | None = None,
     cache_build: str | None = None,
     default_source_format: str | None = None,
@@ -242,6 +243,7 @@ def _write_clinvar_match_rows(
             match_basis=_row_value(row, row_keys, "match_basis"),
             source_format=source_format,
             agi_record=agi_record,
+            clinvar_sites_only=clinvar_sites_only,
             inferred_clinvar_allele=inferred_clinvar_allele,
             liftover=liftover,
         )

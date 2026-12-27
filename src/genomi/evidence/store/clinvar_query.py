@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 from ...active_genome_index.observations import normalize_allele
 from ...coordinates import chromosome_aliases
 from .clinvar_index import current_gene_index
+from .clinvar_records import iter_clinvar_matches
 from .connection import (
     _ensure_schema,
     _read_metadata,
@@ -455,20 +455,16 @@ def _sample_gene_matches(gene: str, matches_path: Path, *, limit: int) -> dict[s
     clinical_significance: Counter[str] = Counter()
     review_status: Counter[str] = Counter()
     records: list[dict[str, Any]] = []
-    with matches_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            gene_info = item.get("clinvar", {}).get("gene_info") or ""
-            if gene not in _gene_symbols(gene_info):
-                continue
-            total += 1
-            clinvar = item["clinvar"]
-            clinical_significance[clinvar.get("clinical_significance") or "missing"] += 1
-            review_status[clinvar.get("review_status") or "missing"] += 1
-            if len(records) < limit:
-                records.append(item)
+    for item in iter_clinvar_matches(matches_path):
+        gene_info = item.get("clinvar", {}).get("gene_info") or ""
+        if gene not in _gene_symbols(gene_info):
+            continue
+        total += 1
+        clinvar = item["clinvar"]
+        clinical_significance[clinvar.get("clinical_significance") or "missing"] += 1
+        review_status[clinvar.get("review_status") or "missing"] += 1
+        if len(records) < limit:
+            records.append(item)
 
     return {
         "matches_path": str(matches_path),

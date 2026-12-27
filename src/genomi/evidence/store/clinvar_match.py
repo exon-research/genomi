@@ -15,6 +15,7 @@ from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
 from .clinvar_join import _write_clinvar_active_genome_index_direct_matches
+from .clinvar_records import has_sites_only_source
 from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
 from .constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from .helpers import (
@@ -114,6 +115,7 @@ def match_clinvar_variants(
     written_records = 0
     lifted_alleles = 0
     lift_dropped_alleles = 0
+    clinvar_sites_only = has_sites_only_source(clinvar_identity)
     with (
         match_writer(output_path, vcf_path, cache_expected) as (handle, stats),
         _clinvar_snapshot(evidence_db, clinvar_identity) as connection,
@@ -231,6 +233,7 @@ def match_clinvar_variants(
                             match_basis=match_basis,
                             source_format="vcf",
                             source_record=source_record,
+                            clinvar_sites_only=clinvar_sites_only,
                             liftover=liftover,
                         )
                         handle.write(json.dumps(payload, sort_keys=True) + "\n")
@@ -377,6 +380,7 @@ def match_clinvar_variants_from_active_genome_index(
             genome_build=cache_build,
             max_evidence_per_allele=max_evidence_per_allele,
             source_format=staged.get("source_format"),
+            clinvar_sites_only=has_sites_only_source(clinvar_identity),
             include_trimmed_sample_alleles=include_trimmed_sample_alleles,
             cross_build=cross_build,
             sample_build=genome_build,

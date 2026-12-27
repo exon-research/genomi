@@ -25,7 +25,8 @@ from ...clinvar_match_model import MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE
 from ...coordinates import chromosome_key
 from ...evidence.store.candidate_calls import resolve_sample_calls, sample_identifiers
 from ...evidence.store.candidate_records import _candidate_evidence_groups
-from ...evidence.store.helpers import _gene_symbols, _iter_jsonl, canonical_significance
+from ...evidence.store.clinvar_records import iter_clinvar_matches
+from ...evidence.store.helpers import _gene_symbols, canonical_significance
 from ...runtime.libraries import manager as library_manager
 from . import static_annotation
 from .static_annotation.cache import library_name_for_clinvar
@@ -98,7 +99,7 @@ def read_carried_classifications(
     classifications: dict[str, JsonObject] = {}
     observations: dict[str, list[JsonObject]] = {}
     count = 0
-    for match in _iter_jsonl(Path(str(materialized["output"]))):
+    for match in iter_clinvar_matches(materialized["output"]):
         count += 1
         clinvar = match["clinvar"]
         if clinvar.get("source_version") != library_version:

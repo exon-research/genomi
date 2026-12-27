@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,7 @@ from .clinvar_query import (
     query_region_callability_for_locus,
     query_sample_qc,
 )
+from .clinvar_records import iter_clinvar_matches
 from .connection import (
     _ensure_schema,
     _read_metadata,
@@ -493,23 +493,19 @@ def _sample_variant_matches(
     total = 0
     records: list[dict[str, Any]] = []
     chrom_values = chromosome_aliases(chrom)
-    with matches_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            sample = item.get("sample_variant", {})
-            allele = (item.get("match_provenance") or {}).get("inferred_clinvar_allele") or sample
-            if (
-                sample.get("chrom") not in chrom_values
-                or sample.get("pos") != pos
-                or allele.get("ref") != ref
-                or allele.get("alt") != alt
-            ):
-                continue
-            total += 1
-            if len(records) < limit:
-                records.append(item)
+    for item in iter_clinvar_matches(matches_path):
+        sample = item.get("sample_variant", {})
+        allele = (item.get("match_provenance") or {}).get("inferred_clinvar_allele") or sample
+        if (
+            sample.get("chrom") not in chrom_values
+            or sample.get("pos") != pos
+            or allele.get("ref") != ref
+            or allele.get("alt") != alt
+        ):
+            continue
+        total += 1
+        if len(records) < limit:
+            records.append(item)
     return {
         "matches_path": str(matches_path),
         "total_records": total,

@@ -16,6 +16,7 @@ from ....capabilities.rare_variants.observed_variants import (
     clinvar_reported_frequencies,
 )
 from ....evidence.store.clinvar_files import match_release, output_lock
+from ....evidence.store.clinvar_records import iter_clinvar_matches
 from ....evidence.store.clinvar_release import installed_release
 from ....evidence.store.sample_scope import SampleEvidenceScope
 from ....runtime.libraries import manager
@@ -38,16 +39,13 @@ def load_index(
             )
             if not current:
                 return {}, "stale_or_unverified", None
-            with matches.open(encoding="utf-8") as handle:
-                for line in handle:
-                    if not line.strip():
-                        continue
-                    record = json.loads(line)["clinvar"]
-                    chrom = canonical_nuclear_chrom(str(record["chrom"]))
-                    if not chrom:
-                        continue
-                    key = (chrom, int(record["pos"]), record["ref"].upper(), record["alt"].upper())
-                    grouped.setdefault(key, {})[json.dumps(record, sort_keys=True)] = record
+            for match in iter_clinvar_matches(matches):
+                record = match["clinvar"]
+                chrom = canonical_nuclear_chrom(str(record["chrom"]))
+                if not chrom:
+                    continue
+                key = (chrom, int(record["pos"]), record["ref"].upper(), record["alt"].upper())
+                grouped.setdefault(key, {})[json.dumps(record, sort_keys=True)] = record
         return {key: _evidence([rows[k] for k in sorted(rows)]) for key, rows in grouped.items()}, "attached", digest
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}, "unreadable", None

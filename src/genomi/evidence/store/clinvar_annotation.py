@@ -22,6 +22,7 @@ from .helpers import (
     _has_strict_pathogenic_component,
     _ordered_unique,
 )
+from .clinvar_records import iter_clinvar_matches
 from .connection import (
     _clinvar_cache_identity,
     _clinvar_snapshot,
@@ -80,21 +81,17 @@ def summarize_clinvar_matches(
     strict_pathogenic_examples: list[dict[str, Any]] = []
     total = 0
 
-    with matches_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            total += 1
-            item = json.loads(line)
-            clinvar = item["clinvar"]
-            significance = clinvar.get("clinical_significance") or "missing"
-            clinical_significance[significance] += 1
-            review_status[clinvar.get("review_status") or "missing"] += 1
+    for item in iter_clinvar_matches(matches_path):
+        total += 1
+        clinvar = item["clinvar"]
+        significance = clinvar.get("clinical_significance") or "missing"
+        clinical_significance[significance] += 1
+        review_status[clinvar.get("review_status") or "missing"] += 1
 
-            genes.update(sorted(_gene_symbols(clinvar.get("gene_info") or "")) or ["missing"])
+        genes.update(sorted(_gene_symbols(clinvar.get("gene_info") or "")) or ["missing"])
 
-            if _has_strict_pathogenic_component(Counter({significance: 1})) and len(strict_pathogenic_examples) < example_limit:
-                strict_pathogenic_examples.append(item)
+        if _has_strict_pathogenic_component(Counter({significance: 1})) and len(strict_pathogenic_examples) < example_limit:
+            strict_pathogenic_examples.append(item)
 
     summary = {
         "input": str(matches_path),

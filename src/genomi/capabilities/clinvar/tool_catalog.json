@@ -245,6 +245,18 @@
             },
             "description": "Exact dbSNP identifiers reported by ClinVar."
           },
+          "info_fields": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 180,
+              "pattern": "^(?:[A-Za-z_][A-Za-z0-9_.]*|1000G)(?![\\s\\S])"
+            },
+            "description": "Select the case-sensitive ClinVar VCF INFO IDs to return in clinvar.info. Omit for the compact set."
+          },
           "output": {
             "type": "string",
             "pattern": "\\S",

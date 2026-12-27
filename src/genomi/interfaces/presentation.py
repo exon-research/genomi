@@ -260,6 +260,14 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         ordered["headline"] = headline
     if envelope:
         ordered["evidence_envelope"] = envelope
+    if operation == "clinvar.query_matches":
+        # Inside this exact VCF projection DB, RAW and *_DB are literal INFO
+        # IDs. Keep the same keys as the export, still redacting path values.
+        for row, shown in zip(projected.get("match_records", ()), body.get("match_records", ()), strict=True):
+            shown["clinvar"]["info"] = {
+                tag: _compact_scalar_value(value) for tag, value in row["clinvar"]["info"].items()
+                if isinstance(value, (str, bool))
+            }
     if operation == "rare_variants.screen_secondary_findings" and "sensitivity" in projected:
         # Each profile owns a bounded gene table, even when nested below a comparison.
         profiles = projected["sensitivity"]["profiles"]

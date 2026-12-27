@@ -15,7 +15,13 @@ from ...evidence.envelope import SCOPED_ANSWER_ONLY, empty_consulted_scope, evid
 from ...evidence.genes import reported_genes
 from ...evidence.store.candidate_calls import sample_identifiers
 from ...evidence.store.clinvar_files import match_manifest, output_lock
-from ...evidence.store.clinvar_records import imported_clinvar_release, iter_clinvar_matches
+from ...evidence.store.clinvar_records import (
+    COMPACT_INFO_FIELDS,
+    has_sites_only_source,
+    imported_clinvar_release,
+    iter_clinvar_matches,
+    project_info,
+)
 from ...evidence.store.constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from ...evidence.store.helpers import _clinvar_rsids, _gene_symbols
 from ...runtime.row_export import RowWriter
@@ -52,6 +58,7 @@ class Selection:
 
     filters: dict[str, list[str]]
     include_trimmed_sample_alleles: bool = False
+    info_fields: tuple[str, ...] = ()
 
     @classmethod
     def from_params(cls, params: JsonObject) -> Selection:
@@ -63,7 +70,11 @@ class Selection:
             if not values or any(not v.strip() or not _words(v) for v in values):
                 raise ValueError(f"Supply a nonempty list of meaningful {field}.")
             filters[field] = list(dict.fromkeys(v.strip() for v in values))
-        return cls(filters, params.get("include_trimmed_sample_alleles", False))
+        return cls(
+            filters,
+            include_trimmed_sample_alleles=params.get("include_trimmed_sample_alleles", False),
+            info_fields=tuple(params.get("info_fields", ())),
+        )
 
     def accepts(self, record: JsonObject) -> bool:
         f = self.filters
@@ -88,7 +99,7 @@ class Selection:
         return True
 
 
-def _row(match: JsonObject, number: int) -> JsonObject:
+def _row(match: JsonObject, number: int, info_fields: tuple[str, ...]) -> JsonObject:
     """A source record is a VCF aggregate. Never attach its label to an individual submission."""
     record = match["clinvar"]
     sample = match["sample_variant"]
@@ -115,7 +126,7 @@ def _row(match: JsonObject, number: int) -> JsonObject:
                 )
             },
             "reported_genes": [g.evidence() for g in reported_genes(record.get("gene_info"))],
-            "info": record.get("info", {}),
+            "info": project_info(record["info"], info_fields or COMPACT_INFO_FIELDS),
             **variation_link(record),
         },
         "sample_call": {
@@ -148,14 +159,18 @@ def _cursor(position: int, identity: list[Any]) -> str:
     return f"{position}-{hashlib.sha256(payload.encode()).hexdigest()}"
 
 
-def incomplete_release(materialized: JsonObject) -> JsonObject | None:
+def incomplete_release(materialized: JsonObject, selection: Selection) -> JsonObject | None:
     """Distinguish an incomplete source before opening any output, even for an empty selection."""
     source = materialized["clinvar_evidence"]
-    if source.get("record_count") and source.get("max_records") is None:
+    if not source.get("record_count") or source.get("max_records") is not None:
+        reason = "incomplete_clinvar_release"
+    elif selection.info_fields and not has_sites_only_source(source):
+        reason = "unverified_clinvar_release"
+    else:
         return None
     return {
         "status": "source_unavailable",
-        "reason": "incomplete_clinvar_release",
+        "reason": reason,
         "library": library_name_for_clinvar(source["genome_build"]),
         "operation": OPERATION,
     }
@@ -198,6 +213,8 @@ def query_matches(
         params = {"agi_id": agi_id, "genome_build": manifest["genome_build"], **selection.filters}
         if selection.include_trimmed_sample_alleles:
             params["include_trimmed_sample_alleles"] = True
+        if selection.info_fields:
+            params["info_fields"] = list(selection.info_fields)
         identity = [
             session,
             params,
@@ -212,7 +229,9 @@ def query_matches(
             offset = int(cursor.partition("-")[0])
             if offset <= 0 or cursor != _cursor(offset, identity):
                 raise InvalidMatchCursor
-        for count, match in enumerate(iter_clinvar_matches(path), start=1):
+        # Filter on the complete source record before projecting visible rows.
+        # A request can omit RS from the projection while filtering by rsID.
+        for count, match in enumerate(iter_clinvar_matches(path, full_info=True), start=1):
             if match["match_provenance"]["match_basis"] == MATCH_BASIS_TRIMMED_SAMPLE:
                 if not selection.include_trimmed_sample_alleles:
                     raise ValueError("Unexpected sample padding comparison")
@@ -221,7 +240,7 @@ def query_matches(
                 continue
             visible = offset <= total < offset + PAGE_ROWS
             if visible or export is not None:
-                record = _row(match, count)
+                record = _row(match, count, selection.info_fields)
                 if visible:
                     rows.append(record)
                 if export is not None:

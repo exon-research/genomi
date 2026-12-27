@@ -160,7 +160,7 @@ def _clinvar_query_matches(params: JsonObject) -> JsonObject:
     )
     if materialized.get("status") in {"requires_library_install", "source_unavailable"}:
         return materialized
-    if unavailable := matched_records.incomplete_release(materialized):
+    if unavailable := matched_records.incomplete_release(materialized, selection):
         return unavailable
     try:
         with row_export(output, approved_export(params, reader)) if output else nullcontext() as export:
