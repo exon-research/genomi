@@ -6,9 +6,12 @@ import csv
 import gzip
 import hashlib
 import math
+import re
+from collections import deque
 from pathlib import Path
 from typing import Any
 
+from ...coordinates import chromosome_key
 from . import accounting, pgs_catalog
 from .score_builds import normalize_build
 
@@ -17,9 +20,28 @@ _MODEL_FLAGS = {"is_haplotype", "is_diplotype", "is_interaction", "is_dominant",
 _DOSAGE_WEIGHTS = {"dosage_0_weight", "dosage_1_weight", "dosage_2_weight"}
 
 
+# Only content digests and term counts are shared. Paths and term data are never cached here.
+# Reads still verify every byte of both the original and the SQLite snapshot.
+_VALIDATED: deque[tuple[str, int, tuple[tuple[str, int], ...]]] = deque(maxlen=128)
+
+
 def parse_scoring_file(path: str | Path) -> JsonObject:
-    metadata: JsonObject = {}
     variants: list[JsonObject] = []
+    return {**_parse(path, variants), "variants": variants}
+
+
+def valid_interpretation(path: Path, manifest: JsonObject) -> bool:
+    """A retained file must pass the same input checks as a fresh import."""
+    key = (manifest["scoring_file_sha256"], manifest["variant_count"], tuple(sorted(manifest["skipped"].items())))
+    if key in _VALIDATED:
+        return True
+    parsed = _parse(path, None)
+    return all(parsed[field] == manifest[field] for field in ("scoring_file_sha256", "variant_count", "skipped"))
+
+
+def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
+    metadata: JsonObject = {}
+    count = 0
     skipped: dict[str, int] = {}
     header: list[str] | None = None
     names: list[str] = []
@@ -63,17 +85,19 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
             reason = str(parsed.get("reason") or "unusable")
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
-        variants.append({"variant_index": len(variants), **parsed["variant"]})
+        if variants is not None:
+            variants.append({"variant_index": count, **parsed["variant"]})
+        count += 1
     if header is None:
         raise ValueError(f"scoring file has no header row: {path}")
-    accounting.source_term_count(len(variants), skipped, metadata)
+    accounting.source_term_count(count, skipped, metadata)
+    _VALIDATED.append((digest.hexdigest(), count, tuple(sorted(skipped.items()))))
     return {
         "pgs_id": pgs_catalog.normalize_pgs_id(metadata.get("pgs_id")),
         "metadata": metadata,
         "scoring_file_sha256": digest.hexdigest(),
         "columns": header,
-        "variants": variants,
-        "variant_count": len(variants),
+        "variant_count": count,
         "skipped": skipped,
         "harmonized": {"hm_chr", "hm_pos"} <= set(names),
     }
@@ -81,31 +105,29 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
 
 def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
     harmonized = "hm_chr" in row or "hm_pos" in row
-    if harmonized:
-        chrom, pos = _first_value(row, "hm_chr"), _first_value(row, "hm_pos")
-        if not chrom or not pos:
-            return {"status": "skipped", "reason": "incomplete_harmonized_coordinates"}
-    else:
-        chrom = _first_value(row, "chr_name", "chromosome", "chrom", "chr")
-        pos = _first_value(row, "chr_position", "position", "pos")
+    chrom, pos = _coordinates(row, harmonized, line_number)
+    if harmonized and (not chrom or not pos):
+        return {"status": "skipped", "reason": "incomplete_harmonized_coordinates"}
     effect_allele = _unambiguous(row, ("effect_allele", "effect allele"), line_number)
-    other_allele = _unambiguous(row, ("other_allele", "non_effect_allele"), line_number)
+    other_allele = _unambiguous(row, ("other_allele", "non_effect_allele", "reference_allele"), line_number)
     if not other_allele:
-        other_allele = _first_value(row, "reference_allele", "hm_inferOtherAllele")
+        other_allele = _first_value(row, "hm_inferOtherAllele")
     weight = _unambiguous(row, ("effect_weight", "weight", "beta"), line_number, numeric=True)
     if not chrom or not pos or not effect_allele or not weight:
         return {"status": "skipped", "reason": "missing_required_columns"}
     try:
-        parsed_pos = int(str(pos).replace(",", ""))
+        parsed_pos = int(pos.replace(",", ""))
         parsed_weight = float(str(weight))
     except ValueError:
         return {"status": "skipped", "reason": "invalid_position_or_weight"}
-    if parsed_pos < 1 or not _normalize_chrom(chrom):
+    if not 1 <= parsed_pos <= 2**63 - 1:
         return {"status": "skipped", "reason": "invalid_coordinates"}
     if not math.isfinite(parsed_weight):
         raise ValueError(f"Non-finite effect weight on line {line_number}")
     effect = _clean_allele(effect_allele)
     other = _clean_allele(other_allele)
+    if effect == other and _is_supported_allele(effect):
+        raise ValueError(f"Identical effect and other alleles on line {line_number}.")
     if not _is_supported_allele(effect) or (other and not _is_supported_allele(other)):
         return {"status": "skipped", "reason": "unsupported_allele"}
     rsid = _first_value(row, "hm_rsid", "rsid", "rs_id")
@@ -115,7 +137,7 @@ def _variant_from_row(row: JsonObject, *, line_number: int) -> JsonObject:
         "variant": {
             "variant_id": str(variant_id),
             "rsid": str(rsid or ""),
-            "chrom": _normalize_chrom(str(chrom)),
+            "chrom": chrom,
             "pos": parsed_pos,
             "effect_allele": effect,
             "other_allele": other or None,
@@ -208,8 +230,30 @@ def _is_palindromic(effect: str, other: str) -> bool:
     return {effect, other} in ({"A", "T"}, {"C", "G"})
 
 
-def _normalize_chrom(value: str) -> str:
-    clean = value.strip()
-    if clean.lower().startswith("chr"):
-        return clean[3:]
-    return clean
+_POSITION = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)")
+
+
+def _coordinates(row: JsonObject, harmonized: bool, line: int) -> tuple[str, str]:
+    """Resolve declarations in one assembly. Reported coordinates can differ from harmonized ones."""
+    chrom = ""
+    for name in (("hm_chr",) if harmonized else ("chr_name", "chromosome", "chrom", "chr")):
+        value = _first_value(row, name)
+        if not value:
+            continue
+        bare = value[3:] if value[:3].lower() == "chr" else value
+        if not bare or bare[:3].lower() == "chr" or any(s.isspace() for s in bare):
+            raise ValueError(f"Invalid chromosome on line {line}.")
+        if chrom and chromosome_key(chrom) != chromosome_key(bare):
+            raise ValueError(f"Conflicting chromosome fields on line {line}.")
+        chrom = chrom or bare
+    pos = ""
+    for name in (("hm_pos",) if harmonized else ("chr_position", "position", "pos")):
+        value = _first_value(row, name)
+        if not value:
+            continue
+        if not _POSITION.fullmatch(value):
+            raise ValueError(f"Malformed position on line {line}.")
+        if pos and pos.replace(",", "").lstrip("0") != value.replace(",", "").lstrip("0"):
+            raise ValueError(f"Conflicting position fields on line {line}.")
+        pos = value
+    return chrom, pos

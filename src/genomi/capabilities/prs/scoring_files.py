@@ -601,10 +601,10 @@ def _input_problem(
                     return "different_imported_rows"
         if read_manifest(directory) != manifest or before != score_identity.database_revision(database):
             return "score_changed_during_read"
-        if not retained:
-            return "retained_file_mismatch"
         if manifest["score_inputs_sha256"] != digest:
             return "different_imported_rows"
+        if not retained:
+            return "retained_file_mismatch"
     except (OSError, sqlite3.Error, TypeError, ValueError, KeyError):
         return "unreadable_score_inputs"
     return None

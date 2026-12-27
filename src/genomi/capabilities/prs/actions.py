@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...coordinates import chromosome_key
+from ...runtime.primary_sequences import PRIMARY
 from ...runtime.parameters import prs as policy
 from ..ancestry import policy as ancestry_policy
 from . import pgs_catalog
@@ -50,6 +52,20 @@ def insufficient_overlap() -> list[JsonObject]:
     ]
 
 
+def _needs_sequence(collected: JsonObject) -> bool:
+    qc = collected["sample_qc"]
+    verified = qc.get("reference_fasta", {}).get("sequence_md5", {})
+    available = PRIMARY.get(qc["genome_build"], {})
+    for item in collected["missing_variants"]:
+        if item.get("reason") != "unresolved_reference_base":
+            continue
+        alleles = {item.get("effect_allele"), item.get("other_allele")}
+        key = chromosome_key(item["chrom"])
+        if key in available and key not in verified and len(alleles) == 2 and alleles <= {"A", "C", "G", "T"}:
+            return True
+    return False
+
+
 def after_audit(
     agi_id: str, collected: JsonObject, *, skip_ambiguous_palindromic: bool,
 ) -> list[JsonObject]:
@@ -58,14 +74,13 @@ def after_audit(
         "calculate_score", "prs.calculate_score", agi_id, collected,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
     )] if qc["calculation_allowed"] else insufficient_overlap()
-    if "reference_fasta" not in qc and any(
-        item.get("reason") == "unresolved_reference_base" for item in collected["missing_variants"]
-    ):
+    if _needs_sequence(collected):
         review = _score_action(
             "check_with_reference_fasta", "prs.check_score_overlap", agi_id, collected,
             skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         )
-        review.setdefault("required_params", []).append("reference_fasta")
+        if "reference_fasta" not in qc:
+            review.setdefault("required_params", []).append("reference_fasta")
         result.append(review)
     return result
 
@@ -121,10 +136,15 @@ def after_calculation(
         actions.append(retry)
     if sample_qc.get("overlap_quality") in {"low", "insufficient"}:
         actions.append({"action": "use_more_complete_or_matching_genotype_source"})
-    actions.append(_score_action(
-        "inspect_terms", "prs.check_score_overlap", agi_id, collected,
+    need_reference = _needs_sequence(collected)
+    inspect = _score_action(
+        "check_with_reference_fasta" if need_reference else "inspect_terms",
+        "prs.check_score_overlap", agi_id, collected,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
-    ))
+    )
+    if need_reference and "reference_fasta" not in sample_qc:
+        inspect.setdefault("required_params", []).append("reference_fasta")
+    actions.append(inspect)
     if pgs_catalog.is_catalog_id(score["pgs_id"]):
         actions.append({
             "action": "review_score_metadata",

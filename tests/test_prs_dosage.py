@@ -32,6 +32,26 @@ class PrsDosageContractTests(unittest.TestCase):
         self.assertEqual([r["contribution"] for r in rows], [1.0] * 100)
         self.assertLess(len(ticks) * 100, 100_000)
 
+    def test_equal_counts_cannot_hide_discordant_ref_or_called_alleles(self):
+        for ref, alt, genotype, expected in (
+            ("A", "G,C", "2|0", "matched"),
+            ("A", "C,G", "0/2", "excluded"),
+            ("C", "A", "0/1", "excluded"),
+        ):
+            with self.subTest(ref=ref, alt=alt, genotype=genotype):
+                connection = memory_prs_index()
+                self.addCleanup(connection.close)
+                insert_prs_record(connection, pos=100, ref="A", alt="C,G", genotype="0/1")
+                connection.execute("update records set offset=99")
+                insert_prs_record(connection, pos=100, ref=ref, alt=alt, genotype=genotype)
+                term = score_variant(pos=100, effect_allele="A", other_allele="")
+                result = agi_dosage.dosage_for_variant(connection, term)
+                self.assertEqual(result["status"], expected)
+                if expected == "excluded":
+                    self.assertEqual(result["reason"], "conflicting_genotype_calls")
+                else:
+                    self.assertEqual(result["effect_allele_dosage"], 1)
+
     def test_dosage_requires_concordant_counts_and_ploidy(self) -> None:
         for first, second in (("0/0", "1/1"), ("1/1", "0/0"), ("0/1", "1"), ("0/1", "1|0")):
             with self.subTest(first=first, second=second):

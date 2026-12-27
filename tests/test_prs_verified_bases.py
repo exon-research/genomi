@@ -205,7 +205,8 @@ class ReferenceTermTests(McpTrajectoryMixin, PolygenicScoreTestBase):
 
         self.assertEqual(query()["effect_allele_dosage"], 1)
         self.assertEqual(query("A", "C")["effect_allele_dosage"], 0)
-        for model in [("C", "CT"), ("C", ""), ("C", "C"), ("T", "I")]:
+        self.assertEqual(query("C", "C")["reason"], "identical_score_alleles")
+        for model in [("C", "CT"), ("C", ""), ("T", "I")]:
             self.assertEqual(query(*model)["reason"], "unresolved_reference_base")
         self.assertEqual(query("G", "T")["reason"], "reference_mismatch")
         self.assertEqual(
@@ -228,9 +229,16 @@ class ReferenceTermTests(McpTrajectoryMixin, PolygenicScoreTestBase):
                 self.assertEqual(query()["reason"], reason)
                 db.execute("rollback to example")
                 db.execute("release example")
-        db.execute("update records set offset=99")
+        for gt in ("|0", "/0/0", "|0|0"):
+            db.execute("update records set genotype=?", (gt,))
+            self.assertEqual(query()["effect_allele_dosage"], gt.count("0"))
+        db.execute("update records set offset=99, genotype='0'")
         insert_prs_record(db, pos=2, ref="C", alt="A", genotype="1")
         self.assertEqual(query()["reason"], "conflicting_genotype_calls")
+        db.execute("update records set ref='A', alt='C' where pos=2")
+        self.assertEqual(query()["reason"], "conflicting_genotype_calls")
+        db.execute("delete from records where pos=1")
+        self.assertEqual(query()["reason"], "reference_mismatch")
 
     def test_order_duplicates_and_distinct_bases_across_a_large_panel(self):
         db = memory_prs_index()

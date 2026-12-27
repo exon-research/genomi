@@ -22,6 +22,9 @@ REFERENCE_GUIDANCE = {
     "completed": "prs_reference_percentile:do_not_infer_absolute_risk_or_clinical_category",
     "requires_reference_genotypes": "prs_reference_genotypes_missing:ask_user_to_import_before_stating_percentile",
     "requires_library_install": "prs_ancestry_panel_missing:ask_user_to_install_before_stating_percentile",
+    "not_comparable_unresolved_reference_blocks": (
+        "prs_unresolved_reference_blocks:do_not_state_percentile_or_risk"
+    ),
     "not_comparable_genotype_source_omits_reference_calls": (
         "prs_genotype_source_omits_reference_calls:do_not_state_percentile_or_risk"
     ),
@@ -123,6 +126,7 @@ def calculate_score(
         score_variants=collected["score_variants"],
         matched=collected["matched_variants"],
         missing=collected["missing_variants"],
+        excluded=collected["excluded_variants"],
         genome_build=sample_qc["genome_build"],
         min_compared_variants=policy.MIN_COMPARED_VARIANTS.value(),
     )
@@ -247,7 +251,7 @@ def collect_score_context(
     matched: list[JsonObject] = []
     missing: list[JsonObject] = []
     excluded: list[JsonObject] = list(liftover_excluded)
-    assembly = PrimaryReference(reference_fasta, normalized_build) if reference_fasta else None
+    assembly = PrimaryReference(reference_fasta, normalized_build) if reference_fasta and variants else None
     dosages = agi_reader.dosage_for_variants(
         variants, reference=assembly,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,

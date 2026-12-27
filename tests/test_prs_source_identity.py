@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from unittest import mock
 
-from genomi.capabilities.prs import scoring_files
+from genomi.capabilities.prs import score_identity, scoring_files
 from genomi.operations import call_operation
 from genomi.runtime.libraries import manager
 from genomi.runtime.sqlite_support import connect_sqlite
@@ -255,3 +255,40 @@ class ScoreIdentityTests(PolygenicScoreTestBase):
         self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))
         review = call_operation("prs.check_score_overlap", {"pgs_id": "PGS900001"})
         self.assertEqual([r["source_row_number"] for r in review["score_terms"]["rows"]], [2, 3])
+
+    def test_score_coordinates_and_alleles_must_have_a_single_interpretation(self):
+        columns = ("chr_name\tchr_position\tchromosome\tposition\teffect_allele\t"
+                   "other_allele\treference_allele\teffect_weight")
+        header = f"#pgs_id=PGS900001\n#genome_build=GRCh38\n{columns}\n"
+        for row in (
+            "chrchr1\t1012\t\t\tG\tA\tA\t1",
+            "1\t1012\t2\t1012\tG\tA\tA\t1",
+            "1\t1012\t1\t1013\tG\tA\tA\t1",
+            "1\t1012\t1\t1012\tG\tA\tC\t1",
+            "1\t1012\t1\t1012\tG\tG\tG\t1",
+            *(f"chr1\t{pos}\t\t\tG\tA\tA\t1" for pos in ("1,2", "1,,2", "1_2", "+12", "１２")),
+        ):
+            with self.subTest(row=row):
+                self.source.write_text(header + row + "\n")
+                self.assertEqual(self._install()["status"], "invalid_scoring_file")
+        self.source.write_text(header + "chr1\t1,012\t1\t1012\tG\tA\ta\t1\n")
+        self.assertEqual(self._install()["status"], "completed")
+        self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))
+        row, = call_operation("prs.check_score_overlap", {"pgs_id": "PGS900001"})["score_terms"]["rows"]
+        self.assertEqual((row["chrom"], row["pos"], row["other_allele"]), ("1", 1012, "A"))
+
+    def test_previous_import_cannot_bypass_current_input_checks(self):
+        # Simulate a file accepted by an earlier parser that stripped every comma.
+        directory = Path(self._install()["score_cache"]["score_dir"])
+        manifest = scoring_files.read_manifest(directory)
+        old = self.original.replace(b"\t100\t", b"\t1,00\t")
+        Path(manifest["source_file"]).write_bytes(old)
+        manifest["scoring_file_sha256"] = hashlib.sha256(old).hexdigest()
+        manifest["score_inputs_sha256"] = score_identity.inputs_digest(
+            manifest, scoring_files.variants_db_path(directory)
+        )
+        scoring_files.manifest_path(directory).write_text(json.dumps(manifest))
+        self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))
+        blocked = self._calculate()
+        self.assertEqual(blocked["status"], "requires_score_import")
+        self.assertEqual(blocked["reason"], "retained_file_mismatch")

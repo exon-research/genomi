@@ -125,7 +125,10 @@ when most rows match. Neither fraction measures predictive accuracy.
   sequence before use. `sample_record.ref` stays at the anchor and
   `sample_record.reference_base` gives the base at the score position.
   The reference supplies sequence only. Missing calls remain unknown.
-  If `required_params` lists `reference_fasta`, pass the same file again.
+  When unresolved blocks leave a genotype-selected subset, report no
+  percentile or z-score. Follow `check_with_reference_fasta` with sequence
+  for the missing chromosomes. To repeat a specific audit or calculation,
+  supply the original file again if `required_params` lists `reference_fasta`.
 - To continue, pass `score_terms.next_cursor` as `cursor` in the same session
   with the same genome, score, selection and QC settings. Omit `offset`.
   You may change `limit`. Only `continuity="verified_cursor"` checks the

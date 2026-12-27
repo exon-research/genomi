@@ -6,7 +6,7 @@ import sqlite3
 from typing import Any
 
 from ..coordinates import chromosome_aliases, chromosome_key
-from .array_genotypes import count_array_allele, is_array_genotype_record
+from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
 from .event_masks import CONFLICT, EventMasks
 from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
@@ -80,6 +80,11 @@ def _batch(
             results[i] = _excluded(variant, "ambiguous_palindromic_unharmonized")
             candidates_per_variant.append([])
             continue
+        other = variant.get("other_allele")
+        if other and str(other).upper() == str(variant["effect_allele"]).upper():
+            results[i] = _excluded(variant, "identical_score_alleles")
+            candidates_per_variant.append([])
+            continue
         candidates = chromosome_aliases(str(variant["chrom"]))
         candidates_per_variant.append(candidates)
         pos = int(variant["pos"])
@@ -139,10 +144,25 @@ def _batch(
     return [item for item in results if item is not None]
 
 
+def _identity(record: JsonObject, variant: JsonObject) -> tuple[str, list[str]]:
+    """Compare called alleles across overlapping records, independent of GT order."""
+    if is_array_genotype_record(record):
+        return "", sorted(array_genotype_bases(record) or [])
+    if record["pos"] != int(variant["pos"]):
+        ref = str(record.get("reference_base") or variant["reference_allele"]).upper()
+        return ref, [ref] * len(called_indices(record["genotype"], []))
+    ref = record["ref"].upper()
+    alts = [allele.upper() for allele in record["alts"]]
+    indices = called_indices(record["genotype"], alts)
+    return ref, sorted(ref if i == 0 else alts[i - 1] for i in indices)
+
+
 def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytearray | None) -> JsonObject:
     """Use concordant calls only. A span is never a second point genotype."""
     match = None
     gap = None
+    reference = ""
+    observed = None
     for record in records:
         kind = record["record_kind"]
         if kind in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
@@ -154,11 +174,20 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
             return resolved
         if resolved["status"] == "missing":
             gap = resolved
-        elif match is None:
+            continue
+        if len(records) > 1:
+            # The matched copy retains the resolved base, not the original
+            # block anchor. Equal effect counts alone can hide two genotypes.
+            ref, alleles = _identity(
+                {**record, **resolved["record"]}, variant,
+            )
+            if ((ref and reference and ref != reference)
+                    or (observed is not None and observed != alleles)):
+                return _excluded(variant, "conflicting_genotype_calls")
+            reference = ref or reference
+            observed = alleles
+        if match is None:
             match = resolved
-        elif (match["ploidy"] != resolved["ploidy"]
-              or match["effect_allele_dosage"] != resolved["effect_allele_dosage"]):
-            return _excluded(variant, "conflicting_genotype_calls")
     if match and gap:
         if gap["reason"] in {"unconfirmed_reference_block", "zero_depth_reference_block"}:
             return gap
@@ -271,7 +300,7 @@ def _interior_base(
     if (
         len(alleles) != 2 or not alleles <= {"A", "C", "G", "T"}
         or not alt_is_reference_only(record["alt"] or "")
-        or record["genotype"] not in {"0", "0/0", "0|0"}
+        or called_indices(record["genotype"], record["alts"]) not in ([0], [0, 0])
         or not (1 <= pos < position <= end <= len(bases))
     ):
         return "", "unresolved_reference_base"
@@ -347,6 +376,8 @@ def _dosage_from_record(
             ref = variant_ref
         else:
             return _missing(variant, "unresolved_reference_base", record=record)
+    elif bases is not None and bases[record["pos"] - 1:record["pos"] - 1 + len(ref)] != ref.encode():
+        return _missing(variant, "reference_mismatch", record=record)
     elif variant_ref and variant_ref != ref:
         return _missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]

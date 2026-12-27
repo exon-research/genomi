@@ -12,6 +12,7 @@ clinical category.
 
 from __future__ import annotations
 
+from itertools import chain
 from typing import Any
 
 import numpy as np
@@ -49,6 +50,7 @@ def build_reference_distribution(
     score_variants: list[JsonObject],
     matched: list[JsonObject],
     missing: list[JsonObject],
+    excluded: list[JsonObject],
     genome_build: str,
     min_compared_variants: int,
 ) -> JsonObject:
@@ -60,6 +62,19 @@ def build_reference_distribution(
         return {"status": "incomplete_scoring_file"}
     score_id = str(score_manifest.get("pgs_id") or "")
     score_build = str(score_manifest.get("genome_build") or genome_build)
+    # A gVCF explicitly selects these intervals on the basis of a reference
+    # genotype. Removing them from every comparator does not remove that bias.
+    # This remains true if other reference blocks could be resolved.
+    unresolved = sum(
+        (item.get("record") or {}).get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
+        for item in chain(missing, excluded)
+    )
+    if unresolved:
+        return {
+            "status": "not_comparable_unresolved_reference_blocks",
+            "matched_variant_count": len(matched),
+            "unresolved_reference_term_count": unresolved,
+        }
     if _missing_genotypes_depend_on_genotype(matched, missing):
         return {
             "status": "not_comparable_genotype_source_omits_reference_calls",

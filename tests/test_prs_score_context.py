@@ -216,3 +216,20 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         strict = self.tool(CALCULATE, **action["params"], min_compared_variants=11)
         self.assertEqual(strict["score_result"]["reference_distribution"]["status"], "insufficient_compared_variants")
         self.assertEqual(strict["score_result"]["raw_weighted_score"], score["score_result"]["raw_weighted_score"])
+
+    def test_all_liftover_failures_are_accounted_without_requesting_sequence(self):
+        self._import(["1\t100\tC\tA\t0.5"])
+        self._select_approved_agi(self._write_indexed_vcf("other-build.vcf"), genome_build="GRCh37")
+        sequence = Path(self._home_tmp.name) / "unused.fa"
+        sequence.write_text(">1\nACGT\n")
+        with (
+            patch.object(scorer, "liftover_preflight", return_value={"status": "available"}),
+            patch.object(harmonize, "get_liftover") as lifter,
+        ):
+            lifter.return_value.lift_position_full.return_value = None
+            audit = self.tool(AUDIT, pgs_id=SCORE, reference_fasta=str(sequence))
+            self.assertEqual(audit["status"], "insufficient_overlap")
+            row, = audit["score_terms"]["rows"]
+            self.assertEqual(row["status"], "excluded")
+            self.assertEqual(audit["sample_qc"]["matched_variant_count"], 0)
+            self.assertIsNone(audit["sample_qc"].get("reference_fasta"))

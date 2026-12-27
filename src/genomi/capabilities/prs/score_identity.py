@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from . import score_source
+
 JsonObject = dict[str, Any]
 # Runtime locations, timestamps and enrichment from the catalog are independent
 # of the file. These fields determine how its imported terms are interpreted.
@@ -57,10 +59,12 @@ def retained_file_matches(directory: Path, manifest: JsonObject) -> bool:
         before = path.stat()
         with opener(path, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != manifest["scoring_file_sha256"] or not score_source.valid_interpretation(path, manifest):
+            return False
         after = path.stat()
         fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
         if path.is_symlink() or any(getattr(before, key) != getattr(after, key) for key in fields):
             return False
-    except (OSError, EOFError, zlib.error):
+    except (OSError, ValueError, EOFError, zlib.error):
         return False
-    return digest == manifest["scoring_file_sha256"]
+    return True
