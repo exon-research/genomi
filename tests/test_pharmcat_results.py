@@ -123,3 +123,50 @@ class PharmCATResultTests(unittest.TestCase):
         )
         self.assertEqual([p["target"]["gene"] for p in result["record_research_payloads"]], ["ALPHA,BETA"])
         self.assertEqual(result["artifacts"]["report_json"]["recommendations"]["record_count"], 2)
+
+    def test_selects_one_exact_basename_or_returns_an_unresolved_selection(self):
+        for name, label in (("source", "*1/*3"), ("source.rep", "*2/*2")):
+            self.write(f"{name}.report.tsv", f"Gene\tSource Diplotype\nTEST\t{label}\n")
+        for base, status, labels in (
+            ("source", "completed", ["*1/*3"]),
+            ("source.rep", "completed", ["*2/*2"]),
+            ("absent", "no_pharmcat_artifacts", []),
+            (None, "ambiguous_pharmcat_artifacts", []),
+        ):
+            with self.subTest(base=base):
+                result = import_pharmcat_artifacts(output_dir=self.root, base_filename=base)
+                self.assertEqual(result["status"], status)
+                self.assertEqual([r["diplotype"] for r in result["sample_pgx_matrix"]["rows"]], labels)
+                self.assertEqual(result["summary"]["record_count"], len(labels))
+                self.assertEqual(result["summary"]["artifact_count"], len(labels))
+        sub = self.root / "other"
+        sub.mkdir()
+        self.write("other/source.match.json", {"results": []})
+        mixed = import_pharmcat_artifacts(output_dir=self.root, base_filename="source")
+        self.assertEqual(mixed["status"], "ambiguous_pharmcat_artifacts")
+        self.assertEqual(mixed["sample_pgx_matrix"]["row_count"], 0)
+
+    def test_incompatible_report_metadata_blocks_evidence_even_for_explicit_files(self):
+        for key, conflicting, status in (
+            ("sampleId", "A", "conflicting_pharmcat_samples"),
+            ("genomeBuild", "GRCh37", "conflicting_pharmcat_builds"),
+        ):
+            with self.subTest(key=key):
+                metadata = {"sampleId": "B", "genomeBuild": "GRCh38"}
+                match = self.write(
+                    "m.json",
+                    {
+                        "metadata": metadata,
+                        "results": [
+                            {"gene": "TEST", "diplotypes": [{"name": "*1/*2"}]},
+                        ],
+                    },
+                )
+                report = self.write("r.json", {"matcherMetadata": {**metadata, key: conflicting}})
+                result = import_pharmcat_artifacts(match_json=match, report_json=report)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["sample_pgx_matrix"]["row_count"], 0)
+                self.assertEqual(result["record_research_payloads"], [])
+                self.assertEqual(
+                    result["interpretation_readiness"]["personal_statement_support"], "needs_more_evidence"
+                )

@@ -133,6 +133,8 @@ no separate PGx capability-listing tool.
 
 ## Reading PharmCAT results
 
+Select one output set per import. In a directory with several sets, specify
+its exact `base_filename` or supply individual files from one sample.
 Only reported calls reach the sample matrix. Inspect the artifacts for
 uncalled genes. Report annotations keep each phenotype with its diplotype in
 `gene_calls`. Matcher records include per-gene missing counts when supplied.

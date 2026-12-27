@@ -136,6 +136,37 @@ class PharmCATIntegrationTests(unittest.TestCase):
         self.assertIn("[derived_pharmcat_input]", result["execution"]["command"])
         self.assertEqual(result["execution"]["command"].count("[hidden_private_path]"), 2)
 
+    def test_only_current_successful_run_can_supply_calls(self) -> None:
+        root = Path(self._home_tmp.name)
+        path = root / "genome.vcf"
+        path.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n##contig=<ID=chr1,length=248956422>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        agi = self._build_agi(path)
+        folder = root / "results"
+        folder.mkdir()
+        calls = folder / "sample.report.tsv"
+        calls.write_text("Gene\tSource Diplotype\nPREVIOUS\t*1/*3\n", encoding="utf-8")
+
+        for exit_code, write, genes in ((0, False, []), (1, True, []), (0, True, ["CURRENT"])):
+            def run(command, *, code=exit_code, create=write, **_kwargs):
+                if create:
+                    calls.write_text("Gene\tSource Diplotype\nCURRENT\t*1/*2\n", encoding="utf-8")
+                return subprocess.CompletedProcess(command, code, "", "")
+
+            with (
+                self.subTest(code=exit_code, write=write),
+                patch("genomi.capabilities.pharmacogenomics.pharmcat.shutil.which", return_value="/usr/local/bin/pharmcat_pipeline"),
+                patch("genomi.capabilities.pharmacogenomics.pharmcat.subprocess.run", side_effect=run),
+            ):
+                result = run_pharmcat(agi_path=agi, output_dir=folder, base_filename="sample", probe_version=False)
+                self.assertEqual(result["status"], ("completed" if genes else "failed" if exit_code else "missing_pharmcat_output"))
+                self.assertEqual([r["gene"] for r in result["sample_pgx_matrix"]["rows"]], genes)
+                self.assertEqual([r["target"]["gene"] for r in result["record_research_payloads"]], genes)
+
     def test_pipeline_run_summarizes_report_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vcf = Path(tmp) / "sample.vcf"

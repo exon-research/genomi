@@ -16,7 +16,8 @@ from ._common import (
     _tail,
     sqlite_error_cls,
 )
-from .artifacts import _summarize_outputs
+from .artifacts import _summarize_outputs, _unselected
+from .selection import snapshot
 from .matrix import build_medication_review_targets, build_sample_pgx_matrix
 from .preflight import _input_preflight
 from .record_payloads import (
@@ -276,7 +277,7 @@ def run_pharmcat(
             command_redactions[Path(private_value).expanduser()] = "[hidden_private_path]"
     redacted_command = _redact_command(command, command_redactions)
     if dry_run:
-        planned_artifacts = _summarize_outputs(out_dir, base)
+        planned_artifacts = _unselected()
         return {
             **_base_result(status="planned", agi_path=agi, output_dir=out_dir, base_filename=base),
             "summary": _pharmcat_run_summary([], planned_artifacts),
@@ -295,6 +296,7 @@ def run_pharmcat(
         }
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    previous = snapshot(out_dir, base)
     timeout = max(1, min(int(timeout_seconds or 7200), 604800))
     try:
         completed = subprocess.run(
@@ -319,11 +321,14 @@ def run_pharmcat(
                 "stdout_tail": _tail(exc.stdout),
                 "stderr_tail": _tail(exc.stderr),
             },
-            "artifacts": _summarize_outputs(out_dir, base),
+            "artifacts": _unselected(),
             "warnings": warnings,
         }
 
-    artifacts = _summarize_outputs(out_dir, base)
+    artifacts = _summarize_outputs(out_dir, base, previous=previous) if completed.returncode == 0 else _unselected()
+    status = artifacts.get("selection_issue") or ("completed" if completed.returncode == 0 else "failed")
+    if status == "completed" and not artifacts.get("file_count"):
+        status = "missing_pharmcat_output"
     record_payloads = [
         *_record_payloads_from_calls(artifacts.get("calls_only") or {}),
         *_record_payloads_from_match(artifacts.get("named_allele_match_json") or {}),
@@ -334,7 +339,7 @@ def run_pharmcat(
     medication_review_targets = build_medication_review_targets(sample_pgx_matrix)
     return {
         **_base_result(
-            status="completed" if completed.returncode == 0 else "failed",
+            status=status,
             agi_path=agi,
             output_dir=out_dir,
             base_filename=base,
@@ -357,7 +362,7 @@ def run_pharmcat(
         "medication_review_targets": medication_review_targets,
         "warnings": warnings,
         "record_research_payloads": record_payloads,
-        "interpretation_readiness": _readiness(completed.returncode, artifacts),
+        "interpretation_readiness": _readiness(0 if status == "completed" else 1, artifacts),
     }
 
 
