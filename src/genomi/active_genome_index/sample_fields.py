@@ -46,7 +46,15 @@ def genotype_tokens(fmt: str, line: str) -> list[str] | None:
     if fmt == "GT" and ":" not in line:
         return fields
     if keys[0] == "GT":
-        return [_sample_parts(fmt, raw)[1][0] for raw in fields]
+        limit = len(keys)
+        # The genotype must be first. Keep the extra-field check without
+        # allocating a string for every trailing likelihood and annotation.
+        calls = []
+        for sample in fields:
+            if sample.count(":") >= limit:
+                raise ValueError("VCF sample has more values than FORMAT keys")
+            calls.append(sample.partition(":")[0])
+        return calls
     for raw in fields:
         _sample_parts(fmt, raw)
     return None

@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
 
+from .format_projection import format_projection
 from .sample_fields import format_keys
+
+try:
+    from . import _panel_fields
+except ImportError:
+    _panel_fields = None
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
@@ -108,11 +115,64 @@ def decode_numeric(name: str, raw: np.ndarray, width: int) -> NumericField:
     return NumericField(values, lengths)
 
 
+def _packed(batch, keys, shape, rows, take, limit):
+    """Avoid building intermediate object arrays for ordinary numeric fields."""
+    if (
+        _panel_fields is None
+        or batch is None
+        or not shape[1]
+        or len(keys) > 255
+        or sys.byteorder != "little"
+    ):
+        return None
+    # Zero skips a source key. A missing key or short sample leaves its
+    # length at zero. Keep the plan local to this projection.
+    targets = {key: i for i, key in enumerate(keys, 1)}
+    layouts = {
+        fmt: bytes(targets.get(k, 0) for k in format_keys(fmt))
+        for fmt in dict.fromkeys(batch.formats)
+    }
+    order = tuple(range(shape[0])) if rows is None else tuple(rows.tolist())
+    if take is None:
+        columns = tuple(range(shape[1]))
+    else:
+        # Shared sample lists may differ in both size and order. For unusual
+        # selectors keep the exact indexing semantics of the text reader.
+        if not len(take) or len(take) * 8 < len(batch.samples):
+            return None
+        reverse = [-1] * len(batch.samples)
+        for j, k in enumerate(take.tolist()):
+            if not 0 <= k < len(reverse) or reverse[k] != -1:
+                return None
+            reverse[k] = j
+        columns = tuple(reverse)
+    packed = _panel_fields.pack(
+        batch._values,
+        tuple(map(layouts.__getitem__, batch.formats)),
+        order,
+        columns,
+        *shape,
+        len(keys),
+        min(limit, sys.maxsize),
+    )
+    if packed is None:
+        return None
+    return {
+        key: NumericField(
+            np.frombuffer(packed[2 * i], dtype="<f8").reshape(*shape, -1),
+            np.frombuffer(packed[2 * i + 1], dtype="<u4").reshape(shape),
+        )
+        for i, key in enumerate(keys)
+    }
+
+
 def numeric_projection(
     names: Sequence[str],
     max_bytes: int,
     shape: tuple[int, int],
-    fields: Callable[..., dict[str, np.ndarray]],
+    batch,
+    rows: np.ndarray | None = None,
+    take: np.ndarray | None = None,
 ) -> dict[str, NumericField]:
     if (
         not isinstance(max_bytes, Integral)
@@ -125,7 +185,10 @@ def numeric_projection(
     # Check the lower bound before allocating a raw table for every key.
     if numeric_size(len(keys) * shape[0] * shape[1]) > int(max_bytes):
         raise ValueError("Numeric FORMAT arrays exceed max_bytes.")
-    raw = fields(*keys)
+    packed = _packed(batch, keys, shape, rows, take, int(max_bytes))
+    if packed is not None:
+        return packed
+    raw = format_projection(batch, keys, shape, rows, take)
     widths = {k: column_width(v) for k, v in raw.items()}
     if sum(numeric_size(v.size, widths[k]) for k, v in raw.items()) > int(max_bytes):
         raise ValueError(

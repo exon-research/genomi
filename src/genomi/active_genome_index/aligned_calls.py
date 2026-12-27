@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import partial
 
 import numpy as np
 
+from .format_projection import format_projection
 from .genotype_matrix import (
     GenotypeBatch,
     complete_genotypes,
     encoded_ploidy,
-    format_projection,
 )
 from .numeric_format import NumericField, numeric_projection
 
@@ -89,7 +88,12 @@ class AlignedCalls:
         omitted fields have length zero. max_bytes bounds output arrays.
         """
         return numeric_projection(
-            names, max_bytes, self._shape(shared), partial(self.fields, shared=shared)
+            names,
+            max_bytes,
+            self._shape(shared),
+            self.batch,
+            self.indices,
+            self.shared_columns if shared else None,
         )
 
     def _counts(self, ploidy: bool, shared: bool) -> np.ndarray:
