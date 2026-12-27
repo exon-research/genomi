@@ -138,3 +138,57 @@ def test_invalid_selection_rejected_before_returning_rows(source, tmp_path):
             "b",
             "c",
         ]
+
+
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+def test_shared_position_iterator_preserves_each_chromosome(tmp_path, order):
+    f = indexed(
+        tmp_path,
+        "shared",
+        [
+            "1 12 a A T . PASS . GT 0/1",
+            "1 15 b A G . PASS . GT 0/1",
+            "2 12 c C G . PASS . GT 1/1",
+            "2 15 d G T . PASS . GT 0/0",
+        ],
+    )
+
+    def request():
+        common = (n for n in (12, 12))
+        return {"chr1": [15], **dict.fromkeys(order, common)}
+
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        assert identifiers(panel.batches(positions=request())) == ["a", "b", "c"]
+        with panel.arrays(positions=request(), workspace=tmp_path) as path:
+            saved = json.loads((path / "manifest.json").read_text())
+            assert saved["selection"]["positions"]["count"] == 3
+            assert np.load(path / "dosage.npy").tolist() == [[1], [1], [2]]
+
+
+def test_mapping_with_literal_contig_name_survives_both_scans(tmp_path):
+    f = indexed(tmp_path, "named", ["chr. 100 a A T . PASS . GT 0/1"])
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        sites = {"chr.": [100]}
+        assert identifiers(panel.batches(positions=sites)) == ["a"]
+        with panel.arrays(positions=sites, workspace=tmp_path) as path:
+            assert np.load(path / "gt.npy").tolist() == [[[0, 1]]]
+
+
+@pytest.mark.parametrize("csi", [True, False])
+def test_ambiguous_index_coordinate_rejected_on_encounter(tmp_path, csi):
+    f = indexed(
+        tmp_path,
+        "ambiguous",
+        [
+            "1 012 padded A T . PASS . GT 1/1",
+            "1 12 plain A T . PASS . GT 0/1",
+        ],
+        csi=csi,
+    )
+    with GenotypePanel(f, genome_build="GRCh38") as panel:
+        with pytest.raises(ValueError, match="leading zero"):
+            list(panel.batches())
+        with pytest.raises(ValueError, match="leading zero"):
+            with panel.arrays("1", positions=[10, 12], workspace=tmp_path):
+                pytest.fail("Ambiguous record exported")
+        assert not list(tmp_path.glob("genomi-*"))

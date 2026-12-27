@@ -38,6 +38,9 @@ def _records(
         # Inspect the small prefix before copying or counting any sample data.
         limit = raw.find("\t", len(prefix))
         field = raw[len(prefix) : limit]
+        # Tabix can parse a zero-padded POS as octal, assigning a different locus.
+        if len(field) > 1 and field.startswith("0"):
+            raise ValueError("VCF POS must be decimal without leading zeroes.")
         if (
             limit < 0
             or not raw.startswith(prefix)
@@ -185,7 +188,8 @@ class GenotypePanel:
 
         Use positions=[100, 5000] with a chromosome or positions={"1": [100],
         "2": [5000]} across chromosomes. Select exact POS before decoding GT.
-        Input order and repeated requests do not change the output. Keep all
+        Use indexed VCFs with unpadded decimal POS. The index can omit
+        zero-padded records. Repeated requests do not change the output. Keep all
         records starting at a selected position. Check REF and ALT separately.
         No quality filtering, splitting or filling of missing genotypes.
         A chromosome request includes available chr aliases, separated by
@@ -200,6 +204,19 @@ class GenotypePanel:
         incomplete GT, an absent index or a called placeholder. Allele indices
         are local to each record. batch.alt is the original ALT column.
         """
+        start, stop = panel_positions.region(chrom, start, end)
+        wanted = panel_positions.targets(chrom, start, stop, positions)
+        yield from self._batches(chrom, start, stop, batch_size, wanted)
+
+    def _batches(
+        self,
+        chrom: str | int | None,
+        start: int,
+        stop: int,
+        batch_size: int,
+        wanted: panel_positions.Targets | None,
+    ) -> Iterator[GenotypeBatch]:
+        """Reuse a validated selection without reinterpreting canonical contig keys."""
         reader = self._open()
         if (
             not isinstance(batch_size, Integral)
@@ -207,8 +224,6 @@ class GenotypePanel:
             or batch_size < 1
         ):
             raise ValueError("batch_size must be a positive integer.")
-        start, stop = panel_positions.region(chrom, start, end)
-        wanted = panel_positions.targets(chrom, start, stop, positions)
         reader.check()
         names = self.contigs if chrom is None else reader.aliases(str(chrom))
         for name in names:
@@ -276,16 +291,11 @@ class GenotypePanel:
             "end": stop if end is not None else None,
         }
 
-        frozen: Positions | None = wanted
         if wanted is not None:
             selection["positions"] = panel_positions.receipt(wanted)
-            if chrom is not None:
-                frozen = wanted.get(chromosome_key(str(chrom)), ())
 
         def scan():
-            return self.batches(
-                chrom, start, end, batch_size=batch_size, positions=frozen
-            )
+            return self._batches(chrom, start, stop, batch_size, wanted)
 
         with panel_arrays(
             scan,

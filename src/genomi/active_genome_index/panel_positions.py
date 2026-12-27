@@ -60,7 +60,10 @@ def targets(
         raise ValueError(
             "Provide a chromosome or a mapping of chromosome to positions."
         )
-    groups: dict[str, set[int]] = {}
+    groups: Targets = {}
+    # Mapping values can share a one-shot iterator. Keep the iterator itself
+    # alive to distinguish it from new iterators that might reuse its id.
+    seen: dict[int, tuple[Iterator[int], frozenset[int]]] = {}
     for key, values in entries:
         name = chromosome_key(_chromosome(key))
         if isinstance(values, (str, bytes, bytearray, Mapping)):
@@ -71,18 +74,27 @@ def targets(
             raise ValueError(
                 "Supply an iterable of one-based integer positions."
             ) from exc
-        group = groups.setdefault(name, set())
-        for value in it:
-            if (
-                not isinstance(value, Integral)
-                or isinstance(value, bool)
-                or not start <= int(value) <= stop
-            ):
-                raise ValueError(
-                    "Use one-based integer positions within the selected region."
-                )
-            group.add(int(value))
-    return {key: frozenset(group) for key, group in groups.items() if group}
+        if id(it) not in seen:
+            seen[id(it)] = it, _positions(it, start, stop)
+        group = seen[id(it)][1]
+        if group:
+            groups[name] = groups[name] | group if name in groups else group
+    return groups
+
+
+def _positions(values: Iterator[int], start: int, stop: int) -> frozenset[int]:
+    def checked(value: int) -> int:
+        if (
+            not isinstance(value, Integral)
+            or isinstance(value, bool)
+            or not start <= int(value) <= stop
+        ):
+            raise ValueError(
+                "Use one-based integer positions within the selected region."
+            )
+        return int(value)
+
+    return frozenset(map(checked, values))
 
 
 def windows(positions: frozenset[int]) -> Iterator[tuple[int, int]]:

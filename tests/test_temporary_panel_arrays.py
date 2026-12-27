@@ -157,7 +157,7 @@ def test_failures_leave_no_data_and_preserve_caller_files(source, tmp_path):
 
 def test_source_change_between_scans_prevents_exposure(source, tmp_path, monkeypatch):
     with GenotypePanel(source, genome_build="GRCh38", samples=["z", "α"]) as panel:
-        original = panel.batches
+        original = panel._batches
         attempts = 0
 
         def changed(*args, **kwargs):
@@ -168,7 +168,7 @@ def test_source_change_between_scans_prevents_exposure(source, tmp_path, monkeyp
                 os.utime(source, ns=(when, when))
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(panel, "batches", changed)
+        monkeypatch.setattr(panel, "_batches", changed)
         with pytest.raises(ValueError, match="changed"):
             with panel.arrays(workspace=tmp_path):
                 pytest.fail("Published after a change")
@@ -246,7 +246,7 @@ def test_all_nonempty_matrix_projections_preserve_evidence(source, tmp_path):
 
 def test_matrix_names_checked_before_reading_any_calls(source, tmp_path, monkeypatch):
     with GenotypePanel(source, genome_build="GRCh38") as panel:
-        monkeypatch.setattr(panel, "batches", lambda *a, **k: pytest.fail("read"))
+        monkeypatch.setattr(panel, "_batches", lambda *a, **k: pytest.fail("read"))
         for value in (
             [],
             "gt",
@@ -293,7 +293,7 @@ def test_projection_does_not_hide_changed_row_count(tmp_path, monkeypatch):
             yield from next(streams)
 
         streams = iter((list(panel.batches()), []))
-        monkeypatch.setattr(panel, "batches", scans)
+        monkeypatch.setattr(panel, "_batches", scans)
         with pytest.raises(ValueError, match="dimensions"):
             with panel.arrays(workspace=tmp_path, matrices=["dosage"]):
                 pytest.fail("Missing record")
@@ -320,8 +320,8 @@ def test_projected_gt_still_checks_alternative_count(tmp_path, monkeypatch):
         GenotypePanel(f, genome_build="GRCh38") as first,
         GenotypePanel(g, genome_build="GRCh38") as second,
     ):
-        streams = iter([first.batches(), second.batches()])
-        monkeypatch.setattr(first, "batches", lambda *a, **k: next(streams))
+        streams = iter([list(first.batches()), list(second.batches())])
+        monkeypatch.setattr(first, "_batches", lambda *a, **k: next(streams))
         with pytest.raises(ValueError, match="dimensions"):
             with first.arrays(workspace=tmp_path, matrices=["gt"]):
                 pytest.fail("Alternate count changed between scans")
