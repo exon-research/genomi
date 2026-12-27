@@ -1672,6 +1672,35 @@ index in smaller batches. A region selects one-based inclusive POS, including
 aliases such as `chr1`. Duplicates remain separate. An empty result does not
 establish a genotype.
 
+For a sparse list, pass one-based integer positions on the file's assembly.
+A single chromosome accepts an iterable, including a NumPy column. Use a
+mapping to select several chromosomes. The panel checks POS before decoding
+sample fields.
+
+```python
+from tempfile import TemporaryDirectory
+
+with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
+    for batch in panel.batches("1", positions=[100, 5000]):
+        print(batch.pos, batch.ids, batch.ref, batch.alt)
+    sites = {"1": [100, 5000], "2": [900]}
+    with TemporaryDirectory() as work:
+        with panel.arrays(workspace=work, positions=sites) as folder:
+            print((folder / "records.tsv").read_text())
+```
+
+Positions must lie within any
+explicit start and end. Repeating a request selects that position once.
+All records starting there are retained in scan order, including different
+alleles and failed filters. An upstream record spanning a site does not
+select it. Check REF, ALT, and the sample call before comparing dosages.
+
+The array manifest adds `selection.positions` with the number of distinct
+requested coordinates, including misses, and their SHA-256. To reproduce
+the digest, merge chromosome aliases (drop a single `chr` prefix, use `MT`
+for `M`), sort by chromosome text then integer position, and hash UTF-8
+lines of `chrom<TAB>pos<LF>`.
+
 - `gt[record, sample, copy]` contains VCF allele indices. Zero denotes REF.
   Positive indices refer to that record's ALT list in order. A dot is −1.
   Absent slots are −2. Ploidy counts the encoded slots, including dots.

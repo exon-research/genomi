@@ -34,15 +34,18 @@ mapping to select several chromosomes. The panel checks POS before decoding
 sample fields.
 
 ```python
+from tempfile import TemporaryDirectory
+
 with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
     for batch in panel.batches("1", positions=[100, 5000]):
         print(batch.pos, batch.ids, batch.ref, batch.alt)
     sites = {"1": [100, 5000], "2": [900]}
-    with panel.arrays(workspace=work, positions=sites) as folder:
-        print((folder / "records.tsv").read_text())
+    with TemporaryDirectory() as work:
+        with panel.arrays(workspace=work, positions=sites) as folder:
+            print((folder / "records.tsv").read_text())
 ```
 
-Supply a private local directory for `work`. Positions must lie within any
+Positions must lie within any
 explicit start and end. Repeating a request selects that position once.
 All records starting there are retained in scan order, including different
 alleles and failed filters. An upstream record spanning a site does not
