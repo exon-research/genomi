@@ -21,6 +21,7 @@ from genomi.active_genome_index._agi_schema import (
     _record_row, _reset_schema,
 )
 from genomi.active_genome_index.canonical import _is_bgzip
+from genomi.active_genome_index.coordinate_build import ContigBounds
 from genomi.active_genome_index.dosage import dosage_for_variants
 from genomi.active_genome_index.intervals import SPAN_INDEX_SQL, covering_sql
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
@@ -212,6 +213,7 @@ class Pin:
     hashes: tuple[str, str]
     rows: int
     quality_headers: tuple[str, ...]
+    bounds: ContigBounds
 
     @classmethod
     def create(cls, source, root, *, layout="scan"):
@@ -253,7 +255,7 @@ class Pin:
         if hashes[0] != grant.source or _grant() != grant:
             raise PermissionError("Source or authorization changed during scan")
         quality_headers = tuple(line for line in reader.header().meta if sequencing_header(line))
-        return cls(grant, sample, files, hashes, count, quality_headers)
+        return cls(grant, sample, files, hashes, count, quality_headers, reader.contig_bounds)
 
     def check(self):
         if _grant() != self.grant:
@@ -410,8 +412,12 @@ class WindowReader:
 
     def classify_site_calls(self, sites, *, min_depth=10, min_genotype_quality=20):
         with self._stage([(c, p, p) for c, p in sites]) as db:
-            return classify_site_calls(db, sites, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
+            return classify_site_calls(
+                db, sites, bounds=self.pin.bounds, min_depth=min_depth, min_genotype_quality=min_genotype_quality,
+            )
 
     def dosage_for_variants(self, variants, *, skip_ambiguous_palindromic=True):
         with self._stage([(v["chrom"], int(v["pos"]), int(v["pos"])) for v in variants]) as db:
-            return dosage_for_variants(db, variants, skip_ambiguous_palindromic=skip_ambiguous_palindromic)
+            return dosage_for_variants(
+                db, variants, bounds=self.pin.bounds, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+            )

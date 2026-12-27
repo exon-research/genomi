@@ -167,3 +167,18 @@ def test_cached_panel_stays_bound_to_grant_and_files(register, tmp_path, monkeyp
                 warm.query_anchors(["rs1"])
     with pytest.raises(ValueError, match="Changed"), pin.open():
         pytest.fail("Changed file was accepted")
+
+
+def test_compact_reader_keeps_declared_spans_and_assembly(register, tmp_path):
+    source, agi = register([
+        "chr1 248956422 . AA GA . PASS . GT:DP:GQ 0/1:20:50",
+        "chrM 16570 . A G . PASS . GT:DP:GQ 1:20:50",
+    ])
+    sites = [("1", 248956422), ("MT", 16570)]
+    with Pin.create(source, tmp_path / "compact").open() as reader:
+        calls = reader.classify_site_calls(sites)
+        assert calls == agi.classify_site_calls(sites)
+        assert [c["reason"] for c in calls] == ["outside_declared_contig", "outside_assembly_contig"]
+        panel = [dict(chrom="MT", pos=16570, effect_allele="G", other_allele="A",
+                      reference_allele="A", effect_weight=1, variant_index=1)]
+        assert reader.dosage_for_variants(panel) == agi.dosage_for_variants(panel)

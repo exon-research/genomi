@@ -47,8 +47,9 @@ def _reads(panel):
 
 
 def test_dispersed_reproducible_panel_and_partial_read_coverage():
+    # Keep all 100 sites on the shorter autosomes as well.
     calls = vcf("calls.vcf", *(
-        f"{chrom} {i * 1000000} . A G 90 PASS . GT:DP:GQ {i % 2}/1:30:80"
+        f"{chrom} {i * 400000} . A G 90 PASS . GT:DP:GQ {i % 2}/1:30:80"
         for chrom in range(1, 23) for i in range(1, 101)
     ))
     reader = opened(parse_source(calls["path"]))
@@ -119,3 +120,13 @@ def test_high_mate_disagreement_cannot_be_discarded_before_verification():
     panel = _panel()
     with pytest.raises(ValueError, match="^mixed_read_controls$"):
         verify(panel, _reads(panel), Counter({site: 108 for site in panel}))
+
+
+def test_out_of_range_sites_cannot_become_controls():
+    calls = vcf(
+        "calls.vcf",
+        "chr22 105000 . A G 90 PASS . GT:DP:GQ 0/1:30:80",
+        "chr22 95000000 . A G 90 PASS . GT:DP:GQ 1/1:30:80",
+    )
+    reader = opened(parse_source(calls["path"]))
+    assert controls(reader, set()) == {("22", 105000): "AG"}
