@@ -258,12 +258,22 @@ def _span_issue(
     if not leading:
         return None
     segments = sorted(leading + later, key=lambda r: (r["pos"], -r["end"]))
+    explicit = {
+        (r["offset"], r["sample_index"]) for r in span
+        if (r["sample"] or {}).get("LEN") not in (None, "", ".")
+    }
     for i, row in enumerate(records):
         if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
             continue
         # Only a supplied REF can resolve a multi-base target inside a
         # block. Its bases cannot fill a gap or overrule another observation.
+        # An uncarried padded variant can retain only its anchor in the
+        # interval index. Its explicit GT still addresses its exact REF.
+        # Never extend coverage from this padding for a different target.
         covered = row["end"]
+        if (row["pos"] == pos and len(row["ref"]) == end - pos + 1
+                and (row["offset"], row["sample_index"]) not in explicit):
+            covered = end
         support = []
         ref = str(variant.get("reference_allele") or "").upper()
         for other in segments:
@@ -374,7 +384,8 @@ def _dosage_from_record(
         return missing(variant, "zero_depth_variant_call", record=record)
     variant_ref = str(variant.get("reference_allele") or "").upper()
     ref = str(record.get("ref") or "").upper()
-    if record_is_reference_block and len(variant_ref) > 1 and bases is None:
+    if (record_is_reference_block and len(variant_ref) > 1 and bases is None
+            and (record["pos"] < int(variant["pos"]) or len(ref) < len(variant_ref))):
         # The span check has verified coverage and any additional retained
         # records. A block's REF can be shorter than the requested sequence.
         offset = int(variant["pos"]) - int(record["pos"])

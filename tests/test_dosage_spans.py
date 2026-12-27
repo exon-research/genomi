@@ -205,3 +205,22 @@ def test_unlisted_score_allele_does_not_become_a_direct_zero(tmp_path):
     a, b = reader.dosage_for_variants([term(9, "CC", "GG"), term(9, "GG", "CC")])
     assert a["status"] == b["status"] == "missing"
     assert (a["reason"], b["reason"]) == ("effect_allele_not_in_record", "other_allele_not_in_record")
+
+
+@pytest.mark.parametrize("ref", [None, "AA"])
+@pytest.mark.parametrize("alt", ["GG", "A"])
+def test_padded_reference_genotype_at_exact_site_keeps_its_count(tmp_path, ref, alt):
+    reader = reader_for(tmp_path, f"1 9 . AA {alt} . PASS . GT:DP:GQ 0/0:23:60")
+    first, second, interior = reader.dosage_for_variants([
+        term(9, "AA", alt, ref), term(9, alt, "AA", ref), term(10, "A", "G", "A"),
+    ])
+    assert first["effect_allele_dosage"] == 2
+    assert second["effect_allele_dosage"] == 0
+    assert first["record"]["end"] == 9
+    assert interior["status"] == "missing"
+
+
+def test_explicit_sample_block_length_still_takes_priority_over_padding(tmp_path):
+    reader = reader_for(tmp_path, "1 9 . AA GG,<NON_REF> . PASS . GT:LEN:DP:GQ 0/0:1:23:60")
+    result, = reader.dosage_for_variants([term(9, "GG", "AA", "AA")])
+    assert result["reason"] == "incomplete_reference_interval"
