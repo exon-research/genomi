@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 from weakref import WeakSet
 
 from .active_genome_index.allele_sweep import sweep
@@ -17,6 +17,9 @@ from .active_genome_index.tabix_calls import TabixCalls, query_calls
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File, SiteRows, _site_rows
+
+if TYPE_CHECKING:
+    from pysam import VariantHeader, VariantRecord
 
 __all__ = ["Callsets"]
 
@@ -45,8 +48,29 @@ def _file_sites(
             yield table.columns.header, site
 
 
+def _query_site(
+    chrom: str | int,
+    pos: int,
+    end: int | None,
+    ref: str | None,
+    alt: str | None,
+    build: str,
+) -> Site:
+    target: dict[str, Any] = {"chrom": chrom, "pos": pos}
+    if end is not None:
+        target["end"] = end
+    if ref is not None or alt is not None:
+        if not ref or not alt:
+            raise ValueError("Supply both genomic REF and ALT.")
+        target.update(ref=ref, alt=alt)
+    _, site = next(_mapped_sites([target], None, build))
+    if not site.pos:
+        raise ValueError("Supply a chromosome and positive position.")
+    return site
+
+
 class Callsets:
-    """Compare named local indexed VCFs, with optional BED masks, from Python.
+    """Inspect VCF records or compare named local indexed VCFs with optional BED masks.
 
     with Callsets({"a": "a.vcf.gz", "b": "b.vcf.gz"}, genome_build="GRCh38",
                   beds={"a": "a.bed", "b": "b.bed"}) as panel:
@@ -57,6 +81,7 @@ class Callsets:
     base_calls() produces flat SNV and gVCF rows for DataFrames.
     iter_alleles() scans without a target list. join_sites() takes a table
     or Python iterable. query() returns overlapping observations by label.
+    Callsets.decode() takes VCF lines or pysam records directly for one sample.
 
     Pass samples={"label": "column"} for multi-sample files. Labels sharing a
     VCF path share one indexed read per region and contig. Use GenotypePanel
@@ -193,17 +218,44 @@ class Callsets:
         can omit long events with implicit spans. Missing calls, absent contigs
         and BED coverage by themselves never establish a genotype.
         """
-        target: dict[str, Any] = {"chrom": chrom, "pos": pos}
-        if end is not None:
-            target["end"] = end
-        if ref is not None or alt is not None:
-            if not ref or not alt:
-                raise ValueError("Supply both genomic REF and ALT.")
-            target.update(ref=ref, alt=alt)
-        _, site = next(_mapped_sites([target], None, self.genome_build))
-        if not site.pos:
-            raise ValueError("Supply a chromosome and positive position.")
+        site = _query_site(chrom, pos, end, ref, alt, self.genome_build)
         return query_calls(self._open(), site)
+
+    @staticmethod
+    def decode(
+        records: Iterable[str] | Iterable[VariantRecord],
+        chrom: str | int,
+        pos: int,
+        end: int | None = None,
+        *,
+        genome_build: str,
+        sample: str | None = None,
+        header: str | Iterable[str] | VariantHeader | None = None,
+        ref: str | None = None,
+        alt: str | None = None,
+    ) -> dict[str, Any]:
+        """Return one query() sample group from VCF lines or pysam VariantRecord objects.
+
+        group = Callsets.decode(rows, "1", 101, 120, genome_build="GRCh38",
+                                header=vcf.header, sample="A")
+        result = project_haplotypes(group, reference)
+
+        Supply the VCF header including #CHROM as text, lines or a pysam
+        VariantHeader. It may instead precede the text rows or come from
+        the first live record. Pass header explicitly for an empty iterator.
+        Select a sample by name for multi-sample input. Use one unchanged
+        header. Live values follow pysam's VCF serialization after edits.
+
+        Consumes the caller's stream once, keeping overlapping records in
+        input order. Coordinates are one-based inclusive. Supply ref and alt
+        together for allele links. No index, BED or quality filtering.
+        Empty results describe only the supplied records.
+        """
+        from .active_genome_index.call_stream import decode_calls
+
+        build = normalize_build(genome_build)
+        site = _query_site(chrom, pos, end, ref, alt, build)
+        return decode_calls(records, site, build, sample, header)
 
     def iter_alleles(
         self,

@@ -7,6 +7,7 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from .coordinate_build import ContigBounds
 from .indexed_vcf import IndexedVCF
 from .interval_mask import IntervalMask
 from .record_queries import record_group
@@ -21,8 +22,56 @@ class Selection(NamedTuple):
     index: int
     mask: IntervalMask | None
 
+    @classmethod
+    def select(
+        cls,
+        indices: dict[str, int],
+        sample: str | None,
+        mask: IntervalMask | None = None,
+    ) -> Selection:
+        if sample is None:
+            if len(indices) != 1:
+                raise ValueError("Select a sample by name from a multi-sample VCF.")
+            sample = next(iter(indices))
+        if not isinstance(sample, str) or sample not in indices:
+            raise ValueError("Requested sample is missing from VCF header.")
+        return cls(sample, indices[sample], mask)
 
-def _observation(
+    def group(
+        self,
+        bounds: ContigBounds,
+        coords: tuple[str, int, int],
+        rows: list[dict[str, Any]],
+        *,
+        missing_contig: bool = False,
+    ) -> dict[str, Any]:
+        chrom, _, end = coords
+        reason = (
+            "contig_not_indexed" if missing_contig else bounds.exclusion(chrom, end)
+        )
+        data = record_group(coords, rows, self.mask, reason=reason, bounds=bounds)
+        data["sample_name"] = self.name
+        return data
+
+    def query_group(
+        self,
+        bounds: ContigBounds,
+        site: Site,
+        rows: list[dict[str, Any]],
+        *,
+        missing_contig: bool = False,
+    ) -> dict[str, Any]:
+        coords = site.chrom, site.pos, site.end
+        data = self.group(bounds, coords, rows, missing_contig=missing_contig)
+        if site.alleles is not None:
+            for row in data["records"]:
+                row["allele_links"] = allele_links(
+                    site, row, in_scope=not data.get("reason")
+                )
+        return data
+
+
+def observation(
     fields: list[str], selection: Selection, start: int, end: int
 ) -> dict[str, Any] | None:
     # A mixed record can span different intervals in different samples.
@@ -77,13 +126,7 @@ class TabixCalls(IndexedVCF):
         self.columns: dict[str, Selection] = {}
 
     def select(self, label: str, sample: str | None, mask: IntervalMask | None) -> None:
-        if sample is None:
-            if len(self.samples) != 1:
-                raise ValueError("Select a sample by name from a multi-sample VCF.")
-            sample = self.samples[0]
-        if sample not in self._indices:
-            raise ValueError("Requested sample is missing from VCF header.")
-        self.columns[label] = Selection(sample, self._indices[sample], mask)
+        self.columns[label] = Selection.select(self._indices, sample, mask)
 
     def rows(
         self, contig: str, start: int, end: int
@@ -97,7 +140,7 @@ class TabixCalls(IndexedVCF):
                     )
                 self.position(contig, fields[1])
                 for label, selection in self.columns.items():
-                    row = _observation(fields, selection, start, end)
+                    row = observation(fields, selection, start, end)
                     if row is not None:
                         yield label, row
 
@@ -110,11 +153,9 @@ class TabixCalls(IndexedVCF):
         rows: list[dict[str, Any]],
         contigs: list[str],
     ) -> dict[str, Any]:
-        selection = self.columns[label]
-        reason = self.bounds.exclusion(chrom, end) if contigs else "contig_not_indexed"
-        data = record_group((chrom, start, end), rows, selection.mask, reason=reason, bounds=self.bounds)
-        data["sample_name"] = selection.name
-        return data
+        return self.columns[label].group(
+            self.bounds, (chrom, start, end), rows, missing_contig=not contigs
+        )
 
     def query(self, site: Site) -> Iterator[tuple[str, dict[str, Any]]]:
         self.check()
@@ -123,14 +164,13 @@ class TabixCalls(IndexedVCF):
         for name in contigs:
             for label, row in self.rows(name, site.pos, site.end):
                 rows[label].append(row)
-        for label in self.columns:
-            data = self.group(
-                label, site.chrom, site.pos, site.end, rows.pop(label), contigs
+        for label, selection in self.columns.items():
+            yield (
+                label,
+                selection.query_group(
+                    self.bounds, site, rows.pop(label), missing_contig=not contigs
+                ),
             )
-            if site.alleles is not None:
-                for row in data["records"]:
-                    row["allele_links"] = allele_links(site, row, in_scope=not data.get("reason"))
-            yield label, data
 
 
 def query_calls(

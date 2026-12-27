@@ -2,7 +2,7 @@
 
 _APIS = {
     "genomi.Callsets": (
-        "Compare local indexed VCFs, gVCFs and BED masks. "
+        "Compare local indexed VCFs, gVCFs and BED masks. Callsets.decode reads one sample from VCF lines or pysam records. "
         "query returns overlaps, join_sites keeps records and misses, "
         "base_calls gives flat base and dosage rows for pandas, iter_alleles scans ALT observations."
     ),
@@ -27,6 +27,8 @@ _APIS = {
 # from unrelated field lists cannot combine into an apparent capability.
 _DETAILS = {
     "genomi.Callsets": (
+        "Callsets.decode(records, chrom, pos, end, genome_build=build) takes raw VCF lines and a header "
+        "or filtered pysam VariantRecord objects. Select one sample for inspection or sequence projection.",
         "Callsets.query(chrom, pos, end) reads a region with allele_counts, raw sample fields, "
         "mask_overlap and mask_covered_bases for interval coverage.",
         "Callsets.join_sites(sites) accepts a TSV, sites VCF, mappings or DataFrame. "
@@ -82,7 +84,8 @@ def python_matches(query: str) -> dict[str, str]:
             results[name] = summary
             continue
         details = [
-            detail for detail in _DETAILS[name]
+            detail
+            for detail in _DETAILS[name]
             if all(term in detail.casefold() for term in missing)
         ]
         if details:

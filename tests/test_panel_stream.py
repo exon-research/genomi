@@ -188,4 +188,6 @@ def test_header_selection_also_works_on_indexed_input(tmp_path):
 
 
 def test_discover_live_input():
-    assert list(python_matches("pysam VariantRecord")) == ["genomi.GenotypePanel"]
+    matches = python_matches("pysam VariantRecord")
+    assert "GenotypePanel.decode" in matches["genomi.GenotypePanel"]
+    assert "Callsets.decode" in matches["genomi.Callsets"]
