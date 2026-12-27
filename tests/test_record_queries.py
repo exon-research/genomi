@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from genomi import project_haplotypes
+from genomi import GenomeTables, project_haplotypes
 from genomi.active_genome_index.interval_mask import read_mask
 from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
@@ -35,6 +35,30 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
             *(f"chr1 201 rs{i} G A . PASS . GT 0/1" for i in range(48)),
         )["path"]
         self.tool("genomi.parse_source", source=source, genome_build="GRCh38", auto_reference_fasta=False)
+
+    def test_declared_limits_apply_to_retained_records_and_table_joins(self):
+        source = self.genomi_home / "contigs.vcf"
+        vcf(
+            source,
+            "chrM 16569 . A G . PASS . GT 1/0",
+            "chrUn_KI270442v1 392061 . A G . PASS . GT 1/0",
+            build="GRCh38\n##contig=<ID=chrM,length=16569>\n##contig=<ID=chrUn_KI270442v1,length=392061>",
+        )
+        self.tool("genomi.parse_source", source=str(source), genome_build="GRCh38", auto_reference_fasta=False)
+        source.unlink()
+        with GenomeTables(workspace=self.genomi_home) as genome:
+            for chrom, last in [("MT", 16569), ("chrUn_KI270442v1", 392061)]:
+                sites = [(last, last), (last, last + 1), (last + 1, last + 1)]
+                regions = [f"{chrom}:{a}-{b}" for a, b in sites]
+                rows = [{"chrom": chrom, "pos": a, "end": b} for a, b in sites]
+                queried = self.tool(OP, regions=regions)["regions"]
+                joined = list(genome.join_sites(rows, genome_build="GRCh38"))
+                for inside, crossing, empty in [queried, joined]:
+                    self.assertEqual(project_haplotypes(inside, "A").pairs, (("A", "G"),))
+                    self.assertEqual(crossing["coverage_state"], "data_returned")
+                    self.assertEqual(project_haplotypes(crossing, "AA").reason, "outside_declared_contig")
+                    self.assertEqual(empty["coverage_state"], "out_of_scope_for_input")
+                    self.assertEqual(empty["reason"], "outside_declared_contig")
 
     def test_anchor_projection_does_not_extend_reference_support(self):
         src = vcf(

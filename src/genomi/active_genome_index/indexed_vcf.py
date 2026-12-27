@@ -8,11 +8,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from ..coordinates import chromosome_aliases
-from ..runtime.static_dependencies import (
-    contig_attributes,
-    infer_genome_build_from_metadata,
-)
-from .coordinate_build import check_table_build, require_agi_build
+from ..runtime.static_dependencies import infer_genome_build_from_metadata
+from .coordinate_build import ContigBounds, check_table_build, require_agi_build
 
 
 def _version(path: Path) -> tuple[int, ...]:
@@ -80,19 +77,7 @@ class IndexedVCF:
         self.samples = _samples(header)
         self.width = 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
-        self.lengths: dict[str, int] = {}
-        for line in header:
-            if line.startswith("##contig=<"):
-                attrs = contig_attributes(line)
-                name, length = attrs.get("ID"), attrs.get("length")
-                if name and length:
-                    if (
-                        not length.isdecimal()
-                        or int(length) < 1
-                        or self.lengths.get(name, int(length)) != int(length)
-                    ):
-                        raise ValueError("Invalid or conflicting VCF contig lengths.")
-                    self.lengths[name] = int(length)
+        self.bounds = ContigBounds(header, build)
         self._scanning = False
         self.check()
 

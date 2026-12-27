@@ -6,7 +6,7 @@ from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..runtime.static_dependencies import outside_primary_contig
+from .coordinate_build import ContigBounds
 from .interval_mask import IntervalMask, read_mask
 from .observations import called_indices, is_non_ref_placeholder
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
@@ -57,7 +57,7 @@ def _observation(row: JsonObject, mask: IntervalMask | None) -> JsonObject:
 
 def record_group(
     coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
-    *, outside: bool = False,
+    *, reason: str | None,
 ) -> JsonObject:
     chrom, start, end = coords
     entry = {
@@ -65,8 +65,8 @@ def record_group(
         "coverage_state": "data_returned" if rows else "in_scope_empty",
         "records": [_observation(row, mask) for row in rows],
     }
-    if outside:
-        entry["reason"] = "outside_assembly_contig"
+    if reason:
+        entry["reason"] = reason
         if not rows:
             entry["coverage_state"] = "out_of_scope_for_input"
     if mask:
@@ -85,8 +85,9 @@ def query_records(
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
         mask = read_mask(mask_path, chain(intervals, spans), genome_build=reader.genome_build)
+    bounds = ContigBounds(reader.header().meta, reader.genome_build)
     entries = [
-        record_group(coords, rows, mask, outside=outside_primary_contig(coords[0], coords[2], reader.genome_build))
+        record_group(coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]))
         for coords, rows in zip(intervals, groups, strict=True)
     ]
     hits = sum(map(len, groups))

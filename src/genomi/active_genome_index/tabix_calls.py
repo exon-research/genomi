@@ -7,7 +7,6 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ..runtime.static_dependencies import outside_primary_contig
 from .indexed_vcf import IndexedVCF
 from .interval_mask import IntervalMask
 from .record_queries import record_group
@@ -71,7 +70,6 @@ class TabixCalls(IndexedVCF):
         allow_older_index: bool,
     ):
         super().__init__(stack, path, build, allow_older_index=allow_older_index)
-        self._build = build
         self._indices = {name: i for i, name in enumerate(self.samples)}
         self.columns: dict[str, Selection] = {}
 
@@ -109,18 +107,9 @@ class TabixCalls(IndexedVCF):
         contigs: list[str],
     ) -> dict[str, Any]:
         selection = self.columns[label]
-        data = record_group((chrom, start, end), rows, selection.mask)
+        reason = self.bounds.exclusion(chrom, end) if contigs else "contig_not_indexed"
+        data = record_group((chrom, start, end), rows, selection.mask, reason=reason)
         data["sample_name"] = selection.name
-        if not contigs:
-            data.update(
-                coverage_state="out_of_scope_for_input", reason="contig_not_indexed"
-            )
-        elif all(self.lengths.get(name, end) < end for name in contigs):
-            data["reason"] = "outside_declared_contig"
-        elif outside_primary_contig(chrom, end, self._build):
-            data["reason"] = "outside_assembly_contig"
-        if "reason" in data and not rows:
-            data["coverage_state"] = "out_of_scope_for_input"
         return data
 
     def query(self, site: Site) -> Iterator[tuple[str, dict[str, Any]]]:

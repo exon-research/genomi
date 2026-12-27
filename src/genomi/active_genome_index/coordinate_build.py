@@ -3,8 +3,40 @@
 import re
 from collections.abc import Iterable
 
+from ..coordinates import chromosome_key
 from ..runtime.liftover import normalize_build
-from ..runtime.static_dependencies import infer_genome_build_from_metadata, is_assembly_url
+from ..runtime.static_dependencies import (
+    contig_attributes,
+    infer_genome_build_from_metadata,
+    is_assembly_url,
+    outside_primary_contig,
+)
+
+
+class ContigBounds:
+    """Resolve inclusive window limits once for a source or retained VCF header."""
+
+    def __init__(self, header: Iterable[str], build: str | None):
+        self._build = build
+        self._lengths: dict[str, int] = {}
+        for line in header:
+            if not line.startswith("##contig=<"):
+                continue
+            attrs = contig_attributes(line)
+            name, length = attrs.get("ID"), attrs.get("length")
+            if not name or length is None:
+                continue
+            key = chromosome_key(name)
+            size = int(length) if length.isdecimal() else 0
+            if size < 1 or self._lengths.setdefault(key, size) != size:
+                raise ValueError("Invalid or conflicting VCF contig lengths.")
+
+    def exclusion(self, chrom: str, end: int) -> str | None:
+        if end > self._lengths.get(chromosome_key(chrom), end):
+            return "outside_declared_contig"
+        if outside_primary_contig(chrom, end, self._build):
+            return "outside_assembly_contig"
+        return None
 
 
 class AgiBuildMismatch(ValueError):

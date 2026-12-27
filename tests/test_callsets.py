@@ -277,6 +277,24 @@ def test_mixed_alt_spans_ignore_uncalled_symbolic_alleles(tmp_path):
         ]
 
 
+def test_contig_aliases_share_one_window_limit(tmp_path):
+    for length in (16569, 16570):
+        path = indexed(
+            tmp_path, str(length), ["chrM 16569 . A G . PASS . GT 1/0"],
+            build=f"GRCh38\n##contig=<ID=MT,length=16569>\n##contig=<ID=chrM,length={length}>",
+        )
+        panel = Callsets({"a": path}, genome_build="GRCh38")
+        if length == 16569:
+            with panel:
+                assert panel.query("MT", 16569)["a"]["coverage_state"] == "data_returned"
+                group = panel.query("MT", 16569, 16570)["a"]
+                assert group["reason"] == "outside_declared_contig"
+                assert group["records"][0]["chrom"] == "chrM"
+        else:
+            with pytest.raises(ValueError, match="conflicting VCF contig lengths"), panel:
+                pass
+
+
 def test_explicit_contig_limits_and_suspect_index_pair(tmp_path):
     import os
 
