@@ -25,7 +25,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from collections.abc import Sequence
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
+
+if TYPE_CHECKING:
+    from ..runtime.liftover import LiftOver
 
 from .coordinate_build import require_agi_build
 from .primary_reference import PrimaryReference, ReferenceSequenceError
@@ -471,8 +474,7 @@ class ActiveGenomeIndexReader:
         self,
         connection: sqlite3.Connection,
         *,
-        source_build: str,
-        target_build: str,
+        lifter: LiftOver,
         pass_only: bool,
         max_records: int | None,
     ) -> tuple[int, int]:
@@ -481,8 +483,7 @@ class ActiveGenomeIndexReader:
 
         return populate_lifted_clinvar_match_records_table(
             connection,
-            source_build=source_build,
-            target_build=target_build,
+            lifter=lifter,
             pass_only=pass_only,
             max_records=max_records,
         )

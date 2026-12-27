@@ -104,6 +104,13 @@ def match_release(
         return False, None, None
     # Lifted matches use the release on the library assembly.
     if cache_build != build:
+        from ...runtime.liftover import LiftoverConfigurationError, get_liftover
+
+        try:
+            if manifest.get("chain_sha256") != get_liftover(build, cache_build).chain_sha256:
+                return False, None, None
+        except (OSError, LiftoverConfigurationError):
+            return False, None, None
         installed = installed_release(cache_build)
         digest = manager.installed_clinvar_digest(cache_build)
     current = (not installed or version == installed) and (not digest or evidence.get("source_sha256") == digest)

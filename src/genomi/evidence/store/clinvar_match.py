@@ -96,6 +96,8 @@ def match_clinvar_variants(
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
     }
+    if lifter is not None:
+        cache_expected["chain_sha256"] = lifter.chain_sha256
     if not force:
         cached = cached_matches(output_path, cache_expected)
         if cached is not None:
@@ -296,6 +298,11 @@ def match_clinvar_variants_from_active_genome_index(
     if include_trimmed_sample_alleles and cross_build:
         raise ValueError("Sample padding comparison requires a same-build release.")
 
+    lifter = None
+    if cross_build:
+        from ...runtime.liftover import get_liftover
+
+        lifter = get_liftover(genome_build, cache_build)
     require_separate_output(output_path, agi_path, evidence_db)
     output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     manifest_path = Path(f"{output_path}.genomi-manifest.json")
@@ -321,6 +328,8 @@ def match_clinvar_variants_from_active_genome_index(
         "max_evidence_per_allele": max_evidence_per_allele,
         "batch_size": batch_size,
     }
+    if lifter is not None:
+        cache_expected["chain_sha256"] = lifter.chain_sha256
     if not force:
         cached = cached_matches(output_path, cache_expected)
         if cached is not None:
@@ -367,11 +376,10 @@ def match_clinvar_variants_from_active_genome_index(
         scanned_records = int(stats_row["scanned_records"])
         queried_alleles = int(stats_row["queried_alleles"])
 
-        if cross_build:
+        if lifter is not None:
             lifted_alleles, lift_dropped_alleles = reader.populate_lifted_clinvar_match_records_table(
                 evidence_connection,
-                source_build=genome_build,
-                target_build=cache_build,
+                lifter=lifter,
                 pass_only=pass_only,
                 max_records=max_records,
             )

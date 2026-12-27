@@ -12,12 +12,17 @@ boundary.
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import importlib
+import io
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .file_digests import content_sha256
+from .libraries.transforms import sha256_file
 from .libraries import manager as library_manager
 from .paths import genomi_data_root
 
@@ -270,11 +275,11 @@ class LiftOver:
                     }
                 )
             ) from exc
-        self._lifter = _PyLiftOver(
-            str(self._chain_path),
-            use_web=False,
-            write_cache=False,
-        )
+        # Bind the digest to precisely the bytes used to construct this map.
+        data = self._chain_path.read_bytes()
+        self.chain_sha256 = hashlib.sha256(data).hexdigest()
+        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
+            self._lifter = _PyLiftOver(stream, use_web=False, write_cache=False)
 
     @property
     def chain_path(self) -> Path:
@@ -383,15 +388,34 @@ class LiftOver:
 
 
 @lru_cache(maxsize=8)
+def _cached_map(source: str, target: str, root: Path, digest: str) -> LiftOver:
+    lifter = LiftOver(source, target, root=root)
+    if lifter.chain_sha256 != digest:
+        raise LiftoverConfigurationError("Chain file changed while loading. Retry liftover.")
+    return lifter
+
+
 def get_liftover(
     source_build: str,
     target_build: str,
     *,
     root: str | Path | None = None,
 ) -> LiftOver:
-    """Cached accessor; reuses the parsed chain file across callers."""
+    """Reuse a parsed map only for the same resource location and chain bytes."""
+    location = genomi_data_root(root).resolve()
+    if normalize_build(source_build) == normalize_build(target_build):
+        raise ValueError("source_build and target_build are identical; no liftover needed")
+    path = chain_file_path(source_build, target_build, root=location)
+    if not path.is_file():
+        # Preserve the actionable missing-library error from preflight.
+        return LiftOver(source_build, target_build, root=location)
+    digest = content_sha256(
+        path, "liftover-chain", lambda current, _: sha256_file(current), fresh_read=sha256_file,
+    )
+    return _cached_map(source_build, target_build, location, digest)
 
-    return LiftOver(source_build, target_build, root=root)
+
+get_liftover.cache_clear = _cached_map.cache_clear
 
 
 def _ucsc_chrom(chrom: str) -> str:

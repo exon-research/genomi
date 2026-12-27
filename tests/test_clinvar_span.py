@@ -123,3 +123,22 @@ class CrossBuildSpanTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             (call,) = genome.match_calls(matches, fields=["AD"])
             self.assertEqual((call["pos"], call["alt"], call["record_alt"]), (210, "GA", "TT,GA"))
             self.assertEqual((call["gt"], call["format_AD"]), ("0/2", "12,0,11"))
+
+    def test_chain_replacement_invalidates_both_readers_without_restart(self):
+        db = self.genomi_home / "my.sqlite"
+        output = self.genomi_home / "personal.jsonl"
+        import_clinvar_vcf(self.library, db, genome_build="GRCh38")
+        self.tool("genomi.parse_source", source=str(self.vcf), genome_build="GRCh37")
+
+        def read_both():
+            match_clinvar_variants(self.vcf, db, output, genome_build="GRCh37", cache_genome_build="GRCh38")
+            indexed = self.tool("clinvar.query_matches")["match_records"]
+            return len(output.read_text().splitlines()), len(indexed)
+
+        self.assertEqual(read_both(), (3, 3))
+        path = chain_file_path("GRCh37", "GRCh38")
+        with gzip.open(path, "wt") as out:
+            out.write("chain 10 chr1 1000 + 0 20 chr1 1000 + 0 20 1\n20\n\n")
+        self.assertEqual(read_both(), (1, 1))
+        self.assertEqual(self.mapper.lift_span("1", 210, 2), ("1", 590, "-"))
+        self.assertIsNone(get_liftover("GRCh37", "GRCh38").lift_span("1", 210, 2))

@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..runtime.liftover import LiftOver
 
 from ..clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
@@ -289,14 +292,10 @@ def staged_clinvar_chromosomes(connection: sqlite3.Connection, *, cross_build: b
 def populate_lifted_clinvar_match_records_table(
     connection: sqlite3.Connection,
     *,
-    source_build: str,
-    target_build: str,
+    lifter: LiftOver,
     pass_only: bool,
     max_records: int | None,
 ) -> tuple[int, int]:
-    from ..runtime.liftover import get_liftover
-
-    lifter = get_liftover(source_build, target_build)
     connection.executescript(
         """
         drop table if exists temp.lifted_selected_records;
