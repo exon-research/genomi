@@ -9,7 +9,7 @@ _APIS = {
     "genomi.GenotypePanel": (
         "Read an indexed VCF as NumPy matrices. Use `with genomi.GenotypePanel(path, genome_build=build) as p` "
         "and `p.batches(chrom, positions=sites)` for GT, phase, dosage and FORMAT. "
-        "GenotypePanel.align joins alleles. Pass shared=True for common sample order across fields. "
+        "GenotypePanel.decode takes existing pysam records. GenotypePanel.align joins alleles. Pass shared=True for common sample order across fields. "
         "p.phase_blocks links reported copies. p.arrays shares temporary files."
     ),
     "genomi.project_haplotypes": (
@@ -37,6 +37,8 @@ _DETAILS = {
         "including copy counts, FILTER and FORMAT.",
     ),
     "genomi.GenotypePanel": (
+        "GenotypePanel.decode(records, genome_build=build) streams filtered pysam VariantRecord objects "
+        "from VCF or BCF into NumPy genotype matrices, preserving masked GT as VCF text.",
         "GenotypePanel.batches(chrom, start, end) streams a region. Each batch has a genotype matrix "
         "batch.gt, sample names, positions batch.pos, REF, ALT, FILTER, INFO, ploidy, called and phased flags.",
         "Batch fields() keeps FORMAT text. numeric_fields('DP', 'AD') returns values and lengths "

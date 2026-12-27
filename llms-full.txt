@@ -1204,7 +1204,8 @@ Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
 
 - `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
   Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
-- `GenotypePanel.batches` streams NumPy genotypes. `phase_blocks` links
+- `GenotypePanel.batches` streams NumPy genotypes. `GenotypePanel.decode`
+  accepts filtered pysam records from VCF or BCF. `phase_blocks` links
   copies. `align` joins samples and ALTs with `allele_field` for depths.
   `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
@@ -1743,6 +1744,44 @@ if a.batch is not None:
 The merge buffers the current position and up to `batch_size` allele rows.
 Only emitted unique matches are decoded into genotype arrays. Use smaller
 batches for wide cohorts.
+
+## Keep a filtered pysam stream
+
+Use `GenotypePanel.decode` to analyze records you already selected or changed.
+For example, this caller masks low-depth diploid calls before calculating dosage.
+The threshold is illustrative. Choose filtering rules for your data.
+
+```python
+import pysam
+from genomi import GenotypePanel
+
+def keep(records):
+    for record in records:
+        if "PASS" not in record.filter:
+            continue
+        for sample in record.samples.values():
+            depth = sample.get("DP")
+            if len(sample.get("GT") or ()) == 2 and (depth is None or depth < 20):
+                sample["GT"] = (None, None)
+        yield record
+
+with pysam.VariantFile("cohort.bcf") as source:
+    for batch in GenotypePanel.decode(keep(source), genome_build="GRCh38"):
+        print(batch.samples, batch.pos, batch.dosage(1))
+```
+
+Only records yielded by the caller enter the matrix. This preserves site
+filters, masked genotypes, repeats and input order even at a shared position.
+Each batch covers one contig. Pass `samples=` with ordered names to reorder
+or subset the columns. A header sample view or a string array also works in
+the indexed reader. Site INFO remains the caller's responsibility after edits.
+
+Use records from one unchanged pysam header and keep the source open.
+This reads from the current iterator position and can read one row ahead at
+a contig change. There is no index lookup or temporary export. Values follow
+pysam's VCF serialization, including float rounding and missing fields. For
+original VCF text use the indexed reader below. Empty streams produce no
+batches, so there is no record header to check.
 
 ## Read a multi-sample VCF into NumPy
 

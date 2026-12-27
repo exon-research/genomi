@@ -1,9 +1,9 @@
-"""Filter indexed VCF rows before projecting sample fields for genotype matrices."""
+"""Select and validate VCF rows and sample columns for genotype matrices."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping, Set
 from contextlib import closing
 
 import numpy as np
@@ -36,10 +36,40 @@ def _other_alt(value: str) -> bool:
     return False
 
 
+def sample_selection(samples: Iterable[str] | None) -> tuple[str, ...] | None:
+    """Copy an ordered selection once, also for a header view or NumPy array."""
+    if samples is None:
+        return None
+    if isinstance(samples, (str, bytes, Mapping, Set)):
+        raise ValueError("Supply an ordered sequence of unique sample names.")
+    try:
+        chosen = tuple(samples)
+    except TypeError as exc:
+        raise ValueError("Supply an ordered sequence of unique sample names.") from exc
+    if (
+        not chosen
+        or not all(isinstance(x, str) and x for x in chosen)
+        or len(set(chosen)) != len(chosen)
+    ):
+        raise ValueError("Supply an ordered sequence of unique sample names.")
+    return chosen
+
+
+def selected_columns(
+    available: tuple[str, ...], selection: tuple[str, ...] | None
+) -> tuple[int, ...] | None:
+    if selection is None or selection == available:
+        return None
+    by_name = {x: i for i, x in enumerate(available)}
+    if any(x not in by_name for x in selection):
+        raise ValueError("Requested sample is missing from VCF header.")
+    return tuple(by_name[x] for x in selection)
+
+
 def projected_row(raw: str, width: int, take: np.ndarray | None) -> list[str]:
     row = raw.split("\t", 9)
     if len(row) != 10 or row[9].count("\t") != width - 1:
-        raise ValueError("Indexed VCF record disagrees with sample count.")
+        raise ValueError("VCF record disagrees with sample count.")
     if not _SEQUENCE.fullmatch(row[3]) or (
         row[4] != "."
         and any(

@@ -6,10 +6,10 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from numbers import Integral
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 from weakref import WeakSet
 
-from .active_genome_index import panel_positions
+from .active_genome_index import panel_positions, panel_records
 from .active_genome_index.genotype_matrix import (
     GenotypeBatch,
     PaddedCallLimit,
@@ -20,10 +20,12 @@ from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned
 from .active_genome_index.panel_arrays import panel_arrays
 from .active_genome_index.panel_phase import PhaseBlocks, collect_phase_blocks
 from .active_genome_index.panel_positions import Positions
-from .active_genome_index.panel_records import region_records
 from .coordinates import chromosome_key
 from .runtime.liftover import normalize_build
 from .tables import File
+
+if TYPE_CHECKING:
+    from pysam import VariantRecord
 
 __all__ = ["GenotypePanel"]
 
@@ -42,7 +44,8 @@ class GenotypePanel:
             print(batch.samples, batch.pos, batch.gt.shape)
             print(batch.dosage(1), batch.phased, batch.field("PS"))
 
-    Uses only a supplied local file and one adjacent .tbi or .csi. Pass
+    Use GenotypePanel.decode for existing pysam records. The indexed reader
+    uses only a supplied local file and one adjacent .tbi or .csi. Pass
     samples=["b", "a"] to select columns in that order. Omitting samples
     includes every sample. Only supply data you are authorized to read.
     The index and VCF must correspond. Explicitly verify the pair before
@@ -56,20 +59,12 @@ class GenotypePanel:
         vcf: File,
         *,
         genome_build: str,
-        samples: Sequence[str] | None = None,
+        samples: Iterable[str] | None = None,
         allow_older_index: bool = False,
     ):
         if not isinstance(allow_older_index, bool):
             raise ValueError("allow_older_index must be boolean.")
-        if samples is not None and (
-            not isinstance(samples, Sequence)
-            or isinstance(samples, (str, bytes))
-            or not samples
-            or not all(isinstance(x, str) and x for x in samples)
-            or len(set(samples)) != len(samples)
-        ):
-            raise ValueError("Supply a sequence of unique sample names.")
-        self._selection = tuple(samples) if samples is not None else None
+        self._selection = panel_records.sample_selection(samples)
         self._build = normalize_build(genome_build)
         self._file = Path(vcf)
         self._allow_older_index = allow_older_index
@@ -88,13 +83,9 @@ class GenotypePanel:
                 self._build,
                 allow_older_index=self._allow_older_index,
             )
-            if self._selection is not None and self._selection != reader.samples:
-                by_name = {x: i for i, x in enumerate(reader.samples)}
-                if any(x not in by_name for x in self._selection):
-                    raise ValueError("Requested sample is missing from VCF header.")
-                self._columns = tuple(by_name[x] for x in self._selection)
-            else:
-                self._columns = None
+            self._columns = panel_records.selected_columns(
+                reader.samples, self._selection
+            )
             self._reader = reader
             self._stack = stack.pop_all()
         return self
@@ -129,6 +120,38 @@ class GenotypePanel:
     def header_build(self) -> str | None:
         """Assembly inferred from the header when available."""
         return self._open().header_build
+
+    @staticmethod
+    def decode(
+        records: Iterable[VariantRecord],
+        *,
+        genome_build: str,
+        samples: Iterable[str] | None = None,
+        batch_size: int = 512,
+    ) -> Iterator[GenotypeBatch]:
+        """Decode an existing stream of pysam VariantRecord objects into NumPy batches.
+
+        with pysam.VariantFile("study.bcf") as source:
+            kept = (r for r in source if "PASS" in r.filter)
+            for b in GenotypePanel.decode(kept, genome_build="GRCh38"):
+                print(b.samples, b.pos, b.dosage())
+
+        The caller owns the input. Use records from a single unchanged header.
+        Preserve stream order, duplicates and edits as serialized by pysam to VCF,
+        including its float precision and missing-value conventions. Use batches()
+        on an indexed VCF when the original field text matters. No index, sorting,
+        disk export or filtering. Each output covers a single contig and uses the
+        selected sample order. Omit samples for all columns. An empty iterable
+        yields no batches and provides no record header to validate.
+        """
+        from .active_genome_index.panel_stream import decode_records
+
+        return decode_records(
+            records,
+            normalize_build(genome_build),
+            panel_records.sample_selection(samples),
+            _batch_size(batch_size),
+        )
 
     @staticmethod
     def align(
@@ -420,7 +443,9 @@ class GenotypePanel:
         samples = self.samples
         rows = []
         with closing(
-            region_records(reader, name, start, stop, self._columns, sites)
+            panel_records.region_records(
+                reader, name, start, stop, self._columns, sites
+            )
         ) as stream:
             for row in stream:
                 rows.append(row)

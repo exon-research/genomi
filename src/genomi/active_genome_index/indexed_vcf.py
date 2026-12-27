@@ -65,6 +65,32 @@ def _format_declarations(header: list[str]) -> FormatDeclarations:
     return fields
 
 
+def vcf_layout(
+    header: list[str], build: str
+) -> tuple[str | None, tuple[str, ...], ContigBounds]:
+    """Apply the same sample and coordinate checks to indexed files and live records."""
+    inferred = infer_genome_build_from_metadata(header)
+    require_agi_build(inferred, build)
+    declared = check_table_build(header, build)
+    return inferred or declared, _samples(header), ContigBounds(header, build)
+
+
+def vcf_position(bounds: ContigBounds, contig: str, field: str) -> int:
+    """Check the actual record start against the index, assembly and declared bounds."""
+    # Tabix can parse zero-padded POS as octal, assigning a different locus.
+    if len(field) > 1 and field.startswith("0"):
+        raise ValueError("VCF POS must be decimal without leading zeroes.")
+    if (
+        not field.isascii()
+        or not field.isdecimal()
+        or not 1 <= (pos := int(field)) <= MAX_POS
+    ):
+        raise ValueError("Expected a placed VCF record on the selected contig.")
+    if reason := bounds.exclusion(contig, pos):
+        raise ValueError(f"VCF POS exceeds contig bounds ({reason}).")
+    return pos
+
+
 class IndexedVCF:
     """File pairing, assembly, sample metadata and indexed region access."""
 
@@ -98,15 +124,10 @@ class IndexedVCF:
             )
         )
         header = list(self.reader.header)
-        self.header_build = infer_genome_build_from_metadata(header)
-        require_agi_build(self.header_build, build)
-        declared = check_table_build(header, build)
-        self.header_build = self.header_build or declared
-        self.samples = _samples(header)
+        self.header_build, self.samples, self.bounds = vcf_layout(header, build)
         self.format_declarations = _format_declarations(header)
         self.width = 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
-        self.bounds = ContigBounds(header, build)
         self._scanning = False
         self.check()
 
@@ -118,19 +139,7 @@ class IndexedVCF:
             raise ValueError("The VCF or index changed. Reopen a consistent pair.")
 
     def position(self, contig: str, field: str) -> int:
-        """Check the actual record start against the index, assembly and declared bounds."""
-        # Tabix can parse zero-padded POS as octal, assigning a different locus.
-        if len(field) > 1 and field.startswith("0"):
-            raise ValueError("VCF POS must be decimal without leading zeroes.")
-        if (
-            not field.isascii()
-            or not field.isdecimal()
-            or not 1 <= (pos := int(field)) <= MAX_POS
-        ):
-            raise ValueError("Expected a placed VCF record on the selected contig.")
-        if reason := self.bounds.exclusion(contig, pos):
-            raise ValueError(f"VCF POS exceeds contig bounds ({reason}).")
-        return pos
+        return vcf_position(self.bounds, contig, field)
 
     def lines(self, contig: str, start: int, end: int) -> Iterator[str]:
         # A nested scan or point lookup needs its own cursor. A lone scan
