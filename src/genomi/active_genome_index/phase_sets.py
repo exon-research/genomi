@@ -16,23 +16,30 @@ Copy = tuple[str, str, int]
 Phase = tuple[Copy | None, ...]
 
 
+def _phase_tokens(value: str | None) -> list[str] | None:
+    """Missingness is per token. A PSL name such as '..' is a literal label."""
+    if not value:
+        return None
+    tokens = value.split(",")
+    return tokens if any(token not in ("", ".") for token in tokens) else None
+
+
 def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
     """Return only copy identities comparable within this sample and contig.
 
     VCF 4.5 sections GT, PS and PSL. This is a local consistency check.
     It does not traverse a derivative chromosome or infer phase.
     """
-    if "|" not in genotype:
+    if "|" not in genotype or _phase_tokens(sample.get("PSO")):
         return None
     leading = genotype.startswith(("/", "|"))
     gt = genotype[1:] if leading else genotype
     ps = sample.get("PS")
-    psl = sample.get("PSL", "")
-    if psl.strip(".,"):
-        names = psl.split(",")
+    names = _phase_tokens(sample.get("PSL"))
+    if names:
         # PS and PSL are mutually exclusive. Repeated labels and PSO may
         # describe a rearrangement rather than matching copies at an anchor.
-        if ps not in (None, "", ".") or sample.get("PSO", ".").strip(".,"):
+        if ps not in (None, "", "."):
             return None
         signs = [c for c in gt if c in "/|"]
         if len(names) != 1 + len(signs):
@@ -72,12 +79,10 @@ def diploid_links(
 ) -> Phase | None | Literal["unsupported_phase"]:
     """Distinguish an independent diploid call from unsupported annotations."""
     links = phase_links(gt, sample)
-    if sample.get("PSO", "").strip(".,") or (
-        not links
-        and (
-            sample.get("PSL", "").strip(".,")
-            or ("|" in gt and "/" not in gt and sample.get("PS") not in (None, "", "."))
-        )
+    if not links and (
+        _phase_tokens(sample.get("PSO"))
+        or _phase_tokens(sample.get("PSL"))
+        or ("|" in gt and "/" not in gt and sample.get("PS") not in (None, "", "."))
     ):
         return "unsupported_phase"
     return links

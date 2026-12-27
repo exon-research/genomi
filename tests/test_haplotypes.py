@@ -118,6 +118,7 @@ def test_includes_filtered_observations_without_implying_pass(tmp_path):
         ("GT", "0/1", 2),
         ("GT:PSL", "0|1:.,.", 2),
         ("GT:PSL", "0|1:.,x", 1),
+        ("GT:PSL:PSO", "0|1:..,.:.,.", 1),
     ],
 )
 def test_independent_or_linked(tmp_path, fmt, gt, count):
@@ -138,6 +139,7 @@ def test_independent_or_linked(tmp_path, fmt, gt, count):
         ("1 11 . A *,G . PASS . GT 1/2", "nonliteral_allele"),
         ("1 11 . A T . PASS . GT:PS 1|0:x", "unsupported_phase"),
         ("1 11 . A T . PASS . GT:PSL:PSO 1|0:z,.:4,.", "unsupported_phase"),
+        ("1 11 . A T . PASS . GT:PSL:PSO 1|0:z,.:..,.", "unsupported_phase"),
         ("1 11 . A T . PASS . GT:PSL:PS 1|0:z,.:4", "unsupported_phase"),
     ],
 )

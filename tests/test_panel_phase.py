@@ -74,6 +74,24 @@ def test_late_homozygous_bridge_connects_selected_calls_only(tmp_path):
     assert (separate.block == p.UNLINKED).all()
 
 
+def test_only_a_single_dot_is_a_missing_copy_label(tmp_path):
+    path = indexed(
+        tmp_path,
+        "dots",
+        [
+            "1 1 . A G . PASS . GT:PSL:PSO 0|1:..,.:.,.",
+            "1 2 . A G . PASS . GT:PSL 0|1:.,..",
+            "1 3 . A G . PASS . GT:PSL 0|1:.,.",
+            "1 4 . A G . PASS . GT:PSL:PSO 0|1:..,.:..,.",
+        ],
+    )
+    with GenotypePanel(path, genome_build="GRCh38") as panel:
+        p = panel.phase_blocks(1)
+    assert p.block[0, 0] == p.block[1, 0] >= 0
+    assert p.offset[0, 0] ^ p.offset[1, 0] == 1
+    assert p.block[2:, 0].tolist() == [p.UNLINKED, p.UNSUPPORTED]
+
+
 def test_conflict_follows_only_its_own_connected_component(tmp_path):
     labels = ["a,b", "b,c", "c,a", "d,e", "e,f", "f,g", "g,h", "h,a", "i,j", "j,i"]
     path = indexed(
@@ -137,8 +155,9 @@ def test_mixed_ploidy_preserves_raw_evidence_and_rejects_unsupported_phase(tmp_p
     )
     with GenotypePanel(path, genome_build="GRCh38") as panel:
         p = panel.phase_blocks(1, batch_size=1)
+        # Even later diploid batches must reserve three slots per call.
         with pytest.raises(ValueError, match="max_calls"):
-            panel.phase_blocks(1, max_calls=14)
+            panel.phase_blocks(1, max_calls=14, batch_size=1)
     assert p.gt[:3, 0].tolist() == [[1, -2, -2], [1, 1, 0], [-2, -2, -2]]
     assert p.ploidy[:3, 0].tolist() == [1, 3, 0]
     assert p.field("DP")[2, 0] == "12"
@@ -179,3 +198,27 @@ def test_selection_limits_empty_results_and_ambiguous_aliases(tmp_path):
             assert empty.field("PS").shape == (0, 1)
     with pytest.raises(RuntimeError, match="with block"):
         panel.phase_blocks(2)
+
+
+@pytest.mark.parametrize("fmt", ["GT", "GT:PS"])
+def test_wide_call_is_bounded_before_padding(tmp_path, monkeypatch, fmt):
+    wide = "|".join(["0"] * 1024)
+    rows = [f"1 {i} . A G . PASS . {fmt}" + " 0|1" * 16 for i in range(1, 257)]
+    rows[-1] = rows[-1].replace("0|1", wide, 1)
+    path = indexed(tmp_path, "wide", rows, names=tuple(f"s{i}" for i in range(16)))
+    allocate = np.full
+
+    def bounded(shape, *args, **kwargs):
+        if kwargs.get("dtype") == np.int32:
+            # The last record would widen all 4,096 calls beyond two slots.
+            assert shape[-1] <= 2
+        return allocate(shape, *args, **kwargs)
+
+    with GenotypePanel(path, genome_build="GRCh38") as panel:
+        with monkeypatch.context() as patch:
+            patch.setattr(np, "full", bounded)
+            for size in (256, 1):
+                with pytest.raises(ValueError, match="max_calls"):
+                    panel.phase_blocks(1, batch_size=size, max_calls=4096)
+        p = panel.phase_blocks(1, start=256, max_calls=8192)
+        assert p.gt.shape == (1, 16, 1024) and p.block[0, 0] == p.NON_DIPLOID

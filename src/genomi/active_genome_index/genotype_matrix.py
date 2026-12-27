@@ -19,6 +19,23 @@ _COPY = re.compile(r"([/|]?)([0-9]+|\.)")
 _PHASE = {"": -1, "/": 0, "|": 1}
 
 
+@dataclass
+class PaddedCallLimit:
+    """Bound all selected calls at their widest GT, including earlier batches."""
+
+    max_calls: int
+    calls: int = 0
+    copies: int = 2
+
+    def include(self, *, calls: int = 0, copies: int = 0) -> None:
+        self.calls += calls
+        self.copies = max(self.copies, copies)
+        if self.calls * self.copies > 2 * self.max_calls:
+            raise ValueError(
+                "Padded genotypes exceed max_calls. Select fewer samples or positions."
+            )
+
+
 @dataclass(frozen=True, eq=False)
 class GenotypeBatch:
     """Records by samples, in original row order and requested sample order.
@@ -170,7 +187,7 @@ def _diploid(raw: list[str], width: int) -> np.ndarray | None:
     return cells
 
 
-def _distinct_calls(formats, values, counts, width, rows):
+def _distinct_calls(formats, values, counts, width, rows, budget):
     """Parse each unique GT once per batch, checking allele bounds per site."""
     # Zero is reserved for absent GT. Dot alleles have their own entry and
     # contribute to encoded ploidy. Keep no genotype data between batches.
@@ -190,6 +207,10 @@ def _distinct_calls(formats, values, counts, width, rows):
         calls.append(call)
         copies = max(copies, len(call))
 
+    # Check before padding even the distinct GT table. A single wide call
+    # widens every row, including diploids decoded on the fast path.
+    if budget is not None:
+        budget.include(copies=copies)
     shape = (len(calls) + 1, copies)
     gt = np.full(shape, _PAD, dtype=np.int32)
     phase = np.full(shape, _PAD, dtype=np.int8)
@@ -208,7 +229,11 @@ def _distinct_calls(formats, values, counts, width, rows):
 
 
 def _decode(
-    formats: tuple[str, ...], values: tuple[str, ...], counts: np.ndarray, width: int
+    formats: tuple[str, ...],
+    values: tuple[str, ...],
+    counts: np.ndarray,
+    width: int,
+    budget: PaddedCallLimit | None,
 ):
     fast = [
         i
@@ -217,7 +242,9 @@ def _decode(
     ]
     cells = _diploid([values[i] for i in fast], width) if fast else None
     if cells is None:
-        return _distinct_calls(formats, values, counts, width, list(range(len(values))))
+        return _distinct_calls(
+            formats, values, counts, width, list(range(len(values))), budget
+        )
     codes = cells[:, :, ::2].astype(np.int32)
     codes -= 48
     codes[codes == -2] = _MISSING
@@ -230,7 +257,7 @@ def _decode(
         return codes, separators
 
     other = sorted(set(range(len(values))).difference(fast))
-    alleles, indicators = _distinct_calls(formats, values, counts, width, other)
+    alleles, indicators = _distinct_calls(formats, values, counts, width, other, budget)
     n = alleles.shape[2]
     shape = (len(values), width, max(2, n))
     gt = np.full(shape, _PAD, dtype=np.int32)
@@ -242,13 +269,19 @@ def _decode(
     return gt, phase
 
 
-def genotype_batch(rows: list[list[str]], samples: tuple[str, ...]) -> GenotypeBatch:
+def genotype_batch(
+    rows: list[list[str]],
+    samples: tuple[str, ...],
+    budget: PaddedCallLimit | None = None,
+) -> GenotypeBatch:
     """Rows contain nine site columns followed by the selected sample text."""
+    if budget is not None:
+        budget.include(calls=len(rows) * len(samples))
     chrom, pos, ids, ref, alt, qual, filters, info, fmt, values = zip(
         *rows, strict=True
     )
     counts = np.array([allele_cardinality(a) for a in alt])
-    gt, phase = _decode(fmt, values, counts, len(samples))
+    gt, phase = _decode(fmt, values, counts, len(samples), budget)
     return GenotypeBatch(
         chrom[0],
         samples,

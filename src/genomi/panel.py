@@ -10,7 +10,11 @@ from typing import Any, Self
 from weakref import WeakSet
 
 from .active_genome_index import panel_positions
-from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
+from .active_genome_index.genotype_matrix import (
+    GenotypeBatch,
+    PaddedCallLimit,
+    genotype_batch,
+)
 from .active_genome_index.indexed_vcf import IndexedVCF
 from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned_batches
 from .active_genome_index.panel_arrays import panel_arrays
@@ -291,9 +295,10 @@ class GenotypePanel:
             )
         samples = self.samples
         size = min(_batch_size(batch_size), max(1, max_calls // len(samples)))
-        with closing(self._batches(chrom, start, stop, size, wanted)) as stream:
+        budget = PaddedCallLimit(max_calls)
+        with closing(self._batches(chrom, start, stop, size, wanted, budget)) as stream:
             return collect_phase_blocks(
-                stream, names[0] if names else str(chrom), samples, max_calls
+                stream, names[0] if names else str(chrom), samples
             )
 
     def _batches(
@@ -303,6 +308,7 @@ class GenotypePanel:
         stop: int,
         batch_size: int,
         wanted: panel_positions.Targets | None,
+        budget: PaddedCallLimit | None = None,
     ) -> Iterator[GenotypeBatch]:
         """Reuse a validated selection without reinterpreting canonical contig keys."""
         reader = self._open()
@@ -315,7 +321,7 @@ class GenotypePanel:
             sites = None if wanted is None else wanted.get(chromosome_key(name))
             if wanted is not None and not sites:
                 continue
-            stream = self._scan(reader, name, start, stop, batch_size, sites)
+            stream = self._scan(reader, name, start, stop, batch_size, sites, budget)
             self._streams.add(stream)
             try:
                 yield from stream
@@ -399,6 +405,7 @@ class GenotypePanel:
         stop: int,
         size: int,
         sites: frozenset[int] | None,
+        budget: PaddedCallLimit | None,
     ):
         samples = self.samples
         rows = []
@@ -409,8 +416,8 @@ class GenotypePanel:
                 rows.append(row)
                 if len(rows) == size:
                     reader.check()
-                    yield genotype_batch(rows, samples)
+                    yield genotype_batch(rows, samples, budget)
                     rows.clear()
         if rows:
             reader.check()
-            yield genotype_batch(rows, samples)
+            yield genotype_batch(rows, samples, budget)

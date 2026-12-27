@@ -77,7 +77,6 @@ def collect_phase_blocks(
     batches: Iterator[GenotypeBatch],
     chrom: str,
     samples: tuple[str, ...],
-    max_calls: int,
 ) -> PhaseBlocks:
     """Keep source evidence in row order, padding only after bounding the selection."""
     parts = []
@@ -85,10 +84,6 @@ def collect_phase_blocks(
     for batch in batches:
         count += len(batch.pos)
         copies = max(copies, batch.gt.shape[2])
-        if count * len(samples) * copies > 2 * max_calls:
-            raise ValueError(
-                "Phase blocks exceed max_calls. Select fewer samples or positions."
-            )
         parts.append(batch)
 
     def vector(name: str, dtype=object) -> np.ndarray:
