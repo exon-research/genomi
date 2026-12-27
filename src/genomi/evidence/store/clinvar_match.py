@@ -10,6 +10,7 @@ from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.identity import source_content_sha256
 from ...active_genome_index.observations import normalize_allele, observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
+from ...clinvar_match_model import lift_probe
 from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
@@ -170,19 +171,19 @@ def match_clinvar_variants(
                 query_pos = int(record["pos"])
                 lifted = None
                 if lifter is not None:
-                    lifted = lifter.lift_position_full(query_chrom, query_pos)
-                    if lifted is None or lifted[2] != "+":
+                    lifted = lift_probe(lifter, query_chrom, query_pos, ref, alt)
+                    if lifted is None:
                         lift_dropped_alleles += 1
                         continue
                     lifted_alleles += 1
-                    query_chrom = lifted[0]
-                    query_pos = lifted[1]
+                    query_chrom = lifted.chrom
+                    query_pos = lifted.pos
                 rows = _query_clinvar_exact_rows(
                     connection,
                     chrom=query_chrom,
                     pos=query_pos,
-                    ref=ref,
-                    alt=alt,
+                    ref=lifted.ref if lifted else ref,
+                    alt=lifted.alt if lifted else alt,
                     genome_build=cache_build,
                     limit=max_evidence_per_allele,
                     include_info=True,
@@ -220,13 +221,14 @@ def match_clinvar_variants(
                         if sample_fields.get("FT"):
                             sample_variant["genotype_filter"] = sample_fields["FT"]
                         liftover = None
-                        if lifter is not None:
+                        if lifted is not None:
                             liftover = {
                                 "source_build": genome_build,
                                 "target_build": cache_build,
                                 "lifted_chrom": query_chrom,
                                 "lifted_pos": query_pos,
                                 "chain": "UCSC pyliftover",
+                                "strand": lifted.strand,
                             }
                         payload = build_clinvar_match_payload(
                             sample_variant=sample_variant,

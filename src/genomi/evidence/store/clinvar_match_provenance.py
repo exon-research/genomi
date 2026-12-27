@@ -236,6 +236,7 @@ def _write_clinvar_match_rows(
                 "lifted_chrom": row["lifted_chrom"],
                 "lifted_pos": int(row["lifted_pos"]),
                 "chain": "UCSC pyliftover",
+                "strand": row["lifted_strand"],
             }
         payload = build_clinvar_match_payload(
             sample_variant=sample_variant,

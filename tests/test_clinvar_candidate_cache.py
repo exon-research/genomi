@@ -247,7 +247,7 @@ class ClinVarCandidateReuseTests(EvidenceImportTestBase):
         self.support(pos=10257, min_depth=100)
         reader = open_reader(self.agi_path, need=ActiveGenomeIndexNeed.VARIANT, genome_build="GRCh38")
         with patch("genomi.runtime.liftover.get_liftover") as get_liftover:
-            get_liftover.return_value.lift_position_full.side_effect = lambda chrom, pos: (chrom, pos + 7, "+")
+            get_liftover.return_value.lift_span.side_effect = lambda chrom, pos, length: (chrom, pos + 7, "+")
             match_clinvar_variants_from_active_genome_index(
                 reader, self.db, self.matches, genome_build="GRCh38", cache_genome_build="GRCh37"
             )

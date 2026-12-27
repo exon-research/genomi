@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from .runtime.liftover import LiftOver
+
 
 MATCH_BASIS_EXACT_ALLELE = "exact_allele"
 MATCH_BASIS_MULTIALLELIC_ALT = "multiallelic_alt"
@@ -15,6 +20,47 @@ MATCH_BASIS_VALUES = {
     MATCH_BASIS_LIFTOVER_EXACT_ALLELE,
     MATCH_BASIS_LIFTOVER_MULTIALLELIC_ALT,
 }
+
+
+_COMPLEMENT = str.maketrans("ACGT", "TGCA")
+
+
+class LiftedProbe(NamedTuple):
+    chrom: str
+    pos: int
+    strand: str
+    ref: str | None
+    alt: str
+
+
+def lift_probe(
+    lifter: LiftOver, chrom: str, pos: int, ref: str | None, alt: str, *, array: bool = False,
+) -> LiftedProbe | None:
+    """Build a target lookup key, keeping the sample call in its native assembly.
+
+    Indels need a mapped base on the far side of the edit as well as
+    the VCF anchor. Reverse indels need new padding from the target
+    reference. Arrays lack the sequence context to reorient the call.
+    """
+    if not alt or alt.strip("ACGT"):
+        return None
+    if array:
+        if len(alt) != 1:
+            return None
+        span = lifter.lift_span(chrom, pos, 1)
+        return LiftedProbe(*span, None, alt) if span and span[2] == "+" else None
+    if not ref or ref.strip("ACGT"):
+        return None
+    indel = len(ref) != len(alt)
+    span = lifter.lift_span(chrom, pos, len(ref) + int(indel))
+    if span is None:
+        return None
+    if span[2] == "-":
+        if indel:
+            return None
+        ref = ref.translate(_COMPLEMENT)[::-1]
+        alt = alt.translate(_COMPLEMENT)[::-1]
+    return LiftedProbe(*span, ref, alt)
 
 
 def match_basis_for_sample_mode(sample_mode: str, *, cross_build: bool = False) -> str:

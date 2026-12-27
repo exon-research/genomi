@@ -26,7 +26,7 @@ _APOE_GRCH37_POS = 45411941
 
 
 class _IdentityLifter:
-    def lift_position_full(self, chrom: str, pos: int) -> tuple[str, int, str]:
+    def lift_span(self, chrom: str, pos: int, length: int) -> tuple[str, int, str]:
         return (chrom, pos, "+")
 
 

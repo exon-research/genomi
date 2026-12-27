@@ -3318,6 +3318,9 @@ FORMAT observation by sample record offset and snapshot.
 - Check `sample_call`, `match_basis`, `locus_issue` and liftover. Only
   passing calls match. Absence cannot establish a reference genotype
   or exclude a condition.
+- Cross-build matches keep native sample alleles. A minus strand means
+  a reverse-complemented substitution. Indels require a contiguous
+  forward span through the next base.
 - Cite the local release. Links may show newer evidence. Preserve
   source allele order for frequencies. Aggregate classifications
   cannot be assigned to individual conditions or submitters.

@@ -315,6 +315,28 @@ class LiftOver:
         target_chrom, target_pos_zero, strand, _score = results[0]
         return _strip_chr_prefix_like(chrom, target_chrom), target_pos_zero + 1, strand
 
+    def lift_span(self, chrom: str, pos: int, length: int) -> tuple[str, int, str] | None:
+        """Map a 1-based span to its leftmost target position and strand.
+
+        Require a single aligned base at every position, in order on one
+        contig and strand. Matching endpoints alone can hide internal gaps.
+        The result says nothing about the target reference sequence.
+        """
+        if pos < 1 or length < 1:
+            return None
+        source = _ucsc_chrom(chrom)
+        hits = self._lifter.convert_coordinate(source, pos - 1)
+        if not hits or len(hits) != 1:
+            return None
+        target, start, strand, _ = hits[0]
+        step = 1 if strand == "+" else -1
+        for offset in range(1, length):
+            hits = self._lifter.convert_coordinate(source, pos - 1 + offset)
+            if not hits or len(hits) != 1 or hits[0][:3] != (target, start + step * offset, strand):
+                return None
+        left = start if strand == "+" else start - length + 1
+        return _strip_chr_prefix_like(chrom, target), left + 1, strand
+
     def lift_records(
         self,
         records: Iterable[Mapping[str, Any]],

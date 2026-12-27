@@ -114,6 +114,8 @@ def _clinvar_index_direct_select_sql(*, cross_build: bool = False, include_trimm
     match_basis = match_basis_sql_expression("r.clinvar_match_mode", cross_build=cross_build)
     probes = ""
     pos, ref, alt = "r.pos", "r.ref", "r.clinvar_match_alt"
+    if cross_build:
+        ref, alt = "r.lifted_ref", "r.lifted_alt"
     if include_trimmed_sample_alleles:
         # Only called sample alleles can generate probes. Never transform the
         # public keys, and keep the four-column reference index usable.
@@ -144,7 +146,7 @@ def _clinvar_index_direct_select_sql(*, cross_build: bool = False, include_trimm
         sample_chrom_select = "r.sample_chrom_original as sample_chrom"
         sample_pos_select = "r.sample_pos_original as sample_pos"
         lifted_columns_select = (
-            ", r.chrom as lifted_chrom, r.pos as lifted_pos"
+            ", r.chrom as lifted_chrom, r.pos as lifted_pos, r.lifted_strand as lifted_strand"
         )
     else:
         sample_chrom_select = "r.chrom as sample_chrom"

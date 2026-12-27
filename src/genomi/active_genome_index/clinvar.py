@@ -9,6 +9,7 @@ from ..clinvar_match_model import (
     MATCH_BASIS_CONSUMER_ARRAY_ALLELE_INFERENCE,
     MATCH_BASIS_EXACT_ALLELE,
     MATCH_BASIS_MULTIALLELIC_ALT,
+    lift_probe,
 )
 from .agi_info import InfoReader
 from .filtering import passing_filter_sql
@@ -231,7 +232,8 @@ def selected_clinvar_match_records_cte_sql(
         return """
             with selected_records as (
                 select """ + _CLINVAR_SELECTED_RECORD_COLUMNS + """,
-                       sample_chrom_original, sample_pos_original, genotype_filter, agi_record_offset
+                       sample_chrom_original, sample_pos_original, genotype_filter, agi_record_offset,
+                       lifted_ref, lifted_alt, lifted_strand
                 from temp.lifted_selected_records
             )
         """
@@ -323,7 +325,10 @@ def populate_lifted_clinvar_match_records_table(
             observed_alleles text,
             clinvar_batch_id text not null,
             clinvar_match_mode text not null,
-            clinvar_match_alt text not null
+            clinvar_match_alt text not null,
+            lifted_ref text,
+            lifted_alt text not null,
+            lifted_strand text not null
         );
         create index lifted_selected_records_locus_idx
             on lifted_selected_records(chrom, pos);
@@ -344,20 +349,22 @@ def populate_lifted_clinvar_match_records_table(
     for row in source_rows:
         sample_chrom = row["chrom"]
         sample_pos = int(row["pos"])
-        result = lifter.lift_position_full(sample_chrom, sample_pos)
-        if result is None or result[2] != "+":
+        probe = lift_probe(
+            lifter, sample_chrom, sample_pos, row["ref"], row["clinvar_match_alt"],
+            array=row["record_kind"] == RECORD_KIND_ARRAY_CALL,
+        )
+        if probe is None:
             dropped_alleles += 1
             continue
-        lifted_chrom, lifted_pos, _strand = result
         insert_buffer.append(
             (
                 int(row["record_rowid"]),
                 row["agi_record_offset"],
                 sample_chrom,
                 sample_pos,
-                lifted_chrom,
+                probe.chrom,
                 int(row["chrom_sort"]) if row["chrom_sort"] is not None else None,
-                lifted_pos,
+                probe.pos,
                 row["rsid"],
                 row["ref"],
                 row["alt"],
@@ -376,6 +383,7 @@ def populate_lifted_clinvar_match_records_table(
                 row["clinvar_batch_id"],
                 row["clinvar_match_mode"],
                 row["clinvar_match_alt"],
+                probe.ref, probe.alt, probe.strand,
             )
         )
         lifted_alleles += 1
@@ -386,9 +394,9 @@ def populate_lifted_clinvar_match_records_table(
                 record_rowid, agi_record_offset, sample_chrom_original, sample_pos_original,
                 chrom, chrom_sort, pos, rsid, ref, alt, info, qual, filter, genotype_filter,
                 sample_index, sample_name, format, genotype, depth, genotype_quality, record_kind, observed_alleles,
-                clinvar_batch_id, clinvar_match_mode, clinvar_match_alt
+                clinvar_batch_id, clinvar_match_mode, clinvar_match_alt, lifted_ref, lifted_alt, lifted_strand
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             insert_buffer,
         )
