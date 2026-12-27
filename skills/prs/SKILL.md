@@ -127,7 +127,9 @@ when most rows match. Neither fraction measures predictive accuracy.
   The reference supplies sequence only. Missing calls remain unknown.
   When unresolved blocks leave a genotype-selected subset, report no
   percentile or z-score. Follow `check_with_reference_fasta` with sequence
-  for the missing chromosomes. To repeat a specific audit or calculation,
+  for the missing chromosomes. To preserve comparison thresholds when
+  retrying a calculation, follow `recalculate_with_reference_fasta` directly.
+  To repeat a specific audit or calculation,
   supply the original file again if `required_params` lists `reference_fasta`.
 - To continue, pass `score_terms.next_cursor` as `cursor` in the same session
   with the same genome, score, selection and QC settings. Omit `offset`.
@@ -178,8 +180,12 @@ depends on. Report these with the number, not after it:
 
 Other `status` values return the raw score with no percentile:
 `requires_reference_genotypes` and `requires_library_install` are missing
-libraries, `not_comparable_genotype_source_omits_reference_calls` means the
-genome source lists only non-reference sites, `outside_reference_retrieval_limit`
+libraries. `not_comparable_genotype_source_omits_reference_calls` indicates
+missing records and no matched reference genotypes.
+`not_comparable_incomplete_sample_genotypes` means the comparison panel
+has weighted terms with unresolved sample genotypes. Check these before
+ranking. A reference genotype at a different site cannot clear this gap.
+`outside_reference_retrieval_limit`
 means the score has too many variants for per-score retrieval,
 `ancestry_placement_unavailable` means too few ancestry markers, and
 `no_compared_variants` or `insufficient_compared_variants` mean the reference

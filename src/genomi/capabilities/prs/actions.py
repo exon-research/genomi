@@ -30,6 +30,7 @@ def reference_import(score_id: str, score_build: str, *, requires_score_dir: boo
 
 def _score_action(
     action: str, operation: str, agi_id: str, collected: JsonObject, *, skip_ambiguous_palindromic: bool,
+    require_sequence: bool = False,
 ) -> JsonObject:
     selector = _score_selector(
         collected["polygenic_score"]["pgs_id"], collected["sample_qc"]["genome_build"],
@@ -40,9 +41,23 @@ def _score_action(
         **{p.name: p.value() for p in policy.GROUPS["prs_overlap"]},
         "skip_ambiguous_palindromic": skip_ambiguous_palindromic,
     })
-    if "reference_fasta" in collected["sample_qc"]:
+    if require_sequence or "reference_fasta" in collected["sample_qc"]:
         selector.setdefault("required_params", []).append("reference_fasta")
     return {"action": action, "operation": operation, **selector}
+
+
+def _retry_calculation(
+    agi_id: str, collected: JsonObject, *, skip_ambiguous_palindromic: bool, with_sequence: bool,
+) -> JsonObject:
+    # Only the initiating calculation knows the original comparison settings.
+    retry = _score_action(
+        "recalculate_with_reference_fasta" if with_sequence else "recalculate_after_install",
+        "prs.calculate_score", agi_id, collected,
+        skip_ambiguous_palindromic=skip_ambiguous_palindromic, require_sequence=with_sequence,
+    )
+    retry["params"].update(ancestry_policy.overlap_params(agi_id, collected["sample_qc"]["genome_build"]))
+    retry["params"].update({p.name: p.value() for p in policy.GROUPS["prs_reference"]})
+    return retry
 
 
 def insufficient_overlap() -> list[JsonObject]:
@@ -59,6 +74,11 @@ def _needs_sequence(collected: JsonObject) -> bool:
     for item in collected["missing_variants"]:
         if item.get("reason") != "unresolved_reference_base":
             continue
+        record = item.get("record") or {}
+        if (record.get("depth") or 0) <= 0:
+            continue
+        if (record.get("genotype_quality") or 0) <= 0 and not record.get("reference_quality_basis"):
+            continue
         alleles = {item.get("effect_allele"), item.get("other_allele")}
         key = chromosome_key(item["chrom"])
         if key in available and key not in verified and len(alleles) == 2 and alleles <= {"A", "C", "G", "T"}:
@@ -68,6 +88,7 @@ def _needs_sequence(collected: JsonObject) -> bool:
 
 def after_audit(
     agi_id: str, collected: JsonObject, *, skip_ambiguous_palindromic: bool,
+    from_calculation: bool = False,
 ) -> list[JsonObject]:
     qc = collected["sample_qc"]
     result = [_score_action(
@@ -75,13 +96,14 @@ def after_audit(
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
     )] if qc["calculation_allowed"] else insufficient_overlap()
     if _needs_sequence(collected):
-        review = _score_action(
+        if from_calculation:
+            result.append(_retry_calculation(
+                agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, with_sequence=True,
+            ))
+        result.append(_score_action(
             "check_with_reference_fasta", "prs.check_score_overlap", agi_id, collected,
-            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
-        )
-        if "reference_fasta" not in qc:
-            review.setdefault("required_params", []).append("reference_fasta")
-        result.append(review)
+            skip_ambiguous_palindromic=skip_ambiguous_palindromic, require_sequence=True,
+        ))
     return result
 
 
@@ -109,6 +131,8 @@ def after_calculation(
                 "install_command": missing_library.get("install_command"),
             }
         )
+    elif reference_status == "not_comparable_incomplete_sample_genotypes":
+        actions.append({"action": "review_unresolved_sample_genotypes"})
     elif reference_status == "not_comparable_genotype_source_omits_reference_calls":
         actions.append({"action": "use_genotype_source_with_reference_calls"})
     elif reference_status == "outside_reference_retrieval_limit":
@@ -126,25 +150,21 @@ def after_calculation(
             "params": ancestry_policy.overlap_params(agi_id, sample_qc["genome_build"]),
         })
     if reference_status in {"requires_reference_genotypes", "requires_library_install"}:
-        # Only the original calculation knows the approved genome and comparison settings.
-        retry = _score_action(
-            "recalculate_after_install", "prs.calculate_score", agi_id, collected,
-            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
-        )
-        retry["params"].update(ancestry_policy.overlap_params(agi_id, sample_qc["genome_build"]))
-        retry["params"].update({p.name: p.value() for p in policy.GROUPS["prs_reference"]})
-        actions.append(retry)
+        actions.append(_retry_calculation(
+            agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, with_sequence=False,
+        ))
     if sample_qc.get("overlap_quality") in {"low", "insufficient"}:
         actions.append({"action": "use_more_complete_or_matching_genotype_source"})
     need_reference = _needs_sequence(collected)
-    inspect = _score_action(
+    if need_reference:
+        actions.append(_retry_calculation(
+            agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, with_sequence=True,
+        ))
+    actions.append(_score_action(
         "check_with_reference_fasta" if need_reference else "inspect_terms",
         "prs.check_score_overlap", agi_id, collected,
-        skip_ambiguous_palindromic=skip_ambiguous_palindromic,
-    )
-    if need_reference and "reference_fasta" not in sample_qc:
-        inspect.setdefault("required_params", []).append("reference_fasta")
-    actions.append(inspect)
+        skip_ambiguous_palindromic=skip_ambiguous_palindromic, require_sequence=need_reference,
+    ))
     if pgs_catalog.is_catalog_id(score["pgs_id"]):
         actions.append({
             "action": "review_score_metadata",

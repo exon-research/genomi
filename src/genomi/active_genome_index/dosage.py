@@ -189,7 +189,9 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
         if match is None:
             match = resolved
     if match and gap:
-        if gap["reason"] in {"unconfirmed_reference_block", "zero_depth_reference_block"}:
+        # A point call cannot verify the reference base of another record.
+        # Preserve that uncertainty until both calls can be compared.
+        if gap["reason"] in {"unresolved_reference_base", "unconfirmed_reference_block", "zero_depth_reference_block"}:
             return gap
         return _excluded(variant, "conflicting_genotype_calls")
     return match or gap or _missing(variant, "alleles_not_observed_at_locus")

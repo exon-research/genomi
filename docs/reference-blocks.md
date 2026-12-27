@@ -61,6 +61,15 @@ terms. The `check_with_reference_fasta` action requests sequence for eligible
 chromosomes still absent. Sequencing evidence and quality requirements
 continue to apply.
 
+A second check compares the sample's unresolved terms with the actual
+panel. When it holds a nonzero-weight term with missing or conflicting
+sample evidence, the comparison returns
+`not_comparable_incomplete_sample_genotypes` and the number of such terms.
+This conservative rule keeps the tool from ranking a subset that may have
+been selected by the sample's own genotype. It does not classify the cause
+of missingness. Terms absent from the panel, dropped during coordinate
+transfer or excluded by allele policy cannot trigger this second check.
+
 ## Sequence identity
 
 The reader checks chromosome length and the SAM M5 checksum of uppercase

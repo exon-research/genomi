@@ -22,6 +22,9 @@ REFERENCE_GUIDANCE = {
     "completed": "prs_reference_percentile:do_not_infer_absolute_risk_or_clinical_category",
     "requires_reference_genotypes": "prs_reference_genotypes_missing:ask_user_to_import_before_stating_percentile",
     "requires_library_install": "prs_ancestry_panel_missing:ask_user_to_install_before_stating_percentile",
+    "not_comparable_incomplete_sample_genotypes": (
+        "prs_incomplete_sample_genotypes:do_not_state_percentile_or_risk"
+    ),
     "not_comparable_unresolved_reference_blocks": (
         "prs_unresolved_reference_blocks:do_not_state_percentile_or_risk"
     ),
@@ -111,7 +114,7 @@ def calculate_score(
             "interpretation": _interpretation(collected, score_result=None),
             "limitations": source_context.limitations(),
             "next_actions": actions.after_audit(
-                agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+                agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, from_calculation=True,
             ),
         }
         result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result, collected)

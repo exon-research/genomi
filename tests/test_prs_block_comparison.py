@@ -13,7 +13,9 @@ from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
 
 
 class BlockComparisonTests(McpTrajectoryMixin, PolygenicScoreTestBase):
-    def prepare(self, *, block_filter="PASS"):
+    def prepare(
+        self, *, block_filter="PASS", depth=20, omit_blocks=(), duplicate_points=False, extra_reference=False,
+    ):
         folder = Path(self._home_tmp.name)
         terms = tuple(
             (chrom, 10 * i, "A", alt, alt, "A", 1.0, (0.2, 0.4, 0.3))
@@ -42,8 +44,13 @@ class BlockComparisonTests(McpTrajectoryMixin, PolygenicScoreTestBase):
             model.append(f"{chrom}\t{pos}\t{alt}\t{ref}\t1")
             if index < 10:
                 calls.append(f"{chrom}\t{pos}\t.\tA\t{alt}\t.\tPASS\t.\tGT\t0/1")
-            else:
-                calls.append(f"{chrom}\t{pos-1}\t.\tA\t<NON_REF>\t.\t{block_filter}\tEND={pos}\tGT:MIN_DP:GQ\t0/0:20:40")
+            elif chrom not in omit_blocks:
+                calls.append(f"{chrom}\t{pos-1}\t.\tA\t<NON_REF>\t.\t{block_filter}\tEND={pos}\tGT:MIN_DP:GQ\t0/0:{depth}:40")
+                if duplicate_points:
+                    calls.append(f"{chrom}\t{pos}\t.\tA\t{alt}\t.\tPASS\t.\tGT:MIN_DP:GQ\t0/0:20:40")
+        if extra_reference:
+            model.append("2\t105\tG\tA\t1")
+            calls.append("2\t105\t.\tA\tG\t.\tPASS\t.\tGT\t0/0")
         calls.extend(line for line in base if line.startswith("3\t"))
         source.write_text("\n".join(calls) + "\n")
         create_active_genome_index(source, parallel_workers=1, reuse_existing=False)
@@ -62,6 +69,58 @@ class BlockComparisonTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         partial.write_text(">2\n" + "A" * lengths["2"] + "\n")
         full.write_text(partial.read_text() + ">1\n" + "A" * lengths["1"] + "\n")
         return partial, full
+
+    def test_extra_reference_call_outside_the_panel_cannot_clear_missing_panel_sites(self):
+        self.prepare(omit_blocks={"1", "2"}, extra_reference=True)
+        result = self.tool("prs.calculate_score", pgs_id=panel.PGS_ID)
+        self.assertEqual(result["score_result"]["raw_weighted_score"], 10)
+        self.assertEqual(result["sample_qc"]["matched_variant_count"], 11)
+        reference = result["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "not_comparable_incomplete_sample_genotypes")
+        self.assertEqual(reference["unresolved_in_panel_count"], 23)
+        self.assertEqual(reference["matched_in_panel_count"], 10)
+        self.assertIsNone(reference.get("percentile"))
+
+    def test_reference_calls_on_one_chromosome_do_not_clear_gaps_on_another(self):
+        partial, full = self.prepare(omit_blocks={"1"})
+        for sequence in (partial, full):
+            result = self.tool("prs.calculate_score", pgs_id=panel.PGS_ID, reference_fasta=str(sequence))
+            reference = result["score_result"]["reference_distribution"]
+            self.assertEqual(reference["status"], "not_comparable_incomplete_sample_genotypes")
+            self.assertEqual(reference["unresolved_in_panel_count"], 20)
+            self.assertEqual(reference["matched_in_panel_count"], 13)
+            self.assertIsNone(reference.get("z_score"))
+
+    def test_overlapping_point_records_need_concordance_and_retries_preserve_thresholds(self):
+        partial, full = self.prepare(duplicate_points=True)
+        for sequence, cutoff in ((None, 10), (partial, 14)):
+            with self.subTest(sequence=sequence):
+                params = dict(pgs_id=panel.PGS_ID, min_score_variants=cutoff, min_compared_variants=34)
+                if sequence:
+                    params["reference_fasta"] = str(sequence)
+                result = self.tool("prs.calculate_score", **params)
+                if sequence:
+                    self.assertEqual(result["status"], "insufficient_overlap")
+                else:
+                    comparison = result["score_result"]["reference_distribution"]
+                    self.assertEqual(comparison["status"], "not_comparable_unresolved_reference_blocks")
+                    self.assertEqual(comparison["unresolved_reference_term_count"], 23)
+                retry, = [a for a in result["next_actions"] if a["action"] == "recalculate_with_reference_fasta"]
+                self.assertEqual(retry["required_params"], ["reference_fasta"])
+                self.assertEqual(retry["params"]["min_score_variants"], cutoff)
+                self.assertEqual(retry["params"]["min_compared_variants"], 34)
+                final = self.tool(retry["operation"], **retry["params"], reference_fasta=str(full))
+                self.assertEqual(final["sample_qc"]["matched_variant_count"], 33)
+                comparison = final["score_result"]["reference_distribution"]
+                self.assertEqual(comparison["status"], "insufficient_compared_variants")
+                self.assertIsNone(comparison.get("percentile"))
+
+    def test_zero_depth_cannot_be_rescued_with_sequence(self):
+        self.prepare(depth=0)
+        for operation in ("prs.calculate_score", "prs.check_score_overlap"):
+            result = self.tool(operation, pgs_id=panel.PGS_ID)
+            self.assertEqual(result["sample_qc"]["matched_variant_count"], 10)
+            self.assertFalse(any("reference_fasta" in a.get("required_params", []) for a in result["next_actions"]))
 
     def test_filtered_blocks_cannot_be_rescued_by_assembly_sequence(self):
         _, full = self.prepare(block_filter="LowQual")

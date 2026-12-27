@@ -119,13 +119,31 @@ def build_reference_distribution(
     if placement["status"] != "completed":
         return {"status": "ancestry_placement_unavailable", "ancestry_placement": ancestry_placement}
 
+    # A reference call outside the comparison does not establish coverage
+    # inside it. Include the unresolved sample rows in this lookup too. A
+    # policy exclusion or a failed coordinate transfer precedes observation
+    # of the sample and therefore cannot select on its genotype.
+    unknown = [
+        term for term in chain(missing, excluded)
+        if not term.get("liftover_reason")
+        and term.get("reason") != "ambiguous_palindromic_unharmonized"
+        and term["effect_weight"] != 0
+    ]
     cached = library_manager.load_prs_reference_genotypes(
         score_id=score_id,
         genome_build=score_build,
         variants_digest=digest,
-        variant_indexes=[int(item["variant_index"]) for item in matched],
+        variant_indexes=[int(item["variant_index"]) for item in chain(matched, unknown)],
     )
     compared = [item for item in matched if int(item["variant_index"]) in cached["dosages"]]
+    unobserved = sum(int(term["variant_index"]) in cached["dosages"] for term in unknown)
+    if unobserved:
+        return {
+            "status": "not_comparable_incomplete_sample_genotypes",
+            "matched_variant_count": len(matched),
+            "matched_in_panel_count": len(compared),
+            "unresolved_in_panel_count": unobserved,
+        }
     compared_variants = _compared_variants(compared, matched, score_variants)
     reference_panel = reference_genotypes.reference_summary(
         panel_genotypes.manifest(score_id, score_build, variants_digest=digest)
