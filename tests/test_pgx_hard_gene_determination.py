@@ -7,9 +7,8 @@ per gene, instead of reporting the gene as an ordinary observed-nothing result.
 
 from __future__ import annotations
 
-import os
 import tempfile
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,9 +83,8 @@ class HardPharmacogeneDeterminationTests(PGxMedicationReviewTestBase):
     def _select_active_genome(self, rows: str) -> None:
         """Parse a small public-fixture VCF and select it for this session."""
 
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(tmp)
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(chdir(tmp))
         source = Path("sample.vcf")
         source.write_text(_VCF_HEADER + rows, encoding="utf-8")
         agi_path = Path("active-genome-index.sqlite")
