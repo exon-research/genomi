@@ -17,7 +17,10 @@ _APIS = {
         "Project local diploid VCF calls onto supplied reference sequence, allowing uncertain phase."
     ),
     "genomi.GenomeTables": (
-        "Join sites and export annotations and score evidence for one approved genome in the current session."
+        "Use `with genomi.GenomeTables() as g` for the approved local genome or pass a shared session's "
+        "call function to GenomeTables. g.query_matches exports ClinVar rows with optional VCF info_fields. "
+        "g.match_calls retrieves original FORMAT values by snapshot and record offset. "
+        "g.join_sites accepts pandas. g.check_score_overlap reads score terms."
     ),
 }
 

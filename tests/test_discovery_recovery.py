@@ -263,6 +263,8 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             ("NumPy", "GenotypePanel"), ("phase blocks", "GenotypePanel"), ("allele_field", "GenotypePanel"),
             ("base_calls", "Callsets"), ("VCF BED", "Callsets"),
             ("project_haplotypes", "project_haplotypes"), ("GenomeTables", "GenomeTables"),
+            ("ClinVar INFO", "GenomeTables"), ("info_fields", "GenomeTables"),
+            ("match_calls", "GenomeTables"), ("pandas query_matches", "GenomeTables"),
         ):
             with self.subTest(query=query):
                 matches = find(query)

@@ -247,7 +247,17 @@ class GenomeTables:
                           dict(params, sites=str(path), genome_build=genome_build))
 
     def query_matches(self, **params: Any) -> EvidenceTable:
-        """Read all selected ClinVar match records, retaining release and filter scope."""
+        """Read all selected ClinVar matches, retaining release and filter scope.
+
+        Use the parameters of clinvar.query_matches, e.g.
+        matches = genome.query_matches(genes=["APOE"], info_fields=["RS", "ORIGIN"])
+        for match in matches:
+            print(match["clinvar"]["info"], match["sample_call"])
+
+        info_fields selects case-sensitive tags from the sites-only source,
+        replacing the default subset. Absent tags have no key. Values retain
+        flags and unsplit lists. Match criteria and record count are unchanged.
+        """
         from ._match_calls import match_scope
 
         table = self._read("clinvar.query_matches", "match_records_export", self._directory(), params)

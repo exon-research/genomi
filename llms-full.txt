@@ -1210,8 +1210,10 @@ Use only files authorized this session. Try `import genomi` and
   files, with `allele_field` for depths. `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
 
-`GenomeTables` reads approved session evidence. Local readers neither
-select a genome nor inherit MCP access.
+`GenomeTables` reads the approved genome. `query_matches` exports
+ClinVar rows with optional INFO fields. `match_calls` retrieves the
+original FORMAT values. Pass a shared session's call function when
+using a host. Local readers do not inherit MCP access or select a genome.
 
 ## Call tools
 
