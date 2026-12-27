@@ -146,6 +146,8 @@ class GenotypePanel:
                 print(left.dosage(shared=True), block["y"].dosage(shared=True))
                 print(left.filters, left.fields("FT", shared=True))
                 print(left.numeric_fields("DP", shared=True)["DP"].values)
+                depth = left.allele_field("AD", shared=True)  # Number=R
+                print(depth.ref, depth.alt)
                 keep = (left.position_count == 1) & left.biallelic
 
         Match exact POS, REF and individual ALT sequences (ACGT, case insensitive)
@@ -157,8 +159,9 @@ class GenotypePanel:
         duplicate positions and multiallelic records. match_count counts
         exact matches. Absent or duplicate matches have no dosage or fields.
         shared=True aligns common samples in first-panel order for dosage(),
-        called_ploidy(), fields() and numeric_fields(). Otherwise these use
-        each source's sample order. FORMAT lists keep the original ALT order.
+        called_ploidy() and FORMAT methods. Otherwise use source sample order.
+        fields() and numeric_fields() keep source lists. allele_field() selects
+        the matched ALT for numeric Number=A or R, plus REF for Number=R.
         See source.batch and source.indices for original genotypes and phase.
         """
         if (

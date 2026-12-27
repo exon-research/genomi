@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,6 +25,24 @@ def format_projection(
     result = {name: np.full(shape, None, dtype=object) for name in names}
     if batch is None or not shape[1]:
         return result
+    for i, columns, samples in format_rows(batch, result, take):
+        row = i if rows is None else int(rows[i])
+        targets = [(k, result[key]) for k, key in columns]
+        for j, cells in enumerate(samples):
+            for k, target in targets:
+                if k >= len(cells):
+                    break
+                target[row, j] = cells[k]
+    return result
+
+
+def _cells(samples, limit):
+    for sample in samples:
+        yield sample.split(":", limit)
+
+
+def format_rows(batch: GenotypeBatch, names: Collection[str], take: np.ndarray | None):
+    """Stream rows containing requested keys, splitting only selected sample columns."""
     # FORMAT can change between adjacent records. Reuse the column map
     # within this call only. Never cache sample text across batches.
     layouts = {}
@@ -32,24 +51,15 @@ def format_projection(
     for i, (fmt, raw) in enumerate(zip(batch.formats, batch._values, strict=True)):
         if fmt not in layouts:
             columns = [
-                (k, result[key])
-                for k, key in enumerate(format_keys(fmt))
-                if key in result
+                (k, key) for k, key in enumerate(format_keys(fmt)) if key in names
             ]
             layouts[fmt] = columns, columns[-1][0] + 1 if columns else 0
         columns, limit = layouts[fmt]
         if not columns:
             continue
-        row = i if rows is None else int(rows[i])
         samples = (raw,) if single else raw.split("\t")
         wanted = samples if selected is None else map(samples.__getitem__, selected)
-        for j, sample in enumerate(wanted):
-            cells = sample.split(":", limit)
-            for k, target in columns:
-                if k >= len(cells):
-                    break
-                target[row, j] = cells[k]
-    return result
+        yield i, columns, _cells(wanted, limit)
 
 
 def validate_field_names(names: tuple[str, ...]) -> None:

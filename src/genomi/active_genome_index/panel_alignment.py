@@ -138,7 +138,7 @@ def _alleles(streams, width, outer):
 
 
 def _calls(
-    sites: list[_Site], label: str, samples: tuple[str, ...], columns: np.ndarray
+    sites: list[_Site], label: str, source: Source, columns: np.ndarray
 ) -> AlignedCalls:
     positions = np.empty(len(sites), dtype=np.intp)
     matches = np.zeros(len(sites), dtype=np.intp)
@@ -156,13 +156,14 @@ def _calls(
             alts.append(match.allele)
             rows.append(match.row)
     return AlignedCalls(
-        samples,
+        source.samples,
         columns.copy(),
         positions,
         matches,
         np.asarray(indices, dtype=np.intp),
         np.asarray(alts, dtype=np.intp),
-        genotype_batch(rows, samples) if rows else None,
+        genotype_batch(rows, source.samples) if rows else None,
+        source.reader.format_declarations,
     )
 
 
@@ -201,7 +202,7 @@ def aligned_batches(
             np.asarray([r.alt for r in rows], dtype=object),
             shared,
             {
-                name: _calls(rows, name, src.samples, columns[name])
+                name: _calls(rows, name, src, columns[name])
                 for name, src in sources.items()
             },
         )

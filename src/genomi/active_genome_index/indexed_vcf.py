@@ -8,11 +8,15 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from ..coordinates import chromosome_aliases
-from ..runtime.static_dependencies import infer_genome_build_from_metadata
+from ..runtime.static_dependencies import (
+    infer_genome_build_from_metadata,
+    vcf_attributes,
+)
 from .coordinate_build import ContigBounds, check_table_build, require_agi_build
 
 
 MAX_POS = 2**31 - 1
+FormatDeclarations = dict[str, tuple[str, str] | None]
 
 
 def _version(path: Path) -> tuple[int, ...]:
@@ -38,6 +42,27 @@ def _samples(header: list[str]) -> tuple[str, ...]:
     if not samples or not all(samples) or len(samples) != len(set(samples)):
         raise ValueError("A VCF requires unique, nonempty sample names.")
     return tuple(samples)
+
+
+def _format_declarations(header: list[str]) -> FormatDeclarations:
+    """Keep Number and Type per source. Only consumers of a field require its declaration."""
+    fields: FormatDeclarations = {}
+    for line in header:
+        if not line.startswith("##FORMAT=<"):
+            continue
+        pairs, complete = vcf_attributes(
+            line.removeprefix("##FORMAT=<").removesuffix(">")
+        )
+        attrs = dict(pairs)
+        valid = complete and line.endswith(">") and len(pairs) == len(attrs)
+        for key, name in pairs:
+            if key == "ID":
+                fields[name] = (
+                    (attrs.get("Number", ""), attrs.get("Type", ""))
+                    if valid and name not in fields
+                    else None
+                )
+    return fields
 
 
 class IndexedVCF:
@@ -78,6 +103,7 @@ class IndexedVCF:
         declared = check_table_build(header, build)
         self.header_build = self.header_build or declared
         self.samples = _samples(header)
+        self.format_declarations = _format_declarations(header)
         self.width = 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
         self.bounds = ContigBounds(header, build)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -12,7 +12,14 @@ from .genotype_matrix import (
     complete_genotypes,
     encoded_ploidy,
 )
-from .numeric_format import NumericField, numeric_projection
+from .indexed_vcf import FormatDeclarations
+from .numeric_format import (
+    AlleleField,
+    NumericField,
+    allele_projection,
+    numeric_keys,
+    numeric_projection,
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -34,6 +41,7 @@ class AlignedCalls:
     indices: np.ndarray
     alt_index: np.ndarray
     batch: GenotypeBatch | None
+    _formats: FormatDeclarations = field(repr=False)
 
     @property
     def biallelic(self) -> np.ndarray:
@@ -82,8 +90,7 @@ class AlignedCalls:
         """Return aligned FORMAT values and lengths with the same axes as dosage.
 
         Values are float64, with a final component axis in original source
-        order. Components are never relabeled to match ALT order. Check
-        the VCF declaration and alt_index for allele-indexed fields. Dot
+        order. Use allele_field() to select a declared ALT component. Dot
         components and padding are NaN. Missing or ambiguous matches and
         omitted fields have length zero. max_bytes bounds output arrays.
         """
@@ -93,6 +100,33 @@ class AlignedCalls:
             self._shape(shared),
             self.batch,
             self.indices,
+            self.shared_columns if shared else None,
+        )
+
+    def allele_field(
+        self, name: str, *, shared: bool = False, max_bytes: int = 1 << 30
+    ) -> AlleleField:
+        """Select a numeric FORMAT component on dosage() axes, independent of GT.
+
+        For Number=R, .alt and .ref hold the matched ALT and original REF.
+        For Number=A, .ref is None. Missing components, omitted fields and
+        nonunique matches yield NaN. Invalid declarations, vector lengths
+        or numbers raise ValueError. max_bytes limits the float64 outputs.
+        """
+        numeric_keys((name,))
+        if name not in self._formats:
+            raise ValueError(f"Missing VCF header declaration for FORMAT/{name}.")
+        declaration = self._formats[name]
+        if declaration is None:
+            raise ValueError(f"Duplicate or malformed declaration for FORMAT/{name}.")
+        return allele_projection(
+            name,
+            declaration,
+            max_bytes,
+            self._shape(shared),
+            self.batch,
+            self.indices,
+            self.alt_index,
             self.shared_columns if shared else None,
         )
 

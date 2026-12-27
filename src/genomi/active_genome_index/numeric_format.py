@@ -11,7 +11,7 @@ from numbers import Integral
 
 import numpy as np
 
-from .format_projection import format_projection
+from .format_projection import format_projection, format_rows
 from .sample_fields import format_keys
 
 try:
@@ -20,6 +20,7 @@ except ImportError:
     _panel_fields = None
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_MIN_VCF_INTEGER = -(2**31) + 8  # The first eight int32 values are reserved.
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,6 +34,14 @@ class NumericField:
 
     values: np.ndarray
     lengths: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class AlleleField:
+    """Float64 ALT and optional REF values indexed by aligned allele and sample."""
+
+    alt: np.ndarray
+    ref: np.ndarray | None
 
 
 def numeric_keys(names: Sequence[str]) -> tuple[str, ...]:
@@ -57,12 +66,16 @@ def column_width(raw: np.ndarray) -> int:
     return max((v.count(",") + 1 for v in raw.flat if v is not None), default=1)
 
 
-def _value(token: str, name: str) -> float:
+def _value(token: str, name: str, integer: bool = False) -> float:
     if token == ".":
         return math.nan
     if not _NUMBER.fullmatch(token):
         raise ValueError(f"Expected finite numeric FORMAT/{name} values or dots.")
     value = float(token)
+    if integer and (
+        not token.lstrip("+-").isdigit() or not _MIN_VCF_INTEGER <= value < 2**31
+    ):
+        raise ValueError(f"Expected a VCF Integer for FORMAT/{name}.")
     if not math.isfinite(value) or (
         value == 0 and re.search("[1-9]", token.lower().partition("e")[0])
     ):
@@ -166,6 +179,17 @@ def _packed(batch, keys, shape, rows, take, limit):
     }
 
 
+def _check_budget(max_bytes: int, required: int) -> None:
+    if (
+        not isinstance(max_bytes, Integral)
+        or isinstance(max_bytes, bool)
+        or max_bytes < 1
+    ):
+        raise ValueError("max_bytes must be a positive integer.")
+    if required > int(max_bytes):
+        raise ValueError("Numeric FORMAT arrays exceed max_bytes.")
+
+
 def numeric_projection(
     names: Sequence[str],
     max_bytes: int,
@@ -174,17 +198,10 @@ def numeric_projection(
     rows: np.ndarray | None = None,
     take: np.ndarray | None = None,
 ) -> dict[str, NumericField]:
-    if (
-        not isinstance(max_bytes, Integral)
-        or isinstance(max_bytes, bool)
-        or max_bytes < 1
-    ):
-        raise ValueError("max_bytes must be a positive integer.")
     keys = numeric_keys(names)
     # Even one component needs a float64 and a uint32 length per cell.
     # Check the lower bound before allocating a raw table for every key.
-    if numeric_size(len(keys) * shape[0] * shape[1]) > int(max_bytes):
-        raise ValueError("Numeric FORMAT arrays exceed max_bytes.")
+    _check_budget(max_bytes, numeric_size(len(keys) * shape[0] * shape[1]))
     packed = _packed(batch, keys, shape, rows, take, int(max_bytes))
     if packed is not None:
         return packed
@@ -197,3 +214,52 @@ def numeric_projection(
     return {
         key: decode_numeric(key, values, widths[key]) for key, values in raw.items()
     }
+
+
+def allele_projection(
+    name: str,
+    declaration: tuple[str, str],
+    max_bytes: int,
+    shape: tuple[int, int],
+    batch,
+    rows: np.ndarray,
+    alt_index: np.ndarray,
+    take: np.ndarray | None,
+) -> AlleleField:
+    """Validate whole source vectors without allocating a padded component axis."""
+    number, kind = declaration
+    if number not in ("A", "R") or kind not in ("Integer", "Float"):
+        raise ValueError(
+            f"FORMAT/{name} requires Number=A or R and Type=Integer or Float."
+        )
+    include_ref = number == "R"
+    integer = kind == "Integer"
+    _check_budget(max_bytes, 8 * shape[0] * shape[1] * (1 + include_ref))
+    alt = np.full(shape, np.nan)
+    ref = np.full(shape, np.nan) if include_ref else None
+    if batch is None or not shape[1]:
+        return AlleleField(alt, ref)
+
+    # Number=A omits component zero. Keep all sibling ALTs, including symbolic
+    # ones, when validating source cardinality and selecting the target.
+    offset = 0 if include_ref else 1
+    for i, columns, samples in format_rows(batch, (name,), take):
+        column = columns[0][0]
+        width = batch._allele_count[i] - offset
+        target = alt_index[i] - offset
+        row = rows[i]
+        for j, cells in enumerate(samples):
+            if column >= len(cells) or cells[column] == ".":
+                continue
+            text = cells[column]
+            if text.count(",") + 1 != width:
+                raise ValueError(
+                    f"Expected {width} components for FORMAT/{name} (Number={number})."
+                )
+            for k, token in enumerate(text.split(",")):
+                value = _value(token, name, integer)
+                if k == target:
+                    alt[row, j] = value
+                elif k == 0 and ref is not None:
+                    ref[row, j] = value
+    return AlleleField(alt, ref)

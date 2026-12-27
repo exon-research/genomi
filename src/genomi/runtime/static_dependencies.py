@@ -91,12 +91,28 @@ _REFERENCE_PATTERNS = {
     for build, tokens in _BUILD_REFERENCE_TOKENS.items()
 }
 _ASSEMBLY_ACCESSION = re.compile(r"(?<![a-z0-9])GC([AF])_000001405\.([0-9]+)(?![a-z0-9])", re.I)
-_CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>]*)')
+_VCF_ATTRIBUTE = re.compile(r'(?:^|,)\s*([\w.-]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>"]*)\s*')
+
+
+def vcf_attributes(body: str) -> tuple[list[tuple[str, str]], bool]:
+    """Read inside <...>, retaining quotes, repeated keys and whether parsing was complete."""
+    pairs = []
+    end = 0
+    complete = True
+    for match in _VCF_ATTRIBUTE.finditer(body):
+        key, value = match.groups()
+        value = value.strip()
+        pairs.append((key, value))
+        if match.start() != end or not value:
+            complete = False
+        end = match.end()
+    return pairs, complete and end == len(body)
 
 
 def contig_attributes(line: str) -> dict[str, str]:
     """Extract attributes from a VCF contig line, preserving quoted commas."""
-    return {k: v.strip().strip('"') for k, v in _CONTIG_ATTRIBUTE.findall(line.removeprefix("##contig=<"))}
+    pairs, _ = vcf_attributes(line.removeprefix("##contig=<").removesuffix(">"))
+    return {k: v.strip('"') for k, v in pairs}
 
 
 def outside_primary_contig(chrom: str, end: int, build: str | None) -> bool:
