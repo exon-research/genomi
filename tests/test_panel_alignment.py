@@ -208,7 +208,22 @@ def test_invalid_panels_alias_collision_and_alleles(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "token", ["<NON_REF", "?", "<X>>", "[]", "GA[3:3]", "G.]", "<>", "T[1:x["]
+    "token",
+    [
+        "<NON_REF",
+        "?",
+        "<X>>",
+        "[]",
+        "GA[3:3]",
+        "G.]",
+        "<>",
+        "T[1:x[",
+        "T[<>:1[",
+        "T[<ctg:1[",
+        "T[ctg>:1[",
+        "G]=bad:1]",
+        "G[*bad:1[",
+    ],
 )
 def test_invalid_sibling_allele_never_counts_as_zero_copies(tmp_path, token):
     x = indexed(tmp_path, "mix", [f"1 44 a A G,{token} . PASS . GT 2/2"])
@@ -236,6 +251,8 @@ def test_valid_breakends_and_symbolic_tokens_keep_raw_gt_and_alt(tmp_path):
         "]chr2:0]G",
         "[2:201[GA",
         "GA[<scaffold>:20[",
+        "GA[HLA:alt:3[",
+        "C]scaffold=alt:100]",
     ]
     x = indexed(
         tmp_path,

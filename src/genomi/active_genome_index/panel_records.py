@@ -14,7 +14,10 @@ from .panel_positions import windows
 
 _SEQUENCE = re.compile(r"[ACGTNacgtn]+")
 _SYMBOLIC = re.compile(r"<[^,<>\s]+>")
-_MATE = re.compile(r"([\[\]])[^\[\]\s,]+:[0-9]+\1")
+# VCF 4.5 section 1.4.7. A mate can name a reference contig or an
+# assembly contig in brackets. Colons are legal inside the name too.
+_CONTIG = r"(?![*=])[A-Za-z0-9!#$%&*+./:;=?@^_|~-]+"
+_MATE = re.compile(rf"([\[\]])(?:{_CONTIG}|<{_CONTIG}>):[0-9]+\1")
 
 
 def _other_alt(value: str) -> bool:
