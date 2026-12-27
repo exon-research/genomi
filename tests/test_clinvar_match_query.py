@@ -252,6 +252,26 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             with self.subTest(invalid=invalid):
                 self.assertEqual(self.tool(QUERY, error=True, **invalid)["error"], "invalid_params")
 
+    def test_personal_matches_and_scan_decline_capped_import_before_writing(self):
+        source = self.library.rename(self.genomi_home / "custom.vcf.gz")
+        db = self.genomi_home / "capped.sqlite"
+        import_clinvar_vcf(source, db, max_records=1)
+        for operation in ("clinvar.match_variants", "clinvar.scan_candidates"):
+            with self.subTest(operation=operation):
+                output = self.genomi_home / (operation + ".json")
+                result = self.tool(operation, db=str(db), output=str(output))
+                self.assertEqual(result["status"], "source_unavailable")
+                self.assertEqual(result["reason"], "incomplete_clinvar_release")
+                self.assertEqual(result["library"], "clinvar-grch38")
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+                self.assertFalse(output.exists())
+
+        import_clinvar_vcf(source, db, force=True)
+        for operation in ("clinvar.match_variants", "clinvar.scan_candidates"):
+            with self.subTest(recovered=operation):
+                result = self.tool(operation, db=str(db))
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "evidence_present")
+
     def test_capped_reference_blocks_both_present_and_omitted_records_until_reimport(self):
         source = self.library.rename(self.genomi_home / "local.vcf.gz")
         db = self.genomi_home / "custom.sqlite"

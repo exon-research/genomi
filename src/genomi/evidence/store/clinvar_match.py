@@ -14,6 +14,7 @@ from ...runtime.external import file_metadata
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import run_output_path
 
+from .clinvar_index import IncompleteClinVarRelease
 from .clinvar_join import _write_clinvar_active_genome_index_direct_matches
 from .clinvar_records import has_sites_only_source
 from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
@@ -300,6 +301,8 @@ def match_clinvar_variants_from_active_genome_index(
         require_output_outside_store(output_path, connection)
         _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
+    if clinvar_identity.get("max_records") is not None or not clinvar_identity.get("record_count"):
+        raise IncompleteClinVarRelease("Personal matching requires a complete ClinVar release.")
     cache_expected = {
         "step": "match_clinvar_from_active_genome_index",
         "rule_set_version": CLINVAR_TRIMMED_QUERY_VERSION if include_trimmed_sample_alleles else CLINVAR_MATCH_RULE_SET_VERSION,

@@ -25,6 +25,7 @@ from ....evidence import (
     match_clinvar_variants_from_active_genome_index,
     summarize_clinvar_matches,
 )
+from ....evidence.store.clinvar_index import IncompleteClinVarRelease
 from ....evidence.store.population import ancestry_group_frequencies
 from ....runtime.handoff import attach_evidence_context, evidence_context, workflow_step
 from ....runtime.libraries import manager as library_manager
@@ -509,8 +510,8 @@ def match_static_clinvar_from_active_genome_index(
             "operation": operation,
             "library": library_name_for_clinvar(effective_genome_build),
         }
-    result = attach_evidence_context(
-        match_clinvar_variants_from_active_genome_index(
+    try:
+        matches = match_clinvar_variants_from_active_genome_index(
             reader,
             db_path,
             output_path,
@@ -518,7 +519,16 @@ def match_static_clinvar_from_active_genome_index(
             cache_genome_build=cache_build,
             include_trimmed_sample_alleles=include_trimmed_sample_alleles,
             force=force,
-        ),
+        )
+    except IncompleteClinVarRelease:
+        return {
+            "status": "source_unavailable",
+            "reason": "incomplete_clinvar_release",
+            "operation": operation,
+            "library": library_name_for_clinvar(cache_build),
+        }
+    result = attach_evidence_context(
+        matches,
         "static",
         reason=(
             "Review the sample allele and match basis for each source record."
