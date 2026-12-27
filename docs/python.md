@@ -1,7 +1,7 @@
 # Analyze local VCFs in Python
 
 Use `GenotypePanel` to read many samples in one VCF and `Callsets` to compare
-records across files. Both work on files you explicitly supply, without
+records across files. Both work on data you explicitly supply, without
 changing the active genome. Only open data you have permission to read.
 For a registered genome, [GenomeTables](architecture-audit/README.md) reads
 the approved snapshot and exports annotation matches and score evidence.
@@ -100,6 +100,8 @@ batches for wide cohorts.
 Use `GenotypePanel.decode` to analyze records you already selected or changed.
 For example, this caller masks low-depth diploid calls before calculating dosage.
 The threshold is illustrative. Choose filtering rules for your data.
+Check the actual filter keys. In pysam, a membership test for `PASS`
+can also match an unassessed site (`.`).
 
 ```python
 import pysam
@@ -107,7 +109,7 @@ from genomi import GenotypePanel
 
 def keep(records):
     for record in records:
-        if "PASS" not in record.filter:
+        if tuple(record.filter) != ("PASS",):
             continue
         for sample in record.samples.values():
             depth = sample.get("DP")
@@ -211,8 +213,8 @@ lines of `chrom<TAB>pos<LF>`.
   `filters` and `info` preserve the VCF text. INFO may summarize the original
   cohort even after sample selection.
 
-Both readers require one adjacent tabix or CSI index and a declared genome
-build. See the index checks below.
+For VCF paths, `GenotypePanel` and `Callsets` require one adjacent tabix
+or CSI index and a declared genome build. See the index checks below.
 
 ## Analyze numeric sample fields
 

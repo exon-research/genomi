@@ -43,12 +43,14 @@ def test_filtered_calls_and_masked_dosage_survive_a_single_pass():
     b.samples["s1"]["GT"] = (1, 2)
     b.samples[0]["DP"] = 3
     b.samples[0]["AD"] = (1, 1, 1)
-    source = [a, site(h, alt=("C",), filt="q20"), b]
+    source = [a, site(h, alt=("C",), filt="q20"), site(h, 101, filt=None), b]
+    (unfiltered,) = GenotypePanel.decode(source, genome_build="GRCh38")
+    assert unfiltered.filters.tolist() == ["PASS", "q20", ".", "PASS"]
     seen = []
 
     def kept():
         for rec in source:
-            if "PASS" in rec.filter:
+            if tuple(rec.filter) == ("PASS",):
                 for sample in rec.samples.values():
                     if sample["DP"] < 20:
                         sample["GT"] = (None, None)

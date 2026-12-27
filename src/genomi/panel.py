@@ -132,7 +132,7 @@ class GenotypePanel:
         """Decode an existing stream of pysam VariantRecord objects into NumPy batches.
 
         with pysam.VariantFile("study.bcf") as source:
-            kept = (r for r in source if "PASS" in r.filter)
+            kept = (r for r in source if tuple(r.filter) == ("PASS",))
             for b in GenotypePanel.decode(kept, genome_build="GRCh38"):
                 print(b.samples, b.pos, b.dosage())
 
