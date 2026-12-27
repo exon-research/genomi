@@ -28,6 +28,13 @@ from tests.support.capabilities.external_layers import (
 )
 
 
+def grch37_sample() -> str:
+    # The tiny synthetic body uses local fixture positions on both builds.
+    return TINY_VCF.read_text(encoding="utf-8").replace("##reference=GRCh38.p13", "##reference=GRCh37").replace(
+        "##contig=<ID=1,length=248956422>", "##contig=<ID=1,length=249250621>"
+    )
+
+
 class StaticRunTests(EvidenceImportTestBase):
     def test_static_run_builds_static_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +72,7 @@ class StaticRunTests(EvidenceImportTestBase):
             source_archive = tmp_path / "sample-source.zip"
             with zipfile.ZipFile(source_archive, "w") as archive:
                 archive.writestr("README.txt", "ignored by source intake")
-                archive.writestr("sample.vcf", TINY_VCF.read_text(encoding="utf-8"))
+                archive.writestr("sample.vcf", grch37_sample())
             previous_cwd = Path.cwd()
             os.chdir(tmp_path)
             try:
@@ -79,6 +86,7 @@ class StaticRunTests(EvidenceImportTestBase):
             finally:
                 os.chdir(previous_cwd)
 
+            self.assertEqual(result["genome_build"], "GRCh37")
             step_by_name = {step["name"]: step for step in result["steps"]}
             self.assertEqual(step_by_name["parse-source"]["result"]["source_format"], "vcf")
             self.assertEqual(step_by_name["parse-source"]["result"]["source_kind"], "variant_callset")
@@ -92,7 +100,7 @@ class StaticRunTests(EvidenceImportTestBase):
             import_clinvar_vcf(TINY_CLINVAR, shared_db, source_version="fixture", genome_build="GRCh37")
             build_clinvar_gene_index(shared_db)
             vcf = tmp_path / "sample.vcf"
-            vcf.write_text(TINY_VCF.read_text(encoding="utf-8"), encoding="utf-8")
+            vcf.write_text(grch37_sample(), encoding="utf-8")
             previous_cwd = Path.cwd()
             os.chdir(tmp_path)
             try:
