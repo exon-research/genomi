@@ -231,10 +231,17 @@ with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
     for batch in panel.batches("1", 100, 5000):
         print(batch.chrom, batch.pos, batch.ref, batch.alt)
         print(batch.gt.shape, batch.ploidy, batch.phased)
-        print(batch.dosage(1), batch.filters, batch.field("FT"))
+        print(batch.alleles(), batch.dosage(1), batch.filters, batch.field("FT"))
         qc = batch.fields("DP", "AD", "GQ")
         print(qc["DP"], qc["AD"], qc["GQ"])
 ```
+
+`batch.alleles()` maps each GT index to its original REF or ALT text.
+The object array has the same axes as `batch.gt` (record, sample, copy).
+For `0|.` it retains the reference and returns `None` for the missing slot.
+Padding and gVCF placeholders also give `None`. Other symbols such as
+`*` or `<DEL>` remain text. Check phase and block membership before linking
+alleles on different rows.
 
 By default each batch contains up to 512 records from one contig, with every
 sample in header order. Pass `samples=["b", "a"]` to the constructor to select

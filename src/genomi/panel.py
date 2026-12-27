@@ -42,7 +42,7 @@ class GenotypePanel:
     with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
         for batch in panel.batches("1", 10, 4000):
             print(batch.samples, batch.pos, batch.gt.shape)
-            print(batch.dosage(1), batch.phased, batch.field("PS"))
+            print(batch.alleles(), batch.dosage(1), batch.phased, batch.field("PS"))
 
     Use GenotypePanel.decode for existing pysam records. The indexed reader
     uses only a supplied local file and one adjacent .tbi or .csi. Pass

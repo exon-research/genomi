@@ -14,7 +14,8 @@ Use authorized files only. Try `import genomi` and `help(genomi.Callsets)`.
 - `Callsets.base_calls` joins indexed VCF/gVCF and BED for pandas.
   Pass `reference=fasta.fetch` for reference blocks. `join_sites` keeps full records.
 - `GenotypePanel.batches` streams NumPy genotypes. `GenotypePanel.decode`
-  accepts filtered pysam records from VCF or BCF. `phase_blocks` links
+  accepts filtered pysam records from VCF or BCF. `batch.alleles()` gives
+  REF or ALT text per GT slot. `phase_blocks` links
   copies. `align` joins samples and ALTs with `allele_field` for depths.
   `arrays` shares matrices.
 - `project_haplotypes` projects diploid calls onto reference text.
