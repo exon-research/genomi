@@ -181,6 +181,8 @@ class GenotypePanel:
         stream = aligned_batches(
             sources, str(chrom), start, stop, sites, join == "outer", size
         )
+        # Only the tracked stream should retain a large position selection.
+        del wanted, sites, positions
         with ExitStack() as stack:
             for p in inputs.values():
                 p._streams.add(stream)

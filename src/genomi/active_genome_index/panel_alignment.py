@@ -13,7 +13,7 @@ import numpy as np
 
 from .genotype_matrix import GenotypeBatch, genotype_batch
 from .indexed_vcf import IndexedVCF
-from .panel_records import projected_row, region_lines
+from .panel_records import projected_row, region_lines, scan_regions
 
 _BASES = frozenset("ACGT")
 
@@ -101,7 +101,7 @@ class _Site:
     matches: dict[str, _Match]
 
 
-def _records(label, source, chrom, start, stop, sites):
+def _records(label, source, chrom, regions, sites):
     reader = source.reader
     names = reader.aliases(chrom)
     if len(names) > 1:
@@ -117,7 +117,7 @@ def _records(label, source, chrom, start, stop, sites):
         else None
     )
     width = len(reader.samples)
-    with closing(region_lines(reader, names[0], start, stop, sites)) as stream:
+    with closing(region_lines(reader, names[0], regions, sites)) as stream:
         for pos, raw in stream:
             if pos < previous:
                 raise ValueError("Indexed panel records must be sorted by position.")
@@ -253,9 +253,10 @@ def aligned_batches(
         return group
 
     check()
+    regions = scan_regions(start, stop, sites)
     with ExitStack() as stack:
         streams = [
-            stack.enter_context(closing(_records(name, src, chrom, start, stop, sites)))
+            stack.enter_context(closing(_records(name, src, chrom, regions, sites)))
             for name, src in sources.items()
         ]
         rows = []

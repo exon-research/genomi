@@ -1,5 +1,7 @@
 """Literal ALT and sample-axis comparisons across open VCF panels."""
 
+import gc
+import weakref
 from contextlib import ExitStack
 
 import numpy as np
@@ -305,3 +307,35 @@ def test_stream_intersection_skips_disjoint_positions_and_preserves_groups(tmp_p
                 np.vstack([b[k].dosage() for b in blocks])[:, 0],
                 [1 if counts[p] == 1 else np.nan for p in wanted],
             )
+
+
+@pytest.mark.parametrize("csi", [True, False])
+def test_nonpositive_telomere_does_not_mask_base_one(tmp_path, csi):
+    row = "z 1 . A C . PASS . GT 0/1"
+    x = indexed(tmp_path, "tel", ["z 0 . N .N . PASS . GT 0/1", row], csi=csi)
+    y = indexed(tmp_path, "site", [row])
+    with (
+        GenotypePanel(x, genome_build="GRCh38") as a,
+        GenotypePanel(y, genome_build="GRCh38") as b,
+    ):
+        (single,) = a.batches("z", positions=[1])
+        assert single.pos.tolist() == [1]
+        (block,) = GenotypePanel.align({"a": a, "b": b}, "z", positions=[1])
+        assert block.pos.tolist() == [1]
+        assert block["a"].match_count.tolist() == [1]
+
+
+def test_abandoned_alignment_releases_position_input_after_panel_close(tmp_path):
+    x, y = files(tmp_path)
+    with GenotypePanel(x, genome_build="GRCh38") as a:
+        with GenotypePanel(y, genome_build="GRCh38") as b:
+            selection = np.array([4, 7, 15], dtype=np.int64)
+            ref = weakref.ref(selection)
+            stream = GenotypePanel.align(
+                {"x": a, "y": b}, 1, positions=selection, batch_size=1
+            )
+            assert next(stream).pos.tolist() == [4]
+            del selection
+        gc.collect()
+        assert ref() is None
+        assert list(stream) == []

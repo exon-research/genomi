@@ -52,6 +52,15 @@ def projected_row(raw: str, width: int, take: np.ndarray | None) -> list[str]:
     return row
 
 
+def scan_regions(
+    start: int, stop: int, sites: frozenset[int] | None
+) -> tuple[tuple[int, int], ...]:
+    """Materialize one shared set of windows and release the sorted positions."""
+    if sites is None:
+        return ((start, stop),)
+    return tuple(windows(sites)) if sites else ()
+
+
 def region_records(
     reader: IndexedVCF,
     name: str,
@@ -62,7 +71,8 @@ def region_records(
 ) -> Iterator[list[str]]:
     """Project sample columns only on selected records."""
     take = np.asarray(columns, dtype=np.intp) if columns is not None else None
-    with closing(region_lines(reader, name, start, stop, sites)) as stream:
+    regions = scan_regions(start, stop, sites)
+    with closing(region_lines(reader, name, regions, sites)) as stream:
         for _, raw in stream:
             yield projected_row(raw, len(reader.samples), take)
 
@@ -70,15 +80,11 @@ def region_records(
 def region_lines(
     reader: IndexedVCF,
     name: str,
-    start: int,
-    stop: int,
+    regions: tuple[tuple[int, int], ...],
     sites: frozenset[int] | None,
 ) -> Iterator[tuple[int, str]]:
     """Read through POS before parsing alleles or copying sample data."""
-    if sites is not None and not sites:
-        return
     prefix = name + "\t"
-    regions = ((start, stop),) if sites is None else windows(sites)
     for left, right in regions:
         with closing(reader.lines(name, left, right)) as stream:
             for raw in stream:
@@ -87,7 +93,12 @@ def region_lines(
                     raise ValueError(
                         "Expected a placed VCF record on the selected contig."
                     )
-                pos = reader.position(name, raw[len(prefix) : limit])
+                field = raw[len(prefix) : limit]
+                # Tabix may return a telomeric POS 0 for the first reference base.
+                # This API selects starts, so it cannot be in a one-based window.
+                if field == "0":
+                    continue
+                pos = reader.position(name, field)
                 # Tabix can return an upstream variant in multiple windows.
                 if left <= pos <= right and (sites is None or pos in sites):
                     yield pos, raw
