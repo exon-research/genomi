@@ -272,6 +272,48 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                 self.assertTrue(set(matches["operation_matches"]).issubset({op.name for op in OPERATIONS}))
         self.assertEqual(find("numpy unexpected_term").get("python_matches", {}), {})
 
+    def test_python_method_search_shows_the_matching_evidence_without_scientific_imports(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        import genomi
+
+        for query, target, detail in (
+            ("VCF matrix", "GenotypePanel", "batch.gt"),
+            ("VCF GT", "GenotypePanel", "p.batches"),
+            ("VCF region", "Callsets", "Callsets.query"),
+            ("VCF region", "GenotypePanel", "GenotypePanel.batches"),
+            ("numeric_fields depth", "GenotypePanel", "numeric_fields"),
+            ("mapped npy", "GenotypePanel", "GenotypePanel.arrays"),
+            ("raw mask_overlap", "Callsets", "mask_covered_bases"),
+            ("ClinVar single-sample", "GenomeTables", "GenomeTables.match_calls"),
+            ("phase pairs", "project_haplotypes", "project_haplotypes(group, reference)"),
+        ):
+            with self.subTest(query=query):
+                result = _call("genomi.list_resources", {"tools": {"match": query}}, failed=False)
+                local = result["toolset_disclosure"]["python_matches"]
+                self.assertIn(detail, local["genomi." + target])
+        probe = subprocess.run(
+            [
+                sys.executable, "-I", "-S", "-B", "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from genomi._python_api import python_matches; "
+                "print(*python_matches('matrix region'))",
+                str(Path(genomi.__file__).resolve().parents[1]),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(probe.stdout.strip(), "genomi.GenotypePanel")
+
+    def test_python_method_search_requires_corresponding_details(self):
+        from genomi._python_api import python_matches
+
+        self.assertEqual(list(python_matches("VCF matrix")), ["genomi.GenotypePanel"])
+        self.assertEqual(python_matches("mask_covered_bases allele_field"), {})
+        self.assertEqual(python_matches("numeric_fields position_count"), {})
+        self.assertEqual(python_matches("GT unexpected_term"), {})
+
     def test_literal_catalog_search_preserves_every_match_and_dispatch_scope(self):
         with (
             mock.patch("genomi.runtime.resources.list_resources") as inventory,

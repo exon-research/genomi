@@ -1,26 +1,64 @@
-"""Public Python entry points. Discovery must work without scientific imports or session access."""
+"""Discover local Python entry points without importing scientific packages or opening a session."""
 
 _APIS = {
     "genomi.Callsets": (
-        "Compare authorized local indexed VCFs, gVCFs and BED masks. "
-        "base_calls gives flat base and dosage rows for pandas, including reference blocks and misses. "
-        "join_sites returns full records. iter_alleles scans ALT observations."
+        "Compare local indexed VCFs, gVCFs and BED masks. "
+        "query returns overlaps, join_sites keeps records and misses, "
+        "base_calls gives flat base and dosage rows for pandas, iter_alleles scans ALT observations."
     ),
     "genomi.GenotypePanel": (
-        "Indexed VCF to NumPy. Use `with genomi.GenotypePanel(path, genome_build=build) as p` and "
-        "`p.batches(chrom, positions=sites)` for genotypes, dosage and FORMAT. "
-        "p.phase_blocks(chrom) links reported copies. "
-        "GenotypePanel.align joins samples and alleles across files, flags duplicates and exposes allele_field for depths. "
-        "p.arrays shares temporary matrices."
+        "Read an indexed VCF as NumPy matrices. Use `with genomi.GenotypePanel(path, genome_build=build) as p` "
+        "and `p.batches(chrom, positions=sites)` for GT, phase, dosage and FORMAT. "
+        "GenotypePanel.align joins alleles. Pass shared=True for common sample order across fields. "
+        "p.phase_blocks links reported copies. p.arrays shares temporary files."
     ),
     "genomi.project_haplotypes": (
         "Project local diploid VCF calls onto supplied reference sequence, allowing uncertain phase."
     ),
     "genomi.GenomeTables": (
-        "Use `with genomi.GenomeTables() as g` for the approved local genome or pass a shared session's "
-        "call function to GenomeTables. g.query_matches exports ClinVar rows with optional VCF info_fields. "
+        "Use `with genomi.GenomeTables() as g` for the approved genome or pass a shared session's call function. "
+        "g.query_matches exports ClinVar rows with optional VCF info_fields. "
         "g.match_calls retrieves original FORMAT values by snapshot and record offset. "
-        "g.join_sites accepts pandas. g.check_score_overlap reads score terms."
+        "g.join_sites accepts pandas. g.check_score_overlap returns score terms."
+    ),
+}
+
+# Expand on demand. Keep a match tied to one supported method, so keywords
+# from unrelated field lists cannot combine into an apparent capability.
+_DETAILS = {
+    "genomi.Callsets": (
+        "Callsets.query(chrom, pos, end) reads a region with allele_counts, raw sample fields, "
+        "mask_overlap and mask_covered_bases for interval coverage.",
+        "Callsets.join_sites(sites) accepts a TSV, sites VCF, mappings or DataFrame. "
+        "Rows include the original sites and overlapping sample records.",
+        "Callsets.base_calls(sites, reference=fasta.fetch) resolves SNV and gVCF reference blocks. "
+        "Supply fields for extra FORMAT values.",
+        "Callsets.iter_alleles(chrom, start, end) streams the union of literal variants by REF and ALT, "
+        "including copy counts, FILTER and FORMAT.",
+    ),
+    "genomi.GenotypePanel": (
+        "GenotypePanel.batches(chrom, start, end) streams a region. Each batch has a genotype matrix "
+        "batch.gt, sample names, positions batch.pos, REF, ALT, FILTER, INFO, ploidy, called and phased flags.",
+        "Batch fields() keeps FORMAT text. numeric_fields('DP', 'AD') returns values and lengths "
+        "for read depth and allele depths.",
+        "GenotypePanel.align(panels, chrom, shared=True) joins exact REF and ALT sequences across files. "
+        "Check match_count and position_count for duplicates. allele_field('AD') selects matched allele depths.",
+        "GenotypePanel.phase_blocks(chrom) compares phased genotypes using PS and PSL phase sets.",
+        "GenotypePanel.arrays(chrom, workspace=folder) writes temporary memory mapped .npy files "
+        "for dosage, genotypes and selected numeric FORMAT data.",
+    ),
+    "genomi.project_haplotypes": (
+        "project_haplotypes(group, reference) reconstructs possible haplotype sequence pairs "
+        "from nonoverlapping variants in one sample. Unlinked phase sets may swap independently.",
+    ),
+    "genomi.GenomeTables": (
+        "GenomeTables.join_sites(sites, genome_build=build) joins a DataFrame, mappings, TSV "
+        "or eight-column VCF to the active sample records.",
+        "GenomeTables.query_matches(genes=genes, info_fields=tags) selects release-specific "
+        "ClinVar annotations and INFO tags.",
+        "GenomeTables.match_calls(matches, fields=['AD', 'FT']) links original genotype, "
+        "FILTER and sample fields to matches for a single-sample VCF.",
+        "GenomeTables.check_score_overlap(pgs_id) returns polygenic score terms with overlap evidence.",
     ),
 }
 
@@ -32,10 +70,19 @@ PYTHON_HELP = (
 
 
 def python_matches(query: str) -> dict[str, str]:
-    """Match all literal terms without suggesting an operation or dispatching code."""
+    """Show the supporting text for every local API matching all literal terms."""
     terms = query.casefold().split()
-    return {
-        name: description
-        for name, description in _APIS.items()
-        if all(term in f"python {name} {description}".casefold() for term in terms)
-    }
+    results = {}
+    for name, summary in _APIS.items():
+        base = f"python {name} {summary}".casefold()
+        missing = [term for term in terms if term not in base]
+        if not missing:
+            results[name] = summary
+            continue
+        details = [
+            detail for detail in _DETAILS[name]
+            if all(term in detail.casefold() for term in missing)
+        ]
+        if details:
+            results[name] = " ".join((summary, *details))
+    return results
