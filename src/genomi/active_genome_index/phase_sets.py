@@ -88,11 +88,16 @@ def diploid_links(
     return links
 
 
-def diploid_orientations(phases: Iterable[Phase | None]) -> tuple[list[int], list[int]]:
+def diploid_orientations(
+    phases: Iterable[Phase | None],
+    *,
+    slot_constraints: Iterable[tuple[int, int, int]] = (),
+) -> tuple[list[int], list[int]]:
     """Return a root row and GT slot offset for each call in one sample and contig.
 
-    A shared label fixes the XOR of two slot orders. Union by size keeps
-    paths short even when a late homozygous call bridges two long PSL chains.
+    A shared label fixes the XOR of two slot orders. Each additional (i, j,
+    flip) requires rows i and j to align (0) or swap (1) their GT slots.
+    Union by size keeps paths short even for long chains of PSL bridges.
     Contradictions give offset -1 throughout just that component.
     """
     first: dict[Copy, tuple[int, int]] = {}
@@ -108,6 +113,19 @@ def diploid_orientations(phases: Iterable[Phase | None]) -> tuple[list[int], lis
             offsets[i] ^= offsets[j]
         return parents[i]
 
+    def join(i: int, j: int, flip: int) -> None:
+        a, b = root(i), root(j)
+        delta = flip ^ offsets[i] ^ offsets[j]
+        if a == b:
+            conflicts[a] |= bool(delta)
+            return
+        if sizes[a] > sizes[b]:
+            a, b = b, a
+        parents[a] = b
+        offsets[a] = delta
+        sizes[b] += sizes[a]
+        conflicts[b] |= conflicts[a]
+
     for i, phase in enumerate(phases):
         parents.append(i)
         offsets.append(0)
@@ -117,19 +135,10 @@ def diploid_orientations(phases: Iterable[Phase | None]) -> tuple[list[int], lis
             if name is None:
                 continue
             j, other = first.setdefault(name, (i, slot))
-            if i == j:
-                continue
-            a, b = root(i), root(j)
-            delta = slot ^ other ^ offsets[i] ^ offsets[j]
-            if a == b:
-                conflicts[a] |= bool(delta)
-                continue
-            if sizes[a] > sizes[b]:
-                a, b = b, a
-            parents[a] = b
-            offsets[a] = delta
-            sizes[b] += sizes[a]
-            conflicts[b] |= conflicts[a]
+            if i != j:
+                join(i, j, slot ^ other)
+    for i, j, flip in slot_constraints:
+        join(i, j, flip)
 
     # Finish compressing paths before replacing any offset with a sentinel.
     for i in range(len(parents)):

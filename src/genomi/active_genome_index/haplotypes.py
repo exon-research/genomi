@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -34,10 +34,12 @@ class _Edit(NamedTuple):
     start: int
     stop: int
     bases: tuple[str, str]
-    links: Phase | None
+    record: int  # GT slot order used by these bases
 
 
-def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
+def _edit(
+    row: Mapping[str, Any], index: int, start: int, reference: str
+) -> tuple[_Edit, Phase | None] | str:
     left = row["pos"] - start
     ref = row["ref"]
     if not ref:
@@ -69,22 +71,70 @@ def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
     links = diploid_links(gt, row["sample"])
     if isinstance(links, str):
         return links
-    return _Edit(left, right, (a.upper(), b.upper()), links)
+    return _Edit(left, right, (a.upper(), b.upper()), index), links
 
 
-def _orientations(edits: list[_Edit]) -> tuple[list[int], list[int], int] | None:
-    groups, offsets = diploid_orientations(edit.links for edit in edits)
+def _merge_split(
+    first: _Edit,
+    other: _Edit,
+    records: Sequence[Mapping[str, Any]],
+    declared: set[str],
+    constraints: list[tuple[int, int, int]],
+) -> _Edit | None:
+    """Combine only disjoint literal ALT lists at one exact REF interval."""
+    if first.start != other.start or first.stop != other.stop:
+        return None
+    # Both literal REF strings already match the same reference slice.
+    ref = records[first.record]["ref"].upper()
+    # A split zero excludes every ALT on its own row. Check even uncarried
+    # alleles, registering each row only once across the entire locus.
+    pending = (other.record,) if declared else (first.record, other.record)
+    for i in pending:
+        row = records[i]
+        if not row["alts"] or row["end"] != row["pos"] + len(ref) - 1:
+            return None
+        for raw in row["alts"]:
+            alt = raw.upper()
+            if alt == ref or alt in declared or not _BASES.fullmatch(raw):
+                return None
+            declared.add(alt)
+
+    if other.bases == (ref, ref):
+        return first
+    if first.bases == (ref, ref):
+        return other
+    if ref not in first.bases or ref not in other.bases:
+        return None  # More than two non-reference copies.
+
+    # Both rows carry one ALT. Place the second in the first row's zero
+    # slot and enforce that same assignment throughout both phase sets.
+    empty = first.bases.index(ref)
+    carried = 1 - other.bases.index(ref)
+    constraints.append((first.record, other.record, empty ^ carried))
+    bases = list(first.bases)
+    bases[empty] = other.bases[carried]
+    return first._replace(bases=(bases[0], bases[1]))
+
+
+def _orientations(
+    edits: list[_Edit],
+    phases: list[Phase | None],
+    constraints: list[tuple[int, int, int]],
+) -> tuple[list[int], list[int], int] | None:
+    # Keep all phase links, even on split zero rows with no edit of their own.
+    groups, offsets = diploid_orientations(phases, slot_constraints=constraints)
     if -1 in offsets:
         return None
     # Only heterozygous components affect the sequences. One global
     # exchange of the two copies gives the same unordered pair.
     variables: dict[int, int] = {}
     flips = []
-    for edit, group in zip(edits, groups, strict=True):
+    for edit in edits:
+        group = groups[edit.record]
         if edit.bases[0] != edit.bases[1]:
             variables.setdefault(group, len(variables) - 1)
         flips.append(variables.get(group, -1))
-    return offsets, flips, max(len(variables) - 1, 0)
+    return [offsets[e.record] for e in edits], flips, max(len(variables) - 1, 0)
 
 
 def project_haplotypes(
@@ -94,7 +144,7 @@ def project_haplotypes(
     max_configurations: int = 256,
     max_bases: int = 16_777_216,
 ) -> HaplotypeProjection:
-    """Apply one sample's nonoverlapping literal calls to an exact A/C/G/T window.
+    """Apply one sample's literal diploid calls to an exact A/C/G/T window.
 
     Pass the result of Callsets.decode(), one group from Callsets.query()
     or Callsets.join_sites(), or a region from active_genome_index.query_records.
@@ -102,6 +152,11 @@ def project_haplotypes(
     from group["start"] through group["end"] inclusive on the same assembly.
     Returns all distinct unordered pairs consistent with the observed diploid
     edits and supported phase sets. Unlinked sets can swap independently.
+
+    Rows with identical POS and REF and disjoint literal ALT lists are
+    interpreted as one split site. A zero excludes the ALTs on its row.
+    Two carried ALTs must occupy opposite copies, which can link phase
+    sets. Other overlaps block projection.
 
     This is a sequence projection, not a callability test. Unlisted bases
     come from the supplied reference. No FILTER, FT or BED selection is
@@ -144,6 +199,9 @@ def project_haplotypes(
         raise ValueError("Observations require a complete record group.")
     chrom = chromosome_key(str(group["chrom"]))
     edits = []
+    phases: list[Phase | None] = [None] * len(records)
+    constraints: list[tuple[int, int, int]] = []
+    declared: set[str] = set()
     order = sorted(range(len(records)), key=lambda i: records[i]["pos"])
     for i in order:
         row = records[i]
@@ -151,13 +209,19 @@ def project_haplotypes(
             return HaplotypeProjection((), unverified, "different_contigs", i)
         if row.get("reason"):
             return HaplotypeProjection((), unverified, row["reason"], i)
-        edit = _edit(row, start, reference)
-        if isinstance(edit, str):
-            return HaplotypeProjection((), unverified, edit, i)
+        parsed = _edit(row, i, start, reference)
+        if isinstance(parsed, str):
+            return HaplotypeProjection((), unverified, parsed, i)
+        edit, phases[i] = parsed
         if edits and edit.start < edits[-1].stop:
-            return HaplotypeProjection((), unverified, "overlapping_records", i)
-        edits.append(edit)
-    orientation = _orientations(edits)
+            merged = _merge_split(edits[-1], edit, records, declared, constraints)
+            if merged is None:
+                return HaplotypeProjection((), unverified, "overlapping_records", i)
+            edits[-1] = merged
+        else:
+            declared.clear()
+            edits.append(edit)
+    orientation = _orientations(edits, phases, constraints)
     if orientation is None:
         return HaplotypeProjection((), unverified, "inconsistent_phase")
     offsets, flips, exponent = orientation
