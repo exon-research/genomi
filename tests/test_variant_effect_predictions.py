@@ -515,7 +515,7 @@ class EffectPredictionTests(GenomiRuntimeTestCase):
         self.assertEqual(result["evidence_envelope"]["coverage"]["consulted_sources"], ["ensembl-vep-grch37", "gnomad"])
 
     def test_genome_build_follows_the_approved_genome(self) -> None:
-        source = Path("grch37_callset.vcf")
+        source = self.genomi_home.parent / "grch37_callset.vcf"
         source.write_text(
             "##fileformat=VCFv4.2\n##reference=human_g1k_v37.fasta\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
@@ -801,7 +801,7 @@ class VariantResolvePredictionActionTests(GenomiRuntimeTestCase):
         )
 
     def test_position_read_points_to_predictions_for_the_allele_the_genome_carries(self) -> None:
-        source = Path("callset.vcf")
+        source = self.genomi_home.parent / "callset.vcf"
         source.write_text(
             "##fileformat=VCFv4.2\n##reference=GRCh38\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
@@ -829,7 +829,7 @@ class VariantResolvePredictionActionTests(GenomiRuntimeTestCase):
         )
 
     def test_position_followups_select_carried_alleles_by_chromosome(self):
-        source = Path("panel.vcf")
+        source = self.genomi_home.parent / "panel.vcf"
         source.write_text(
             "##fileformat=VCFv4.2\n##reference=GRCh38\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n"
