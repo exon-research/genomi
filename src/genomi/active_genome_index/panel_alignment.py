@@ -13,7 +13,7 @@ import numpy as np
 
 from .genotype_matrix import GenotypeBatch, genotype_batch
 from .indexed_vcf import IndexedVCF
-from .panel_records import region_records
+from .panel_records import projected_row, region_lines
 
 _BASES = frozenset("ACGT")
 
@@ -111,26 +111,53 @@ def _records(label, source, chrom, start, stop, sites):
     if not names:
         return
     previous = 0
-    with closing(
-        region_records(reader, names[0], start, stop, source.columns, sites)
-    ) as stream:
-        for row in stream:
-            pos = int(row[1])
+    take = (
+        np.asarray(source.columns, dtype=np.intp)
+        if source.columns is not None
+        else None
+    )
+    width = len(reader.samples)
+    with closing(region_lines(reader, names[0], start, stop, sites)) as stream:
+        for pos, raw in stream:
             if pos < previous:
                 raise ValueError("Indexed panel records must be sorted by position.")
             previous = pos
-            yield pos, label, row
+            yield pos, label, raw, width, take
+
+
+def _shared_positions(streams):
+    """Advance lagging cursors to the leading POS, retaining all rows at ties.
+
+    This needs only one undecoded line per input. Stop at the first exhausted
+    stream rather than scanning unrelated suffixes of the other panels.
+    """
+    pending = [next(stream, None) for stream in streams]
+    while all(pending):
+        target = max(item[0] for item in pending)
+        for i, stream in enumerate(streams):
+            while pending[i][0] < target:
+                pending[i] = next(stream, None)
+                if pending[i] is None:
+                    return
+            if pending[i][0] > target:
+                break
+        else:
+            for i, stream in enumerate(streams):
+                while pending[i] is not None and pending[i][0] == target:
+                    yield pending[i]
+                    pending[i] = next(stream, None)
 
 
 def _alleles(streams, width, outer):
     # Keep only one example of each repeated match, so repeated records
     # affect ambiguity without producing a Cartesian product.
     by_pos = itemgetter(0)
-    merged = heapq.merge(*streams, key=by_pos)
+    merged = heapq.merge(*streams, key=by_pos) if outer else _shared_positions(streams)
     for pos, group in groupby(merged, by_pos):
         counts: dict[str, int] = {}
         matches: dict[tuple[str, str], dict[str, _Match]] = {}
-        for _, label, row in group:
+        for _, label, raw, sample_count, take in group:
+            row = projected_row(raw, sample_count, take)
             counts[label] = counts.get(label, 0) + 1
             ref = row[3].upper()
             if not _BASES.issuperset(ref):

@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
-
 from contextlib import closing
 
 import numpy as np
 
 from .indexed_vcf import IndexedVCF
 from .panel_positions import windows
+
+
+_SEQUENCE = re.compile(r"[ACGTNacgtn]+")
+_SYMBOLIC = re.compile(r"<[^,<>\s]+>")
+_MATE = re.compile(r"([\[\]])[^\[\]\s,]+:[0-9]+\1")
+
+
+def _other_alt(value: str) -> bool:
+    """Accept symbolic, spanning deletion, single and paired breakend forms."""
+    if value == "*" or _SYMBOLIC.fullmatch(value):
+        return True
+    if value.startswith(".") or value.endswith("."):
+        return bool(
+            _SEQUENCE.fullmatch(value[1:] if value.startswith(".") else value[:-1])
+        )
+    match = _MATE.search(value)
+    if match and match.start() == 0:
+        return bool(_SEQUENCE.fullmatch(value[match.end() :]))
+    if match and match.end() == len(value):
+        return bool(_SEQUENCE.fullmatch(value[: match.start()]))
+    return False
+
+
+def projected_row(raw: str, width: int, take: np.ndarray | None) -> list[str]:
+    row = raw.split("\t", 9)
+    if len(row) != 10 or row[9].count("\t") != width - 1:
+        raise ValueError("Indexed VCF record disagrees with sample count.")
+    if not _SEQUENCE.fullmatch(row[3]) or (
+        row[4] != "."
+        and any(
+            not _SEQUENCE.fullmatch(a) and not _other_alt(a) for a in row[4].split(",")
+        )
+    ):
+        raise ValueError("Invalid VCF REF or ALT field.")
+    if take is not None:
+        row[9] = _select_samples(row[9], width, take)
+    return row
 
 
 def region_records(
@@ -20,46 +57,37 @@ def region_records(
     columns: tuple[int, ...] | None,
     sites: frozenset[int] | None,
 ) -> Iterator[list[str]]:
-    """Stream selected raw records, closing each cursor as its window ends."""
-    if sites is not None and not sites:
-        return
-    regions = ((start, stop),) if sites is None else windows(sites)
-    for left, right in regions:
-        with closing(reader.lines(name, left, right)) as stream:
-            yield from _records(reader, stream, name, left, right, columns, sites)
+    """Project sample columns only on selected records."""
+    take = np.asarray(columns, dtype=np.intp) if columns is not None else None
+    with closing(region_lines(reader, name, start, stop, sites)) as stream:
+        for _, raw in stream:
+            yield projected_row(raw, len(reader.samples), take)
 
 
-def _records(
+def region_lines(
     reader: IndexedVCF,
-    lines: Iterator[str],
     name: str,
     start: int,
     stop: int,
-    columns: tuple[int, ...] | None,
-    positions: frozenset[int] | None,
-):
-    width = len(reader.samples)
-    take = np.asarray(columns, dtype=np.intp) if columns is not None else None
+    sites: frozenset[int] | None,
+) -> Iterator[tuple[int, str]]:
+    """Read through POS before parsing alleles or copying sample data."""
+    if sites is not None and not sites:
+        return
     prefix = name + "\t"
-    for raw in lines:
-        # Inspect the small prefix before copying or counting any sample data.
-        limit = raw.find("\t", len(prefix))
-        if limit < 0 or not raw.startswith(prefix):
-            raise ValueError("Expected a placed VCF record on the selected contig.")
-        pos = reader.position(name, raw[len(prefix) : limit])
-        # Tabix can return an upstream record spanning more than one window.
-        if not start <= pos <= stop or (positions is not None and pos not in positions):
-            continue
-        row = raw.split("\t", 9)
-        if len(row) != 10 or row[9].count("\t") != width - 1:
-            raise ValueError("Indexed VCF record disagrees with sample count.")
-        if row[3] in {"", "."} or (
-            row[4] != "." and any(a in {"", "."} for a in row[4].split(","))
-        ):
-            raise ValueError("Invalid VCF REF or ALT field.")
-        if take is not None:
-            row[9] = _select_samples(row[9], width, take)
-        yield row
+    regions = ((start, stop),) if sites is None else windows(sites)
+    for left, right in regions:
+        with closing(reader.lines(name, left, right)) as stream:
+            for raw in stream:
+                limit = raw.find("\t", len(prefix))
+                if limit < 0 or not raw.startswith(prefix):
+                    raise ValueError(
+                        "Expected a placed VCF record on the selected contig."
+                    )
+                pos = reader.position(name, raw[len(prefix) : limit])
+                # Tabix can return an upstream variant in multiple windows.
+                if left <= pos <= right and (sites is None or pos in sites):
+                    yield pos, raw
 
 
 def _select_samples(values: str, width: int, columns: np.ndarray) -> str:

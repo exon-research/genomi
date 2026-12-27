@@ -1674,6 +1674,7 @@ with (
         x = a.dosage(shared=True)
         y = b.dosage(shared=True)
         comparable = np.isfinite(x) & np.isfinite(y)
+        comparable &= a.called_ploidy(shared=True) == b.called_ploidy(shared=True)
         differences = comparable & (x != y)
         print(block.shared_samples, block.pos, block.ref, block.alt)
         print(differences.sum(axis=1), comparable.sum(axis=1))
@@ -1702,7 +1703,7 @@ no unique matches. `a.indices` maps these rows to the shared allele axis.
 `a.alt_index` gives the target ALT's one-based index in each original record.
 A record can appear once per matched allele. `a.shared_columns` indexes its
 shared samples. For example, given a nonempty batch, apply a record filter
-to a new mask and compare only equal ploidies when that matters.
+to a new mask and read phase separators in shared column order.
 
 ```python
 passed = np.zeros(len(block.pos), dtype=bool)

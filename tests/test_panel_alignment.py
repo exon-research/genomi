@@ -205,3 +205,86 @@ def test_invalid_panels_alias_collision_and_alleles(tmp_path):
                 pytest.raises(ValueError, match=message),
             ):
                 list(GenotypePanel.align({"x": a, "other": other}, 1))
+
+
+@pytest.mark.parametrize(
+    "token", ["<NON_REF", "?", "<X>>", "[]", "GA[3:3]", "G.]", "<>", "T[1:x["]
+)
+def test_invalid_sibling_allele_never_counts_as_zero_copies(tmp_path, token):
+    x = indexed(tmp_path, "mix", [f"1 44 a A G,{token} . PASS . GT 2/2"])
+    y = indexed(tmp_path, "base", ["1 44 b A G . PASS . GT 0/0"])
+    with (
+        GenotypePanel(x, genome_build="GRCh38") as a,
+        GenotypePanel(y, genome_build="GRCh38") as b,
+    ):
+        with pytest.raises(ValueError, match="Invalid VCF REF or ALT"):
+            next(a.batches())
+        with pytest.raises(ValueError, match="Invalid VCF REF or ALT"):
+            next(GenotypePanel.align({"a": a, "b": b}, "1"))
+
+
+def test_valid_breakends_and_symbolic_tokens_keep_raw_gt_and_alt(tmp_path):
+    tokens = [
+        "<*>",
+        "<NON_REF>",
+        "<INS:ME:ALU>",
+        "N",
+        "*",
+        "G.",
+        ".A",
+        "G]chr2:1]",
+        "]chr2:0]G",
+        "[2:201[GA",
+        "GA[<scaffold>:20[",
+    ]
+    x = indexed(
+        tmp_path,
+        "symbol",
+        [f"1 {i} a A G,{t} . PASS . GT 1/2" for i, t in enumerate(tokens, 1)],
+    )
+    y = indexed(
+        tmp_path,
+        "base",
+        [f"1 {i} b A G . PASS . GT 0/1" for i in range(1, len(tokens) + 1)],
+    )
+    with (
+        GenotypePanel(x, genome_build="GRCh38") as a,
+        GenotypePanel(y, genome_build="GRCh38") as b,
+    ):
+        (block,) = GenotypePanel.align({"a": a, "b": b}, "1")
+        aa = block["a"]
+        assert aa.batch.alt.tolist() == ["G," + t for t in tokens]
+        assert aa.batch.gt[:, 0].tolist() == [[1, 2]] * len(tokens)
+        np.testing.assert_equal(
+            aa.dosage()[:, 0], [np.nan, np.nan] + [1.0] * (len(tokens) - 2)
+        )
+
+
+def test_stream_intersection_skips_disjoint_positions_and_preserves_groups(tmp_path):
+    rng = np.random.default_rng(417)
+    keys = {}
+    with ExitStack() as stack:
+        panels = {}
+        for i in range(4):
+            pos = np.sort(rng.integers(1, 1200, 1400))
+            path = indexed(
+                tmp_path, f"sample{i}", [f"1 {p} . A C . PASS . GT 0/1" for p in pos]
+            )
+            panels[str(i)] = stack.enter_context(
+                GenotypePanel(path, genome_build="GRCh38")
+            )
+            keys[str(i)] = {
+                int(p): int(count)
+                for p, count in zip(*np.unique(pos, return_counts=True), strict=True)
+            }
+        wanted = sorted(set.intersection(*(set(s) for s in keys.values())))
+        blocks = list(GenotypePanel.align(panels, 1, batch_size=23))
+        assert np.concatenate([b.pos for b in blocks]).tolist() == wanted
+        for k, counts in keys.items():
+            assert np.concatenate([b[k].match_count for b in blocks]).tolist() == [
+                counts[p] for p in wanted
+            ]
+            np.testing.assert_equal(
+                np.vstack([b[k].dosage() for b in blocks])[:, 0],
+                [1 if counts[p] == 1 else np.nan for p in wanted],
+            )
