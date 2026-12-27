@@ -62,7 +62,6 @@ from .artifacts import (  # noqa: F401
     _artifact_descriptor,
     _artifact_type,
     _compact_citations,
-    _dedupe_file_descriptors,
     _diplotype_label,
     _diplotypes,
     _explicit_artifact_descriptor,

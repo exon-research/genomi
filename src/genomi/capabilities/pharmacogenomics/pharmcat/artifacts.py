@@ -21,7 +21,7 @@ from ._common import (
 )
 from .calls import call_label, value as result_value
 from .positions import MissingSites
-from .selection import FileState, classify, conflict, select_files
+from .selection import classify, conflict, select_files, verified
 from .record_payloads import _has_imported_pharmcat_evidence
 from .projection import project
 
@@ -79,39 +79,50 @@ def _unselected(reason: str | None = None) -> JsonObject:
 
 
 def _summarize_outputs(
-    output_dir: Path,
+    output_dir: Path | None,
     base_filename: str | None,
     *,
-    previous: dict[Path, FileState] | None = None,
+    explicit: dict[str, Path] | None = None,
     max_files: int = 200,
     max_calls: int = 200,
     hide_paths: bool = True,
-    positions: MissingSites | None = None,
+    sample: str | None = None,
+    header: JsonObject | None = None,
 ) -> JsonObject:
-    positions = positions or MissingSites()
-    paths, problem = select_files(output_dir, base_filename, limit=max_files, previous=previous)
+    positions = MissingSites()
+    explicit = explicit or {}
+    paths, problem = select_files(output_dir, base_filename, limit=max_files, explicit=explicit)
     if problem:
         return _unselected(problem)
-    files = [_artifact_descriptor(path) for path in paths]
-    calls_tsv = [item for item in files if item["artifact_type"] == "calls_only_tsv"]
-    report_json = [item for item in files if item["artifact_type"] == "report_json"]
-    match_json = [item for item in files if item["artifact_type"] == "named_allele_match_json"]
-    phenotype_json = [item for item in files if item["artifact_type"] == "phenotype_json"]
-    missing_pgx = [item for item in files if item["artifact_type"] == "missing_pgx_positions_vcf"]
-    payload = {
-        "output_dir": str(output_dir.expanduser().resolve(strict=False)),
-        "base_filename": base_filename,
-        "file_count": len(files),
-        "files": files,
-        "calls_only": _parse_calls_only_tsv(Path(calls_tsv[0]["path"]), max_calls=max_calls) if calls_tsv else {"available": False, "rows": []},
-        "named_allele_match_json": _summarize_match_json(Path(match_json[0]["path"]), positions=positions) if match_json else {"available": False},
-        "phenotype_json": _summarize_phenotype_json(Path(phenotype_json[0]["path"])) if phenotype_json else {"available": False},
-        "report_json": _summarize_json(Path(report_json[0]["path"])) if report_json else {"available": False},
-        "missing_pgx_positions": _summarize_missing_pgx_vcf(Path(missing_pgx[0]["path"]), positions=positions) if missing_pgx else {"available": False},
-    }
+    files = [
+        _explicit_artifact_descriptor(path, kind) if kind in explicit else _artifact_descriptor(path)
+        for kind, path in sorted(paths.items(), key=lambda pair: pair[1])
+    ]
+    payload = _unselected()
+    if output_dir is not None:
+        payload.update(output_dir=str(output_dir.resolve()), base_filename=base_filename)
+    payload.update(file_count=len(files), files=files)
+    for item in files:
+        kind = item["artifact_type"]
+        path = Path(item["path"])
+        if item.get("explicit_input") and not path.exists():
+            key = {"calls_only_tsv": "calls_only", "missing_pgx_positions_vcf": "missing_pgx_positions"}.get(kind, kind)
+            payload[key]["path"] = str(path)
+        elif kind == "calls_only_tsv":
+            payload["calls_only"] = _parse_calls_only_tsv(path, max_calls=max_calls)
+        elif kind == "named_allele_match_json":
+            payload[kind] = _summarize_match_json(path, positions=positions)
+        elif kind == "phenotype_json":
+            payload[kind] = _summarize_phenotype_json(path)
+        elif kind == "report_json":
+            payload[kind] = _summarize_json(path)
+        elif kind == "missing_pgx_positions_vcf":
+            payload["missing_pgx_positions"] = _summarize_missing_pgx_vcf(path, positions=positions)
     positions.reconcile(payload)
-    if issue := conflict(payload):
+    if issue := conflict(payload, sample=sample, header=header):
         return _unselected(issue)
+    if not verified(payload, complete=output_dir is not None):
+        return _unselected("ambiguous_pharmcat_artifacts")
     return _hide_private_paths(payload) if hide_paths else payload
 
 
@@ -125,52 +136,19 @@ def _import_artifacts(
     phenotype_json: str | Path | None,
     missing_pgx_positions_vcf: str | Path | None,
 ) -> JsonObject:
-    positions = MissingSites()
-    if output_dir:
-        artifacts = _summarize_outputs(Path(output_dir).expanduser(), base_filename, hide_paths=False, positions=positions)
-        if artifacts.get("selection_issue"):
-            return artifacts
-    else:
-        artifacts = _unselected()
-    explicit_files = []
-    if calls_only_tsv:
-        path = Path(calls_only_tsv).expanduser()
-        explicit_files.append(_explicit_artifact_descriptor(path, "calls_only_tsv"))
-        artifacts["calls_only"] = _parse_calls_only_tsv(path, max_calls=200) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False)), "rows": []}
-    if report_json:
-        path = Path(report_json).expanduser()
-        explicit_files.append(_explicit_artifact_descriptor(path, "report_json"))
-        artifacts["report_json"] = _summarize_json(path) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
-    if match_json:
-        path = Path(match_json).expanduser()
-        explicit_files.append(_explicit_artifact_descriptor(path, "named_allele_match_json"))
-        artifacts["named_allele_match_json"] = _summarize_match_json(path, positions=positions) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
-    if phenotype_json:
-        path = Path(phenotype_json).expanduser()
-        explicit_files.append(_explicit_artifact_descriptor(path, "phenotype_json"))
-        artifacts["phenotype_json"] = _summarize_phenotype_json(path) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
-    if missing_pgx_positions_vcf:
-        path = Path(missing_pgx_positions_vcf).expanduser()
-        explicit_files.append(_explicit_artifact_descriptor(path, "missing_pgx_positions_vcf"))
-        artifacts["missing_pgx_positions"] = _summarize_missing_pgx_vcf(path, positions=positions) if path.exists() else {"available": False, "path": str(path.expanduser().resolve(strict=False))}
-    if explicit_files:
-        directory = artifacts.get("files") or []
-        stems = {
-            spec[0] for item in [*directory, *explicit_files]
-            if (spec := classify(item["name"])) is not None
-        }
-        if base_filename and output_dir:
-            stems.add(base_filename)
-        if output_dir and len(stems) > 1:
-            return _unselected("ambiguous_pharmcat_artifacts")
-        replaced = {item["artifact_type"] for item in explicit_files}
-        remaining = [item for item in directory if item["artifact_type"] not in replaced]
-        artifacts["files"] = _dedupe_file_descriptors([*explicit_files, *remaining])
-        artifacts["file_count"] = len(artifacts["files"])
-    if issue := conflict(artifacts):
-        return _unselected(issue)
-    positions.reconcile(artifacts)
-    return artifacts
+    inputs = {
+        "calls_only_tsv": calls_only_tsv,
+        "report_json": report_json,
+        "named_allele_match_json": match_json,
+        "phenotype_json": phenotype_json,
+        "missing_pgx_positions_vcf": missing_pgx_positions_vcf,
+    }
+    return _summarize_outputs(
+        Path(output_dir).expanduser() if output_dir else None,
+        base_filename,
+        explicit={key: Path(path).expanduser() for key, path in inputs.items() if path},
+        hide_paths=False,
+    )
 
 
 def _hide_private_paths(value: Any) -> Any:
@@ -199,18 +177,6 @@ def _explicit_artifact_descriptor(path: Path, artifact_type: str) -> JsonObject:
         "artifact_type": artifact_type,
         "explicit_input": True,
     }
-
-
-def _dedupe_file_descriptors(files: list[JsonObject]) -> list[JsonObject]:
-    seen: set[str] = set()
-    result: list[JsonObject] = []
-    for item in files:
-        key = str(item.get("path") or item.get("name") or len(result))
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(item)
-    return result
 
 
 def _artifact_descriptor(path: Path) -> JsonObject:
@@ -486,8 +452,10 @@ def _report_metadata(value: JsonObject) -> JsonObject:
         "timestamp": value.get("timestamp"),
         "pharmcat_version": value.get("pharmcatVersion"),
         "data_version": value.get("dataVersion"),
-        "genome_build": matcher.get("genomeBuild"),
-        "sample_id": matcher.get("sampleId"),
+        **{
+            ("matcher_timestamp" if key == "timestamp" else key): item
+            for key, item in _matcher_metadata(matcher).items()
+        },
     }
 
 

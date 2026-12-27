@@ -16,8 +16,8 @@ from ._common import (
     _tail,
     sqlite_error_cls,
 )
-from .artifacts import _summarize_outputs, _unselected
-from .selection import snapshot
+from .artifacts import _hide_private_paths, _summarize_outputs, _unselected
+from .selection import publish, run_directory
 from .preflight import _input_preflight
 from .projection import project
 
@@ -211,114 +211,115 @@ def run_pharmcat(
         )
 
     input_preflight = _input_preflight(agi)
-    pharmcat_input = _prepare_pharmcat_input(
-        agi_path=agi,
-        out_dir=out_dir,
-        base_filename=base,
-        dry_run=dry_run,
-    )
-    surfaced_pharmcat_input = _surface_pharmcat_input(pharmcat_input)
-    if not pharmcat_input.get("remediated") or not pharmcat_input.get("input_path"):
-        prep_status = str(pharmcat_input.get("status") or "active_genome_index_input_unavailable")
-        return {
-            **_base_result(status=prep_status, agi_path=agi, output_dir=out_dir, base_filename=base),
-            "input_preflight": input_preflight,
-            "pharmcat_input": surfaced_pharmcat_input,
-            "outside_call_validation": outside_call_validation,
-            "warnings": list(pharmcat_input.get("warnings") or []),
-        }
-    pharmcat_input_path = Path(pharmcat_input["input_path"])
-    command = _build_command(
-        selected=selected,
-        pharmcat_input_path=pharmcat_input_path,
-        output_dir=out_dir,
-        base_filename=base,
-        sample=sample,
-        sample_file=sample_file,
-        sample_metadata=sample_metadata,
-        outside_call_file=outside_call_file,
-        reporter_sources=reporter_sources,
-        research_mode=research_mode,
-        max_memory=max_memory,
-        max_concurrent_processes=max_concurrent_processes,
-        include_reporter_json=include_reporter_json,
-        include_calls_only_tsv=include_calls_only_tsv,
-    )
-    warnings = _command_warnings(selected=selected, outside_call_file=outside_call_file)
-    warnings.extend(outside_call_validation.get("warnings") or [])
-    warnings.extend(pharmcat_input.get("warnings") or [])
-    if command is None:
-        return _unavailable_result(
+    with run_directory(out_dir, dry_run=dry_run) as stage:
+        pharmcat_input = _prepare_pharmcat_input(
             agi_path=agi,
-            output_dir=out_dir,
+            out_dir=stage,
             base_filename=base,
+            dry_run=dry_run,
+        )
+        surfaced_pharmcat_input = _surface_pharmcat_input(pharmcat_input)
+        if not pharmcat_input.get("remediated") or not pharmcat_input.get("input_path"):
+            prep_status = str(pharmcat_input.get("status") or "active_genome_index_input_unavailable")
+            return {
+                **_base_result(status=prep_status, agi_path=agi, output_dir=out_dir, base_filename=base),
+                "input_preflight": input_preflight,
+                "pharmcat_input": surfaced_pharmcat_input,
+                "outside_call_validation": outside_call_validation,
+                "warnings": list(pharmcat_input.get("warnings") or []),
+            }
+        pharmcat_input_path = Path(pharmcat_input["input_path"])
+        command = _build_command(
             selected=selected,
+            pharmcat_input_path=pharmcat_input_path,
+            output_dir=stage,
+            base_filename=base,
             sample=sample,
             sample_file=sample_file,
             sample_metadata=sample_metadata,
-            input_preflight=input_preflight,
-            outside_call_validation=outside_call_validation,
-            pharmcat_input=surfaced_pharmcat_input,
+            outside_call_file=outside_call_file,
+            reporter_sources=reporter_sources,
+            research_mode=research_mode,
+            max_memory=max_memory,
+            max_concurrent_processes=max_concurrent_processes,
+            include_reporter_json=include_reporter_json,
+            include_calls_only_tsv=include_calls_only_tsv,
         )
+        warnings = _command_warnings(selected=selected, outside_call_file=outside_call_file)
+        warnings.extend(outside_call_validation.get("warnings") or [])
+        warnings.extend(pharmcat_input.get("warnings") or [])
+        if command is None:
+            return _unavailable_result(
+                agi_path=agi,
+                output_dir=out_dir,
+                base_filename=base,
+                selected=selected,
+                sample=sample,
+                sample_file=sample_file,
+                sample_metadata=sample_metadata,
+                input_preflight=input_preflight,
+                outside_call_validation=outside_call_validation,
+                pharmcat_input=surfaced_pharmcat_input,
+            )
 
-    command_redactions = {
-        pharmcat_input_path: "[derived_pharmcat_input]",
-        out_dir: "[hidden_output_dir]",
-    }
-    for private_value in (outside_call_file, sample_file, sample_metadata):
-        if private_value:
-            command_redactions[Path(private_value).expanduser()] = "[hidden_private_path]"
-    redacted_command = _redact_command(command, command_redactions)
-    if dry_run:
-        planned_artifacts = _unselected()
-        return {
-            **_base_result(status="planned", agi_path=agi, output_dir=out_dir, base_filename=base),
-            "summary": _pharmcat_run_summary([], planned_artifacts),
-            "input_preflight": input_preflight,
-            "pharmcat_input": surfaced_pharmcat_input,
-            "outside_call_validation": outside_call_validation,
-            "execution": {
-                "mode": selected["mode"],
-                "command": redacted_command,
-                "dry_run": True,
-                "timeout_seconds": int(timeout_seconds),
-                "version_probe": version,
-            },
-            "warnings": warnings,
-            "artifacts": planned_artifacts,
+        command_redactions = {
+            pharmcat_input_path: "[derived_pharmcat_input]",
+            stage: "[hidden_output_dir]",
         }
+        for private_value in (outside_call_file, sample_file, sample_metadata):
+            if private_value:
+                command_redactions[Path(private_value).expanduser()] = "[hidden_private_path]"
+        redacted_command = _redact_command(command, command_redactions)
+        if dry_run:
+            planned_artifacts = _unselected()
+            return {
+                **_base_result(status="planned", agi_path=agi, output_dir=out_dir, base_filename=base),
+                "summary": _pharmcat_run_summary([], planned_artifacts),
+                "input_preflight": input_preflight,
+                "pharmcat_input": surfaced_pharmcat_input,
+                "outside_call_validation": outside_call_validation,
+                "execution": {
+                    "mode": selected["mode"],
+                    "command": redacted_command,
+                    "dry_run": True,
+                    "timeout_seconds": int(timeout_seconds),
+                    "version_probe": version,
+                },
+                "warnings": warnings,
+                "artifacts": planned_artifacts,
+            }
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    previous = snapshot(out_dir, base)
-    timeout = max(1, min(int(timeout_seconds or 7200), 604800))
-    try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as exc:
-        return {
-            **_base_result(status="timeout", agi_path=agi, output_dir=out_dir, base_filename=base),
-            "input_preflight": input_preflight,
-            "pharmcat_input": surfaced_pharmcat_input,
-            "outside_call_validation": outside_call_validation,
-            "execution": {
-                "mode": selected["mode"],
-                "command": redacted_command,
-                "returncode": None,
-                "timeout_seconds": timeout,
-                "version_probe": version,
-                "stdout_tail": _tail(exc.stdout),
-                "stderr_tail": _tail(exc.stderr),
-            },
-            "artifacts": _unselected(),
-            "warnings": warnings,
-        }
+        timeout = max(1, min(int(timeout_seconds or 7200), 604800))
+        try:
+            completed = subprocess.run(
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return {
+                **_base_result(status="timeout", agi_path=agi, output_dir=out_dir, base_filename=base),
+                "input_preflight": input_preflight,
+                "pharmcat_input": surfaced_pharmcat_input,
+                "outside_call_validation": outside_call_validation,
+                "execution": {
+                    "mode": selected["mode"],
+                    "command": redacted_command,
+                    "returncode": None,
+                    "timeout_seconds": timeout,
+                    "version_probe": version,
+                    "stdout_tail": _tail(exc.stdout),
+                    "stderr_tail": _tail(exc.stderr),
+                },
+                "artifacts": _unselected(),
+                "warnings": warnings,
+            }
 
-    artifacts = _summarize_outputs(out_dir, base, previous=previous) if completed.returncode == 0 else _unselected()
+        artifacts = _unselected()
+        if completed.returncode == 0:
+            artifacts = _publish_outputs(stage, out_dir, base, input_preflight.get("header") or {}, sample)
     status = artifacts.get("selection_issue") or ("completed" if completed.returncode == 0 else "failed")
     if status == "completed" and not artifacts.get("file_count"):
         status = "missing_pharmcat_output"
@@ -347,6 +348,19 @@ def run_pharmcat(
         **evidence,
         "warnings": warnings,
     }
+
+
+def _publish_outputs(
+    stage: Path, folder: Path, base: str, header: JsonObject, sample: str | None,
+) -> JsonObject:
+    artifacts = _summarize_outputs(stage, base, sample=sample, header=header, hide_paths=False)
+    if not artifacts.get("file_count"):
+        return _hide_private_paths(artifacts)
+    try:
+        publish(stage, folder, base, artifacts["files"])
+    except (OSError, ValueError):
+        return _unselected("pharmcat_output_publication_failed")
+    return _hide_private_paths(artifacts)
 
 
 def _select_execution_mode(
@@ -689,6 +703,7 @@ def _surface_pharmcat_input(pharmcat_input: JsonObject) -> JsonObject:
     surfaced = dict(pharmcat_input)
     if surfaced.get("path_hidden"):
         surfaced["input_path"] = "[derived_pharmcat_input]"
+        surfaced.pop("manifest_path", None)
     return surfaced
 
 
