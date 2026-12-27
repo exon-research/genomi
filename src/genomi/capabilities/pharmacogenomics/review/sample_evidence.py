@@ -423,6 +423,7 @@ def _stored_sample_pgx_summaries(stored_research: JsonObject) -> list[JsonObject
         summaries.append(
             {
                 "store": record.get("store"),
+                "gene": record["target"].get("gene"),
                 "source": source.get("title"),
                 "source_url": source.get("url"),
                 "source_artifact": source.get("artifact"),
@@ -535,6 +536,7 @@ def _source_recommendation_summaries(
         summaries.append(
             {
                 "source": source.get("title") or "stored reviewed PGx research",
+                "gene": record["target"].get("gene"),
                 "evidence_class": finding.get("type") or "stored_reviewed_pgx_research",
                 "summary": finding.get("summary") or finding.get("text"),
                 "source_url": source.get("url"),

@@ -31,6 +31,11 @@ def _normalize_gene(value: str | None) -> str | None:
     return cleaned.upper() if cleaned else None
 
 
+def _gene_symbols(value: str | None) -> set[str]:
+    """A stored recommendation can name several comma-separated pharmacogenes."""
+    return {symbol for part in (value or "").split(",") if (symbol := _normalize_gene(part))}
+
+
 def _dedupe(values: list[str]) -> list[str]:
     seen = set()
     result = []

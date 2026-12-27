@@ -28,9 +28,9 @@ from .connection import (
     connect_evidence,
 )
 
-# Optional ordering for a capability querying its own target. Only the scope
-# and finding/source types of matching rows are needed to establish priority.
-ResearchPriority = Callable[[str, str | None, str | None], int]
+# A capability can exclude out-of-scope findings (None) or rank relevant
+# findings before the query limit, using only their indexed metadata.
+ResearchPriority = Callable[[str, str | None, str | None, str | None], int | None]
 
 
 def record_research_findings(
@@ -130,8 +130,10 @@ def query_research_findings(
         _ensure_schema(connection)
         order_by = "source_accessed_at desc, captured_at desc, source_title"
         if priority is not None:
-            connection.create_function("research_priority", 3, priority, deterministic=True)
-            order_by = "research_priority(research_scope, finding_type, source_type) desc, " + order_by
+            connection.create_function("research_priority", 4, priority, deterministic=True)
+            rank = "research_priority(research_scope, finding_type, source_type, gene)"
+            where += f" and {rank} is not null"
+            order_by = f"{rank} desc, " + order_by
         rows = [
             _public_research_record(dict(row))
             for row in connection.execute(
@@ -349,7 +351,12 @@ def _normalize_research_finding(
 ) -> dict[str, Any]:
     if not isinstance(item, dict):
         raise ValueError("each research finding must be an object")
-    target = _normalize_research_target(item.get("target") or item)
+    raw_target = item.get("target") or item
+    target = _normalize_research_target(raw_target)
+    # Drug findings are indexed by medication. Preserve any additional gene
+    # binding on the finding without changing that lookup key.
+    if target["target_type"] == "drug" and isinstance(raw_target.get("gene"), str):
+        target["gene"] = raw_target["gene"].strip().upper() or None
     source = item.get("source") or {}
     finding = item.get("finding") or {}
 
@@ -517,6 +524,8 @@ def _research_finding_id(record: dict[str, Any]) -> str:
         "source_url": record["source_url"],
         "finding_text": " ".join(record["finding_text"].split()),
     }
+    if record["target_type"] == "drug" and record.get("gene"):
+        identity["gene"] = record["gene"]
     if record["research_scope"] == "private":
         identity.update(scope="private", agi_id=record.get("research_agi_id"))
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()

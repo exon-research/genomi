@@ -37,7 +37,7 @@ class PGxMedicationReviewStoredSourcesTests(PGxMedicationReviewTestBase):
             record_reviewed_research(
                 private_db,
                 {
-                    "target": {"type": "drug", "drug": "clopidogrel"},
+                    "target": {"type": "drug", "drug": "clopidogrel", "gene": "CYP2C19"},
                     "source": {"title": "PharmCAT sample recommendation", "url": "https://pharmcat.clinpgx.org/", "type": "sample_pharmacogenomic_recommendation"},
                     "finding": {
                         "type": "pharmcat_sample_pgx_recommendation",
@@ -105,7 +105,7 @@ class PGxMedicationReviewStoredSourcesTests(PGxMedicationReviewTestBase):
             record_reviewed_research(
                 private_db,
                 {
-                    "target": {"type": "drug", "drug": "clopidogrel"},
+                    "target": {"type": "drug", "drug": "clopidogrel", "gene": "CYP2C19"},
                     "source": {
                         "title": "PharmCAT sample recommendation",
                         "url": "https://pharmcat.clinpgx.org/",

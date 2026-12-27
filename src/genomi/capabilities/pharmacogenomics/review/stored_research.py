@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+from functools import partial
 from pathlib import Path
 
 from ....evidence.store.research_scope import latest_findings
 from ...research import intent_research
-from ._common import JsonObject, _compact_selected_fields, _dedupe, _normalize_gene
+from ._common import JsonObject, _compact_selected_fields, _dedupe, _gene_symbols, _normalize_gene
 from .record_research import _record_research_payload_role
 
 
@@ -13,8 +14,15 @@ def _review_priority(record: JsonObject) -> int:
     return int(_record_research_payload_role(record) != "context_only")
 
 
-def _finding_priority(scope: str, finding_type: str | None, source_type: str | None) -> int:
-    return _review_priority({"store": scope, "finding": {"type": finding_type}, "source": {"type": source_type}})
+def _finding_priority(
+    scope: str, finding_type: str | None, source_type: str | None, gene: str | None, *, selected_gene: str | None,
+) -> int | None:
+    role = _record_research_payload_role({"store": scope, "finding": {"type": finding_type}, "source": {"type": source_type}})
+    # A drug-only guideline still describes the drug. A sample finding
+    # needs a reported gene binding to support a gene-specific review.
+    if selected_gene and (gene or role == "sample_pgx_evidence") and selected_gene not in _gene_symbols(gene):
+        return None
+    return int(role != "context_only")
 
 
 def _stored_research_context(
@@ -49,6 +57,7 @@ def _stored_research_context(
     # Fetch one extra authorized row so an exact fit can be distinguished
     # from an incomplete review. Each query orders useful records first.
     capacity = max(1, min(limit, 25))
+    priority = partial(_finding_priority, selected_gene=_normalize_gene(gene))
     for store in stores:
         for target in targets:
             query = {"store": store["scope"], **target}
@@ -61,7 +70,7 @@ def _stored_research_context(
                     topic=target.get("topic"),
                     genome_build=target.get("genome_build") or genome_build,
                     limit=capacity + 1,
-                    priority=_finding_priority,
+                    priority=priority,
                     research_agi_id=research_agi_id if store["scope"] == "private" else None,
                     scope="shared" if public_only or store["scope"] == "shared" else None,
                 )

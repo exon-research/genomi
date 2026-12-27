@@ -16,12 +16,10 @@ from ....evidence.candidate_evidence import (
     lane,
 )
 from ....evidence.task_profiles import PGX_MEDICATION_REVIEW
-from ._common import JsonObject, _clean, _compact_text, _normalize_gene, _normalize_rsid
+from ._common import JsonObject, _clean, _compact_text, _gene_symbols, _normalize_gene, _normalize_rsid
 from .gene_determination import row_gene_determination
 
 MEDICATION_REVIEW_MATRIX_POLICY_ID = "pgx_medication_review_matrix_v1"
-
-_PUBLIC_SOURCE_IDS = {"clinpgx", "pgxdb", "fda_pgx"}
 
 
 def build_medication_review_matrix(
@@ -117,33 +115,28 @@ def _row_from_evidence_item(
         target.get("gene")
         or target.get("gene_or_biomarker")
         or _gene_from_called_star_alleles(finding.get("called_star_alleles"))
-        or query.get("gene")
     )
-    rsid = _normalize_rsid(target.get("rsid") or query.get("rsid"))
+    rsid = _normalize_rsid(target.get("rsid"))
     variant_or_haplotype = _clean(target.get("variant_or_haplotype")) or _clean(rsid)
     diplotype = _clean(finding.get("possible_diplotype") or finding.get("known_diplotype"))
     phenotype = _clean(finding.get("predicted_phenotype") or finding.get("known_phenotype"))
     activity_score = finding.get("activity_score") or finding.get("known_activity_score")
     recommendation_text = _recommendation_text(finding)
     sample_evidence_matches = _matching_sample_evidence_matches(
-        row_type=row_type,
+        sample_row=evidence_role == "sample_pgx_evidence",
         gene=gene,
         rsid=rsid,
         evidence_id=evidence_id,
         evidence_items=evidence_items,
     )
     sample_evidence_ids = _sample_evidence_ids(sample_evidence_matches)
-    source_evidence_ids = _source_evidence_ids(
-        row_type=row_type,
-        evidence_id=evidence_id,
-        source_id=source_id,
-    )
+    source_evidence_ids = [evidence_id] if evidence_id and evidence_role == "medication_source_evidence" else []
     stored_research_evidence_ids = [evidence_id] if source_id == "stored_research" and evidence_id else []
     user_supplied_evidence_ids = [evidence_id] if source_id == "user_provided" and evidence_id else []
     sample_relevance = _sample_relevance(
         row_type=row_type,
         source_id=source_id,
-        evidence_class=evidence_class,
+        evidence_role=evidence_role,
         sample_context_requested=sample_context_requested,
         sample_evidence_matches=sample_evidence_matches,
         gene=gene,
@@ -215,15 +208,16 @@ def _row_type(*, evidence_class: str, evidence_role: str, target: JsonObject, fi
 
 def _matching_sample_evidence_matches(
     *,
-    row_type: str,
+    sample_row: bool,
     gene: str | None,
     rsid: str | None,
     evidence_id: str,
     evidence_items: list[JsonObject],
 ) -> list[JsonObject]:
-    if row_type == "sample_only":
+    if sample_row:
         return [{"evidence_id": evidence_id, "match_basis": "sample_row"}] if evidence_id else []
     matches: list[JsonObject] = []
+    genes = _gene_symbols(gene)
     for item in evidence_items:
         if str(item.get("evidence_role") or "") != "sample_pgx_evidence":
             continue
@@ -236,7 +230,7 @@ def _matching_sample_evidence_matches(
             continue
         if rsid and item_rsid == rsid:
             matches.append({"evidence_id": sample_id, "match_basis": "exact_rsid"})
-        elif gene and item_gene == gene:
+        elif genes and genes.intersection(_gene_symbols(item_gene)):
             matches.append({"evidence_id": sample_id, "match_basis": "gene_or_marker"})
     return _dedupe_sample_evidence_matches(matches)
 
@@ -258,12 +252,6 @@ def _dedupe_sample_evidence_matches(matches: list[JsonObject]) -> list[JsonObjec
     return sorted(by_id.values(), key=lambda item: str(item.get("evidence_id") or ""))
 
 
-def _source_evidence_ids(*, row_type: str, evidence_id: str, source_id: str) -> list[str]:
-    if row_type == "sample_only" and source_id != "stored_research":
-        return []
-    return [evidence_id] if evidence_id and source_id in _PUBLIC_SOURCE_IDS | {"stored_research"} else []
-
-
 def _source_counts(source_id: str) -> JsonObject:
     counts = {"ClinPGx": 0, "PGxDB": 0, "FDA": 0, "stored_research": 0}
     if source_id == "clinpgx":
@@ -281,7 +269,7 @@ def _sample_relevance(
     *,
     row_type: str,
     source_id: str,
-    evidence_class: str,
+    evidence_role: str,
     sample_context_requested: bool,
     sample_evidence_matches: list[JsonObject],
     gene: str | None,
@@ -291,7 +279,7 @@ def _sample_relevance(
     sample_evidence_ids = _sample_evidence_ids(sample_evidence_matches)
     if source_id == "user_provided":
         state = "user_supplied_pgx"
-    elif source_id == "stored_research" and evidence_class.startswith("pharmcat_sample_pgx"):
+    elif source_id == "stored_research" and evidence_role == "sample_pgx_evidence":
         state = "stored_private_review"
     elif row_type == "sample_only":
         state = "sample_target_observed"
@@ -313,13 +301,11 @@ def _sample_relevance(
 
 def _row_readiness(*, row_type: str, sample_relevance: JsonObject, source_evidence_ids: list[str]) -> str:
     state = str(sample_relevance.get("state") or "")
-    if state in {"sample_target_observed", "sample_marker_observed", "stored_private_review"} and source_evidence_ids:
-        return _env.NEEDS_CLINICAL_CONFIRMATION
-    if state == "user_supplied_pgx" and source_evidence_ids:
-        return _env.NEEDS_CLINICAL_CONFIRMATION
     if source_evidence_ids:
+        if state in {"sample_target_observed", "sample_marker_observed"}:
+            return _env.NEEDS_CLINICAL_CONFIRMATION
         return _env.SCOPED_ANSWER_ONLY
-    if row_type in {"sample_only", "drug_gene_diplotype", "drug_gene_phenotype"}:
+    if state == "stored_private_review" or row_type in {"sample_only", "drug_gene_diplotype", "drug_gene_phenotype"}:
         return _env.CANNOT_ANSWER_YET
     return _env.SCOPED_ANSWER_ONLY
 
@@ -421,7 +407,7 @@ def _candidate_row_from_medication_row(row: JsonObject) -> JsonObject:
     sample_state = str((row.get("sample_relevance") or {}).get("state") or "")
     has_source = bool(row.get("source_evidence_ids"))
     has_sample = bool(row.get("sample_evidence_ids") or row.get("user_supplied_evidence_ids") or row.get("stored_research_evidence_ids"))
-    if has_source and sample_state in {"sample_target_observed", "sample_marker_observed", "stored_private_review", "user_supplied_pgx"}:
+    if has_source and sample_state in {"sample_target_observed", "sample_marker_observed"}:
         best_lane = DIRECT_SOURCE_MATCH
         score = 0.9
     elif has_source:
