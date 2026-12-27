@@ -31,6 +31,10 @@ def _observation(
     )
     if rec.pos < 1 or not rec.ref or rec.ref == "." or not rec.alt:
         raise ValueError("Expected placed VCF observations with REF and ALT fields.")
+    if not rec.format or not rec.sample:
+        raise ValueError(
+            "Expected nonempty VCF FORMAT and selected sample fields. Use '.' for missing data."
+        )
     sample = parse_sample(rec.format, rec.sample)
     gt = sample.get("GT")
     stop, kind, _ = rec.observed_span(gt, include_literal_ref=True)

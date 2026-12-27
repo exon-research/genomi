@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from .observations import called_indices, is_non_ref_placeholder, normalize_allele, normalize_alt, vcf_call
-from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
+from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .sample_fields import allele_cardinality, parse_sample, sample_metrics
 
 VCF_COLUMNS = [
@@ -129,6 +129,12 @@ class VcfRecord:
             ) else None
             # Variant joins still compare padded alleles at zero copies.
             end = block or self.pos + (len(self.ref) - 1 if include_literal_ref else 0)
+        elif kind == RECORD_KIND_NO_CALL and "," in self.alt and "LEN" in self.format and any(
+            is_non_ref_placeholder(a) for a in self.alts
+        ):
+            # The sample-specific span can also delimit a missing observation.
+            # Never infer a genotype from the length of the block.
+            end = self._block_end() or end
         elif kind == RECORD_KIND_VARIANT_CALL and "," in self.alt and "<" in self.alt:
             # END can be the maximum across ALT alleles or samples. A called
             # SNV must not inherit a neighboring uncalled deletion's span.

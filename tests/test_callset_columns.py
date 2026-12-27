@@ -163,3 +163,75 @@ def test_partial_joins_release_files_when_the_context_closes(tmp_path, monkeypat
         assert all(list(join) == [] for join in pending)
         assert len(list(panel.join_sites(sites))) == 2
     assert opened[-1].closed
+
+
+@pytest.mark.parametrize("placeholder", ["<*>", "<NON_REF>"])
+def test_short_reference_block_does_not_cover_a_neighboring_allele(
+    tmp_path, placeholder
+):
+    path = indexed(
+        tmp_path,
+        "joint",
+        [f"1 10 . AC AT,{placeholder} . PASS END=11 GT:LEN 0/0:1 1/1:. 0/0:2"],
+        names=("short", "variant", "long"),
+    )
+    samples = {n: n for n in ("short", "variant", "long")}
+    with Callsets(
+        dict.fromkeys(samples, path), genome_build="GRCh38", samples=samples
+    ) as calls:
+        full = list(calls.iter_alleles(trim=True))
+        assert full == list(calls.iter_alleles(1, 11, 11, trim=True))
+        assert [(r["pos"], r["ref"], r["alt"]) for r in full] == [(11, "C", "T")]
+        for row in (full[0], next(calls.iter_alleles())):
+            assert [
+                [r["copies"] for r in g["records"]] for g in row["samples"].values()
+            ] == [[], [2], [0]]
+        point = calls.query(1, 11, ref="C", alt="T")
+        assert point["short"]["records"] == []
+        joined = calls.query(1, 10, ref="AC", alt="AT")
+        short = joined["short"]["records"][0]
+        assert (short["end"], short["genotype"], short["allele_links"]) == (
+            10,
+            "0/0",
+            [],
+        )
+        assert joined["long"]["records"][0]["allele_links"][0]["copies"] == 0
+
+
+@pytest.mark.parametrize("fields", ["\t0/1\t0/0", "GT\t\t0/0"])
+def test_empty_column_is_not_a_missing_genotype(tmp_path, fields):
+    path = tmp_path / "empty.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.3\n##reference=GRCh38\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n"
+        f"1\t10\t.\tC\tG\t.\tPASS\t.\t{fields}\n"
+    )
+    vcf = pysam.tabix_index(str(path), preset="vcf")
+    with Callsets(
+        {"a": vcf, "b": vcf}, samples={"a": "A", "b": "B"}, genome_build="GRCh38"
+    ) as panel:
+        with pytest.raises(ValueError, match="nonempty"):
+            panel.query("1", 10)
+        with pytest.raises(ValueError, match="nonempty"):
+            list(panel.join_sites([{"chrom": "1", "pos": 10}]))
+        with pytest.raises(ValueError, match="nonempty"):
+            list(panel.iter_alleles())
+
+
+@pytest.mark.parametrize("alt", ["<*>", "<NON_REF>", "G,<NON_REF>", "G,<*>"])
+def test_missing_call_with_explicit_length_keeps_its_own_span(tmp_path, alt):
+    path = indexed(
+        tmp_path,
+        "mixed",
+        [f"1 10 . T {alt} . PASS END=60 GT:LEN ./.:2 0/0:51"],
+        names=("missing", "other"),
+    )
+    samples = {n: n for n in ("missing", "other")}
+    with Callsets(
+        dict.fromkeys(samples, path), samples=samples, genome_build="GRCh38"
+    ) as calls:
+        record = calls.query("1", 11)["missing"]["records"][0]
+        assert record["end"] == 11 and record["allele_counts"] is None
+        row = next(calls.join_sites([{"chrom": "1", "pos": 12}]))
+        assert row["samples"]["missing"]["records"] == []
+        assert row["samples"]["other"]["records"][0]["end"] == 60

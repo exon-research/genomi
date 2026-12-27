@@ -8,7 +8,7 @@ from itertools import combinations
 from operator import itemgetter
 from typing import Any
 
-from .site_join import compatible_references, literal_alleles
+from .site_join import compatible_references, observed_alleles
 from .tabix_calls import TabixCalls
 
 Record = dict[str, Any]
@@ -37,9 +37,7 @@ def _groups(streams, start: int, end: int, trim: bool) -> Iterator[tuple[Key, Ma
         while queue and queue[0][0] < pos:
             key = heapq.heappop(queue)
             yield key, pending.pop(key)
-        for ix, _, key in literal_alleles(
-            pos, row["ref"].upper(), row["alts"], trim=trim
-        ):
+        for ix, _, key in observed_alleles(row, trim=trim):
             if not start <= key[0] <= end:
                 continue
             if key not in pending:

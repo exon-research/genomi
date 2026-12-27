@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from ..coordinates import trim_allele
 from .interval_mask import read_mask
+from .observations import is_non_ref_placeholder
+from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
 from .record_queries import MAX_RECORDS, record_group
 from .site_table import Site, SiteTable
 
@@ -29,6 +31,21 @@ def literal_alleles(pos: int, ref: str, alts: list[str], *, trim: bool = True):
         yield i, allele, (trim_allele(*allele) or allele) if trim else allele
 
 
+def observed_alleles(row: JsonObject, *, trim: bool = True):
+    """Do not attribute a neighboring sample's ALT beyond a declared reference run."""
+    pos, ref = row["pos"], (row["ref"] or "").upper()
+    limited = (
+        row["end"] < pos + len(ref) - 1
+        and row["record_kind"] in (RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_NO_CALL)
+        and row["sample"].get("LEN") not in (None, "", ".")
+        and any(is_non_ref_placeholder(a) for a in row["alts"])
+    )
+    for index, original, key in literal_alleles(pos, ref, row["alts"], trim=trim or limited):
+        if limited and key[0] + len(key[1]) - 1 > row["end"]:
+            continue
+        yield index, original, key if trim else original
+
+
 def compatible_references(left: int, ref1: str, right: int, ref2: str) -> bool:
     """Two overlapping REF alleles must agree at every shared position."""
     lo, hi = max(left, right), min(left + len(ref1), right + len(ref2))
@@ -44,7 +61,7 @@ def allele_links(site: Site, row: JsonObject) -> list[JsonObject]:
     targets = list(literal_alleles(left, ref1, site.alt.split(",")))
     counts = row["allele_counts"]
     links = []
-    for j, sample, key in literal_alleles(right, ref2, row["alts"]):
+    for j, sample, key in observed_alleles(row):
         for i, original, trimmed in targets:
             if key == trimmed:
                 links.append({
