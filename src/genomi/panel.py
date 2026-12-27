@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from numbers import Integral
 from pathlib import Path
 from typing import Any, Self
@@ -11,6 +11,7 @@ from weakref import WeakSet
 
 from .active_genome_index.genotype_matrix import GenotypeBatch, genotype_batch
 from .active_genome_index.indexed_vcf import IndexedVCF
+from .active_genome_index.panel_arrays import panel_arrays
 from .runtime.liftover import normalize_build
 from .tables import File
 
@@ -71,7 +72,7 @@ def _records(
 
 
 class GenotypePanel:
-    """Stream NumPy GT, dosage and phase matrices for all or selected samples of an indexed VCF.
+    """Read genotype, phase and dosage matrices in batches or as temporary NumPy files.
 
     with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
         for batch in panel.batches("1", 10, 4000):
@@ -209,6 +210,49 @@ class GenotypePanel:
                 stream.close()
                 self._streams.discard(stream)
         reader.check()
+
+    @contextmanager
+    def arrays(
+        self,
+        chrom: str | int | None = None,
+        start: int = 1,
+        end: int | None = None,
+        *,
+        workspace: File,
+        max_bytes: int = 1 << 30,
+        batch_size: int = 512,
+    ) -> Iterator[Path]:
+        """Share temporary NumPy genotype, phase and ALT dosage files with local analysis code.
+
+        Use within a GenotypePanel context. Two scans select the same rows as
+        batches(), padding across batches and contigs to the widest observed GT.
+        The chosen workspace must be a private local directory. Its temporary
+        subdirectory is removed on context exit. Finish reading before leaving.
+
+        with panel.arrays("1", 100, 5000, workspace=work) as folder:
+            copies = np.load(folder / "dosage.npy", mmap_mode="r")
+
+        dosage rows correspond to alleles.tsv, one row per original ALT.
+        gt, phase and called rows correspond to records.tsv, including records
+        without an ALT. Columns match samples.tsv. Check format.tsv for extra
+        FORMAT fields including FT and PS. See manifest.json for dimensions,
+        missing data, checksums and scope. No filters applied. Use batches()
+        instead when the selected data would exceed max_bytes (default 1 GiB).
+        """
+        start, stop = _region(chrom, start, end)
+        selection = {
+            "genome_build": self.genome_build,
+            "header_build": self.header_build,
+            "chrom": None if chrom is None else str(chrom),
+            "start": start,
+            "end": stop if end is not None else None,
+        }
+
+        def scan():
+            return self.batches(chrom, start, end, batch_size=batch_size)
+
+        with panel_arrays(scan, self.samples, workspace, max_bytes, selection) as path:
+            yield path
 
     def _scan(self, reader: IndexedVCF, name: str, start: int, stop: int, size: int):
         samples = self.samples

@@ -1,6 +1,6 @@
 """Genomi for local genome analysis.
 
-GenotypePanel streams NumPy matrices from a multi-sample VCF.
+GenotypePanel streams multi-sample VCFs or shares temporary NumPy arrays.
 Callsets compares indexed VCFs and BED masks directly in Python. GenomeTables
 joins sites and exports annotation and score evidence for one approved genome.
 """
