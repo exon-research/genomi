@@ -29,7 +29,7 @@ from .helpers import (
 
 
 class IncompleteClinVarRelease(ValueError):
-    """The installed library cannot be used as a full public release."""
+    """The ClinVar source cannot be used as a full public release."""
 
 
 # Store the full INFO payload once in independently readable blocks. Exact
@@ -56,8 +56,8 @@ create table info_blocks(id integer primary key, payload blob not null);
 """
 
 
-def _public_records(source: Path) -> Iterator[list[str]]:
-    """An installed ClinVar reference contains sites only. Reject partial rows and sample columns."""
+def iter_clinvar_sites(source: Path) -> Iterator[list[str]]:
+    """Every ClinVar reference must contain sites only. Reject partial rows and sample columns."""
     opener = gzip.open if source.suffix == ".gz" else open
     with opener(source, "rt", encoding="utf-8") as handle:
         header = False
@@ -143,7 +143,7 @@ def build_index(path: Path, source: Path, build: str, digest: str) -> None:
             rsid_links.clear()
             block.clear()
 
-        for chrom, pos, variant_id, ref, alts, _, _, raw in _public_records(source):
+        for chrom, pos, variant_id, ref, alts, _, _, raw in iter_clinvar_sites(source):
             scanned += 1
             ref = normalize_allele(ref)
             info = parse_info(raw)

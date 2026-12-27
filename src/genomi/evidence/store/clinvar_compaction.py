@@ -16,7 +16,7 @@ from .clinvar_index import index_metadata, install_index_views
 from .connection import _drop_linked_shared_views, _ensure_schema, _schema_is_current, _upsert_metadata, connect_evidence
 
 _IMPORT_KEYS = (
-    "clinvar_source", "clinvar_source_header", "clinvar_source_version",
+    "clinvar_source", "clinvar_source_sha256", "clinvar_source_header", "clinvar_source_version",
     "clinvar_genome_build", "clinvar_max_records", "clinvar_normalized_sequences",
     "clinvar_gene_index", "clinvar_rsid_index",
 )

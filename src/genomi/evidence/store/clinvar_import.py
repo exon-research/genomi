@@ -7,10 +7,12 @@ from typing import Any
 from ...active_genome_index.observations import normalize_allele
 from ...active_genome_index.vcf import parse_info
 from ...runtime.external import file_metadata, utc_now
+from ...runtime.file_digests import fingerprint
 from ...runtime.libraries.transforms import file_lock
+from ...runtime.paths import vcf_content_hash
 
 from .clinvar_binding import BINDING_KEY
-from .clinvar_index import read_clinvar_header
+from .clinvar_index import IncompleteClinVarRelease, iter_clinvar_sites, read_clinvar_header
 from .constants import (
     CLINVAR_GENE_INDEX_RULE_SET_VERSION,
     CLINVAR_RSID_INDEX_RULE_SET_VERSION,
@@ -18,7 +20,6 @@ from .constants import (
 from .helpers import (
     _clinvar_raw_info_rsids,
     _gene_symbols,
-    _iter_vcf_records,
     _none_if_dot,
     _string_value,
 )
@@ -50,6 +51,12 @@ def import_clinvar_vcf(
     max_records: int | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
+    """Import an eight-column, sites-only ClinVar VCF or VCF.gz.
+
+    The stored release identifies the original file bytes, including gzip
+    encoding. Supply force=True to replace an existing import. A failed
+    replacement leaves the previous release intact.
+    """
     evidence_db = Path(evidence_db)
     with _clinvar_materialization_lock(evidence_db):
         return _import_clinvar_vcf_unlocked(
@@ -73,12 +80,22 @@ def _import_clinvar_vcf_unlocked(
 ) -> dict[str, Any]:
     clinvar_vcf = Path(clinvar_vcf)
     evidence_db = Path(evidence_db)
-    if not clinvar_vcf.exists():
-        raise FileNotFoundError(clinvar_vcf)
+    source = clinvar_vcf.resolve(strict=True)
+    before = fingerprint(source)
+    digest = vcf_content_hash(source)
+    if not digest:
+        raise IncompleteClinVarRelease("Cannot verify ClinVar source bytes")
+
+    def require_unchanged_source() -> None:
+        # vcf_content_hash only reuses a digest once timestamps have settled.
+        # An in-place rewrite can preserve every stat field within a clock tick.
+        if vcf_content_hash(clinvar_vcf) != digest or clinvar_vcf.resolve() != source or fingerprint(source) != before:
+            raise IncompleteClinVarRelease("ClinVar source changed during import")
+
     evidence_db.parent.mkdir(parents=True, exist_ok=True)
 
     imported_at = utc_now()
-    header_metadata = read_clinvar_header(clinvar_vcf, genome_build)
+    header_metadata = read_clinvar_header(source, genome_build)
     effective_source_version = source_version or header_metadata.get("fileDate") or header_metadata.get("source")
     inserted = 0
     scanned = 0
@@ -94,9 +111,11 @@ def _import_clinvar_vcf_unlocked(
                 genome_build,
                 effective_source_version,
                 max_records,
+                source_sha256=digest,
             )
             if cached is not None:
                 connection.execute("delete from main.metadata where key = ?", (BINDING_KEY,))
+                require_unchanged_source()
                 return cached
             existing_records = connection.execute("select count(*) as records from clinvar_variants").fetchone()["records"]
             if existing_records:
@@ -112,6 +131,7 @@ def _import_clinvar_vcf_unlocked(
 
         connection.execute("delete from main.metadata where key = ?", (BINDING_KEY,))
         _upsert_metadata(connection, "clinvar_source", file_metadata(clinvar_vcf))
+        _upsert_metadata(connection, "clinvar_source_sha256", digest)
         _upsert_metadata(connection, "clinvar_source_header", header_metadata)
         _upsert_metadata(connection, "clinvar_source_version", effective_source_version)
         _upsert_metadata(connection, "clinvar_genome_build", genome_build)
@@ -123,21 +143,20 @@ def _import_clinvar_vcf_unlocked(
         connection.execute("drop index if exists main.clinvar_variant_idx")
         connection.execute("drop index if exists main.clinvar_id_idx")
         batch: list[tuple[Any, ...]] = []
-        for record in _iter_vcf_records(clinvar_vcf):
+        for chrom, position, variant_id, reference, alts, _, _, raw in iter_clinvar_sites(source):
             scanned += 1
-            info = parse_info(record["info"])
+            info = parse_info(raw)
             raw_info = json.dumps(info)
-            chrom = record["chrom"]
-            pos = int(record["pos"])
-            ref = normalize_allele(record["ref"])
-            clinvar_id = _none_if_dot(record["id"])
+            pos = int(position)
+            ref = normalize_allele(reference)
+            clinvar_id = _none_if_dot(variant_id)
             allele_id = _string_value(info.get("ALLELEID"))
             clnsig = _string_value(info.get("CLNSIG"))
             clnrevstat = _string_value(info.get("CLNREVSTAT"))
             clndn = _string_value(info.get("CLNDN"))
             geneinfo = _string_value(info.get("GENEINFO"))
             clnhgvs = _string_value(info.get("CLNHGVS"))
-            for alt in record["alt"].split(","):
+            for alt in alts.split(","):
                 batch.append(
                     (
                         chrom,
@@ -166,6 +185,8 @@ def _import_clinvar_vcf_unlocked(
                 break
         if batch:
             _insert_clinvar_batch(connection, batch)
+        if not inserted:
+            raise IncompleteClinVarRelease("The ClinVar VCF contains no alleles")
         # Rebuild indexes now that all rows are present — one B-tree sort pass
         # is far cheaper than per-row maintenance across 4M+ inserts.
         connection.execute(
@@ -175,6 +196,7 @@ def _import_clinvar_vcf_unlocked(
         connection.execute(
             "create index if not exists clinvar_id_idx on clinvar_variants(clinvar_id)"
         )
+        require_unchanged_source()
         connection.commit()
         _checkpoint_truncate_wal(connection)
 

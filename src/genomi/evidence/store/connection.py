@@ -540,12 +540,16 @@ def _clinvar_import_cache(
     genome_build: str,
     source_version: str | None,
     max_records: int | None,
+    *,
+    source_sha256: str,
 ) -> dict[str, Any] | None:
     metadata = {
         row["key"]: json.loads(row["value"])
         for row in connection.execute("select key, value from metadata where key like 'clinvar_%'")
     }
     if not metadata:
+        return None
+    if metadata.get("clinvar_source_sha256") != source_sha256:
         return None
     if metadata.get("clinvar_source") != file_metadata(clinvar_vcf):
         return None
