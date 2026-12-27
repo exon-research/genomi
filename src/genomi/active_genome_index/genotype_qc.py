@@ -13,6 +13,7 @@ from ..runtime.handoff import evidence_context
 from ..runtime.paths import run_output_path, sample_slug_from_vcf
 from ..runtime.static_dependencies import _infer_genome_build_from_header, resolve_genome_build
 from . import genotype_support
+from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .event_masks import EventMasks
 from .identity import read_agi_snapshot_identity, source_content_sha256
 from .read_scope import check_registered_file
@@ -226,7 +227,8 @@ def assess_alleles_from_agi(
     if extra_payload and extra_payload.get("agi_intake_source_path"):
         inputs.append(Path(extra_payload["agi_intake_source_path"]))
     before = [fingerprint(path.resolve(strict=True)) for path in inputs]
-    effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
+    with connect_active_genome_index_existing(agi_path) as connection:
+        effective_build, bounds = read_agi_bounds(connection, genome_build, default_build="GRCh38")
     reader = open_reader(agi_path, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=effective_build)
     reader.ensure_ready()
     if not single:
@@ -240,6 +242,7 @@ def assess_alleles_from_agi(
     rows = genotype_support.observations(
         reader,
         alleles,
+        bounds=bounds,
         reference_fasta=reference_fasta,
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
@@ -269,6 +272,8 @@ def assess_alleles_from_agi(
     check_registered_file(agi_path)
     genotype_support.record(db_path, shared, rows, sample_input_ids)
     payload = {**shared, **(rows[0] if single else {"results": rows})}
+    if not single and all(row.get("coverage_state") == "out_of_scope_for_input" for row in rows):
+        payload["coverage_state"] = "out_of_scope_for_input"
     if output is not None:
         _write_json(Path(output), payload)
         payload["output"] = str(output)
@@ -322,7 +327,6 @@ def assess_region_callability_from_agi(
     """Classify whether a region can support reference/absence claims from an AGI."""
 
     agi_path = Path(agi_path)
-    effective_build = _resolve_genome_build_from_agi_path(agi_path, genome_build)
     chrom, start, end = parse_region(region)
     if limit < 1 or not 0 < min_covered_fraction <= 1 or min_depth < 0 or min_genotype_quality < 0:
         raise ValueError("Expected positive limit, nonnegative thresholds and coverage fraction in (0, 1]")
@@ -330,6 +334,7 @@ def assess_region_callability_from_agi(
     # A regional read needs only the indexed presence of reference blocks.
     # Full-table genotype and filter histograms belong to whole-callset QC.
     with connect_active_genome_index_existing(agi_path) as connection:
+        effective_build, bounds = read_agi_bounds(connection, genome_build, default_build="GRCh38")
         has_reference_blocks = callset_scope(connection) == SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS
         masks = tuple(EventMasks(connection).intersect(chrom, start, end))
     callability = _classify_callability(
@@ -337,6 +342,7 @@ def assess_region_callability_from_agi(
         start,
         end,
         has_reference_blocks=has_reference_blocks, masks=masks,
+        exclusion=evidence_exclusion(bounds, chrom, start, end, records),
         min_depth=min_depth,
         min_genotype_quality=min_genotype_quality,
         min_covered_fraction=min_covered_fraction,
@@ -473,11 +479,6 @@ def _scan_record_profile(connection: Any, limit: int) -> dict[str, Any]:
     }
 
 
-def _resolve_genome_build_from_agi_path(agi_path: Path, requested: str | None) -> str:
-    with connect_active_genome_index_existing(agi_path) as connection:
-        return _resolve_genome_build_from_agi_header(read_header_from_active_genome_index(connection), requested)
-
-
 def _resolve_genome_build_from_agi_header(header: Any, requested: str | None) -> str:
     requested_normalized = (requested or "auto").strip()
     if requested_normalized.lower() not in {"", "auto"}:
@@ -518,6 +519,7 @@ def _classify_callability(
     end: int,
     *,
     has_reference_blocks: bool,
+    exclusion: str | None,
     masks: tuple[tuple[int, int, str], ...],
     min_depth: int,
     min_genotype_quality: int,
@@ -526,8 +528,8 @@ def _classify_callability(
 ) -> dict[str, Any]:
     requested_bases = end - start + 1
     issues: set[str] = set()
-    if not has_reference_blocks:
-        status = "unknown_no_reference_blocks"
+    if exclusion or not has_reference_blocks:
+        status = "out_of_scope_for_input" if exclusion else "unknown_no_reference_blocks"
         segments: list[dict[str, int]] = []
         covered_bases = 0
     elif truncated:
@@ -556,6 +558,7 @@ def _classify_callability(
     can_support = status == "callable" and covered_bases == requested_bases
     return {
         "callability_status": status,
+        **({"coverage_state": status, "reason": exclusion} if exclusion else {}),
         **({"quality_issues": sorted(issues)} if issues else {}),
         "requested_bases": requested_bases,
         "covered_bases": covered_bases,

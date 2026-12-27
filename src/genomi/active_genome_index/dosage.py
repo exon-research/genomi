@@ -6,7 +6,9 @@ import sqlite3
 from typing import Any
 
 from ..coordinates import chromosome_aliases, chromosome_key
+from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
+from .coordinate_build import ContigBounds
 from .event_masks import CONFLICT, EventMasks
 from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
@@ -35,10 +37,13 @@ def dosage_for_variants(
     connection: sqlite3.Connection,
     variants: list[JsonObject],
     *,
+    bounds: ContigBounds | None = None,
     skip_ambiguous_palindromic: bool = True,
     reference: PrimaryReference | None = None,
 ) -> list[JsonObject]:
     """Preserve panel order and repetitions while bounding transient locus lookups."""
+    if bounds is None:
+        _, bounds = read_agi_bounds(connection)
     masks = EventMasks(connection)
     results: list[JsonObject] = [{}] * len(variants)
 
@@ -46,7 +51,7 @@ def dosage_for_variants(
         for start in range(0, len(indices), 32768):
             group = indices[start:start + 32768]
             batch = _batch(
-                connection, [variants[i] for i in group], masks,
+                connection, [variants[i] for i in group], masks, bounds,
                 skip_ambiguous_palindromic, bases,
             )
             for i, result in zip(group, batch, strict=True):
@@ -67,7 +72,7 @@ def dosage_for_variants(
 
 
 def _batch(
-    connection: sqlite3.Connection, variants: list[JsonObject], masks: EventMasks,
+    connection: sqlite3.Connection, variants: list[JsonObject], masks: EventMasks, bounds: ContigBounds,
     skip_ambiguous_palindromic: bool, bases: bytearray | None,
 ) -> list[JsonObject]:
     results: list[JsonObject | None] = [None] * len(variants)
@@ -117,6 +122,9 @@ def _batch(
                 seen_records.add(dedupe)
                 candidate_records.append(record)
         end = pos + max(1, len(variant.get("reference_allele") or "")) - 1
+        if reason := evidence_exclusion(bounds, str(variant["chrom"]), pos, end, candidate_records):
+            results[i] = _excluded(variant, reason, record=candidate_records[0] if len(candidate_records) == 1 else None)
+            continue
         mask = masks.reason(str(variant["chrom"]), pos, end)
         if mask:
             no_call = next((r for r in candidate_records if r["record_kind"] in (

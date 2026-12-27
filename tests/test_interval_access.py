@@ -20,17 +20,18 @@ def test_region_and_panel_boundaries(tmp_path, deferred):
         start = random.randrange(1, 2_000_000)
         intervals.append((start, start + random.randrange(1, 200_000)))
     intervals.sort()
+    # Exercise the root bin with synthetic contigs that admit 600 Mb spans.
     rows = [
-        f"chr1 {lo} rs{i} A <DEL> . PASS END={hi} GT:DP:GQ 0/1:24:70"
+        f"chrUn_a {lo} rs{i} A <DEL> . PASS END={hi} GT:DP:GQ 0/1:24:70"
         for i, (lo, hi) in enumerate(intervals)
     ]
-    rows.append("chr2 1 . A <NON_REF> . PASS END=600000000 GT:DP:GQ 0/0:24:70")
+    rows.append("chrUn_b 1 . A <NON_REF> . PASS END=600000000 GT:DP:GQ 0/0:24:70")
     reader = build(tmp_path, *rows, deferred=deferred)
     positions = [1, 600_000_000, 600_000_001, 600_000_010]
     for start, end in intervals[::7]:
         positions.extend([start, end, end + 1])
     windows = [
-        (random.choice(["1", "chr1"]), p, p + length)
+        (random.choice(["Un_a", "chrUn_a"]), p, p + length)
         for p in positions
         for length in (0, 117)
     ]
@@ -41,7 +42,7 @@ def test_region_and_panel_boundaries(tmp_path, deferred):
             f"rs{i}" for i, (a, b) in enumerate(intervals) if a <= end and b >= start
         )
         assert sorted(row["rsid"] for row in group) == expected
-    probes = [("chr2", 1), ("2", 600_000_000), ("2", 600_000_001), ("1", 600_000_000)]
+    probes = [("chrUn_b", 1), ("Un_b", 600_000_000), ("Un_b", 600_000_001), ("Un_a", 600_000_000)]
     assert [r["state"] for r in reader.classify_site_calls(probes)] == [
         "called",
         "called",

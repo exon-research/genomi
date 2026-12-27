@@ -44,6 +44,17 @@ class ContigBounds:
             return "outside_assembly_contig"
         return None
 
+    def span_exclusion(self, chrom: str, start: int, end: int, ref: str | None = None) -> str | None:
+        """Check a closed interval, including any REF beyond the indexed sample span.
+
+        An uncarried ALT may have only its anchor indexed. The literal REF
+        must still fit on the contig before the row can establish a genotype.
+        """
+        if start < 1 or end < start:
+            return "invalid_coordinate"
+        end = max(end, start + len(ref) - 1) if ref else end
+        return self.exclusion(chrom, end) or ("invalid_coordinate" if end >= 2**31 else None)
+
 
 class AgiBuildMismatch(ValueError):
     def __init__(self, requested: str, actual: str):

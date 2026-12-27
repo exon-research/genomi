@@ -9,6 +9,7 @@ from typing import Any
 
 from ..evidence import connect_evidence, init_evidence_db
 from ..runtime.external import utc_now
+from .coordinate_build import ContigBounds
 from .genotype_resolver import LocusResolver
 from .observations import normalize_allele
 from .reader import ActiveGenomeIndexReader
@@ -21,6 +22,7 @@ def observations(
     reader: ActiveGenomeIndexReader,
     alleles: Sequence[Allele],
     *,
+    bounds: ContigBounds,
     reference_fasta: str | Path | None,
     min_depth: int,
     min_genotype_quality: int,
@@ -32,7 +34,7 @@ def observations(
     rows: dict[Allele, JsonObject] = {}
     with reader.connect() as db:
         db.execute("begin")
-        resolver = LocusResolver(db)
+        resolver = LocusResolver(db, bounds)
         for allele in dict.fromkeys(alleles):
             chrom, pos, ref, alt = allele
             support = resolver.resolve_locus_genotype(
@@ -46,6 +48,9 @@ def observations(
                 **support,
                 "evidence_boundaries": _genotype_evidence_boundaries(support),
             }
+            rows[allele] = row
+            if support.get("coverage_state") == "out_of_scope_for_input":
+                continue
             if reader.can_assess_retained_allele:
                 if assessment := single_assessment(db, allele, reader.genome_build):
                     row["retained_assessment"] = assessment
@@ -53,7 +58,6 @@ def observations(
                 row["read_panels"] = panels
             if tracks := genome_tracks.regions(db, chrom, pos, pos, 1):
                 row["genome_tracks"] = tracks
-            rows[allele] = row
     return [rows[key] for key in alleles]
 
 

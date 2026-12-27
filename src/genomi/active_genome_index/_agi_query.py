@@ -9,7 +9,9 @@ from typing import Any
 from ..coordinates import chromosome_aliases
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
+from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .agi_info import InfoReader
+from .coordinate_build import ContigBounds
 from .event_masks import EventMasks
 from .filtering import passing_call_sql
 from .intervals import covering_sql
@@ -221,14 +223,19 @@ def coverage_query(
     end: int,
     *,
     limit: int = 200,
+    bounds: ContigBounds | None = None,
 ) -> dict[str, Any]:
     # A hidden deletion or no-call may invalidate the entire first page.
     limit = max(0, limit)
     records = query_region(agi_path, chrom, start, end, variants_only=False, limit=limit + 1)
     truncated = len(records) > limit
     with connect_existing_readonly(agi_path) as connection:
+        if bounds is None:
+            _, bounds = read_agi_bounds(connection)
         masks = tuple(EventMasks(connection).intersect(chrom, start, end))
-    merged, _ = reference_segments([] if truncated else records, start, end, masks=masks)
+    reason = evidence_exclusion(bounds, chrom, start, end, records)
+    unresolved = truncated or reason is not None
+    merged, _ = reference_segments([] if unresolved else records, start, end, masks=masks)
     covered_bases = sum(segment_end - segment_start + 1 for segment_start, segment_end in merged)
     requested_bases = end - start + 1
     result: dict[str, Any] = {
@@ -236,8 +243,9 @@ def coverage_query(
         "start": start,
         "end": end,
         "requested_bases": requested_bases,
-        "covered_bases": None if truncated else covered_bases,
-        "covered_fraction": covered_bases / requested_bases if requested_bases and not truncated else None,
+        "covered_bases": None if unresolved else covered_bases,
+        "covered_fraction": covered_bases / requested_bases if requested_bases and not unresolved else None,
+        **({"coverage_state": "out_of_scope_for_input", "reason": reason} if reason else {}),
         "segments": [{"start": left, "end": right} for left, right in merged],
         "records": records[:limit],
         "truncated": truncated,

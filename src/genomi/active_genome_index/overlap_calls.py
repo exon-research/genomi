@@ -15,7 +15,9 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
+from .agi_bounds import evidence_exclusion
 from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
+from .coordinate_build import ContigBounds
 from .phase_sets import Phase, constrained_copies, phase_links
 from .filtering import is_passing_call
 from .observations import called_indices, normalize_allele
@@ -29,6 +31,7 @@ MAX_LOCUS_RECORDS = 500
 class Overlap:
     status: str
     calls: tuple[AnchorCall, ...] = ()
+    exclusion: str | None = None
 
 
 UNRESOLVED = Overlap("complex_projection_unresolved")
@@ -174,7 +177,7 @@ def compare_overlaps(
 
 def site_overlap(
     connection: sqlite3.Connection, chrom: str, pos: int, length: int, sample: int | None,
-    *, spanning: bool, blocks: BlockPolicy,
+    *, spanning: bool, blocks: BlockPolicy, bounds: ContigBounds,
 ) -> Overlap | None:
     """Only decode full records for the uncommon sites with multiple anchors."""
     end = pos + length - 1
@@ -188,8 +191,10 @@ def site_overlap(
         return None
     rows = read_region(
         connection, chrom, pos, end, variants_only=False, pass_only=False,
-        sequencing_blocks=blocks, limit=MAX_LOCUS_RECORDS + 1,
+        sequencing_blocks=blocks, limit=MAX_LOCUS_RECORDS + 1, sample_index=sample,
     )
+    if reason := evidence_exclusion(bounds, chrom, pos, end, rows):
+        return Overlap("out_of_scope_for_input", exclusion=reason)
     if len(rows) > MAX_LOCUS_RECORDS:
         return UNRESOLVED
     return compare_overlaps(rows, pos, end, sample)

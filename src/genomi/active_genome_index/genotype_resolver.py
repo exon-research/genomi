@@ -8,8 +8,10 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
+from .agi_bounds import evidence_exclusion
 from .allele_depths import allele_depth_evidence
 from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
+from .coordinate_build import ContigBounds
 from .phase_sets import phase_links
 from .reference_quality import block_policy
 from .array_genotypes import (
@@ -39,8 +41,9 @@ class FastaIndexRow:
 class LocusResolver:
     """Resolve independent alleles on one reader connection with shared event masks."""
 
-    def __init__(self, connection: sqlite3.Connection):
+    def __init__(self, connection: sqlite3.Connection, bounds: ContigBounds):
         self._connection = connection
+        self._bounds = bounds
         self._masks = EventMasks(connection)
         self._blocks = block_policy(connection)
         row = connection.execute("select value from metadata where key = 'source_format'").fetchone()
@@ -59,27 +62,19 @@ class LocusResolver:
         include_allele_depths: bool = False,
         sample_index: int | None = None,
     ) -> dict[str, Any]:
+        end = pos + len(ref) - 1
         records = read_region(
-            self._connection, chrom, pos, pos + len(ref) - 1, variants_only=False, pass_only=False, limit=MAX_LOCUS_RECORDS + 1,
+            self._connection, chrom, pos, end, variants_only=False, pass_only=False, limit=MAX_LOCUS_RECORDS + 1,
             sequencing_blocks=self._blocks, sample_index=sample_index,
         )
-        if len(records) > MAX_LOCUS_RECORDS:
-            # Another record could contradict every visible call.
-            return _support_payload(
-                "unknown", "genotype_support_unknown", "Too many records overlap the locus.",
-                record=None, alt_allele_count=None, matched_records=records,
-                site_observation={
-                    "site_status": "locus_records_truncated", "record_type": None,
-                    "reference_call_supported": False, "allele_bases": [],
-                },
-            )
         if self._agi_format:
             for record in records:
                 record["agi_source_format"] = self._agi_format
         support = resolve_locus_genotype_from_records(
             records, chrom, pos, ref, alt,
+            bounds=self._bounds,
             reference_fasta=reference_fasta,
-            event_mask=self._masks.reason(chrom, pos, pos + len(ref) - 1),
+            event_mask=self._masks.reason(chrom, pos, end),
             min_depth=min_depth,
             min_genotype_quality=min_genotype_quality,
         )
@@ -98,6 +93,7 @@ def resolve_locus_genotype_from_records(
     ref: str,
     alt: str,
     *,
+    bounds: ContigBounds,
     reference_fasta: str | Path | None = None,
     min_depth: int = 10,
     min_genotype_quality: int = 20,
@@ -108,6 +104,21 @@ def resolve_locus_genotype_from_records(
     ref, alt = normalize_allele(ref), normalize_allele(alt)
     if not ref or not alt or ref == alt:
         raise ValueError("A target allele requires distinct REF and ALT values")
+    exclusion = evidence_exclusion(bounds, chrom, pos, pos + len(ref) - 1, records)
+    if exclusion or len(records) > MAX_LOCUS_RECORDS:
+        # Neither an invalid span nor a partial set of calls can establish
+        # an allele count. Keep the raw records available for inspection.
+        support = _support_payload(
+            "unknown", "genotype_support_unknown", exclusion or "Too many records overlap the locus.",
+            record=None, alt_allele_count=None, matched_records=records,
+            site_observation={
+                "site_status": exclusion or "locus_records_truncated", "record_type": None,
+                "reference_call_supported": False, "allele_bases": [],
+            },
+        )
+        if exclusion:
+            support.update(coverage_state="out_of_scope_for_input", reason=exclusion)
+        return support
     span = [_normalize_record(record) for record in records]
     # A later row can contradict a multi-base call, but it cannot itself
     # supply a genotype or no-call at the requested starting position.
