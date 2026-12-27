@@ -1785,6 +1785,48 @@ pysam's VCF serialization, including float rounding and missing fields. For
 original VCF text use the indexed reader below. Empty streams produce no
 batches, so there is no record header to check.
 
+## Inspect one sample from supplied records
+
+`Callsets.decode` returns one sample group, ready for inspection or
+`project_haplotypes`. Pass a filtered pysam VCF or BCF stream, or raw
+tab-delimited VCF lines with their header. No index or export is needed.
+
+```python
+import pysam
+from genomi import Callsets, project_haplotypes
+
+with pysam.VariantFile("cohort.bcf") as source:
+    kept = (r for r in source if tuple(r.filter) == ("PASS",))
+    group = Callsets.decode(
+        kept, "1", 101, 103, genome_build="GRCh38",
+        sample="A", header=source.header,
+    )
+for record in group["records"]:
+    print(record["sample"], record["filter"], record["allele_counts"])
+
+# The supplied reference for this synthetic interval is ACG.
+header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA"
+rows = ["chr1\t102\t.\tC\tT\t.\tPASS\t.\tGT:DP\t0|1:31"]
+group = Callsets.decode(rows, "1", 101, 103, genome_build="GRCh38", header=header)
+print(project_haplotypes(group, "ACG").pairs)  # (('ACG', 'ATG'),)
+```
+
+Use one unchanged pysam header. Live records supply it automatically.
+Pass `header=source.header` when filtering could leave an empty iterator.
+Values reflect pysam's VCF serialization at each yield, including edits,
+masked genotypes, rounding and missing values. Site INFO can still
+describe the original cohort.
+For original field text, supply raw rows with the full VCF header as text
+or lines including `#CHROM`. The header can also start the stream. Raw rows
+must follow that sample order. The header alone identifies their columns.
+Select `sample=` by name for multi-sample input.
+
+The call consumes the stream once and retains overlaps in input order,
+including duplicates and failed filters. Use the one-based inclusive
+coordinates and optional `ref` and `alt` of `query`. Include upstream records
+that may span the interval. An empty group means no overlap among the
+supplied rows. It provides no evidence about omitted records or callability.
+
 ## Read a multi-sample VCF into NumPy
 
 ```python
@@ -2145,8 +2187,8 @@ for name, group in groups.items():
     print(name, len(result.pairs))
 ```
 
-Pass a single sample group from `query` or `join_sites`, or one region
-from `active_genome_index.query_records`. This calculation reads no files.
+Pass one sample group from `Callsets.decode`, `query` or `join_sites`, or
+one region from `active_genome_index.query_records`. This calculation reads no files.
 The reference must contain only A/C/G/T. Check its provenance and the build.
 Every REF must match the supplied bases. Each entry in `pairs` contains the
 two resulting sequences in lexical order. The order has no parental meaning.
