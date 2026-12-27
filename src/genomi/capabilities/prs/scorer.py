@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
+from ...active_genome_index.primary_reference import PrimaryReference
 from ...evidence import envelope as evidence_envelope
 from ...runtime.liftover import liftover_preflight
 from ...runtime.parameters import prs as policy
@@ -34,6 +35,7 @@ def check_score_overlap(
     agi_id: str,
     pgs_id: str | None = None,
     score_dir: str | Path | None = None,
+    reference_fasta: Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
     term_status: str = "all",
@@ -47,6 +49,7 @@ def check_score_overlap(
         agi_reader,
         pgs_id=pgs_id,
         score_dir=score_dir,
+        reference_fasta=reference_fasta,
         genome_build=genome_build,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         operation="prs.check_score_overlap",
@@ -79,6 +82,7 @@ def calculate_score(
     agi_id: str,
     pgs_id: str | None = None,
     score_dir: str | Path | None = None,
+    reference_fasta: Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
 ) -> JsonObject:
@@ -86,6 +90,7 @@ def calculate_score(
         agi_reader,
         pgs_id=pgs_id,
         score_dir=score_dir,
+        reference_fasta=reference_fasta,
         genome_build=genome_build,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
         operation="prs.calculate_score",
@@ -102,7 +107,9 @@ def calculate_score(
             "score_result": None,
             "interpretation": _interpretation(collected, score_result=None),
             "limitations": source_context.limitations(),
-            "next_actions": actions.insufficient_overlap(),
+            "next_actions": actions.after_audit(
+                agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+            ),
         }
         result["evidence_envelope"] = _prs_envelope("prs.calculate_score", result, collected)
         return result
@@ -144,6 +151,7 @@ def collect_score_context(
     *,
     pgs_id: str | None = None,
     score_dir: str | Path | None = None,
+    reference_fasta: Path | None = None,
     genome_build: str = "GRCh38",
     skip_ambiguous_palindromic: bool = True,
     operation: str = "prs.calculate_score",
@@ -239,8 +247,9 @@ def collect_score_context(
     matched: list[JsonObject] = []
     missing: list[JsonObject] = []
     excluded: list[JsonObject] = list(liftover_excluded)
+    assembly = PrimaryReference(reference_fasta, normalized_build) if reference_fasta else None
     dosages = agi_reader.dosage_for_variants(
-        variants,
+        variants, reference=assembly,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
     )
     for dosage in dosages:
@@ -260,6 +269,13 @@ def collect_score_context(
         excluded=excluded,
         liftover=lift_summary,
     )
+    if assembly:
+        sample_qc["reference_fasta"] = {
+            "sequence_md5": assembly.verified,
+            "resolved_term_count": sum(
+                (row.get("record") or {}).get("reference_base_source") == "verified_fasta" for row in matched
+            ),
+        }
     sample_qc["absolute_weight_coverage"] = accounting.weight_coverage(
         sample_qc, manifest, matched, missing, excluded
     )
@@ -599,9 +615,12 @@ def _prs_envelope(operation: str, result: JsonObject, collected: JsonObject) -> 
         "distinct_matched_position_count": collected["distinct_matched_position_count"],
         "overlap_fraction": sample_qc["overlap_fraction"],
     }
+    consulted = ["local_active_genome_index", "local_prs_score_cache"]
+    if "reference_fasta" in sample_qc:
+        consulted.append("local_reference_fasta")
+        observations["fasta_resolved_term_count"] = sample_qc["reference_fasta"]["resolved_term_count"]
     if result.get("status") == "completed" or operation == "prs.check_score_overlap":
         libraries = [score_library]
-        consulted = ["local_active_genome_index", "local_prs_score_cache"]
         guidance = RAW_SCORE_GUIDANCE
         if operation == "prs.check_score_overlap":
             page = result["score_terms"]
@@ -661,7 +680,7 @@ def _prs_envelope(operation: str, result: JsonObject, collected: JsonObject) -> 
         personal_context={"uses_personal_dna": True},
         coverage={
             "libraries": [score_library],
-            "consulted_sources": ["local_active_genome_index", "local_prs_score_cache"],
+            "consulted_sources": consulted,
             "unavailable_sources": [],
             "materialization": [],
         },

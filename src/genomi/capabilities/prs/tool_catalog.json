@@ -289,6 +289,11 @@
           "score_dir": {
             "$ref": "#/schema_fragments/properties/local_path"
           },
+          "reference_fasta": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional local FASTA, plain or gzip, with complete primary chromosomes of the sample build. Verify sequence identity to resolve SNVs inside reference blocks."
+          },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
           },
@@ -364,6 +369,7 @@
       "external_io": [],
       "data_access": [
         "active_genome_index",
+        "local_reference_fasta",
         "local_public_score_cache"
       ],
       "discovery_role": "entry_tool"
@@ -393,6 +399,11 @@
           },
           "score_dir": {
             "$ref": "#/schema_fragments/properties/local_path"
+          },
+          "reference_fasta": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional local FASTA, plain or gzip, with complete primary chromosomes of the sample build. Verify sequence identity to resolve SNVs inside reference blocks."
           },
           "genome_build": {
             "$ref": "#/schema_fragments/properties/genome_build_grch38_contextual"
@@ -431,6 +442,7 @@
       "external_io": [],
       "data_access": [
         "active_genome_index",
+        "local_reference_fasta",
         "local_public_score_cache",
         "local_reference_genotype_cache",
         "installed_public_reference_panel"

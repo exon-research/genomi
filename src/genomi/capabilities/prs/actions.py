@@ -38,6 +38,8 @@ def _score_action(
         **{p.name: p.value() for p in policy.GROUPS["prs_overlap"]},
         "skip_ambiguous_palindromic": skip_ambiguous_palindromic,
     })
+    if "reference_fasta" in collected["sample_qc"]:
+        selector.setdefault("required_params", []).append("reference_fasta")
     return {"action": action, "operation": operation, **selector}
 
 
@@ -51,12 +53,21 @@ def insufficient_overlap() -> list[JsonObject]:
 def after_audit(
     agi_id: str, collected: JsonObject, *, skip_ambiguous_palindromic: bool,
 ) -> list[JsonObject]:
-    if not collected["sample_qc"]["calculation_allowed"]:
-        return insufficient_overlap()
-    return [_score_action(
+    qc = collected["sample_qc"]
+    result = [_score_action(
         "calculate_score", "prs.calculate_score", agi_id, collected,
         skip_ambiguous_palindromic=skip_ambiguous_palindromic,
-    )]
+    )] if qc["calculation_allowed"] else insufficient_overlap()
+    if "reference_fasta" not in qc and any(
+        item.get("reason") == "unresolved_reference_base" for item in collected["missing_variants"]
+    ):
+        review = _score_action(
+            "check_with_reference_fasta", "prs.check_score_overlap", agi_id, collected,
+            skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+        )
+        review.setdefault("required_params", []).append("reference_fasta")
+        result.append(review)
+    return result
 
 
 def after_calculation(

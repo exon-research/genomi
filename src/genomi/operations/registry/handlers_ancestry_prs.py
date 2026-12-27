@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ...runtime.parameters.evidence import MIN_EVIDENCE_TIER
 from ...runtime.parameters.prs import SKIP_AMBIGUOUS
+from ...active_genome_index.primary_reference import ReferenceSequenceError
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexNeed, ActiveGenomeIndexReader
 from ...capabilities.ancestry import overlap as ancestry_overlap
 from ...capabilities.ancestry import pca as ancestry_pca
@@ -307,9 +308,12 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
             limit=_int(params, "limit", 10),
             pgs_id=_optional_str(params, "pgs_id"),
             score_dir=_optional_path(params, "score_dir"),
+            reference_fasta=_optional_path(params, "reference_fasta"),
             genome_build=_private_build(agi_reader, params),
             skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
         )
+    except ReferenceSequenceError as exc:
+        raise OperationError("invalid_params", str(exc)) from exc
     except TermExportError as exc:
         raise OperationError("score_export_failed", str(exc)) from exc
     except InvalidTermCursor as exc:
@@ -324,11 +328,15 @@ def _prs_check_score_overlap(params: JsonObject) -> JsonObject:
 def _prs_calculate_score(params: JsonObject) -> JsonObject:
     require_params_in_input_schema("prs.calculate_score", params)
     agi_reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="calculating a polygenic score from local Active Genome Index artifacts", params=params)
-    return prs_scorer.calculate_score(
-        agi_reader,
-        agi_id=approved_agi_record(params, agi_reader)["agi_id"],
-        pgs_id=_optional_str(params, "pgs_id"),
-        score_dir=_optional_path(params, "score_dir"),
-        genome_build=_private_build(agi_reader, params),
-        skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
-    )
+    try:
+        return prs_scorer.calculate_score(
+            agi_reader,
+            agi_id=approved_agi_record(params, agi_reader)["agi_id"],
+            pgs_id=_optional_str(params, "pgs_id"),
+            score_dir=_optional_path(params, "score_dir"),
+            reference_fasta=_optional_path(params, "reference_fasta"),
+            genome_build=_private_build(agi_reader, params),
+            skip_ambiguous_palindromic=SKIP_AMBIGUOUS.value(),
+        )
+    except ReferenceSequenceError as exc:
+        raise OperationError("invalid_params", str(exc)) from exc

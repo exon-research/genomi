@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..active_genome_index.vcf import VcfHeader, read_header
 from ..coordinates import chromosome_key
+from .primary_sequences import PRIMARY
 
 
 def resolve_genome_build(vcf: str | Path, requested: str | None) -> str:
@@ -73,18 +74,8 @@ _BUILD_REFERENCE_TOKENS = {
 # A chromosome name alone, or the shared mitochondrial sequence, cannot
 # distinguish these assemblies. A chromosome-specific export may omit chr1.
 _PRIMARY_LENGTHS = {
-    "1": (249250621, 248956422), "2": (243199373, 242193529),
-    "3": (198022430, 198295559), "4": (191154276, 190214555),
-    "5": (180915260, 181538259), "6": (171115067, 170805979),
-    "7": (159138663, 159345973), "8": (146364022, 145138636),
-    "9": (141213431, 138394717), "10": (135534747, 133797422),
-    "11": (135006516, 135086622), "12": (133851895, 133275309),
-    "13": (115169878, 114364328), "14": (107349540, 107043718),
-    "15": (102531392, 101991189), "16": (90354753, 90338345),
-    "17": (81195210, 83257441), "18": (78077248, 80373285),
-    "19": (59128983, 58617616), "20": (63025520, 64444167),
-    "21": (48129895, 46709983), "22": (51304566, 50818468),
-    "X": (155270560, 156040895), "Y": (59373566, 57227415),
+    key: (record[0], PRIMARY["GRCh38"][key][0])
+    for key, record in PRIMARY["GRCh37"].items() if key != "MT"
 }
 _BUILD_BY_CHROMOSOME_1_LENGTH = dict(zip(_PRIMARY_LENGTHS["1"], ("GRCh37", "GRCh38"), strict=True))
 _OTHER_HUMAN_BUILD = re.compile(

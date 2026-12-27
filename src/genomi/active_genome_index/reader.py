@@ -27,6 +27,8 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Iterator
 
+from .coordinate_build import require_agi_build
+from .primary_reference import PrimaryReference, ReferenceSequenceError
 from .reference_quality import block_policy
 from ._agi_query import coverage_query, query_variant, read_anchors, read_interval_variants, read_region
 from ._agi_readiness import (
@@ -490,13 +492,19 @@ class ActiveGenomeIndexReader:
         variants: list[dict[str, Any]],
         *,
         skip_ambiguous_palindromic: bool = True,
+        reference: PrimaryReference | None = None,
     ) -> list[dict[str, Any]]:
         """Return per-variant sample dosages using AGI-owned read access."""
+        if reference:
+            if not self.genome_build or self.genome_build == "auto":
+                raise ReferenceSequenceError("FASTA resolution requires a known active genome assembly.")
+            require_agi_build(reference.build, self.genome_build)
         with self.connect() as connection:
+            connection.execute("begin")
             return _dosage_for_variants(
                 connection,
                 variants,
-                skip_ambiguous_palindromic=skip_ambiguous_palindromic,
+                skip_ambiguous_palindromic=skip_ambiguous_palindromic, reference=reference,
             )
 
     @contextlib.contextmanager

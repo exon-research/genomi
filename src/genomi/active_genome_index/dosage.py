@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+from collections import defaultdict
 import json
 import sqlite3
 from typing import Any
 
-from ..coordinates import chromosome_aliases
+from ..coordinates import chromosome_aliases, chromosome_key
 from .array_genotypes import count_array_allele, is_array_genotype_record
 from .event_masks import CONFLICT, EventMasks
 from .intervals import panel_span_join
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
 from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
-from .vcf import parse_sample
+from .primary_reference import PrimaryReference
+from .vcf import alt_is_reference_only, parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_NO_CALL,
     RECORD_KIND_NO_CALL,
@@ -34,6 +36,39 @@ def dosage_for_variants(
     variants: list[JsonObject],
     *,
     skip_ambiguous_palindromic: bool = True,
+    reference: PrimaryReference | None = None,
+) -> list[JsonObject]:
+    """Preserve panel order and repetitions while bounding transient locus lookups."""
+    masks = EventMasks(connection)
+    results: list[JsonObject] = [{}] * len(variants)
+
+    def resolve(indices: list[int] | range, bases: bytearray | None) -> None:
+        for start in range(0, len(indices), 32768):
+            group = indices[start:start + 32768]
+            batch = _batch(
+                connection, [variants[i] for i in group], masks,
+                skip_ambiguous_palindromic, bases,
+            )
+            for i, result in zip(group, batch, strict=True):
+                results[i] = result
+
+    if reference is None:
+        resolve(range(len(variants)), None)
+        return results
+    groups: dict[str, list[int]] = defaultdict(list)
+    for i, variant in enumerate(variants):
+        groups[chromosome_key(str(variant["chrom"]))].append(i)
+    for key, bases in reference.sequences(set(groups)):
+        resolve(groups.pop(key), bases)
+        del bases
+    for indices in groups.values():
+        resolve(indices, None)
+    return results
+
+
+def _batch(
+    connection: sqlite3.Connection, variants: list[JsonObject], masks: EventMasks,
+    skip_ambiguous_palindromic: bool, bases: bytearray | None,
 ) -> list[JsonObject]:
     results: list[JsonObject | None] = [None] * len(variants)
     candidates_per_variant: list[list[str]] = []
@@ -62,7 +97,6 @@ def dosage_for_variants(
         return [item for item in results if item is not None]
 
     records_by_key = _bulk_fetch_records(connection, sites)
-    masks = EventMasks(connection)
 
     for i, variant in enumerate(variants):
         if results[i] is not None:
@@ -100,12 +134,12 @@ def dosage_for_variants(
         if not candidate_records:
             results[i] = _missing(variant, "no_record_at_locus")
             continue
-        results[i] = _resolve_dosage(candidate_records, variant)
+        results[i] = _resolve_dosage(candidate_records, variant, bases)
 
     return [item for item in results if item is not None]
 
 
-def _resolve_dosage(records: list[JsonObject], variant: JsonObject) -> JsonObject:
+def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytearray | None) -> JsonObject:
     """Use concordant calls only. A span is never a second point genotype."""
     match = None
     gap = None
@@ -115,7 +149,7 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject) -> JsonObjec
             return _missing(variant, "no_call", record=record)
         if record["pos"] != int(variant["pos"]) and kind != RECORD_KIND_REFERENCE_BLOCK:
             return _missing(variant, "overlapping_variant", record=record)
-        resolved = _dosage_from_record(record, variant)
+        resolved = _dosage_from_record(record, variant, bases)
         if resolved["status"] == "excluded":
             return resolved
         if resolved["status"] == "missing":
@@ -228,7 +262,36 @@ def _row_to_record_dict(row: sqlite3.Row, sequencing_blocks: BlockPolicy) -> Jso
     return record
 
 
-def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
+def _interior_base(
+    record: JsonObject, position: int, bases: bytearray, effect: str, other: str,
+) -> tuple[str, str]:
+    """Only a reference-only, all-zero block and two literal SNV alleles qualify."""
+    pos, end = record["pos"], record["end"]
+    alleles = {effect, other}
+    if (
+        len(alleles) != 2 or not alleles <= {"A", "C", "G", "T"}
+        or not alt_is_reference_only(record["alt"] or "")
+        or record["genotype"] not in {"0", "0/0", "0|0"}
+        or not (1 <= pos < position <= end <= len(bases))
+    ):
+        return "", "unresolved_reference_base"
+    if chr(bases[pos - 1]) != record["ref"].upper():
+        return "", "reference_mismatch"
+    base = chr(bases[position - 1])
+    if base not in "ACGT":
+        return "", "unresolved_reference_base"
+    if base not in alleles:
+        return "", "reference_mismatch"
+    if record["depth"] is None or record["depth"] <= 0:
+        return "", "zero_depth_reference_block" if record["depth"] == 0 else "unconfirmed_reference_block"
+    if (record.get("genotype_quality") or 0) <= 0 and not record.get("reference_quality_basis"):
+        return "", "unconfirmed_reference_block"
+    return base, ""
+
+
+def _dosage_from_record(
+    record: JsonObject, variant: JsonObject, bases: bytearray | None = None,
+) -> JsonObject:
     genotype = str(record.get("genotype") or "")
     if is_array_genotype_record(record):
         if record.get("record_kind") == RECORD_KIND_ARRAY_NO_CALL:
@@ -271,9 +334,19 @@ def _dosage_from_record(record: JsonObject, variant: JsonObject) -> JsonObject:
     variant_ref = str(variant.get("reference_allele") or "").upper()
     ref = str(record.get("ref") or "").upper()
     if int(record["pos"]) != int(variant["pos"]):
-        if not record_is_reference_block or not variant_ref:
+        if not record_is_reference_block:
             return _missing(variant, "unresolved_reference_base", record=record)
-        ref = variant_ref
+        if bases is not None:
+            ref, issue = _interior_base(record, int(variant["pos"]), bases, effect, other)
+            if issue or (variant_ref and variant_ref != ref):
+                return _missing(variant, issue or "reference_mismatch", record=record)
+            # Never overwrite the record's own REF, or leak a resolved base to
+            # a second score term that refers to another position in this block.
+            record = {**record, "reference_base": ref, "reference_base_source": "verified_fasta"}
+        elif variant_ref:
+            ref = variant_ref
+        else:
+            return _missing(variant, "unresolved_reference_base", record=record)
     elif variant_ref and variant_ref != ref:
         return _missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
@@ -321,7 +394,7 @@ def _sample_record(record: JsonObject) -> JsonObject:
         key: record[key] for key in (
             "chrom", "pos", "end", "ref", "alt", "genotype", "record_kind",
             "filter", "depth", "genotype_quality", "observed_alleles", "reference_quality_basis",
-            "sample_index",
+            "sample_index", "reference_base", "reference_base_source",
         ) if record.get(key) not in (None, "", [])
     }
     if ft := (record.get("sample") or {}).get("FT"):

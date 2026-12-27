@@ -1661,6 +1661,8 @@ with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
         print(batch.chrom, batch.pos, batch.ref, batch.alt)
         print(batch.gt.shape, batch.ploidy, batch.phased)
         print(batch.dosage(1), batch.filters, batch.field("FT"))
+        qc = batch.fields("DP", "AD", "GQ")
+        print(qc["DP"], qc["AD"], qc["GQ"])
 ```
 
 By default each batch contains up to 512 records from one contig, with every
@@ -1683,12 +1685,49 @@ establish a genotype.
   multi-copy calls with only phased separators. Check `called` and phase sets
   such as `field("PS")` before comparing order across sites.
 - `field(name)` returns FORMAT strings or `None` for an omitted field.
-  Literal dots stay visible. Site fields `ids`, `qual`, `filters` and `info`
-  preserve the VCF text. INFO may summarize the original cohort even after
-  sample selection.
+  Use `fields("DP", "AD", "GQ")` to extract several arrays in one pass. Each
+  array follows the record and sample order of `gt`. Literal dots stay visible
+  and comma-separated values stay together. Site fields `ids`, `qual`,
+  `filters` and `info` preserve the VCF text. INFO may summarize the original
+  cohort even after sample selection.
 
 Both readers require one adjacent tabix or CSI index and a declared genome
 build. See the index checks below.
+
+## Analyze numeric sample fields
+
+Use `batch.numeric_fields("DP", "AD")` to request numeric FORMAT values in
+one pass. For instance, compare depth with the sum of a sample's reported
+allele depths. Check the source header for the field definitions and units.
+
+```python
+import numpy as np
+
+fields = batch.numeric_fields("DP", "AD")
+depth = fields["DP"].values[:, :, 0]
+counts = fields["AD"]
+complete = (counts.lengths > 0) & (
+    np.isfinite(counts.values).sum(axis=2) == counts.lengths
+)
+total = np.where(complete, np.nansum(counts.values, axis=2), np.nan)
+difference = depth - total
+```
+
+Values are float64 with axes for record, selected sample and list component,
+even for scalar fields. Each key uses its widest list in the batch, with at
+least one slot. Lengths count components in the source. For example,
+`4,.,7` has length three, a dot has length one and an omitted value has
+length zero. Both explicit dots and unused slots contain NaN. These lengths
+do not certify that the caller supplied every expected entry.
+
+The reader preserves component order and applies no quality filters. Choose
+numeric fields explicitly. It does not infer the meaning, type or expected
+length from a key. Use `batch.gt` for GT. Invalid numbers, nonfinite values,
+nonzero values rounded to zero and integer tokens that lose precision raise
+`ValueError`. Decimal and exponent notation use float64 rounding. Use
+`batch.fields("DP", "AD")` to keep the original text. The
+`max_bytes` parameter limits the combined size of the returned numeric arrays
+(default 1 GiB). Use smaller batches for long lists.
 
 ## Reuse a panel in local programs
 
@@ -1704,7 +1743,9 @@ from genomi import GenotypePanel
 private_dir = Path("analysis")
 private_dir.mkdir(mode=0o700, exist_ok=True)
 with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
-    with panel.arrays("1", 100, 5000, workspace=private_dir) as folder:
+    with panel.arrays(
+        "1", 100, 5000, workspace=private_dir, matrices=["dosage"]
+    ) as folder:
         data = np.load(folder / "dosage.npy", mmap_mode="r", allow_pickle=False)
         called_samples = np.isfinite(data).sum(axis=1)
         copies = np.nansum(data, axis=1)
@@ -1732,6 +1773,21 @@ An ALT of `.` contributes a record and no dosage row. Symbolic and spanning
 deletion alleles keep their own indexes. Duplicates stay separate. The
 selection preserves filters and INFO, including original cohort statistics.
 Check sample filters and phase sets before using calls across records.
+
+By default, `arrays()` writes all four matrices. Pass a nonempty list of
+distinct names from `gt`, `phase`, `called` and `dosage` to limit which
+NumPy files are created. The example writes just `dosage.npy`. Every
+selection keeps the TSV tables, including any additional sample fields,
+and a manifest listing the files present. Selecting fewer matrices saves
+space. It does not redact sample information.
+
+To share numeric sample fields across programs, pass
+`numeric_fields=["DP", "AD"]` to `panel.arrays()`. To skip the four standard
+matrices, also pass `matrices=[]`. Each requested key adds two files. For AD,
+`format.AD.npy` holds values and `length.AD.npy` holds lengths. Look up the
+filenames and padding width in the manifest's `numeric_fields` entry.
+Each field is padded across the entire selection. Both files count against
+the output limit. The original sample text remains in `format.tsv`.
 
 The panel is scanned twice to establish the dimensions and then write arrays
 in batches. For a single pass use `batches()`. Array creation limits the total
@@ -1769,14 +1825,16 @@ with Callsets(
 
 - Use one local BGZF VCF and one adjacent `.tbi` or `.csi` per label. To compare
   columns in one VCF, reuse its path and pass `samples={"first": "A", "second": "B"}`.
-  A BED is optional for each label. It describes exactly the intervals supplied.
+  Genomi opens that path once and reads each requested region once per contig.
+  Each label keeps its own sample and optional BED intervals.
 - All coordinates must use the same assembly. Check `panel.inputs` for the selected
   samples and `header_build`. A missing value means the header gave no recognized
   assembly. Genomi rejects conflicting recognized declarations. It does no liftover.
   Older indexes require rebuilding or independent verification before allowing
   `allow_older_index=True`. Timestamps cannot establish index correctness.
 - Use one-based inclusive query coordinates. BED is zero-based, half-open.
-  `join_sites` accepts Python mappings, a TSV or an eight-column sites-only VCF.
+  `join_sites` accepts Python mappings, a pandas DataFrame, a TSV or an
+  eight-column sites-only VCF.
   Map other headers with `columns={"chrom": "chr", "pos": "position"}`. Include
   `ref` and `alt` together for allele links. Omit `end` for spans inferred from REF.
   A missing mapped endpoint yields `missing_coordinates`.
@@ -1798,6 +1856,100 @@ with Callsets(
   can miss events with implicit spans. An empty lookup and a BED interval alone
   cannot establish a genotype. For a full scan of a large annotation table against
   one registered sample use `GenomeTables.join_sites`.
+
+
+## Join a pandas table without exporting a TSV
+
+Pass a DataFrame to either `Callsets.join_sites` or `GenomeTables.join_sites`.
+The reader streams the rows in order. Repeated rows keep separate one-based
+site numbers. Put any required identifiers in columns. The DataFrame index
+is ignored.
+
+```python
+import pandas as pd
+from genomi import Callsets
+
+sites = pd.DataFrame({
+    "chrom": ["1", "1", "2"],
+    "pos": pd.array([100, None, 300], dtype="Int64"),
+})
+with Callsets({"sample": "sample.vcf.gz"}, genome_build="GRCh38") as panel:
+    for row in panel.join_sites(sites):
+        group = row["samples"]["sample"]
+        print(row["site_number"], group.get("reason", group["coverage_state"]))
+```
+
+Use distinct string column names. Read coordinates as text or nullable
+integers to avoid rounding. A whole float64 coordinate is accepted. Lower
+precision floating columns, including categorical and sparse coordinates,
+can lose position information and are rejected. If coordinate precision was
+lost before creating the frame, reload the original source.
+Missing cells become empty fields. Row 2 above yields `missing_coordinates`.
+A missing REF in a mapped allele pair produces an empty list of links.
+Remaining cells follow the same plain text rules as
+mapping inputs. Other input formats work without pandas installed.
+
+## Compare the sequences implied by a group of calls
+
+Different VCF rows can describe the same edits. For example, a two-base
+substitution can also be recorded as two adjacent substitutions. If both
+are heterozygous, their relative phase can change the answer.
+
+```python
+import pysam
+from genomi import Callsets, project_haplotypes
+
+# Use the exact reference for this assembly and inclusive interval.
+start, end = 101, 120
+with pysam.FastaFile("GRCh38.fa") as fasta:
+    reference = fasta.fetch("chr1", start - 1, end)
+with Callsets({"a": "a.vcf.gz", "b": "b.vcf.gz"}, genome_build="GRCh38") as calls:
+    groups = calls.query("1", start, end)
+
+for name, group in groups.items():
+    result = project_haplotypes(group, reference)
+    for i in result.unverified_filters:
+        print(name, group["records"][i])
+    if result.reason:
+        print(name, result.reason, result.record_index)
+        continue
+    print(name, len(result.pairs))
+```
+
+Pass a single sample group from `query` or `join_sites`, or one region
+from `active_genome_index.query_records`. This calculation reads no files.
+The reference must contain only A/C/G/T. Check its provenance and the build.
+Every REF must match the supplied bases. Each entry in `pairs` contains the
+two resulting sequences in lexical order. The order has no parental meaning.
+A pair shared by two results establishes compatibility under the supplied
+edits. Other possible pairs may disagree.
+
+The function applies every observed call, including filtered calls.
+`unverified_filters` lists zero-based input rows with a non-PASS or
+unassessed site FILTER or declared sample FT. Apply your own quality policy
+and check coverage separately. All bases outside recorded edits come from
+the supplied reference. They carry no evidence of a reference call. An empty
+group produces no pairs. A padded reference call retained at just its anchor
+must still match the complete supplied REF. Its padding does not extend
+the observed coverage. The observation readers mark any window extending
+past the end of a known nuclear chromosome or a VCF contig with a declared
+length. Projection stops at that mark even when the window includes records.
+A retained index uses its stored header. Aliases such as MT and chrM must
+agree on length. Check contigs without known lengths against the matching
+reference dictionary.
+
+The window must contain complete, nonoverlapping, literal diploid calls.
+Separate unphased genotypes and distinct phase sets can flip independently.
+Fully phased calls without phase fields share implicit order on a contig.
+A missing value in a declared PS field gives no connection. Named PSL copies
+can link different records. Rearrangement ordering with PSO is unsupported.
+Overlaps, missing alleles, unsupported calls or inconsistent phase block
+the whole projection. `record_index` identifies the blocking row where possible.
+
+The default limits are 256 configurations before removing duplicate pairs
+and 16,777,216 output bases summed across both copies and all configurations.
+Use `max_configurations` and `max_bases` to change them. Exceeding a limit
+returns a reason and no pairs.
 
 ---
 
@@ -4467,6 +4619,13 @@ when most rows match. Neither fraction measures predictive accuracy.
   describes the record at its anchor. A conflict can lack a single record.
   For all overlapping VCF observations see `active_genome_index.query_records`.
   Treat review rows and exported files as sensitive genome data.
+- For a single-base term inside a gVCF reference block, supply a local
+  `reference_fasta` to either score operation. Use complete primary
+  chromosomes from the sample assembly. The reader verifies each requested
+  sequence before use. `sample_record.ref` stays at the anchor and
+  `sample_record.reference_base` gives the base at the score position.
+  The reference supplies sequence only. Missing calls remain unknown.
+  If `required_params` lists `reference_fasta`, pass the same file again.
 - To continue, pass `score_terms.next_cursor` as `cursor` in the same session
   with the same genome, score, selection and QC settings. Omit `offset`.
   You may change `limit`. Only `continuity="verified_cursor"` checks the
@@ -4603,7 +4762,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: The user asks to calculate or apply a published PRS/PGS score to their genome.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `min_compared_variants` (integer [1, 2147483647] = 10); `min_reference_samples` (integer [40, 2147483647] = 40); `min_reference_group_samples` (integer [20, 2147483647] = 20); `reference_samples_per_component` (integer [20, 2147483647] = 20); `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `min_compared_variants` (integer [1, 2147483647] = 10); `min_reference_samples` (integer [40, 2147483647] = 40); `min_reference_group_samples` (integer [20, 2147483647] = 20); `reference_samples_per_component` (integer [20, 2147483647] = 20); `min_ancestry_overlap` (number [0.2, 1.0] = 0.2); `moderate_ancestry_overlap` (number [0.2, 1.0] = 0.5); `high_ancestry_overlap` (number [0.2, 1.0] = 0.8); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `reference_fasta` (string); `genome_build` (string, default GRCh38, session).
 
 **Not for**: Training a new PRS model. Diagnosis, monogenic disease interpretation, medication response, absolute-risk prediction, or clinical risk categories. Ancestry or identity inference.
 
@@ -4615,7 +4774,7 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 **Use when**: The agent needs PRS overlap/readiness before calculating or interpreting a published polygenic score.
 
-**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `genome_build` (string, default GRCh38, session); `output` (string); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
+**Params**: `min_score_variants` (integer [1, 2147483647] = 10); `min_score_overlap` (number [0, 1] = 0.1); `moderate_score_overlap` (number [0, 1] = 0.5); `high_score_overlap` (number [0, 1] = 0.9); `skip_ambiguous_palindromic` (boolean, default true); `agi_id` (string, session); `agi_path` (path, session); `pgs_id` (string, session); `score_dir` (path, session); `reference_fasta` (string); `genome_build` (string, default GRCh38, session); `output` (string); `term_status` (string, one of all | matched | missing | excluded | unresolved, default all); `order_by` (string, one of score_file | absolute_weight | absolute_contribution, default score_file); `cursor` (string); `offset` (integer, default 0, at least 0); `limit` (integer [1, 25] = 10).
 
 In an approved Python session, `genomi.tables.GenomeTables` provides
 `genome.check_score_overlap(pgs_id)`. Inside its `with` block, iterate the selected
