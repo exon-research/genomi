@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..active_genome_index.vcf import VcfHeader, read_header
+from ..coordinates import chromosome_key
 
 
 def resolve_genome_build(vcf: str | Path, requested: str | None) -> str:
@@ -105,6 +106,14 @@ _CONTIG_ATTRIBUTE = re.compile(r'(?:^|,)\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,>]*
 def contig_attributes(line: str) -> dict[str, str]:
     """Extract attributes from a VCF contig line, preserving quoted commas."""
     return {k: v.strip().strip('"') for k, v in _CONTIG_ATTRIBUTE.findall(line.removeprefix("##contig=<"))}
+
+
+def outside_primary_contig(chrom: str, end: int, build: str | None) -> bool:
+    """Check an inclusive end only where the build defines a known primary contig."""
+    lengths = _PRIMARY_LENGTHS.get(chromosome_key(chrom))
+    if not lengths or build not in ("GRCh37", "GRCh38"):
+        return False
+    return end > lengths[0 if build == "GRCh37" else 1]
 
 
 def _infer_genome_build_from_header(header: VcfHeader) -> str | None:

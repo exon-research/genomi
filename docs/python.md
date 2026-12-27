@@ -253,7 +253,11 @@ The function applies every observed call, including filtered calls.
 unassessed site FILTER or declared sample FT. Apply your own quality policy
 and check coverage separately. All bases outside recorded edits come from
 the supplied reference. They carry no evidence of a reference call. An empty
-group produces no pairs.
+group produces no pairs. A padded reference call retained at just its anchor
+must still match the complete supplied REF. Its padding does not extend
+the observed coverage. Windows past a known primary chromosome end or
+a declared VCF contig end cannot be projected. Check other contigs against
+the matching reference dictionary.
 
 The window must contain complete, nonoverlapping, literal diploid calls.
 Separate unphased genotypes and distinct phase sets can flip independently.

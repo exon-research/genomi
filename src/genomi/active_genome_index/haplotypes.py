@@ -43,7 +43,12 @@ def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
     right = left + len(ref)
     if left < 0 or right > len(reference):
         return "crosses_boundary"
-    if row["end"] != row["pos"] + len(ref) - 1:
+    # A retained hom-ref observation may cover just its anchor. Validate
+    # all padding against the supplied reference without extending coverage.
+    anchor = (
+        row.get("span_basis") == "reference_anchor_only" and row["end"] == row["pos"]
+    )
+    if not anchor and row["end"] != row["pos"] + len(ref) - 1:
         return "nonliteral_span"
     if not _BASES.fullmatch(ref) or reference[left:right] != ref.upper():
         return "reference_mismatch"
@@ -54,6 +59,8 @@ def _edit(row: Mapping[str, Any], start: int, reference: str) -> _Edit | str:
         return "incomplete_call"
     if len(copies) != 2:
         return "not_diploid"
+    if anchor and any(copies):
+        return "nonliteral_span"
     a, b = (alts[i - 1] if i else ref for i in copies)
     if not _BASES.fullmatch(a) or not _BASES.fullmatch(b):
         return "nonliteral_allele"

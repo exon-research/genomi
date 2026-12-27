@@ -40,6 +40,19 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.output = root / "observed.jsonl"
         self.options = {"sites": str(self.sites), "output": str(self.output), "genome_build": "GRCh38"}
 
+    def test_primary_bounds_in_exports_with_and_without_empty_rows(self):
+        rows = [{"chrom": "chr1", "pos": 248956423}]
+        with GenomeTables(workspace=self.genomi_home) as genome:
+            for only in (False, True):
+                table = genome.join_sites(rows, genome_build="GRCh38", overlaps_only=only)
+                self.assertEqual(table.result["coverage_state"], "out_of_scope_for_input")
+                if only:
+                    self.assertEqual(list(table), [])
+                else:
+                    entry, = table
+                    self.assertEqual(entry["reason"], "outside_assembly_contig")
+                    self.assertEqual(entry["coverage_state"], "out_of_scope_for_input")
+
     def test_python_tables_local_and_shared_workspace(self):
         rows = [{"chrom": "chr1", "pos": pos, "label": "π" if i else None}
                 for i, pos in enumerate([100, 100, 140])]

@@ -36,6 +36,27 @@ class RegionObservations(McpTrajectoryMixin, GenomiRuntimeTestCase):
         )["path"]
         self.tool("genomi.parse_source", source=source, genome_build="GRCh38", auto_reference_fasta=False)
 
+    def test_anchor_projection_does_not_extend_reference_support(self):
+        src = vcf(
+            self.genomi_home / "anchors.vcf",
+            "1 10 . AC A . PASS . GT 0/0",
+            "1 12 . A G . PASS . GT 1|0",
+            "1 248956422 . A G . PASS . GT 0/1",
+        )["path"]
+        self.tool("genomi.parse_source", source=src, genome_build="GRCh38", auto_reference_fasta=False)
+        regions = ["1:10-12", "1:11", "1:248956422", "1:248956422-248956423"]
+        common, interior, last, over = self.tool(OP, regions=regions)["regions"]
+        self.assertEqual(common["records"][0]["end"], 10)
+        self.assertEqual(project_haplotypes(common, "ACA").pairs, (("ACA", "ACG"),))
+        self.assertEqual(project_haplotypes(common, "ATA").reason, "reference_mismatch")
+        self.assertEqual(project_haplotypes(interior, "C").reason, "no_records")
+        self.assertEqual(project_haplotypes(last, "A").pairs, (("A", "G"),))
+        self.assertEqual(project_haplotypes(over, "AA").reason, "outside_assembly_contig")
+        self.assertEqual(over["records"], last["records"])
+        outside = self.tool(OP, regions=["1:248956423"])
+        self.assertEqual(outside["coverage_state"], "out_of_scope_for_input")
+        self.assertEqual(outside["regions"][0]["coverage_state"], "out_of_scope_for_input")
+
     def test_project_retained_observations_without_hiding_failures(self):
         regions = self.tool(OP, regions=["1:102", "chr1:102-103", "1:100", "1:109"])["regions"]
         single = project_haplotypes(regions[0], "A")

@@ -226,3 +226,26 @@ def test_missing_coordinates_stay_unresolved(tmp_path):
         (row,) = panel.join_sites([{"chrom": "1", "pos": "."}])
     res = project_haplotypes(row["samples"]["s"], "A")
     assert (res.reason, res.pairs) == ("missing_coordinates", ())
+
+
+@pytest.mark.parametrize(
+    "build,chrom,last",
+    [
+        ("GRCh37", "chr1", 249250621),
+        ("GRCh38", "1", 248956422),
+        ("GRCh37", "X", 155270560),
+        ("GRCh38", "chrY", 57227415),
+    ],
+)
+def test_assembly_limits_without_header_lengths(tmp_path, build, chrom, last):
+    path = indexed(
+        tmp_path, "bounds", [f"{chrom} {last} . A T . PASS . GT 0/1"], build=build
+    )
+    with Callsets({"s": path}, genome_build=build) as calls:
+        exact = calls.query(chrom, last)["s"]
+        partial = calls.query(chrom, last, last + 1)["s"]
+        outside = calls.query(chrom, last + 1)["s"]
+    assert project_haplotypes(exact, "A").pairs == (("A", "T"),)
+    assert partial["records"] == exact["records"]
+    assert project_haplotypes(partial, "AA").reason == "outside_assembly_contig"
+    assert outside["coverage_state"] == "out_of_scope_for_input"

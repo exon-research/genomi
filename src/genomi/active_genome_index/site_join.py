@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..coordinates import trim_allele
+from ..runtime.static_dependencies import outside_primary_contig
 from .interval_mask import read_mask
 from .observations import is_non_ref_placeholder
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
@@ -82,7 +83,7 @@ def join_sites(
     overlaps_only: bool,
 ) -> JsonObject:
     mask = read_mask(mask_path, None, genome_build=reader.genome_build) if mask_path else None
-    total = unplaced = overlapping = hits = 0
+    total = unplaced = outside_count = overlapping = hits = 0
     with reader.site_lookup() as lookup:
         for total, site in enumerate(sites, 1):
             if not site.pos:
@@ -92,6 +93,8 @@ def join_sites(
                 entry = {"coverage_state": "out_of_scope_for_input", "reason": "missing_coordinates", "records": []}
             else:
                 span = (site.chrom, site.pos, site.end)
+                outside = outside_primary_contig(site.chrom, site.end, reader.genome_build)
+                outside_count += outside
                 group = lookup.overlapping(*span, limit=MAX_RECORDS + 1)
                 if len(group) > MAX_RECORDS:
                     raise ValueError(f"Site {total} exceeds {MAX_RECORDS} records. Split the interval.")
@@ -100,7 +103,7 @@ def join_sites(
                     hits += len(group)
                 elif overlaps_only:
                     continue
-                entry = record_group(span, group, mask)
+                entry = record_group(span, group, mask, outside=outside)
                 if "ref" in sites.columns.names:
                     for row in entry["records"]:
                         row["allele_links"] = allele_links(site, row)
@@ -113,9 +116,10 @@ def join_sites(
         raise ValueError("The table needs at least one site with coordinates.")
     if writer.count != (overlapping if overlaps_only else total):
         raise ValueError("The site join could not account for every selected row.")
+    empty = "out_of_scope_for_input" if unplaced + outside_count == total else "in_scope_empty"
     return {
         "status": "completed",
-        "coverage_state": "data_returned" if hits else "in_scope_empty",
+        "coverage_state": "data_returned" if hits else empty,
         "record_scope": "indexed_sample_observations",
         "site_count": total,
         "unplaced_sites": unplaced,
