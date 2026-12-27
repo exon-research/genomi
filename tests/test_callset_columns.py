@@ -130,3 +130,36 @@ def test_distinct_paths_must_have_their_own_adjacent_index(tmp_path):
         Callsets({"first": path, "second": link}, genome_build="GRCh38"),
     ):
         pass
+
+
+def test_partial_joins_release_files_when_the_context_closes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from genomi.active_genome_index import site_table
+
+    source = indexed(tmp_path, "one", ["1 12 . T C . PASS . GT 1/0"])
+    sites = tmp_path / "positions.tsv"
+    sites.write_text("chrom\tpos\n1\t12\n1\t13\n")
+    opened = []
+    original = site_table.open_genomic_binary
+
+    @contextmanager
+    def observe(*args, **kwargs):
+        with original(*args, **kwargs) as f:
+            opened.append(f)
+            yield f
+
+    monkeypatch.setattr(site_table, "open_genomic_binary", observe)
+    context = Callsets({"one": source}, genome_build="GRCh38")
+    with context as panel:
+        pending = [panel.join_sites(sites) for _ in range(4)]
+        for join in pending:
+            assert next(join)["samples"]["one"]["records"][0]["genotype"] == "1/0"
+        assert len(opened) == 4 and all(not f.closed for f in opened)
+        pending[0].close()
+        assert opened[0].closed
+    assert all(f.closed for f in opened)
+    with context as panel:
+        assert all(list(join) == [] for join in pending)
+        assert len(list(panel.join_sites(sites))) == 2
+    assert opened[-1].closed

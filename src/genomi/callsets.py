@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Self
 from weakref import WeakSet
@@ -39,8 +39,9 @@ def _file_sites(
     path: Path, mapping: dict[str, str] | None, build: str
 ) -> Iterator[tuple[tuple[str, ...], Site]]:
     table = SiteTable(path.expanduser(), build, mapping)
-    for site in table:
-        yield table.columns.header, site
+    with closing(iter(table)) as stream:
+        for site in stream:
+            yield table.columns.header, site
 
 
 class Callsets:
@@ -130,8 +131,19 @@ class Callsets:
     def __exit__(self, *exc: Any) -> None:
         self._readers = {}
         for stream in list(self._streams):
-            stream.close()
+            self._stack.callback(stream.close)
+        self._streams.clear()
         self._stack.close()
+
+    @contextmanager
+    def _tracked(self, stream):
+        # A caller can retain a paused generator after leaving the context.
+        self._streams.add(stream)
+        try:
+            yield stream
+        finally:
+            self._streams.discard(stream)
+            stream.close()
 
     def _open(self) -> dict[str, TabixCalls]:
         if not self._readers:
@@ -242,12 +254,8 @@ class Callsets:
             if readers is not self._open():
                 raise RuntimeError("Reopen the scan in this Callsets context.")
             stream = sweep(readers, name, start, stop, trim)
-            self._streams.add(stream)
-            try:
+            with self._tracked(stream):
                 yield from stream
-            finally:
-                stream.close()
-                self._streams.discard(stream)
 
     def join_sites(
         self,
@@ -262,7 +270,8 @@ class Callsets:
         Rows retain their original cells as text, one-based site_number and a
         samples mapping as in query(). A missing position or mapped end
         yields an explicit reason. Omit end to infer the span from REF.
-        overlaps_only drops sites without records in any callset.
+        overlaps_only drops sites without records in any callset. Leaving the
+        Callsets context releases open input files even for a partial join.
         """
         readers = self._open()
         mapping = dict(columns) if columns is not None else None
@@ -273,29 +282,32 @@ class Callsets:
             raise ValueError("Map chrom, pos and optional end, ref and alt.")
         if not isinstance(overlaps_only, bool):
             raise ValueError("overlaps_only must be boolean.")
-        items = (
-            _file_sites(Path(sites), mapping, self.genome_build)
-            if isinstance(sites, (str, os.PathLike))
-            else _mapped_sites(sites, mapping, self.genome_build)
-        )
-        for number, (header, site) in enumerate(items, 1):
-            if readers is not self._open():
-                raise RuntimeError("Reopen the query in this Callsets context.")
-            if site.pos:
-                calls = query_calls(readers, site)
-            else:
-                calls = {
-                    label: {
-                        "sample_name": reader.columns[label].name,
-                        "records": [],
-                        "reason": "missing_coordinates",
-                        "coverage_state": "out_of_scope_for_input",
+        if isinstance(sites, (str, os.PathLike)):
+            source = self._tracked(_file_sites(Path(sites), mapping, self.genome_build))
+        else:
+            # The caller owns the input iterable.
+            source = nullcontext(_mapped_sites(sites, mapping, self.genome_build))
+        with source as items:
+            for number, (header, site) in enumerate(items, 1):
+                if readers is not self._open():
+                    raise RuntimeError("Reopen the query in this Callsets context.")
+                if site.pos:
+                    calls = query_calls(readers, site)
+                else:
+                    calls = {
+                        label: {
+                            "sample_name": reader.columns[label].name,
+                            "records": [],
+                            "reason": "missing_coordinates",
+                            "coverage_state": "out_of_scope_for_input",
+                        }
+                        for label, reader in readers.items()
                     }
-                    for label, reader in readers.items()
-                }
-            if not overlaps_only or any(group["records"] for group in calls.values()):
-                yield {
-                    "site_number": number,
-                    "site": dict(zip(header, site.fields, strict=True)),
-                    "samples": calls,
-                }
+                if not overlaps_only or any(
+                    group["records"] for group in calls.values()
+                ):
+                    yield {
+                        "site_number": number,
+                        "site": dict(zip(header, site.fields, strict=True)),
+                        "samples": calls,
+                    }
