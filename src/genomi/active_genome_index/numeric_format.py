@@ -4,17 +4,13 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from numbers import Integral
-from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .sample_fields import format_keys
-
-if TYPE_CHECKING:
-    from .genotype_matrix import GenotypeBatch
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
@@ -88,8 +84,11 @@ def decode_numeric(name: str, raw: np.ndarray, width: int) -> NumericField:
     return NumericField(values, lengths)
 
 
-def batch_numeric(
-    batch: GenotypeBatch, names: Sequence[str], max_bytes: int
+def numeric_projection(
+    names: Sequence[str],
+    max_bytes: int,
+    shape: tuple[int, int],
+    fields: Callable[..., dict[str, np.ndarray]],
 ) -> dict[str, NumericField]:
     if (
         not isinstance(max_bytes, Integral)
@@ -100,9 +99,9 @@ def batch_numeric(
     keys = numeric_keys(names)
     # Even one component needs a float64 and a uint32 length per cell.
     # Check the lower bound before allocating a raw table for every key.
-    if numeric_size(len(keys) * len(batch.pos) * len(batch.samples)) > int(max_bytes):
+    if numeric_size(len(keys) * shape[0] * shape[1]) > int(max_bytes):
         raise ValueError("Numeric FORMAT arrays exceed max_bytes.")
-    raw = batch.fields(*keys)
+    raw = fields(*keys)
     widths = {k: column_width(v) for k, v in raw.items()}
     if sum(numeric_size(v.size, widths[k]) for k, v in raw.items()) > int(max_bytes):
         raise ValueError(

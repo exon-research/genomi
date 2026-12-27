@@ -1697,6 +1697,28 @@ selected sample. `a.called_ploidy()` gives the corresponding denominators.
 Both use the source's column order unless `shared=True` selects the common
 names in first-panel order. A zero dosage can include other ALTs.
 
+Use a separate mask for each source when you need only unique positions
+and biallelic records. Counts include other records at the same start even
+if their alleles do not occur in the other file. Apply masks before comparing
+values. Combine them across sources for a complete-case analysis.
+
+```python
+keep = (a.position_count == 1) & a.biallelic & (a.filters == "PASS")
+keep &= (b.position_count == 1) & b.biallelic & (b.filters == "PASS")
+for calls in (a, b):
+    print(calls.fields("FT", shared=True)["FT"][keep])
+    depth = calls.numeric_fields("DP", shared=True)["DP"]
+    print(depth.values[keep], depth.lengths[keep])
+```
+
+`filters`, `fields` and `numeric_fields` use the same aligned rows as dosage.
+For absent or duplicate allele matches, FILTER and text fields are `None`,
+numeric lengths are zero and numeric values are NaN. A literal dot in a field
+remains a dot as text or a single NaN component in numeric data. Numeric
+arrays have a final component axis. Components stay in each record's source
+order, including allele-indexed lists. Check the source FORMAT declaration
+and match count before interpreting missing entries.
+
 For unique matches, `a.batch` retains original genotype indices, phase,
 FILTER and FORMAT fields in matched row order. It is `None` if there are
 no unique matches. `a.indices` maps these rows to the shared allele axis.

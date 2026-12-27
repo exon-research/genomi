@@ -11,56 +11,12 @@ from operator import itemgetter
 
 import numpy as np
 
-from .genotype_matrix import GenotypeBatch, genotype_batch
+from .aligned_calls import AlignedCalls
+from .genotype_matrix import genotype_batch
 from .indexed_vcf import IndexedVCF
 from .panel_records import projected_row, region_lines, scan_regions
 
 _BASES = frozenset("ACGT")
-
-
-@dataclass(frozen=True, eq=False)
-class AlignedCalls:
-    """One source on a common allele axis. Count records before using their calls.
-
-    position_count includes every record starting at POS. match_count counts
-    exact REF/ALT matches. Only unique matches have rows in batch, which is
-    None if there are none. indices maps its rows back into the alignment.
-    alt_index gives the 1-based ALT index in each original record, including
-    when a multiallelic record contributes to several rows. shared_columns
-    indexes this source's samples in the alignment's shared sample order.
-    """
-
-    samples: tuple[str, ...]
-    shared_columns: np.ndarray
-    position_count: np.ndarray
-    match_count: np.ndarray
-    indices: np.ndarray
-    alt_index: np.ndarray
-    batch: GenotypeBatch | None
-
-    def _counts(self, ploidy: bool, shared: bool) -> np.ndarray:
-        if not isinstance(shared, bool):
-            raise ValueError("shared must be boolean.")
-        width = len(self.shared_columns) if shared else len(self.samples)
-        out = np.full((len(self.match_count), width), np.nan)
-        if self.batch is not None:
-            batch = self.batch
-            values = (
-                batch.ploidy
-                if ploidy
-                else (batch.gt == self.alt_index[:, None, None]).sum(axis=2)
-            )
-            resolved = np.where(batch.called, values, np.nan)
-            out[self.indices] = resolved[:, self.shared_columns] if shared else resolved
-        return out
-
-    def dosage(self, *, shared: bool = False) -> np.ndarray:
-        """Target ALT copies per allele and sample, NaN for ambiguous, absent or incomplete calls."""
-        return self._counts(False, shared)
-
-    def called_ploidy(self, *, shared: bool = False) -> np.ndarray:
-        """Copy denominators with the same missingness and sample order as dosage()."""
-        return self._counts(True, shared)
 
 
 @dataclass(frozen=True, eq=False)

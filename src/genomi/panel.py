@@ -141,15 +141,24 @@ class GenotypePanel:
         with GenotypePanel(a, genome_build="GRCh38") as x, GenotypePanel(b, genome_build="GRCh38") as y:
             for block in GenotypePanel.align({"x": x, "y": y}, "1"):
                 print(block.pos, block.ref, block.alt, block.shared_samples)
-                print(block["x"].dosage(shared=True), block["y"].dosage(shared=True))
+                left = block["x"]
+                print(left.dosage(shared=True), block["y"].dosage(shared=True))
+                print(left.filters, left.fields("FT", shared=True))
+                print(left.numeric_fields("DP", shared=True)["DP"].values)
+                keep = (left.position_count == 1) & left.biallelic
 
         Match exact POS, REF and individual ALT sequences (ACGT, case insensitive)
         before decoding GT. Use join="outer" for the union. No normalization,
         strand flips, filtering, block expansion or missing-to-reference fill.
         A shared name is an ID match only. Confirm identity before comparing.
-        dosage() keeps each panel's sample order. shared=True selects common IDs
-        in first-panel order. For phase and FILTER use source.batch and
-        source.indices. See help(type(block["x"])) for match counts and indexing.
+        For each source, position_count counts all records at POS, including
+        those with other alleles. Use the mask above per file to exclude
+        duplicate positions and multiallelic records. match_count counts
+        exact matches. Absent or duplicate matches have no dosage or fields.
+        shared=True aligns common samples in first-panel order for dosage(),
+        called_ploidy(), fields() and numeric_fields(). Otherwise these use
+        each source's sample order. FORMAT lists keep the original ALT order.
+        See source.batch and source.indices for original genotypes and phase.
         """
         if (
             not isinstance(panels, Mapping)

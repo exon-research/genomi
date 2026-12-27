@@ -1,0 +1,116 @@
+"""Represent one source on the shared allele axis of an indexed panel comparison."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import partial
+
+import numpy as np
+
+from .genotype_matrix import GenotypeBatch, validate_field_names
+from .numeric_format import NumericField, numeric_projection
+
+
+@dataclass(frozen=True, eq=False)
+class AlignedCalls:
+    """One source on a common allele axis. Count records before using their calls.
+
+    position_count includes every record starting at POS. match_count counts
+    exact REF/ALT matches. Only unique matches have rows in batch, which is
+    None if there are none. indices maps its rows back into the alignment.
+    alt_index gives the 1-based ALT index in each original record, including
+    when a multiallelic record contributes to several rows. shared_columns
+    indexes this source's samples in the alignment's shared sample order.
+    """
+
+    samples: tuple[str, ...]
+    shared_columns: np.ndarray
+    position_count: np.ndarray
+    match_count: np.ndarray
+    indices: np.ndarray
+    alt_index: np.ndarray
+    batch: GenotypeBatch | None
+
+    @property
+    def biallelic(self) -> np.ndarray:
+        """True for a uniquely matched source record with only one ALT.
+
+        Check position_count == 1 separately to reject other records at this POS.
+        Symbolic and spanning-deletion siblings also make a record multiallelic.
+        """
+        out = np.zeros(len(self.match_count), dtype=bool)
+        if self.batch is not None:
+            out[self.indices] = self.batch.biallelic
+        return out
+
+    @property
+    def filters(self) -> np.ndarray:
+        """The original FILTER column, or None for missing or duplicate matches."""
+        out = np.full(len(self.match_count), None, dtype=object)
+        if self.batch is not None:
+            out[self.indices] = self.batch.filters
+        return out
+
+    def _shape(self, shared: bool) -> tuple[int, int]:
+        if not isinstance(shared, bool):
+            raise ValueError("shared must be boolean.")
+        width = len(self.shared_columns) if shared else len(self.samples)
+        return len(self.match_count), width
+
+    def fields(self, *names: str, shared: bool = False) -> dict[str, np.ndarray]:
+        """Return raw FORMAT text in aligned row order. Keep explicit dots.
+
+        Use shared=True for the common columns in first-panel order. Missing
+        or ambiguous record matches and absent fields produce None. Read
+        match_count to distinguish them. Comma lists keep the source order.
+        """
+        shape = self._shape(shared)
+        if self.batch is None:
+            validate_field_names(names)
+            return {name: np.full(shape, None, dtype=object) for name in names}
+        raw = self.batch.fields(*names)
+        for key, values in raw.items():
+            if shared:
+                values = values[:, self.shared_columns]
+            if len(self.indices) != shape[0]:
+                dense = np.full(shape, None, dtype=object)
+                dense[self.indices] = values
+                values = dense
+            raw[key] = values
+        return raw
+
+    def numeric_fields(
+        self, *names: str, shared: bool = False, max_bytes: int = 1 << 30
+    ) -> dict[str, NumericField]:
+        """Return aligned FORMAT values and lengths with the same axes as dosage.
+
+        Values are float64, with a final component axis in original source
+        order. Components are never relabeled to match ALT order. Check
+        the VCF declaration and alt_index for allele-indexed fields. Dot
+        components and padding are NaN. Missing or ambiguous matches and
+        omitted fields have length zero. max_bytes bounds output arrays.
+        """
+        return numeric_projection(
+            names, max_bytes, self._shape(shared), partial(self.fields, shared=shared)
+        )
+
+    def _counts(self, ploidy: bool, shared: bool) -> np.ndarray:
+        out = np.full(self._shape(shared), np.nan)
+        if self.batch is not None:
+            batch = self.batch
+            values = (
+                batch.ploidy
+                if ploidy
+                else (batch.gt == self.alt_index[:, None, None]).sum(axis=2)
+            )
+            resolved = np.where(batch.called, values, np.nan)
+            out[self.indices] = resolved[:, self.shared_columns] if shared else resolved
+        return out
+
+    def dosage(self, *, shared: bool = False) -> np.ndarray:
+        """Target ALT copies per allele and sample, NaN for ambiguous, absent or incomplete calls."""
+        return self._counts(False, shared)
+
+    def called_ploidy(self, *, shared: bool = False) -> np.ndarray:
+        """Copy denominators with the same missingness and sample order as dosage()."""
+        return self._counts(True, shared)

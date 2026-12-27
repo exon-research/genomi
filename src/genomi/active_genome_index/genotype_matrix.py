@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .numeric_format import NumericField, batch_numeric
+from .numeric_format import NumericField, numeric_projection
 from .observations import is_non_ref_placeholder
 from .sample_fields import allele_cardinality, format_keys, genotype_tokens
 
@@ -44,6 +44,11 @@ class GenotypeBatch:
     phase: np.ndarray
     _values: tuple[str, ...] = field(repr=False)
     _allele_count: np.ndarray = field(repr=False)
+
+    @property
+    def biallelic(self) -> np.ndarray:
+        """Record has exactly one ALT entry. It need not be a sequence allele."""
+        return self._allele_count == 2
 
     @property
     def ploidy(self) -> np.ndarray:
@@ -124,7 +129,7 @@ class GenotypeBatch:
         Non-numeric or non-finite data raise ValueError. max_bytes limits
         the combined values and lengths arrays, excluding parsing scratch.
         """
-        return batch_numeric(self, names, max_bytes)
+        return numeric_projection(names, max_bytes, self.gt.shape[:2], self.fields)
 
     def field(self, name: str) -> np.ndarray:
         """Return one FORMAT field. Preserve literal dots. None means omitted."""
@@ -140,15 +145,7 @@ class GenotypeBatch:
         values = batch.fields("DP", "AD")
         print(values["DP"], values["AD"])
         """
-        if not names:
-            raise ValueError("Supply at least one FORMAT key.")
-        for name in names:
-            if not isinstance(name, str) or not name or ":" in name or name == ".":
-                raise ValueError("Supply one FORMAT key per argument.")
-            format_keys(name)
-        if len(set(names)) != len(names):
-            raise ValueError("Supply distinct FORMAT keys.")
-
+        validate_field_names(names)
         result = {
             name: np.full(self.gt.shape[:2], None, dtype=object) for name in names
         }
@@ -174,6 +171,17 @@ class GenotypeBatch:
                         break
                     target[i, j] = cells[k]
         return result
+
+
+def validate_field_names(names: tuple[str, ...]) -> None:
+    if not names:
+        raise ValueError("Supply at least one FORMAT key.")
+    for name in names:
+        if not isinstance(name, str) or not name or ":" in name or name == ".":
+            raise ValueError("Supply one FORMAT key per argument.")
+        format_keys(name)
+    if len(set(names)) != len(names):
+        raise ValueError("Supply distinct FORMAT keys.")
 
 
 def _diploid(raw: list[str], width: int) -> np.ndarray | None:
