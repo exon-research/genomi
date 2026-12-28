@@ -1,6 +1,6 @@
 /* Optional bounded decoders for VCF genotypes and numeric FORMAT projections.
  *
- * The caller supplies the same selected sample strings as the text reader.
+ * The caller supplies sample strings from the text reader.
  * Each byte of a layout is zero (skip) or a one-based output key number.
  * Read-only tuples stay alive during both passes. Own every output buffer.
  * On uncommon lexical forms or layouts, defer to the portable parser.
@@ -271,7 +271,122 @@ fallback:
     Py_RETURN_NONE;
 }
 
+/* Projection by byte offset requires a fixed layout even in skipped cells.
+ * Their phase and allele values need not match the selected calls. */
+static int diploid_layout(const unsigned char *p, Py_ssize_t width) {
+    for (Py_ssize_t j = 0; j < width; ++j) {
+        if ((p[0] != '.' && (p[0] < '0' || p[0] > '9')) ||
+            (p[1] != '/' && p[1] != '|') ||
+            (p[2] != '.' && (p[2] < '0' || p[2] > '9'))) return 0;
+        if (j + 1 == width) break;
+        if (p[3] != '\t') return 0;
+        p += 4;
+    }
+    return 1;
+}
+
+static int pack_diploids(const unsigned char *line, Py_ssize_t width,
+                         const Py_ssize_t *offsets, Py_ssize_t count,
+                         unsigned char sep, unsigned char *out) {
+    Py_ssize_t j = 0;
+    if (offsets) {
+        if (!diploid_layout(line, width)) return 0;
+    } else {
+        /* All but the last sample have four bytes. Match every bit except
+         * the low allele bits. memcpy keeps these checks independent of
+         * alignment and byte order. */
+        const unsigned char pattern[] = {'0', sep, '0', '\t'};
+        const unsigned char mask[] = {0xfe, 0xff, 0xfe, 0xff};
+        uint32_t expected, fixed;
+        memcpy(&expected, pattern, 4);
+        memcpy(&fixed, mask, 4);
+        for (; j + 4 < count; j += 4) {
+            uint32_t mismatch = 0;
+            unsigned int bits = 0;
+            for (int k = 0; k < 4; ++k) {
+                const unsigned char *p = line + 4 * (j + k);
+                uint32_t word;
+                memcpy(&word, p, 4);
+                mismatch |= word ^ expected;
+                bits = (bits << 2) | ((p[0] & 1) << 1) | (p[2] & 1);
+            }
+            if (mismatch & fixed) return 0;
+            *out++ = (unsigned char)bits;
+        }
+    }
+
+    /* Gather a projection in order, or finish the last one to four calls. */
+    unsigned int bits = 0;
+    for (; j < count; ++j) {
+        const unsigned char *p = line + (offsets ? offsets[j] : 4 * j);
+        unsigned int a = p[0] - '0', b = p[2] - '0';
+        if ((a | b) > 1 || p[1] != sep ||
+            (!offsets && j + 1 < count && p[3] != '\t')) return 0;
+        bits = (bits << 2) | (a << 1) | b;
+        if ((j & 3) == 3) *out++ = (unsigned char)bits;
+    }
+    if (count & 3) *out = (unsigned char)(bits << (8 - 2 * (count & 3)));
+    return 1;
+}
+
+/* GT-only rows with a single phase convention and two binary alleles per
+ * selected sample. The caller checks FORMAT and the site's allele list. */
+static PyObject *diploid_bits(PyObject *self, PyObject *args) {
+    PyObject *lines, *size, *columns;
+    if (!PyArg_ParseTuple(args, "OOO:diploid_bits", &lines, &size, &columns))
+        return NULL;
+    if (!PyTuple_CheckExact(lines) || !PyLong_CheckExact(size) ||
+        (columns != Py_None && !PyTuple_CheckExact(columns))) Py_RETURN_NONE;
+    Py_ssize_t width = PyLong_AsSsize_t(size);
+    if (PyErr_Occurred()) return NULL;
+    Py_ssize_t height = PyTuple_GET_SIZE(lines);
+    Py_ssize_t count = columns == Py_None ? width : PyTuple_GET_SIZE(columns);
+    if (!height || width < 1 || width > PY_SSIZE_T_MAX / 4 ||
+        count < 1 || count > width) Py_RETURN_NONE;
+    Py_ssize_t stride = (count + 3) / 4;
+    if (height > PY_SSIZE_T_MAX / stride) Py_RETURN_NONE;
+    /* Prove the source shape before allocating either buffer. */
+    for (Py_ssize_t i = 0; i < height; ++i) {
+        PyObject *line = PyTuple_GET_ITEM(lines, i);
+        if (!PyUnicode_CheckExact(line) || !PyUnicode_IS_ASCII(line) ||
+            PyUnicode_GET_LENGTH(line) != 4 * width - 1) Py_RETURN_NONE;
+    }
+
+    Py_ssize_t *offsets = NULL;
+    PyObject *payload = NULL;
+    if (columns != Py_None) {
+        offsets = PyMem_New(Py_ssize_t, count);
+        if (!offsets) return PyErr_NoMemory();
+        for (Py_ssize_t j = 0; j < count; ++j) {
+            PyObject *index = PyTuple_GET_ITEM(columns, j);
+            if (!PyLong_CheckExact(index)) goto fallback;
+            Py_ssize_t col = PyLong_AsSsize_t(index);
+            if (col < 0 || col >= width) goto fallback;
+            offsets[j] = 4 * col;
+        }
+    }
+    const unsigned char *first = PyUnicode_1BYTE_DATA(PyTuple_GET_ITEM(lines, 0));
+    unsigned char sep = first[(offsets ? offsets[0] : 0) + 1];
+    if (sep != '|' && sep != '/') goto fallback;
+    payload = PyBytes_FromStringAndSize(NULL, height * stride);
+    if (!payload) goto fallback;
+    unsigned char *out = (unsigned char *)PyBytes_AS_STRING(payload);
+    for (Py_ssize_t i = 0; i < height; ++i) {
+        const unsigned char *line = PyUnicode_1BYTE_DATA(PyTuple_GET_ITEM(lines, i));
+        if (!pack_diploids(line, width, offsets, count, sep, out + i * stride))
+            goto fallback;
+    }
+    PyMem_Free(offsets);
+    return Py_BuildValue("NO", payload, sep == '|' ? Py_True : Py_False);
+fallback:
+    PyMem_Free(offsets);
+    Py_XDECREF(payload);
+    if (PyErr_Occurred()) return NULL;
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef methods[] = {
+    {"diploid_bits", diploid_bits, METH_VARARGS, "Pack uniform diploid GT rows into bits."},
     {"genotypes", genotypes, METH_VARARGS, "Decode common GT fields into local buffers."},
     {"pack", pack, METH_VARARGS, "Decode numeric FORMAT fields into local buffers."},
     {NULL, NULL, 0, NULL}
