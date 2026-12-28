@@ -172,6 +172,23 @@ def current_calls(metadata: JsonObject) -> bool:
     return metadata.get("schema_version") == STORE_SCHEMA_VERSION
 
 
+def observation_status(metadata: JsonObject) -> str:
+    """Completed scores can still need their observations rebuilt from the approved index."""
+    status = metadata.get("materialization_status") or "not_materialized"
+    return "not_materialized" if status == "completed" and not current_calls(metadata) else status
+
+
+def local_refresh_scope(metadata: JsonObject | None) -> JsonObject | None:
+    """Match arguments that recover previously merged observations without a new download."""
+    if not metadata or metadata.get("materialization_status") != "completed" or metadata.get("schema_version") != 1:
+        return None
+    if metadata.get("scope") == "whole_genome":
+        return {}
+    if metadata.get("scope") == "partial_chromosomes" and metadata.get("requested_chromosomes"):
+        return {"chromosomes": metadata["requested_chromosomes"]}
+    return None
+
+
 def verified_whole_genome_match(path: Path, metadata: JsonObject, result: JsonObject) -> bool:
     """Read back the committed private store before releasing the public source."""
     if (metadata.get("materialization_status") != "completed" or metadata.get("scope") != "whole_genome"
@@ -210,11 +227,13 @@ def inventory_for_work_dir(
         )
         summary = meta.get("score_summary") or {}
         inventory[model] = {
-            "status": meta.get("materialization_status"),
+            "status": observation_status(meta),
             "binding": binding,
             "library": meta.get("library"),
             "library_version": meta.get("library_version"),
             "scope": meta.get("scope"),
+            **({"matched_chromosomes": meta["requested_chromosomes"]}
+               if meta.get("materialization_status") == "completed" and meta.get("requested_chromosomes") else {}),
             "matched_count": int(summary.get("matched_count") or 0),
             "count_phred_ge_20": int(summary.get("count_phred_ge_20") or 0),
             "count_phred_ge_30": int(summary.get("count_phred_ge_30") or 0),

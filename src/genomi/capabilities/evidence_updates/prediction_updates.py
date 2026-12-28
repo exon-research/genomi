@@ -203,7 +203,9 @@ def compare_prediction_snapshot(
                     {
                         "action": "materialize_personal_effect_predictions",
                         "operation": MATERIALIZE_OPERATION,
-                        "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id},
+                        "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id,
+                                   **({"chromosomes": earlier_meta["requested_chromosomes"]}
+                                      if earlier_meta.get("requested_chromosomes") else {})},
                     }
                 ],
             ),
@@ -300,8 +302,8 @@ def _handle_unready_reading(context: Any, reading: JsonObject, agi_id: str) -> J
         return context.blocked(reading, str(reading.get("reason") or "source_unavailable"))
     if reading.get("status") != "not_materialized":
         return None
-    lib_status = library_manager.status(ALPHAGENOME_AVI_LIBRARY)
-    if not lib_status.get("installed"):
+    refresh_scope = reading.get("refresh_scope")
+    if refresh_scope is None and not library_manager.status(ALPHAGENOME_AVI_LIBRARY).get("installed"):
         missing = library_manager.missing_request(
             ALPHAGENOME_AVI_LIBRARY,
             operation=context.operation,
@@ -340,7 +342,7 @@ def _handle_unready_reading(context: Any, reading: JsonObject, agi_id: str) -> J
             {
                 "action": "materialize_personal_effect_predictions",
                 "operation": MATERIALIZE_OPERATION,
-                "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id},
+                "params": {"model": ALPHAGENOME_AVI, "agi_id": agi_id, **(refresh_scope or {})},
             }
         ],
         guidance=["personal_predictions_not_materialized:run_variant_match_effect_predictions"],

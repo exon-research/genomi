@@ -298,7 +298,6 @@ def query_effect_predictions(
         where_clauses.append("raw_score >= ?")
         sql_params.append(float(min_raw_score))
     selection = CallSelection(pass_only, include_unreported_quality, min_depth, min_gq)
-    where_clauses.append(selection.predicate(sql_params))
 
     if intervals is not None and not intervals:
         matched_rows: list[JsonObject] = []
@@ -328,7 +327,6 @@ def query_effect_predictions(
             offset=offset,
             limit=limit,
             sort_by=sort_by,
-            min_phred=min_phred,
             selection=selection,
         )
 
@@ -464,10 +462,11 @@ def _execute_store_query(
     offset: int,
     limit: int,
     sort_by: str,
-    min_phred: float,
     selection: CallSelection,
 ) -> tuple[list[JsonObject], int, int, int]:
     where_sql = " and ".join(where_clauses)
+    quality_params: list[Any] = []
+    quality_sql = selection.predicate(quality_params)
     order_sql = _ORDER_BY_SQL[sort_by]
     needs_python_filter = (
         clinvar_filter != "any"
@@ -478,34 +477,29 @@ def _execute_store_query(
 
     with personal_store.open_readonly(store_file) as connection:
         connection.create_function("matches_call", 1, selection.matches, deterministic=True)
-        excluded_unreported = 0
-        if not selection.include_unreported:
-            connection.create_function("missing_quality", 1, selection.missing_quality, deterministic=True)
-            pass_sql = "(flags & 1) = 1 and " if selection.pass_only else ""
-            row = connection.execute(
-                f"select count(*) as n from allele_predictions where {_score_predicate(min_phred)} and "
-                f"case when repeated_calls is null then {pass_sql}(depth is null or genotype_quality is null) "
-                "else missing_quality(repeated_calls) end",
-                (float(min_phred),),
-            ).fetchone()
-            excluded_unreported = int(row["n"]) if row else 0
-
+        # A NULL predicate identifies an allele recoverable by relaxing only
+        # missing quality. Count it under the same filters as the requested page.
         if not needs_python_filter:
             total_row = connection.execute(
-                f"select count(*) as n from allele_predictions where {where_sql}",
-                sql_params,
+                f"""
+                select count(*) filter (where eligible) as n,
+                       count(*) filter (where eligible is null) as missing
+                from (select {quality_sql} as eligible from allele_predictions where {where_sql})
+                """,
+                [*quality_params, *sql_params],
             ).fetchone()
-            total_matching = int(total_row["n"]) if total_row else 0
+            total_matching = int(total_row["n"])
+            excluded_unreported = int(total_row["missing"])
             rows = connection.execute(
                 f"""
                 select chrom_code, pos, allele_code, raw_score, phred,
                        flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count, repeated_calls
                 from allele_predictions
-                where {where_sql}
+                where {where_sql} and {quality_sql}
                 order by {order_sql}
                 limit ? offset ?
                 """,
-                [*sql_params, int(limit), int(offset)],
+                [*sql_params, *quality_params, int(limit), int(offset)],
             ).fetchall()
             formatted = [
                 _format_row(selection.selected(row), clinvar_index=clinvar_index, intervals=intervals, gene_flank_bp=gene_flank_bp)
@@ -516,13 +510,16 @@ def _execute_store_query(
         # Stream ordered rows and apply composable offline filters cleanly.
         sql_rows = connection.execute(
             f"""
-            select chrom_code, pos, allele_code, raw_score, phred,
-                   flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count, repeated_calls
-            from allele_predictions
-            where {where_sql}
+            select * from (
+                select chrom_code, pos, allele_code, raw_score, phred,
+                       flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count,
+                       repeated_calls, {quality_sql} as eligible
+                from allele_predictions
+                where {where_sql}
+            ) where eligible is not false
             order by {order_sql}
             """,
-            sql_params,
+            [*quality_params, *sql_params],
         ).fetchall()
 
     # First apply fast in-memory filters (ClinVar, local AF, constrained gene intervals).
@@ -544,7 +541,8 @@ def _execute_store_query(
             if cv is not None:
                 known_afs.extend(float(item["allele_frequency"]) for item in (cv.get("reported_frequencies") or ()))
             if known_afs and max(known_afs) >= max_population_frequency:
-                excluded_common += 1
+                if row["eligible"]:
+                    excluded_common += 1
                 continue
 
         constrained_hits: list[tuple[str, int, int]] | None = None
@@ -568,6 +566,9 @@ def _execute_store_query(
             if (personal_store.CODE_TO_CHROM[int(row["chrom_code"])], int(row["pos"])) in ccre_hits
         ]
 
+    excluded_unreported = sum(row["eligible"] is None for row, _ in survivors)
+    if excluded_unreported:
+        survivors = [item for item in survivors if item[0]["eligible"]]
     total_matching = len(survivors)
     page_slice = survivors[offset : offset + limit]
     formatted_page = [
@@ -899,10 +900,8 @@ def _not_materialized_response(
     metadata: JsonObject | None,
     query_scope: JsonObject,
 ) -> JsonObject:
-    lib_status = library_manager.status(ALPHAGENOME_AVI_LIBRARY)
-    local_refresh = bool(metadata and metadata.get("materialization_status") == "completed"
-                         and metadata.get("schema_version") == 1)
-    if not lib_status.get("installed") and not local_refresh:
+    refresh_scope = personal_store.local_refresh_scope(metadata)
+    if refresh_scope is None and not library_manager.status(ALPHAGENOME_AVI_LIBRARY).get("installed"):
         return _missing_library_response(
             ALPHAGENOME_AVI_LIBRARY,
             intent="materializing and querying personal GRCh38 AlphaGenome Variant Impact (AVI) predictions locally",
@@ -931,7 +930,7 @@ def _not_materialized_response(
             {
                 "action": "materialize_personal_effect_predictions",
                 "operation": MATERIALIZE_OPERATION,
-                "params": {"model": model},
+                "params": {"model": model, **(refresh_scope or {})},
             }
         ],
         guidance=["personal_predictions_not_materialized:run_variant_match_effect_predictions"],

@@ -42,12 +42,10 @@ def read_current_avi_reading(
     """Read the approved genome's materialized personal AVI store for snapshotting or comparison."""
     store_file = personal_store.store_path(agi_work_dir, ALPHAGENOME_AVI)
     metadata = personal_store.read_metadata(store_file)
-    if not metadata or metadata.get("materialization_status") != "completed" or not personal_store.current_calls(metadata):
+    if not metadata or metadata.get("materialization_status") != "completed":
         return {
             "status": "not_materialized",
-            "library": ALPHAGENOME_AVI_LIBRARY,
-            "store_file": str(store_file),
-            "materialization_status": (metadata or {}).get("materialization_status") or "not_materialized",
+            "materialization_status": personal_store.observation_status(metadata or {}),
         }
 
     binding = personal_store.verify_store_binding(
@@ -61,6 +59,13 @@ def read_current_avi_reading(
             "reason": "personal_prediction_store_snapshot_mismatch",
             "library": ALPHAGENOME_AVI_LIBRARY,
             "library_version": str(metadata.get("library_version") or "unknown"),
+        }
+
+    if not personal_store.current_calls(metadata):
+        return {
+            "status": "not_materialized",
+            "materialization_status": personal_store.observation_status(metadata),
+            "refresh_scope": personal_store.local_refresh_scope(metadata),
         }
 
     alleles = personal_store.read_high_impact_predictions(store_file, min_phred=phred_threshold)

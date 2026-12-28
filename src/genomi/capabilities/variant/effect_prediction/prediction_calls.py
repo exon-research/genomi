@@ -54,35 +54,31 @@ class CallSelection:
     min_depth: int
     min_gq: int
 
-    def _accept(self, value: int | None, floor: int) -> bool:
-        return self.include_unreported if value is None else value >= floor
+    def _evaluate(self, raw: str) -> tuple[bool | None, Call | None]:
+        """Mirror SQL AND on a single row, then OR across intact calls.
 
-    def choose(self, raw: str) -> Call | None:
-        return next(
-            (
-                call
-                for call in json.loads(raw)
-                if (not self.pass_only or call["is_pass"])
-                and self._accept(call["depth"], self.min_depth)
-                and self._accept(call["genotype_quality"], self.min_gq)
-            ),
-            None,
-        )
+        NULL means that allowing missing quality alone would admit this allele.
+        A known low measurement still rules out that call.
+        """
+        eligible: bool | None = False
+        for call in json.loads(raw):
+            if self.pass_only and not call["is_pass"]:
+                continue
+            depth, quality = call["depth"], call["genotype_quality"]
+            if (depth is not None and depth < self.min_depth) or (quality is not None and quality < self.min_gq):
+                continue
+            if self.include_unreported or (depth is not None and quality is not None):
+                return True, call
+            eligible = None
+        return eligible, None
 
-    def matches(self, raw: str) -> bool:
-        return self.choose(raw) is not None
-
-    def missing_quality(self, raw: str) -> bool:
-        return not self.matches(raw) and any(
-            (not self.pass_only or call["is_pass"])
-            and (call["depth"] is None or call["genotype_quality"] is None)
-            for call in json.loads(raw)
-        )
+    def matches(self, raw: str) -> bool | None:
+        return self._evaluate(raw)[0]
 
     def selected(self, row: Any) -> Any:
         if row["repeated_calls"] is None:
             return {**dict(row), "is_pass": decode_flags(row["flags"])[0]}
-        call = self.choose(row["repeated_calls"])
+        _, call = self._evaluate(row["repeated_calls"])
         if call is None:
             raise ValueError("No observation satisfies the query.")
         return {**dict(row), **call}
