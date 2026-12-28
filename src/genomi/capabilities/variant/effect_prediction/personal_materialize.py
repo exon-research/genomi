@@ -27,7 +27,7 @@ from ....evidence import envelope as _env
 from ....runtime.background_jobs import report_job_progress
 from ....runtime.external import utc_now
 from ....runtime.libraries import manager as library_manager
-from . import avi_source, personal_store
+from . import avi_source, personal_store, prediction_calls
 from .models import (
     ALPHAGENOME_AVI,
     ALPHAGENOME_AVI_LIBRARY,
@@ -226,6 +226,8 @@ def _match_or_reuse(
     ):
         assert existing_meta is not None
         personal_store.compact_if_needed(store_file, expected_count=existing_meta["score_summary"]["matched_count"])
+        if not personal_store.current_calls(existing_meta):
+            _restore_observations(reader, store_file, existing_meta)
         return _completed_response(
             materialization_state="already_current" if source_meta else "reused_personal_store",
             metadata=existing_meta,
@@ -260,7 +262,7 @@ def _match_or_reuse(
     # A second chromosome request can extend the same snapshot and source.
     # Replay the AGI stream for the combined audit, skipping completed matches.
     extending = (
-        not force and existing_meta is not None
+        not force and existing_meta is not None and personal_store.current_calls(existing_meta)
         and existing_meta.get("materialization_status") == "completed"
         and existing_meta.get("scope") == "partial_chromosomes"
         and existing_meta.get("agi_snapshot_id") == agi_snapshot_id
@@ -270,7 +272,7 @@ def _match_or_reuse(
         requested_chroms = list(dict.fromkeys([*existing_meta["requested_chromosomes"], *requested_chroms]))
     resuming = extending or (
         not force
-        and existing_meta is not None
+        and existing_meta is not None and personal_store.current_calls(existing_meta)
         and existing_meta.get("materialization_status") == "in_progress"
         and existing_meta.get("agi_snapshot_id") == agi_snapshot_id
         and existing_meta.get("source_fingerprint") == source_meta["source_fingerprint"]
@@ -383,6 +385,43 @@ def _match_or_reuse(
     )
 
 
+def _restore_observations(reader: ActiveGenomeIndexReader, path: Path, metadata: JsonObject) -> None:
+    """Rebuild legacy sample evidence from the bound index without needing the public scores again."""
+    if metadata.get("schema_version") != 1:
+        raise ValueError("Unknown personal prediction store format.")
+    with personal_store.open_writable(path) as db:
+        db.execute("begin immediate")
+        if personal_store.read_metadata(path) != metadata:
+            raise ValueError("Personal predictions changed during refresh.")
+        if personal_store.compute_score_summary(db) != metadata["score_summary"]:
+            raise ValueError("Incomplete personal prediction store.")
+        requested = set(metadata.get("requested_chromosomes") or ()) or None
+        audit = SnvObservationAudit()
+        restored = 0
+        for chrom, alleles in reader.iter_observed_snv_alleles_by_chrom(chromosomes=requested, audit=audit):
+            scores = {}
+            for row in db.execute(
+                "select pos, allele_code, raw_score, phred from allele_predictions where chrom_code = ?",
+                (personal_store.CHROM_TO_CODE[chrom],),
+            ):
+                pos, code, raw, phred = row
+                ref, alt = personal_store.CODE_TO_ALLELE[code]
+                if (pos, ref, alt) not in alleles:
+                    raise ValueError("A matched allele could not be recovered from this genome.")
+                scores[pos, ref, alt] = avi_source.AviScore(chrom, pos, ref, alt, raw, phred)
+            restored += _commit_chromosome(db, chrom, alleles, scores)
+            report_job_progress({"phase": "restoring_observations", "last_chromosome": chrom})
+        if restored != metadata["score_summary"]["matched_count"]:
+            raise ValueError("Personal predictions could not be rebound to this genome.")
+        refreshed = {
+            "schema_version": personal_store.STORE_SCHEMA_VERSION,
+            "score_summary": personal_store.compute_score_summary(db),
+            "coverage_audit": {**metadata["coverage_audit"], **audit.to_dict()},
+        }
+        personal_store.write_metadata(db, refreshed)
+    metadata.update(refreshed)
+
+
 def _commit_chromosome(
     connection: Any,
     chrom: str,
@@ -394,7 +433,17 @@ def _commit_chromosome(
     for key, score in scores.items():
         obs = alleles[key]
         allele_code = personal_store.ALLELE_TO_CODE[(obs.ref, obs.alt)]
-        flags = personal_store.encode_flags(is_pass=obs.is_pass, has_conflict=obs.has_conflict)
+        if obs.additional:
+            primary, repeats = prediction_calls.repeated_calls(obs)
+            passing = primary["is_pass"]
+            depth, quality = primary["depth"], primary["genotype_quality"]
+            genotype = primary["genotype"]
+            site_filter, sample_filter = primary["filter"], primary["genotype_filter"]
+        else:
+            passing, depth, quality = obs.is_pass, obs.depth, obs.genotype_quality
+            genotype, site_filter, sample_filter = obs.genotype, obs.filter, obs.genotype_filter
+            repeats = None
+        flags = personal_store.encode_flags(is_pass=passing, has_conflict=obs.has_conflict)
         rows.append(
             (
                 chrom_code,
@@ -403,11 +452,13 @@ def _commit_chromosome(
                 score.raw_score,
                 score.phred,
                 flags,
-                obs.depth,
-                obs.genotype_quality,
-                obs.genotype,
-                obs.filter,
+                depth,
+                quality,
+                genotype,
+                site_filter,
                 obs.observation_count,
+                sample_filter,
+                repeats,
             )
         )
     return personal_store.replace_chromosome_predictions(connection, chrom, rows)

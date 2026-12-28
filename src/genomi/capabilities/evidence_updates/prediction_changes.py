@@ -42,7 +42,7 @@ def read_current_avi_reading(
     """Read the approved genome's materialized personal AVI store for snapshotting or comparison."""
     store_file = personal_store.store_path(agi_work_dir, ALPHAGENOME_AVI)
     metadata = personal_store.read_metadata(store_file)
-    if metadata is None or metadata.get("materialization_status") != "completed":
+    if not metadata or metadata.get("materialization_status") != "completed" or not personal_store.current_calls(metadata):
         return {
             "status": "not_materialized",
             "library": ALPHAGENOME_AVI_LIBRARY,

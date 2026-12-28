@@ -25,7 +25,7 @@ from .models import ALPHAGENOME_AVI, avi_model_declaration
 
 JsonObject = dict[str, Any]
 
-STORE_SCHEMA_VERSION = 1
+STORE_SCHEMA_VERSION = 2
 PREDICTIONS_DIR_NAME = "predictions"
 
 FLAG_IS_PASS = 1 << 0
@@ -167,6 +167,11 @@ def read_metadata(path: Path) -> JsonObject | None:
     return result
 
 
+def current_calls(metadata: JsonObject) -> bool:
+    """Only whole-call evidence supports joint quality filters and sample-level display."""
+    return metadata.get("schema_version") == STORE_SCHEMA_VERSION
+
+
 def verified_whole_genome_match(path: Path, metadata: JsonObject, result: JsonObject) -> bool:
     """Read back the committed private store before releasing the public source."""
     if (metadata.get("materialization_status") != "completed" or metadata.get("scope") != "whole_genome"
@@ -234,7 +239,7 @@ def reset_predictions(connection: sqlite3.Connection) -> None:
 def replace_chromosome_predictions(
     connection: sqlite3.Connection,
     chrom: str,
-    rows: Iterable[tuple[int, int, int, float, float, int, int | None, int | None, str | None, str | None, int]],
+    rows: Iterable[tuple[int, int, int, float, float, int, int | None, int | None, str | None, str | None, int, str | None, str | None]],
 ) -> int:
     chrom_code = CHROM_TO_CODE[chrom]
     connection.execute("delete from allele_predictions where chrom_code = ?", (chrom_code,))
@@ -315,7 +320,7 @@ def read_high_impact_predictions(
         rows = connection.execute(
             """
             select chrom_code, pos, allele_code, raw_score, phred,
-                   flags, depth, genotype_quality, genotype, filter, observation_count
+                   flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count
             from allele_predictions
             where phred >= ?
             order by phred desc, raw_score desc, chrom_code asc, pos asc, allele_code asc
@@ -342,6 +347,7 @@ def read_high_impact_predictions(
             "genotype_quality": row["genotype_quality"],
             "genotype": row["genotype"],
             "filter": row["filter"],
+            **({"genotype_filter": row["genotype_filter"]} if row["genotype_filter"] is not None else {}),
             "observation_count": int(row["observation_count"]),
         }
     return result
@@ -366,7 +372,7 @@ def lookup_allele_prediction(
         return None
     path = store_path(agi_work_dir, model)
     meta = read_metadata(path)
-    if not meta or meta.get("materialization_status") != "completed":
+    if not meta or meta.get("materialization_status") != "completed" or not current_calls(meta):
         return None
     binding = verify_store_binding(
         meta,
@@ -381,7 +387,7 @@ def lookup_allele_prediction(
     with open_readonly(path) as connection:
         row = connection.execute(
             """
-            select raw_score, phred, flags, depth, genotype_quality, genotype, filter, observation_count
+            select raw_score, phred, flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count
             from allele_predictions
             where chrom_code = ? and pos = ? and allele_code = ?
             """,
@@ -409,6 +415,7 @@ def lookup_allele_prediction(
         "observation": {
             "genotype": row["genotype"],
             "filter": row["filter"],
+            **({"genotype_filter": row["genotype_filter"]} if row["genotype_filter"] is not None else {}),
             "is_pass": is_pass,
             "depth": row["depth"],
             "genotype_quality": row["genotype_quality"],
@@ -443,7 +450,7 @@ def lookup_position_predictions(
 
     path = store_path(agi_work_dir, model)
     meta = read_metadata(path)
-    if not meta or meta.get("materialization_status") != "completed":
+    if not meta or meta.get("materialization_status") != "completed" or not current_calls(meta):
         return None
     binding = verify_store_binding(
         meta,
@@ -459,7 +466,7 @@ def lookup_position_predictions(
             rows = connection.execute(
                 """
                 select chrom_code, pos, allele_code, raw_score, phred,
-                       flags, depth, genotype_quality, genotype, filter, observation_count
+                       flags, depth, genotype_quality, genotype, filter, genotype_filter, observation_count
                 from allele_predictions
                 where chrom_code = ? and pos = ?
                 order by phred desc, raw_score desc, allele_code asc
@@ -483,6 +490,7 @@ def lookup_position_predictions(
                         "observation": {
                             "genotype": row["genotype"],
                             "filter": row["filter"],
+                            **({"genotype_filter": row["genotype_filter"]} if row["genotype_filter"] is not None else {}),
                             "is_pass": is_pass,
                             "depth": row["depth"],
                             "genotype_quality": row["genotype_quality"],

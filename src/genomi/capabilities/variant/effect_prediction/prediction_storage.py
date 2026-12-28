@@ -28,6 +28,7 @@ _CREATE = """
         genotype_value blob,
         filter_value blob,
         observation_count integer not null default 1,
+        genotype_filter text, repeated_calls text,
         raw_score real as (case typeof(raw_value) when 'integer' then raw_value / 100000.0 else raw_value end),
         phred real as (case typeof(phred_value) when 'integer' then phred_value / 100000.0 else phred_value end),
         genotype text as (case genotype_value when 0 then '0/1' when 1 then '1/1'
@@ -43,19 +44,25 @@ def _encode_score(name: str) -> str:
     return f"case when {scaled} / 100000.0 = {name} then {scaled} else cast({name} as real) end"
 
 
-_INSERT = f"""
+def _insert(*, observed: bool) -> str:
+    fields = ", genotype_filter, repeated_calls" if observed else ""
+    return f"""
     insert into allele_predictions (
         chrom_code, pos, allele_code, raw_value, phred_value,
-        flags, depth, genotype_quality, genotype_value, filter_value, observation_count
+        flags, depth, genotype_quality, genotype_value, filter_value, observation_count{fields}
     )
     select chrom_code, pos, allele_code, {_encode_score("raw_score")}, {_encode_score("phred")},
            flags, depth, genotype_quality,
            case genotype when '0/1' then 0 when '1/1' then 1 when '0|1' then 2
                          when '1|0' then 3 when '1|1' then 4 else genotype end,
-           case filter when 'PASS' then 0 when '.' then 1 else filter end, observation_count
+           case filter when 'PASS' then 0 when '.' then 1 else filter end, observation_count{fields}
     from
 """
-INSERT_ROW = _INSERT + "(select " + ", ".join(f"? as {name}" for name in _COLUMNS) + ")"
+
+
+_INSERT = _insert(observed=False)
+_CURRENT = (*_COLUMNS, "genotype_filter", "repeated_calls")
+INSERT_ROW = _insert(observed=True) + "(select " + ", ".join(f"? as {name}" for name in _CURRENT) + ")"
 
 
 def ensure_table(connection: sqlite3.Connection) -> bool:
@@ -65,6 +72,9 @@ def ensure_table(connection: sqlite3.Connection) -> bool:
         connection.execute(_CREATE)
         return False
     if "raw_value" in columns:
+        for field in ("genotype_filter", "repeated_calls"):
+            if field not in columns:
+                connection.execute(f"alter table allele_predictions add column {field} text")
         return False
     if tuple(columns) != _COLUMNS:
         raise ValueError("Unrecognized personal prediction table")

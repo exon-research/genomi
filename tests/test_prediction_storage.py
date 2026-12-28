@@ -52,7 +52,7 @@ class PredictionStorageTests(unittest.TestCase):
             self.assertEqual(personal_store.compute_score_summary(con)["count_phred_ge_20"], 2)
             self.assertEqual(con.execute("pragma integrity_check").fetchone()[0], "ok")
         with personal_store.open_writable(self.path) as con:
-            personal_store.replace_chromosome_predictions(con, "chr1", ROWS)
+            personal_store.replace_chromosome_predictions(con, "chr1", [(*row, None, None) for row in ROWS])
             self.assertEqual([tuple(row) for row in con.execute(SELECT)], ROWS)
 
     def test_failed_comparison_rolls_back_every_row(self):

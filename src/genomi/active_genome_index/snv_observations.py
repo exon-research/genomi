@@ -30,7 +30,7 @@ NUCLEAR_CONTIG_SET: frozenset[str] = frozenset(_NUCLEAR_CONTIGS)
 _ARRAY_RECORD_KINDS = frozenset({"array_call", "array_no_call"})
 
 
-@dataclass
+@dataclass(slots=True)
 class ObservedSnvAllele:
     """Aggregated AGI observation summary for one canonical (chrom, pos, ref, alt) SNV."""
 
@@ -43,31 +43,23 @@ class ObservedSnvAllele:
     genotype_quality: int | None = None
     genotype: str | None = None
     filter: str | None = None
-    observation_count: int = 1
+    genotype_filter: str | None = None
     has_conflict: bool = False
+    additional: list[ObservedSnvAllele] | None = None
 
-    def merge(self, other: ObservedSnvAllele) -> None:
+    @property
+    def observation_count(self) -> int:
+        return 1 + len(self.additional or ())
+
+    def add_call(self, other: ObservedSnvAllele) -> None:
+        """Keep distinct calls intact for joint filter, depth and quality checks."""
         if self.is_pass != other.is_pass or (
             self.genotype and other.genotype and self.genotype != other.genotype
         ):
             self.has_conflict = True
-        prefer_other = other.is_pass and not self.is_pass
-        if prefer_other:
-            self.is_pass = True
-            self.genotype = other.genotype or self.genotype
-            self.filter = other.filter or self.filter
-        else:
-            if not self.genotype and other.genotype:
-                self.genotype = other.genotype
-            if not self.filter and other.filter:
-                self.filter = other.filter
-        if other.depth is not None and (self.depth is None or other.depth > self.depth):
-            self.depth = other.depth
-        if other.genotype_quality is not None and (
-            self.genotype_quality is None or other.genotype_quality > self.genotype_quality
-        ):
-            self.genotype_quality = other.genotype_quality
-        self.observation_count += other.observation_count
+        if self.additional is None:
+            self.additional = []
+        self.additional.append(other)
 
 
 @dataclass
@@ -186,9 +178,11 @@ def iter_observed_snv_alleles_by_chrom(
         current_chrom = canonical
 
         fmt = str(row["format"] or "")
-        site_filter = str(row["filter"] or ".")
+        site_filter = row["filter"]
+        sample_filter = None
         if "FT" in fmt and row["sample"]:
             sample_fields = parse_sample(fmt, str(row["sample"]))
+            sample_filter = sample_fields.get("FT")
             passing = is_passing_call(site_filter, sample_fields)
         else:
             passing = is_passing_filter(site_filter)
@@ -212,12 +206,13 @@ def iter_observed_snv_alleles_by_chrom(
                     genotype_quality=gq,
                     genotype=gt_text,
                     filter=site_filter,
+                    genotype_filter=sample_filter,
                 )
                 existing = bucket.get(key)
                 if existing is None:
                     bucket[key] = obs
                 else:
-                    existing.merge(obs)
+                    existing.add_call(obs)
             else:
                 tracker.out_of_scope_non_snv_alleles += 1
 
