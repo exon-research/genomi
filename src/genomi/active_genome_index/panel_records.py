@@ -13,6 +13,18 @@ from .panel_positions import windows
 from .vcf_alleles import validate_alleles
 
 
+try:
+    from ._panel_fields import tab_count as _tab_count
+except ImportError:
+    _tab_count = None
+
+
+def _width(text: str) -> int:
+    if _tab_count is not None and (tabs := _tab_count(text)) is not None:
+        return 1 + tabs
+    return 1 + text.count("\t")
+
+
 def sample_selection(samples: Iterable[str] | None) -> tuple[str, ...] | None:
     """Copy an ordered selection once, also for a header view or NumPy array."""
     if samples is None:
@@ -51,7 +63,7 @@ def projected_row(
     pos: int | None = None,
 ) -> list[str]:
     row = raw.split("\t", 9)
-    if len(row) != 10 or row[9].count("\t") != width - 1:
+    if len(row) != 10 or _width(row[9]) != width:
         raise ValueError("VCF record disagrees with sample count.")
     validate_alleles(row[3], row[4])
     # Indexed cursors already checked POS before selecting this row. Live

@@ -385,7 +385,25 @@ fallback:
     Py_RETURN_NONE;
 }
 
+/* Count sample separators without allocating a second copy of a wide row.
+ * Chunking bounds each partial sum even for strings larger than 4 GiB. */
+static PyObject *tab_count(PyObject *self, PyObject *text) {
+    if (!PyUnicode_CheckExact(text) || !PyUnicode_IS_ASCII(text)) Py_RETURN_NONE;
+    const unsigned char *data = PyUnicode_1BYTE_DATA(text);
+    Py_ssize_t remaining = PyUnicode_GET_LENGTH(text), count = 0;
+    while (remaining) {
+        Py_ssize_t n = remaining > (1 << 30) ? (1 << 30) : remaining;
+        uint32_t part = 0;
+        for (Py_ssize_t j = 0; j < n; ++j) part += data[j] == '\t';
+        count += part;
+        data += n;
+        remaining -= n;
+    }
+    return PyLong_FromSsize_t(count);
+}
+
 static PyMethodDef methods[] = {
+    {"tab_count", tab_count, METH_O, "Count tabs in an ASCII sample row."},
     {"diploid_bits", diploid_bits, METH_VARARGS, "Pack uniform diploid GT rows into bits."},
     {"genotypes", genotypes, METH_VARARGS, "Decode common GT fields into local buffers."},
     {"pack", pack, METH_VARARGS, "Decode numeric FORMAT fields into local buffers."},

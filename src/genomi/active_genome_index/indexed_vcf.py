@@ -17,6 +17,8 @@ from .phase_sets import ps_declaration
 
 
 MAX_POS = 2**31 - 1
+# Amortize the worker and block buffers over enough compressed data.
+_STREAM_THRESHOLD = 1 << 20
 FormatDeclarations = dict[str, tuple[str, str] | None]
 
 
@@ -163,7 +165,36 @@ class IndexedVCF(IndexedPair):
         # That sentinel is outside every one-based query.
         return None if field == "0" else vcf_position(self.bounds, contig, field)
 
+    def _whole(self, contig: str) -> Iterator[str]:
+        """Sequential BGZF scan for a whole single-contig file."""
+        from io import BufferedReader
+
+        from isal import igzip_threaded
+
+        prefix = contig.encode("utf-8") + b"\t"
+        # Keep the read buffer as wide as the inflater's blocks so a long
+        # line does not cause repeated small transfers from its worker.
+        chunk = 1 << 20
+        compressed = igzip_threaded.open(self.path, "rb", threads=1, block_size=chunk)
+        with BufferedReader(compressed.detach(), buffer_size=chunk) as stream:
+            self.check()
+            for line in stream:
+                if line.startswith(b"#"):
+                    continue
+                if not line.startswith(prefix):
+                    raise ValueError("VCF record disagrees with the single indexed contig.")
+                yield line.rstrip(b"\r\n").decode("utf-8")
+
     def lines(self, contig: str, start: int, end: int) -> Iterator[str]:
+        if (
+            start == 1
+            and end == MAX_POS
+            and len(self.contigs) == 1
+            and contig in self.contigs
+            and self.version[2] >= _STREAM_THRESHOLD
+        ):
+            yield from self._whole(contig)
+            return
         # A nested scan or point lookup needs its own cursor. A lone scan
         # should not reopen and parse the same index for every chromosome.
         nested = self._scanning
