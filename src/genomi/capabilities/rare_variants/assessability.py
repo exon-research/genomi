@@ -7,6 +7,7 @@ from typing import Any
 from ...runtime.parameters.observations import DEPTH, GQ
 from ...active_genome_index.reader import ActiveGenomeIndexReader
 from ...active_genome_index.reference_coverage import LIMITED_REFERENCE
+from ...clinvar_match_model import ClinVarLifters, lift_probe
 from ...runtime import liftover
 from . import observed_variants as observed
 
@@ -47,9 +48,9 @@ def matched_genotypes(
     genotypes = {}
     with agi_reader.locus_genotypes() as agi_resolver:
         for allele, match in matches.items():
-            sample = match["sample_variant"]
+            sample = observed.variant_identity(match)
             support = agi_resolver.resolve_locus_genotype(
-                sample["chrom"], sample["pos"], allele[2], allele[3],
+                sample["chrom"], sample["pos"], sample["ref"], sample["alt"],
                 min_depth=DEPTH.value(), min_genotype_quality=GQ.value(),
             )
             issue = _matched_issue(support)
@@ -85,26 +86,26 @@ def allele_reasons(
     Directly observed alleles require a confident genotype, not a reference
     observation over their own deleted bases.
     """
-    spans = {(chrom, pos, pos + len(ref) - 1) for chrom, pos, ref, _ in listed}
-    mapped = _map_spans(spans, clinvar_build, agi_build)
-    sites = sorted({span[:2] for span in mapped.values() if span})
+    mapped = _map_alleles(listed, clinvar_build, agi_build, array=scope == "array_positions")
+    targets = sorted({(chrom, pos, pos + len(ref) - 1) for chrom, pos, ref, _ in mapped.values()})
+    sites = sorted({span[:2] for span in targets})
     floors = dict(min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
     if min_block_depth is not None:
         floors["min_block_depth"] = min_block_depth
     calls = dict(zip(sites, reader.classify_site_calls(sites, **floors), strict=True))
-    targets = [span for span in mapped.values() if span]
     masks = dict(zip(targets, reader.event_masks_for_intervals(targets), strict=True))
     reasons = {}
     intervals: dict[Span, list[observed.Allele]] = {}
-    other_calls: dict[observed.Allele, Span] = {}
+    other_calls: list[observed.Allele] = []
     for allele in listed:
-        chrom, pos, ref, _ = allele
-        span = mapped[chrom, pos, pos + len(ref) - 1]
-        if not span:
+        native = mapped.get(allele)
+        if native is None:
             reasons[allele] = NOT_ASSESSED_COORDINATES
             continue
+        chrom, pos, ref, _ = native
+        span = (chrom, pos, pos + len(ref) - 1)
         call = calls[span[:2]]
-        reason = _not_assessed_reason(allele, call, scope)
+        reason = _not_assessed_reason(native, call, scope)
         mask = masks[span]
         if reason != NOT_ASSESSED_NO_CALL and mask and (mask == "conflicting_calls" or allele not in genotypes):
             reason = _SITE_STATE_REASONS.get(mask, mask)
@@ -113,15 +114,15 @@ def allele_reasons(
         elif len(ref) > 1 and reason in (None, LIMITED_REFERENCE):
             intervals.setdefault(span, []).append(allele)
         elif reason is None and call["record_kind"] in {"array_call", "variant_call"}:
-            other_calls[allele] = span
+            other_calls.append(allele)
         reasons[allele] = reason
     # A different ALT, a non-nucleotide probe, or a projected event can
     # occupy the same anchor. Only an allele-specific negative assesses it.
     if other_calls:
         with reader.locus_genotypes() as agi_resolver:
-            for allele, (chrom, pos, _) in other_calls.items():
+            for allele in other_calls:
                 support = agi_resolver.resolve_locus_genotype(
-                    chrom, pos, allele[2], allele[3],
+                    *mapped[allele],
                     min_depth=DEPTH.value(), min_genotype_quality=GQ.value(),
                 )
                 if support["support_status"] != "not_observed":
@@ -131,28 +132,26 @@ def allele_reasons(
         results = reader.classify_reference_intervals(list(intervals), **floors)
         for alleles, call in zip(intervals.values(), results, strict=True):
             for allele in alleles:
-                reasons[allele] = _not_assessed_reason(allele, call, scope)
+                reasons[allele] = _not_assessed_reason(mapped[allele], call, scope)
     return reasons
 
 
-def _map_spans(spans: set[Span], clinvar_build: str, agi_build: str) -> dict[Span, Span | None]:
+def _map_alleles(
+    listed: set[observed.Allele], clinvar_build: str, agi_build: str, *, array: bool,
+) -> dict[observed.Allele, observed.Allele]:
+    """A negative needs the same reciprocal alignment as an observed ClinVar match."""
     if liftover.normalize_build(clinvar_build) == liftover.normalize_build(agi_build):
-        return {span: span for span in spans}
+        return {allele: allele for allele in listed}
     try:
-        lifter = liftover.get_liftover(clinvar_build, agi_build)
+        lifters = ClinVarLifters.for_builds(clinvar_build, agi_build)
     except liftover.LiftoverConfigurationError:
-        return dict.fromkeys(spans)
-    converted: dict[Span, Span | None] = {}
-    for span in spans:
-        chrom, start, end = span
-        first = lifter.lift_position_full(chrom, start)
-        if first is None or first[2] != "+" or any(
-            lifter.lift_position_full(chrom, pos) != (first[0], first[1] + pos - start, "+")
-            for pos in range(start + 1, end + 1)
-        ):
-            converted[span] = None
-        else:
-            converted[span] = (first[0], first[1], first[1] + end - start)
+        return {}
+    converted = {}
+    for allele in listed:
+        probe = lift_probe(lifters, *allele)
+        if probe is None or probe.ref is None or (array and probe.strand == "-"):
+            continue
+        converted[allele] = (probe.chrom, probe.pos, probe.ref, probe.alt)
     return converted
 
 

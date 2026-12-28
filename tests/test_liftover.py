@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import gzip
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import numpy as np
 
 from genomi.runtime.liftover import (
     LiftOver,
@@ -13,6 +16,7 @@ from genomi.runtime.liftover import (
     liftover_preflight,
     normalize_build,
 )
+from tests.test_clinvar_span import FORWARD
 
 
 # Known SNPs with curated GRCh37/GRCh38 coordinates (dbSNP + UCSC verified).
@@ -100,6 +104,53 @@ class LiftoverChainTests(unittest.TestCase):
         self.assertIs(
             get_liftover("GRCh38", "GRCh37"),
             get_liftover("GRCh38", "GRCh37"),
+        )
+
+
+class SyntheticLiftoverTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = chain_file_path("37", "38", root=tmp.name)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(FORWARD.encode()))
+        self.lifter = LiftOver("37", "38", root=tmp.name)
+
+    def test_point_and_one_base_span_both_require_one_alignment(self):
+        for pos, expected in (
+            (1, ("1", 1, "+")),
+            (101, None),  # gap
+            (151, None),  # even when one chain has a higher score
+            (201, ("1", 600, "-")),
+            (301, None),
+        ):
+            with self.subTest(pos=pos):
+                self.assertEqual(self.lifter.lift_position_full("1", pos), expected)
+                self.assertEqual(self.lifter.lift_span("1", pos, 1), expected)
+                positive = expected[:2] if expected and expected[2] == "+" else None
+                self.assertEqual(self.lifter.lift_position("1", pos), positive)
+
+    def test_positions_and_lengths_must_be_positive_integers(self):
+        for value in (None, True, 0, -1, 1.5, float("inf"), float("nan"), "1"):
+            with self.subTest(value=value):
+                self.assertIsNone(self.lifter.lift_position_full("1", value))
+                self.assertIsNone(self.lifter.lift_span("1", value, 2))
+                self.assertIsNone(self.lifter.lift_span("1", 1, value))
+        for chrom in (None, "", " ", 1):
+            with self.subTest(chrom=chrom):
+                self.assertIsNone(self.lifter.lift_position_full(chrom, 1))
+        self.assertEqual(self.lifter.lift_position_full(" chr1 ", 1), ("chr1", 1, "+"))
+        self.assertEqual(self.lifter.lift_span("1", np.int64(201), np.uint32(2)), ("1", 599, "-"))
+
+    def test_record_conversion_preserves_valid_rows_and_accounts_for_each_failure(self):
+        invalid = (True, 1.5, float("inf"), "1_0", "bad", 0, -1)
+        rows = [{"contig": "1", "start": pos} for pos in ("10", None, 151, 201, *invalid)]
+        result = self.lifter.lift_records(rows, chrom_field="contig", pos_field="start")
+        self.assertEqual(result.lifted, [{"contig": "1", "start": 10}])
+        self.assertEqual(rows[0]["start"], "10")
+        self.assertEqual(
+            [r["liftover_reason"] for r in result.dropped],
+            ["missing_coordinates", "unmapped", "strand_flipped"] + ["invalid_position"] * len(invalid),
         )
 
 

@@ -89,7 +89,12 @@ def build_reference_distribution(
             "score_variant_count": len(score_variants),
             "reference_retrieval_variant_limit": panel_genotypes.VARIANT_LIMIT,
         }
-    digest = reference_genotypes.variants_digest(score_variants)
+    inputs = reference_genotypes._panel_inputs(
+        score_variants, score_build=score_build, score_id=score_id, operation="prs.calculate_score",
+    )
+    if isinstance(inputs, dict):
+        return {key: inputs[key] for key in ("status", "reason", "missing_library", "ask_user") if key in inputs}
+    digest, _ = inputs
     panel = {
         "score_id": score_id, "genome_build": score_build, "variants_digest": digest,
         "requires_score_dir": requires_score_dir,

@@ -18,6 +18,7 @@ import importlib
 import io
 from dataclasses import dataclass
 from functools import lru_cache
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -240,6 +241,23 @@ class LiftRecordResult:
     dropped: list[dict[str, Any]]
 
 
+def _coordinate_integer(value: object, *, from_table: bool = False) -> int | None:
+    """Accept decimal text from tables without truncating numeric coordinates."""
+    if from_table and isinstance(value, str):
+        value = value.strip()
+        if not value.isascii() or not value.isdecimal():
+            return None
+        try:
+            value = int(value)
+        except ValueError:  # Exceeds Python's decimal conversion limit.
+            return None
+    if type(value) is not int:
+        if isinstance(value, bool) or not isinstance(value, Integral):
+            return None
+        value = int(value)
+    return value if value > 0 else None
+
+
 class LiftOver:
     """Translate coordinates from ``source_build`` to ``target_build``.
 
@@ -288,7 +306,7 @@ class LiftOver:
     def lift_position(self, chrom: str, pos: int) -> tuple[str, int] | None:
         """Lift a single 1-based VCF position.
 
-        Returns ``None`` if the position falls in a chain gap or maps to the
+        Returns ``None`` if the position lacks a unique alignment or maps to the
         negative strand (SNP-only callers should treat strand-flipped hits as
         unmappable; callers that need strand-aware behavior should use
         :meth:`lift_position_full`).
@@ -307,18 +325,10 @@ class LiftOver:
     ) -> tuple[str, int, str] | None:
         """Lift a single position and return ``(chrom, pos, strand)`` or None.
 
-        Used by callers that need to distinguish chain-gap misses from
-        strand-flipped hits.
+        A higher chain score cannot resolve competing alignments.
         """
 
-        if pos < 1:
-            return None
-        # pyliftover takes a 0-based BED-style position; convert at the boundary.
-        results = self._lifter.convert_coordinate(_ucsc_chrom(chrom), pos - 1)
-        if not results:
-            return None
-        target_chrom, target_pos_zero, strand, _score = results[0]
-        return _strip_chr_prefix_like(chrom, target_chrom), target_pos_zero + 1, strand
+        return self.lift_span(chrom, pos, 1)
 
     def lift_span(self, chrom: str, pos: int, length: int) -> tuple[str, int, str] | None:
         """Map a 1-based span to its leftmost target position and strand.
@@ -327,7 +337,10 @@ class LiftOver:
         contig and strand. Matching endpoints alone can hide internal gaps.
         The result says nothing about the target reference sequence.
         """
-        if pos < 1 or length < 1:
+        pos, length = _coordinate_integer(pos), _coordinate_integer(length)
+        if pos is None or length is None:
+            return None
+        if not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
         source = _ucsc_chrom(chrom)
         hits = self._lifter.convert_coordinate(source, pos - 1)
@@ -353,8 +366,8 @@ class LiftOver:
 
         Each record is shallow-copied with ``chrom_field`` and ``pos_field``
         replaced. Records that fail to lift are returned in ``dropped`` with a
-        ``"liftover_reason"`` field added (``"unmapped"`` or
-        ``"strand_flipped"``).
+        ``"liftover_reason"`` field for missing coordinates, invalid positions,
+        non-unique or absent alignments (``"unmapped"``), or strand flips.
         """
 
         lifted: list[dict[str, Any]] = []
@@ -365,9 +378,8 @@ class LiftOver:
             if chrom is None or pos_raw is None:
                 dropped.append({**dict(record), "liftover_reason": "missing_coordinates"})
                 continue
-            try:
-                pos = int(pos_raw)
-            except (TypeError, ValueError):
+            pos = _coordinate_integer(pos_raw, from_table=True)
+            if pos is None:
                 dropped.append({**dict(record), "liftover_reason": "invalid_position"})
                 continue
             full = self.lift_position_full(chrom, pos)
@@ -421,9 +433,6 @@ get_liftover.cache_clear = _cached_map.cache_clear
 def _ucsc_chrom(chrom: str) -> str:
     """pyliftover expects UCSC-style ``chrN`` contig names."""
 
-    chrom = str(chrom).strip()
-    if not chrom:
-        return chrom
     if chrom in {"MT", "mt", "chrMT"}:
         return "chrM"
     if chrom.startswith("chr"):

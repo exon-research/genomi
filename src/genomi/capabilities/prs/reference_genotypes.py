@@ -39,7 +39,12 @@ def import_reference_genotypes(
     variants = cache["variants"]
     if len(variants) > panel_genotypes.VARIANT_LIMIT:
         return _outside_retrieval_limit(score_id, score_build, len(variants))
-    digest = variants_digest(variants)
+    retry = actions.reference_import(score_id, score_build, requires_score_dir=cache["requires_score_dir"])
+    retry["action"] = "retry_import_reference_genotypes"
+    inputs = _panel_inputs(variants, score_build=score_build, score_id=score_id, operation=OPERATION)
+    if isinstance(inputs, dict):
+        return {**inputs, "next_actions": [retry]}
+    digest, requests = inputs
     panel = {
         "score_id": score_id, "genome_build": score_build, "variants_digest": digest,
         "requires_score_dir": cache["requires_score_dir"],
@@ -49,13 +54,8 @@ def import_reference_genotypes(
         manifest = panel_genotypes.manifest(score_id, score_build, variants_digest=digest)
         return _import_result("already_installed", score_id, score_build, manifest)
 
-    retry = actions.reference_import(score_id, score_build, requires_score_dir=cache["requires_score_dir"])
-    retry["action"] = "retry_import_reference_genotypes"
-    requests_or_blocked = _panel_requests(variants, score_build=score_build, score_id=score_id)
-    if isinstance(requests_or_blocked, dict):
-        return {**requests_or_blocked, "next_actions": [retry]}
     try:
-        manifest = library_manager.materialize_prs_reference_genotypes(**panel, requests=requests_or_blocked)
+        manifest = library_manager.materialize_prs_reference_genotypes(**panel, requests=requests)
     except panel_genotypes.PanelSourceUnavailable as exc:
         progress = library_manager.prs_reference_genotypes_status(**panel).get("progress")
         return {
@@ -104,19 +104,21 @@ def reference_summary(manifest: JsonObject) -> JsonObject:
     }
 
 
-def _panel_requests(
+def _panel_inputs(
     variants: list[JsonObject],
     *,
     score_build: str,
     score_id: str,
-) -> list[panel_genotypes.VariantRequest] | JsonObject:
+    operation: str,
+) -> tuple[str, list[panel_genotypes.VariantRequest]] | JsonObject:
+    """Bind cache lookup and import to the same mapped sites, including dropped rows."""
     panel_build = panel_genotypes.PANEL_GENOME_BUILD
     located: dict[int, JsonObject] = {int(variant["variant_index"]): variant for variant in variants}
     if score_build != panel_build:
         preflight = liftover_preflight(
             score_build,
             panel_build,
-            operation=OPERATION,
+            operation=operation,
             intent=(
                 f"lifting {score_id} score variants from {score_build} to {panel_build}, "
                 "the genome build of the 1000 Genomes reference panel"
@@ -140,7 +142,15 @@ def _panel_requests(
                 other_allele=str(variant.get("other_allele") or "") or None,
             )
         )
-    return requests
+    digest = variants_digest(variants)
+    if score_build != panel_build:
+        # A changed chain can move a site or make it ambiguous. Reuse a
+        # cross-build result only if the actual requests are still identical.
+        mapped = hashlib.sha256(digest.encode("ascii"))
+        for request in requests:
+            mapped.update(f"{request.variant_index}\t{request.chrom}\t{request.pos}\n".encode())
+        digest = mapped.hexdigest()
+    return digest, requests
 
 
 def _import_result(status: str, score_id: str, score_build: str, manifest: JsonObject) -> JsonObject:

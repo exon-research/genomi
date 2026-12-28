@@ -672,6 +672,8 @@ def _prs_envelope(operation: str, result: JsonObject, collected: JsonObject) -> 
         if reference:
             observations["reference_distribution_status"] = reference.get("status")
             guidance = REFERENCE_GUIDANCE.get(str(reference.get("status")), RAW_SCORE_ONLY_GUIDANCE)
+            if reference.get("reason") in {"missing_liftover_chain", "missing_python_dependency"}:
+                guidance = "blocked_missing_library:ask_user_to_install"
         if reference.get("status") == "completed":
             observations["z_score"] = reference.get("z_score")
             observations["percentile"] = reference.get("percentile")

@@ -1,5 +1,6 @@
 """Public panel imports and private continuations through the MCP boundary."""
 
+import gzip
 import json
 import shlex
 from pathlib import Path
@@ -9,6 +10,7 @@ from genomi.capabilities.prs import harmonize, scorer
 from genomi.operations import call_operation
 from genomi.operations.registry import handlers_ancestry_prs
 from genomi.runtime import context
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.runtime.libraries import manager, reference_genotypes, tabix_range
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 from tests.support.capabilities.prs_reference import PGS_ID, ReferenceWorld
@@ -31,6 +33,7 @@ SETTINGS = {
     "reference_samples_per_component": 25,
     "min_ancestry_overlap": 0.3, "moderate_ancestry_overlap": 0.6, "high_ancestry_overlap": 0.9,
 }
+IDENTITY = "chain 10 chr1 1000 + 0 1000 chr1 1000 + 0 1000 1\n1000\n\n"
 
 
 class ReferenceSelectionTests(McpTrajectoryMixin, PolygenicScoreTestBase):
@@ -204,19 +207,52 @@ class ReferenceSelectionTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         self.assertEqual(retry["required_params"], ["score_dir"])
         self.assertEqual(retry["params"], {"genome_build": "GRCh37"})
         self.source.assert_not_called()
-        with (
-            patch("genomi.capabilities.prs.reference_genotypes.liftover_preflight", return_value={"status": "available"}),
-            patch.object(harmonize, "get_liftover") as lifter,
-        ):
-            lifter.return_value.lift_position_full.side_effect = lambda chrom, pos: (chrom, pos, "+")
-            copy = self._public_import(score_dir=folder, **retry["params"])
-            default = self._public_import(pgs_id=PGS_ID, genome_build="GRCh37")
+        self.addCleanup(get_liftover.cache_clear)
+        path = chain_file_path("37", "38")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(IDENTITY.encode()))
+        copy = self._public_import(score_dir=folder, **retry["params"])
+        default = self._public_import(pgs_id=PGS_ID, genome_build="GRCh37")
         self.assertEqual(copy["reference_genotypes"]["score_variant_count"], 5)
         self.assertEqual(default["reference_genotypes"]["score_variant_count"], 1)
         self.source.reset_mock()
         self.assertEqual(self._public_import(score_dir=folder)["reference_genotypes"], copy["reference_genotypes"])
         self.assertEqual(self._public_import(pgs_id=PGS_ID)["reference_genotypes"], default["reference_genotypes"])
         self.source.assert_not_called()
+
+    def test_reference_import_and_comparison_follow_current_lifted_coordinates(self):
+        self.addCleanup(get_liftover.cache_clear)
+        self._import(["1\t100\tC\tA\t1", "1\t200\tG\tT\t1", "1\t300\tG\tA\t1", "1\t400\tT\tC\t1"],
+                     build="GRCh37")
+        self.world.install_ancestry_panel(genome_build="GRCh37")
+        self._select_approved_agi(self.world.write_person_vcf("sample.vcf"), genome_build="GRCh37")
+        params = dict(pgs_id=PGS_ID, genome_build="GRCh37")
+        path = chain_file_path("37", "38")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(IDENTITY.encode()))
+        initial = self._public_import(**params)
+        self.assertEqual(initial["reference_genotypes"]["found_variant_count"], 4)
+        before = self.tool(CALCULATE, **params, **SETTINGS)["score_result"]
+        self.assertEqual(before["reference_distribution"]["compared_variants"]["count"], 4)
+
+        # A lower-scored second chain now competes for one source base.
+        collision = "chain 1 chr1 1000 + 99 100 chr2 1000 + 19 20 2\n1\n\n"
+        path.write_bytes(gzip.compress((IDENTITY + collision).encode()))
+        changed = self.tool(CALCULATE, **params, **SETTINGS)["score_result"]
+        self.assertEqual(changed["raw_weighted_score"], before["raw_weighted_score"])
+        self.assertEqual(changed["reference_distribution"]["status"], "requires_reference_genotypes")
+        updated = self._public_import(**params)
+        self.assertEqual(updated["reference_genotypes"]["found_variant_count"], 3)
+        self.assertEqual(updated["reference_genotypes"]["outside_panel_scope_variant_count"], 1)
+        after = self.tool(CALCULATE, **params, **SETTINGS)["score_result"]
+        self.assertEqual(after["reference_distribution"]["compared_variants"]["count"], 3)
+        path.unlink()
+        unavailable = self.tool(CALCULATE, **params, **SETTINGS)
+        self.assertEqual(unavailable["score_result"]["raw_weighted_score"], before["raw_weighted_score"])
+        reference = unavailable["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "requires_library_install")
+        self.assertEqual(reference["missing_library"]["library"], "liftover-chains")
+        self.assertEqual(unavailable["evidence_envelope"]["guidance"], ["blocked_missing_library:ask_user_to_install"])
 
     def test_public_scoring_file_imports_leave_genome_selection_to_the_caller(self):
         self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))

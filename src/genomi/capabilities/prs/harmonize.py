@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...runtime.liftover import LiftoverConfigurationError, get_liftover
+from ...runtime.liftover import _coordinate_integer, get_liftover
 
 JsonObject = dict[str, Any]
 
@@ -19,15 +19,12 @@ def lift_score_variants(
     Variants whose auto-generated ``variant_id`` was built from
     ``"<chrom>:<pos>:<effect>:<other>"`` are regenerated on the new
     coordinates so downstream logs/audits stay consistent. Records that
-    fail to lift (chain gap, strand flip, missing coordinates) are
+    fail to lift (ambiguous alignment, chain gap, strand flip, missing coordinates) are
     returned in ``dropped`` with the reason recorded; this keeps the
     overall variant-accounting story honest without crashing the score.
     """
 
-    try:
-        lifter = get_liftover(source_build, target_build)
-    except LiftoverConfigurationError:
-        raise
+    lifter = get_liftover(source_build, target_build)
     lifted: list[JsonObject] = []
     dropped: list[JsonObject] = []
     for variant in variants:
@@ -36,12 +33,22 @@ def lift_score_variants(
         if chrom is None or pos is None:
             dropped.append({**dict(variant), "liftover_reason": "missing_coordinates"})
             continue
-        try:
-            pos_int = int(pos)
-        except (TypeError, ValueError):
+        pos_int = _coordinate_integer(pos, from_table=True)
+        if pos_int is None:
             dropped.append({**dict(variant), "liftover_reason": "invalid_position"})
             continue
-        result = lifter.lift_position_full(str(chrom), pos_int)
+        # A score gives effect and other alleles without specifying REF.
+        # Either sequence can span the locus. For a length change require
+        # the far flank too, as for a cross-build ClinVar indel.
+        effect = len(variant.get("effect_allele") or "")
+        other = len(variant.get("other_allele") or "")
+        length = max(effect, other, 1)
+        if effect and other and effect != other:
+            length += 1
+        result = (
+            lifter.lift_position_full(str(chrom), pos_int) if length == 1
+            else lifter.lift_span(str(chrom), pos_int, length)
+        )
         if result is None:
             dropped.append({**dict(variant), "liftover_reason": "unmapped"})
             continue

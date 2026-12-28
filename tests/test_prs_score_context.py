@@ -1,5 +1,6 @@
 """Round-trip scores and term audits through public tools with synthetic inputs."""
 
+import gzip
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -8,9 +9,11 @@ from genomi.active_genome_index.active_genome_index import create_active_genome_
 from genomi.capabilities.prs import harmonize, scorer
 from genomi.operations import call_operation
 from genomi.runtime import context
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 from tests.support.capabilities.prs_reference import ReferenceWorld
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+from tests.test_clinvar_span import FORWARD
 
 
 AUDIT = "prs.check_score_overlap"
@@ -216,6 +219,33 @@ class ScoreContextTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         strict = self.tool(CALCULATE, **action["params"], min_compared_variants=11)
         self.assertEqual(strict["score_result"]["reference_distribution"]["status"], "insufficient_compared_variants")
         self.assertEqual(strict["score_result"]["raw_weighted_score"], score["score_result"]["raw_weighted_score"])
+
+    def test_only_unambiguously_aligned_terms_reach_sample_dosage(self):
+        self.addCleanup(get_liftover.cache_clear)
+        path = chain_file_path("37", "38")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(FORWARD.encode()))
+        self._import([
+            "1\t10\tC\tCG\t0.5", "1\t99\tA\tACTG\t2", "1\t151\tT\tG\t30", "1\t201\tC\tA\t0.1",
+        ], build="GRCh37")
+        sample = Path(self._home_tmp.name) / "sample.vcf"
+        sample.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "1\t10\t.\tCG\tC\t.\tPASS\t.\tGT\t0/1\n"
+            "1\t99\t.\tACTG\tA\t.\tPASS\t.\tGT\t0/1\n"
+            "1\t151\t.\tG\tT\t.\tPASS\t.\tGT\t0/1\n"
+        )
+        create_active_genome_index(sample, parallel_workers=1, reuse_existing=False)
+        self._select_approved_agi(sample)
+        params = dict(pgs_id=SCORE, min_score_variants=1, min_score_overlap=0.2)
+        audit = self.tool(AUDIT, **params)
+        self.assertEqual(audit["sample_qc"]["liftover"]["dropped_reasons"], {"unmapped": 2, "strand_flipped": 1})
+        self.assertEqual([row["status"] for row in audit["score_terms"]["rows"]],
+                         ["matched", "excluded", "excluded", "excluded"])
+        score = self.tool(CALCULATE, **params)
+        self.assertEqual(score["sample_qc"], audit["sample_qc"])
+        self.assertEqual(score["score_result"]["raw_weighted_score"], 0.5)
 
     def test_all_liftover_failures_are_accounted_without_requesting_sequence(self):
         self._import(["1\t100\tC\tA\t0.5"])

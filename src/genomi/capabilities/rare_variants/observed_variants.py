@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Any
 
 from ...active_genome_index.reference_coverage import reference_issue
+from ...evidence.store.clinvar_match_provenance import candidate_allele_from_match
 from ...evidence.store.constants import LOW_PENETRANCE_CLINSIG, STRICT_PATHOGENIC_CLINSIG
 from ...evidence.store.helpers import canonical_significance
 from ...runtime.parameters.observations import DEPTH, GQ
@@ -264,11 +265,12 @@ def variant_identity(match: JsonObject) -> JsonObject:
 
     sample = match["sample_variant"]
     record = match["clinvar"]
+    native = candidate_allele_from_match(match, sample)
     identity: JsonObject = {
         "chrom": str(sample["chrom"]),
         "pos": int(sample["pos"]),
-        "ref": str(record["ref"]),
-        "alt": str(record["alt"]),
+        "ref": str(native["ref"]),
+        "alt": str(native["alt"]),
         "genome_build": sample.get("genome_build"),
     }
     sample_rsid = sample.get("id")

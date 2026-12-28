@@ -1,9 +1,13 @@
 """End-to-end coverage of synthetic ClinVar alleles spanning multiple gVCF records."""
 
 import gzip
+from pathlib import Path
 
 from genomi.operations import call_operation
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.runtime.paths import genomi_data_root
+from tests.test_clinvar_span import FORWARD, REVERSE
+from tests.test_rare_variant_assessment import SCREEN, TRIAGE, _gene, _vcf
 from tests.test_rare_variants import SINGLE, VCF_HEADER, RareVariantTestCase, _clinvar_row
 
 # One closed interval [100, 4196], crossing several AGI span bins.
@@ -87,20 +91,33 @@ class SecondaryFindingSpanTests(RareVariantTestCase):
                 self.assertEqual(gene["not_assessed_reasons"], {"overlapping_variant": 1})
                 self.assertEqual(result["findings"], [])
 
-
-def test_cross_build_requires_contiguous_forward_mapping(monkeypatch):
-    from genomi.capabilities.rare_variants import assessability
-
-    class Lift:
-        def lift_position_full(self, chrom, pos):
-            if pos == 102:
-                return None
-            return chrom, pos + 100, "-" if pos == 105 else "+"
-
-    monkeypatch.setattr(assessability.liftover, "get_liftover", lambda *_: Lift())
-    spans = {("1", 100, 101), ("1", 100, 104), ("1", 104, 106)}
-    assert assessability._map_spans(spans, "GRCh37", "GRCh38") == {
-        ("1", 100, 101): ("1", 200, 201),
-        ("1", 100, 104): None,
-        ("1", 104, 106): None,
-    }
+    def test_screen_and_triage_use_the_reciprocal_sample_allele(self):
+        self.addCleanup(get_liftover.cache_clear)
+        for source, target, chain in (("37", "38", FORWARD), ("38", "37", REVERSE)):
+            path = chain_file_path(source, target)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(gzip.compress(chain.encode()))
+        self._install_clinvar([
+            _clinvar_row("1", pos, pos, ref, alt, "Pathogenic", SINGLE, "BRCA1", "SO:0001583|missense_variant")
+            for pos, ref, alt in (
+                (10, "CG", "C"), (99, "ACTG", "A"), (100, "C", "CA"), (151, "G", "T"),
+                (551, "G", "A"), (590, "GT", "TC"), (600, "T", "G"),
+            )
+        ])
+        sample = Path("mapped.g.vcf")
+        sample.write_text(_vcf(
+            "1 10 . CG C . PASS . GT:DP:GQ 0/1:30:80",
+            "1 90 . A <NON_REF> . PASS END=160 GT:DP:GQ:MIN_DP 0/0:30:80:30",
+            "1 201 . A C . PASS . GT:DP:GQ 1/1:30:80",
+            "1 210 . AC TT,GA . PASS . GT:DP:GQ 0/2:30:80",
+            "1 250 . C T . PASS . GT:DP:GQ 0/0:30:80",
+        ))
+        call_operation("genomi.parse_source", {"source": str(sample), "genome_build": "GRCh37"})
+        triage = call_operation(TRIAGE, {})
+        screen = call_operation(SCREEN, {})
+        for rows in (triage["candidates"], screen["findings"]):
+            self.assertEqual({row["row_id"]: row["genotype"].get("alt_allele_count") for row in rows},
+                             {"1-10-CG-C": 1, "1-201-A-C": 2, "1-210-AC-GA": 1})
+        gene = _gene(screen, "BRCA1")
+        self.assertEqual(gene["assessed_variant_count"], 4)
+        self.assertEqual(gene["not_assessed_reasons"], {"position_not_convertible_to_genome_build": 3})

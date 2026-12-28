@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from genomi.capabilities.ancestry import panel_build, source_context
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.runtime.paths import ancestry_reference_panel_dir
 
 
@@ -79,6 +81,25 @@ def _write_synthetic_panel(panel_dir: Path) -> None:
 
 
 class PanelBuildRootTests(unittest.TestCase):
+    def test_only_unique_forward_markers_and_their_loadings_survive(self) -> None:
+        self.addCleanup(get_liftover.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_synthetic_panel(ancestry_reference_panel_dir(source_context.PANEL_ID_GRCH38, root=root))
+            path = chain_file_path("38", "37", root=root)
+            path.parent.mkdir(parents=True)
+            # The second marker also has a lower-scored alignment to chrX.
+            path.write_bytes(gzip.compress(
+                b"chain 10 chr19 60000000 + 44908000 44909000 chr19 60000000 + 45411257 45412257 1\n1000\n\n"
+                b"chain 5 chr19 60000000 + 44908821 44908822 chrX 60000000 + 1 2 2\n1\n\n"
+                b"chain 10 chr11 140000000 + 66560623 66560624 chr11 140000000 - 1 2 3\n1\n\n"
+            ))
+            result = panel_build.build_grch37_panel_from_grch38(root=root)
+            self.assertEqual(result["dropped_reasons"], {"unmapped": 1, "strand_flipped": 1})
+            for file in ("markers", "pca_loadings"):
+                rows = _read_tsv(Path(result["files"][file]))
+                self.assertEqual([row["marker_id"] for row in rows], ["19:45411941:T:C"])
+
     def test_liftover_uses_the_same_library_root_as_the_panel(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
