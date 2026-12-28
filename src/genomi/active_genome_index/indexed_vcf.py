@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -52,7 +52,7 @@ def _samples(header: list[str], *, sites_only: bool = False) -> tuple[str, ...]:
     return tuple(samples)
 
 
-def _format_declarations(header: list[str]) -> FormatDeclarations:
+def format_declarations(header: Iterable[str]) -> FormatDeclarations:
     """Keep Number and Type per source. Only consumers of a field require its declaration."""
     fields: FormatDeclarations = {}
     for line in header:
@@ -150,7 +150,7 @@ class IndexedVCF(IndexedPair):
         )
         header = list(self.reader.header)
         self.header_build, self.samples, self.bounds = vcf_layout(header, build, sites_only=sites_only)
-        self.format_declarations = _format_declarations(header)
+        self.format_declarations = format_declarations(header)
         self.width = 8 if sites_only else 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
         self._scanning = False

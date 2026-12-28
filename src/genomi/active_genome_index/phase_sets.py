@@ -24,7 +24,16 @@ def _phase_tokens(value: str | None) -> list[str] | None:
     return tokens if any(token not in ("", ".") for token in tokens) else None
 
 
-def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
+def text_phase_sets(header: Iterable[str]) -> bool:
+    """Only opt into opaque PS IDs on a single explicit scalar String declaration."""
+    from .indexed_vcf import format_declarations
+
+    return format_declarations(header).get("PS") == ("1", "String")
+
+
+def phase_links(
+    genotype: str, sample: dict[str, str], *, text_ps: bool = False
+) -> Phase | None:
     """Return only copy identities comparable within this sample and contig.
 
     VCF 4.5 sections GT, PS and PSL. This is a local consistency check.
@@ -64,6 +73,13 @@ def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
         if "PSL" in sample:
             return None
         ps = ""
+    elif text_ps:
+        # Some writers explicitly declare PS as a string. Keep the literal
+        # token, including leading zeroes. Never parse an identifier as a
+        # position or connect it to implicit, integer or per-copy labels.
+        if ps in ("", ".") or not ps.isprintable() or any(c.isspace() or c in ",:" for c in ps):
+            return None
+        return tuple(("PS:String", ps, slot) for slot in range(1 + gt.count("|")))
     else:
         value = ps.removeprefix("+")
         if not value.isascii() or not value.isdecimal():
@@ -75,10 +91,10 @@ def phase_links(genotype: str, sample: dict[str, str]) -> Phase | None:
 
 
 def diploid_links(
-    gt: str, sample: dict[str, str]
+    gt: str, sample: dict[str, str], *, text_ps: bool = False
 ) -> Phase | None | Literal["unsupported_phase"]:
     """Distinguish an independent diploid call from unsupported annotations."""
-    links = phase_links(gt, sample)
+    links = phase_links(gt, sample, text_ps=text_ps)
     if not links and (
         _phase_tokens(sample.get("PSO"))
         or _phase_tokens(sample.get("PSL"))
