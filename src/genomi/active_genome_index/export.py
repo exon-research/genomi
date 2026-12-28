@@ -14,6 +14,7 @@ from .active_genome_index import (
     read_header_from_active_genome_index,
 )
 from .agi_info import InfoReader
+from .export_phase import ExportPhase
 from .filtering import passing_call_sql
 from .vcf_info import format_vcf_info
 
@@ -24,7 +25,7 @@ PRIMARY_CONTIGS_GRCH38_WITH_ALIASES = tuple(
     + [f"chr{number}" for number in range(1, 23)]
     + ["chrX", "chrY", "chrM", "chrMT"]
 )
-EXPORT_VARIANTS_WRITER_VERSION = "export-variants-v3-sample-filters"
+EXPORT_VARIANTS_WRITER_VERSION = "export-variants-v4-member-phase"
 
 
 def export_variants(
@@ -40,6 +41,7 @@ def export_variants(
     progress_every: int | None = None,
     progress: Callable[[int], None] | None = None,
     sanitize_metadata: bool = False,
+    combined_phase_as_ps: bool = False,
     force: bool = False,
 ) -> dict[str, Any]:
     agi_path = Path(agi_path)
@@ -60,6 +62,7 @@ def export_variants(
         "chrom_style": chrom_style,
         "max_records": max_records,
         "sanitize_metadata": sanitize_metadata,
+        "combined_phase_as_ps": combined_phase_as_ps,
     }
     manifest_path = f"{output_path}.genomi-manifest.json"
     cache_expected = {
@@ -95,6 +98,7 @@ def export_variants(
             selected_contigs=selected_contigs,
             chrom_style=chrom_style,
             sanitize_metadata=sanitize_metadata,
+            combined_phase_as_ps=combined_phase_as_ps,
             progress_every=progress_every,
             progress=progress,
         )
@@ -191,6 +195,7 @@ def _write_variant_vcf(
     selected_contigs: list[str] | None,
     chrom_style: str,
     sanitize_metadata: bool,
+    combined_phase_as_ps: bool,
     progress_every: int | None,
     progress: Callable[[int], None] | None,
 ) -> tuple[int, int]:
@@ -201,6 +206,9 @@ def _write_variant_vcf(
     exported = 0
     decode = InfoReader(connection)
     header = read_header_from_active_genome_index(connection)
+    phase = ExportPhase.for_index(connection, scalar_only=combined_phase_as_ps)
+    if phase is not None:
+        header = phase.header(header)
     # #CHROM POS ID REF ALT QUAL FILTER INFO [FORMAT sample...] — 8 fixed columns,
     # then FORMAT at index 8 and one column per declared sample from index 9 on.
     sample_count = max(0, len(header.columns) - 9)
@@ -227,7 +235,7 @@ def _write_variant_vcf(
         def flush() -> int:
             if not group:
                 return 0
-            output.write(_synthesize_record_line(group, chrom_style, sample_count, decode) + "\n")
+            output.write(_synthesize_record_line(group, chrom_style, sample_count, decode, phase) + "\n")
             return 1
 
         for row in rows:
@@ -242,7 +250,9 @@ def _write_variant_vcf(
     return (exported if candidates is None else candidates), exported
 
 
-def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_count: int, decode: InfoReader) -> str:
+def _synthesize_record_line(
+    group: list[sqlite3.Row], chrom_style: str, sample_count: int, decode: InfoReader, phase: ExportPhase | None,
+) -> str:
     first = group[0]
     chrom = _transform_chrom(str(first["chrom"]), chrom_style)
     rsid = first["rsid"] if first["rsid"] not in (None, "") else "."
@@ -273,6 +283,8 @@ def _synthesize_record_line(group: list[sqlite3.Row], chrom_style: str, sample_c
             if row["sample"] not in (None, "")
         }
         fields.extend(by_index.get(index, ".") for index in range(sample_count))
+        if phase is not None:
+            fields[8], fields[9] = phase.call(first["offset"], fields[8], fields[9])
     elif fmt is not None:
         # Header declares FORMAT but no sample columns (rare); preserve FORMAT and
         # any per-row sample values in stored order without padding.

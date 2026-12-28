@@ -666,6 +666,7 @@ def _prepare_pharmcat_input(
             primary_contigs_only=True,
             chrom_style="chr",
             sanitize_metadata=True,
+            combined_phase_as_ps=True,
         )
     except (OSError, ValueError, sqlite_error_cls()) as exc:
         return {
