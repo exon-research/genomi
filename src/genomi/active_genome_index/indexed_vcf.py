@@ -24,8 +24,12 @@ def _version(path: Path) -> tuple[int, ...]:
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _samples(header: list[str]) -> tuple[str, ...]:
+def _samples(header: list[str], *, sites_only: bool = False) -> tuple[str, ...]:
     columns = [line.split("\t") for line in header if line.startswith("#CHROM\t")]
+    if sites_only:
+        if columns != [["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]]:
+            raise ValueError("Expected a sites-only VCF with eight columns.")
+        return ()
     if len(columns) != 1 or columns[0][:9] != [
         "#CHROM",
         "POS",
@@ -70,13 +74,13 @@ def _format_declarations(header: list[str]) -> FormatDeclarations:
 
 
 def vcf_layout(
-    header: list[str], build: str
+    header: list[str], build: str, *, sites_only: bool = False
 ) -> tuple[str | None, tuple[str, ...], ContigBounds]:
     """Apply the same sample and coordinate checks to indexed files and live records."""
     inferred = infer_genome_build_from_metadata(header)
     require_agi_build(inferred, build)
     declared = check_table_build(header, build)
-    return inferred or declared, _samples(header), ContigBounds(header, build)
+    return inferred or declared, _samples(header, sites_only=sites_only), ContigBounds(header, build)
 
 
 def vcf_position(bounds: ContigBounds, contig: str, field: str) -> int:
@@ -134,6 +138,7 @@ class IndexedVCF(IndexedPair):
         build: str,
         *,
         allow_older_index: bool,
+        sites_only: bool = False,
     ):
         import pysam
 
@@ -144,9 +149,9 @@ class IndexedVCF(IndexedPair):
             )
         )
         header = list(self.reader.header)
-        self.header_build, self.samples, self.bounds = vcf_layout(header, build)
+        self.header_build, self.samples, self.bounds = vcf_layout(header, build, sites_only=sites_only)
         self.format_declarations = _format_declarations(header)
-        self.width = 9 + len(self.samples)
+        self.width = 8 if sites_only else 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
         self._scanning = False
         self.check()

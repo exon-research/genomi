@@ -8,7 +8,7 @@ _APIS = {
     "genomi.Callsets": (
         "Compare local indexed VCFs, gVCFs and BED masks. Callsets.decode reads one sample from VCF lines or pysam records. "
         "query returns overlaps, join_sites keeps records and misses, "
-        "base_calls gives flat base and dosage rows for pandas, iter_alleles scans ALT observations."
+        "base_calls gives flat base and dosage rows for pandas, iter_alleles scans ALT observations, match_alleles intersects an indexed sites-only VCF."
     ),
     "genomi.GenotypePanel": (
         "Read an indexed VCF as NumPy matrices. Use `with genomi.GenotypePanel(path, genome_build=build) as p` "
@@ -46,6 +46,8 @@ _DETAILS = {
         "Rows include the original sites and overlapping sample records.",
         "Callsets.base_calls(sites, reference=fasta.fetch) resolves SNV and gVCF reference blocks. "
         "Supply fields for extra FORMAT values.",
+        "Callsets.match_alleles(sites, chrom) joins exact ALT sequences to annotations with raw INFO. "
+        "Each hit keeps matching sites, records, copies and mask coverage.",
         "Callsets.iter_alleles(chrom, start, end) streams the union of literal variants by REF and ALT, "
         "including copy counts, FILTER and FORMAT.",
     ),

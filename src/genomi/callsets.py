@@ -59,6 +59,7 @@ class Callsets:
             print(record["sample"], record["allele_counts"], record["allele_links"])
 
     base_calls() produces flat SNV and gVCF rows for DataFrames.
+    match_alleles() streams exact intersections with indexed sites-only VCFs.
     iter_alleles() scans without a target list. join_sites() takes a table
     or Python iterable. query() returns overlapping observations by label.
     Callsets.decode() takes VCF lines or pysam records directly for one sample.
@@ -307,6 +308,51 @@ class Callsets:
             stream = sweep(readers, name, start, stop, trim)
             with self._tracked(stream):
                 yield from stream
+
+    def match_alleles(
+        self,
+        sites: File,
+        chrom: str | int | None = None,
+        start: int = 1,
+        end: int | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Match sample ALT lists to a local, indexed eight-column VCF on the same build.
+
+        for hit in calls.match_alleles("annotations.vcf.gz", "2"):
+            for record in hit["samples"]["sample"]["records"]:
+                print(hit["pos"], record["copies"], hit["sites"][0]["id"])
+
+        Like iter_alleles, with an added sites list containing every matching
+        annotation, its one-based alt_index and raw INFO. Match literal A/C/G/T
+        REF and ALT sequences at the same position, case-insensitively. The
+        anchor must be in the one-based inclusive interval. No normalization,
+        liftover, quality filtering or carriage requirement. Check copies in
+        sample records. Missing calls and uncarried ALTs can match. Empty
+        records only indicate absence of the exact ALT. Use join_sites for
+        general overlaps and for retaining unmatched sites.
+        """
+        from .active_genome_index.allele_intersection import intersect
+        from .active_genome_index.indexed_vcf import IndexedVCF
+        from .active_genome_index.panel_positions import region
+
+        readers = self._open()
+        first, last = region(chrom, start, end)
+
+        def scan():
+            with ExitStack() as stack:
+                source = IndexedVCF(
+                    stack, Path(sites), self.genome_build,
+                    allow_older_index=self._allow_older_index, sites_only=True,
+                )
+                contigs = (
+                    sorted({chromosome_key(name) for name in source.contigs})
+                    if chrom is None else [chromosome_key(str(chrom))]
+                )
+                for name in contigs:
+                    yield from intersect(readers, source, name, first, last)
+
+        with self._tracked(scan()) as stream:
+            yield from stream
 
     def join_sites(
         self,

@@ -76,31 +76,41 @@ def sweep(
     for (pos, ref, alt), matches in _groups(streams, start, end, trim):
         if trim:
             _validate_padding(matches)
-        samples = {}
-        stop = pos + len(ref) - 1
-        for label, reader in readers.items():
-            pairs = matches.get(label, [])
-            group = reader.group(
-                label, chrom, pos, stop, [row for _, row in pairs], aliases[reader]
-            )
-            for record, (ix, row) in zip(group["records"], pairs, strict=True):
-                # The same source record may appear in more than one ALT group.
-                if len(record["alts"]) > 1:
-                    for name in ("alts", "sample", "format"):
-                        record[name] = record[name].copy()
-                counts = record["allele_counts"]
-                record["alt_index"] = ix
-                record["copies"] = counts[ix] if counts is not None else None
-                record["basis"] = (
-                    "exact"
-                    if row["pos"] == pos and row["ref"].upper() == ref
-                    else "trimmed"
-                )
-            samples[label] = group
+        result = allele_row(readers, aliases, chrom, (pos, ref, alt), matches)
         # A consumer can stop after any result. Check even a buffered row
         # after resuming, before returning it from a replaced VCF or index.
         for reader in aliases:
             reader.check()
-        yield {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "samples": samples}
+        yield result
     for reader in aliases:
         reader.check()
+
+
+def allele_row(
+    readers: dict[str, TabixCalls], aliases: dict[TabixCalls, list[str]],
+    chrom: str, key: Key, matches: Matches,
+) -> Record:
+    """Assign copies, mask coverage and original fields consistently across allele scans."""
+    pos, ref, alt = key
+    samples = {}
+    stop = pos + len(ref) - 1
+    for label, reader in readers.items():
+        pairs = matches.get(label, [])
+        group = reader.group(
+            label, chrom, pos, stop, [row for _, row in pairs], aliases[reader]
+        )
+        for record, (ix, row) in zip(group["records"], pairs, strict=True):
+            # The same source record may appear in more than one ALT group.
+            if len(record["alts"]) > 1:
+                for name in ("alts", "sample", "format"):
+                    record[name] = record[name].copy()
+            counts = record["allele_counts"]
+            record["alt_index"] = ix
+            record["copies"] = counts[ix] if counts is not None else None
+            record["basis"] = (
+                "exact"
+                if row["pos"] == pos and row["ref"].upper() == ref
+                else "trimmed"
+            )
+        samples[label] = group
+    return {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "samples": samples}
