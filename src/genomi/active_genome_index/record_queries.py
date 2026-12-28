@@ -23,7 +23,9 @@ def _span(row: JsonObject) -> tuple[str, int, int]:
     return row["chrom"], row["pos"], row["end"]
 
 
-def _observation(row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds) -> JsonObject:
+def _observation(
+    row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds, *, text_ps: bool
+) -> JsonObject:
     if row["end"] < row["pos"]:
         raise ValueError("Inverted indexed record span. Check the VCF and reimport the sample.")
     # Counts address the unmodified REF, ALT1, ... vector, including uncalled
@@ -43,6 +45,9 @@ def _observation(row: JsonObject, mask: IntervalMask | None, bounds: ContigBound
     )}
     if "offset" in row:
         result["record_offset"] = row["offset"]
+    # Supplemental records use negative offsets and have no retained declaration.
+    if text_ps and "PS" in row["format"] and row.get("offset", 0) >= 0:
+        result["phase_set_type"] = "String"
     result["allele_counts"] = copies
     if exclusion:
         result["reason"] = exclusion
@@ -62,13 +67,13 @@ def _observation(row: JsonObject, mask: IntervalMask | None, bounds: ContigBound
 
 def record_group(
     coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
-    *, reason: str | None, bounds: ContigBounds,
+    *, reason: str | None, bounds: ContigBounds, text_ps: bool = False,
 ) -> JsonObject:
     chrom, start, end = coords
     entry = {
         "chrom": chrom, "start": start, "end": end,
         "coverage_state": "data_returned" if rows else "in_scope_empty",
-        "records": [_observation(row, mask, bounds) for row in rows],
+        "records": [_observation(row, mask, bounds, text_ps=text_ps) for row in rows],
     }
     if reason:
         entry["reason"] = reason

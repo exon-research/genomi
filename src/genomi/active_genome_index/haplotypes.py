@@ -68,7 +68,7 @@ def _edit(
     a, b = (alts[i - 1] if i else ref for i in copies)
     if not _BASES.fullmatch(a) or not _BASES.fullmatch(b):
         return "nonliteral_allele"
-    links = diploid_links(gt, row["sample"])
+    links = diploid_links(gt, row["sample"], text_ps=row.get("phase_set_type") == "String")
     if isinstance(links, str):
         return links
     return _Edit(left, right, (a.upper(), b.upper()), index), links
@@ -152,6 +152,9 @@ def project_haplotypes(
     from group["start"] through group["end"] inclusive on the same assembly.
     Returns all distinct unordered pairs consistent with the observed diploid
     edits and supported phase sets. Unlinked sets can swap independently.
+    Scalar PS fields explicitly declared as String use exact label identity.
+    Other PS values must be integers. No phase is inferred from a label on
+    an unphased call.
 
     Rows with identical POS and REF and disjoint literal ALT lists are
     interpreted as one split site. A zero excludes the ALTs on its row.

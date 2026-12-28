@@ -151,6 +151,7 @@ class IndexedVCF(IndexedPair):
         header = list(self.reader.header)
         self.header_build, self.samples, self.bounds = vcf_layout(header, build, sites_only=sites_only)
         self.format_declarations = format_declarations(header)
+        self.text_ps = self.format_declarations.get("PS") == ("1", "String")
         self.width = 8 if sites_only else 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
         self._scanning = False

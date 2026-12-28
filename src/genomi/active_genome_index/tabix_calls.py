@@ -22,6 +22,7 @@ class Selection(NamedTuple):
     name: str
     index: int
     mask: IntervalMask | None
+    text_ps: bool
 
     @classmethod
     def select(
@@ -29,6 +30,8 @@ class Selection(NamedTuple):
         indices: dict[str, int],
         sample: str | None,
         mask: IntervalMask | None = None,
+        *,
+        text_ps: bool = False,
     ) -> Selection:
         if sample is None:
             if len(indices) != 1:
@@ -36,7 +39,7 @@ class Selection(NamedTuple):
             sample = next(iter(indices))
         if not isinstance(sample, str) or sample not in indices:
             raise ValueError("Requested sample is missing from VCF header.")
-        return cls(sample, indices[sample], mask)
+        return cls(sample, indices[sample], mask, text_ps)
 
     def group(
         self,
@@ -50,7 +53,7 @@ class Selection(NamedTuple):
         reason = (
             "contig_not_indexed" if missing_contig else bounds.exclusion(chrom, end)
         )
-        data = record_group(coords, rows, self.mask, reason=reason, bounds=bounds)
+        data = record_group(coords, rows, self.mask, reason=reason, bounds=bounds, text_ps=self.text_ps)
         data["sample_name"] = self.name
         return data
 
@@ -127,7 +130,7 @@ class TabixCalls(IndexedVCF):
         self.columns: dict[str, Selection] = {}
 
     def select(self, label: str, sample: str | None, mask: IntervalMask | None) -> None:
-        self.columns[label] = Selection.select(self._indices, sample, mask)
+        self.columns[label] = Selection.select(self._indices, sample, mask, text_ps=self.text_ps)
 
     def rows(
         self, contig: str, start: int, end: int

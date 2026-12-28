@@ -301,7 +301,8 @@ class GenotypePanel:
         Uses the inclusive POS selection of batches(). Only selected records
         can bridge or contradict a block, including homozygotes. Ordered GT
         without PS or PSL shares an implicit set per sample. A missing value
-        for a declared set gives no such link. Conflicts concern copy order
+        for a declared set gives no such link. Scalar PS declared as String
+        uses exact labels, so 01 and 1 are distinct. Conflicts concern copy order
         only. No quality filtering, allele reconciliation or inference of
         physical phase.
 
@@ -331,7 +332,7 @@ class GenotypePanel:
         budget = PaddedCallLimit(max_calls)
         with closing(self._batches(chrom, start, stop, size, wanted, budget)) as stream:
             return collect_phase_blocks(
-                stream, names[0] if names else str(chrom), samples
+                stream, names[0] if names else str(chrom), samples, text_ps=self._open().text_ps
             )
 
     def _batches(

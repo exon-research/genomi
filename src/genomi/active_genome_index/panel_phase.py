@@ -38,7 +38,7 @@ class PhaseBlocks(GenotypeBatch):
     NON_DIPLOID = -5
 
 
-def _assign_blocks(rows: PhaseBlocks) -> None:
+def _assign_blocks(rows: PhaseBlocks, *, text_ps: bool) -> None:
     rows.block[rows.ploidy != 2] = rows.NON_DIPLOID
     rows.block[~rows.called] = rows.INCOMPLETE
     fields = rows.fields("GT", "PS", "PSL", "PSO")
@@ -54,7 +54,7 @@ def _assign_blocks(rows: PhaseBlocks) -> None:
                 yield None
                 continue
             sample = {key: fields[key][i, column] or "" for key in keys[fmt]}
-            links = diploid_links(fields["GT"][i, column], sample)
+            links = diploid_links(fields["GT"][i, column], sample, text_ps=text_ps)
             if isinstance(links, str):
                 rows.block[i, column] = rows.UNSUPPORTED
                 yield None
@@ -77,6 +77,8 @@ def collect_phase_blocks(
     batches: Iterator[GenotypeBatch],
     chrom: str,
     samples: tuple[str, ...],
+    *,
+    text_ps: bool = False,
 ) -> PhaseBlocks:
     """Keep source evidence in row order, padding only after bounding the selection."""
     parts = []
@@ -120,5 +122,5 @@ def collect_phase_blocks(
     )
     parts.clear()
     if count:
-        _assign_blocks(result)
+        _assign_blocks(result, text_ps=text_ps)
     return result

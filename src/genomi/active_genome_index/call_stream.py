@@ -12,6 +12,7 @@ from ..coordinates import chromosome_aliases
 from ..tables import _cell
 from .coordinate_build import ContigBounds
 from .indexed_vcf import vcf_layout, vcf_position
+from .phase_sets import text_phase_sets
 from .site_table import Columns, Site, check_site_build
 from .tabix_calls import Selection, observation
 from .vcf_alleles import validate_alleles
@@ -149,7 +150,9 @@ def _layout(lines: list[str], build: str, sample: str | None) -> _Layout:
     ):
         raise ValueError("Supply one VCF header ending in a #CHROM line.")
     _, names, bounds = vcf_layout(lines, build)
-    selection = Selection.select({name: i for i, name in enumerate(names)}, sample)
+    selection = Selection.select(
+        {name: i for i, name in enumerate(names)}, sample, text_ps=text_phase_sets(lines)
+    )
     return _Layout(9 + len(names), bounds, selection)
 
 
