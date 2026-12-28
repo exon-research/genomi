@@ -334,6 +334,7 @@ class CandidateInventoryTests(EvidenceImportTestBase):
                 "clinvar_ids": ["2999"],
                 "match_basis": "exact_allele",
                 "filter": "PASS",
+                "genotype_filter": None,
                 "depth": "20",
                 "genotype_quality": "60",
                 "rsid": None,

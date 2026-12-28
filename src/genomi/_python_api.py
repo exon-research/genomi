@@ -17,7 +17,7 @@ _APIS = {
         "batch.alleles() gives REF or ALT text per GT copy. p.phase_blocks links reported copies. p.arrays shares temporary files."
     ),
     "genomi.project_haplotypes": (
-        "Project local diploid VCF calls onto a reference sequence. Return possible sequence pairs across split alleles and uncertain phase."
+        "project_haplotypes(group, reference) returns possible sequence pairs for local diploid VCF calls, including split alleles and uncertain phase."
     ),
     "genomi.GenomeTables": (
         "Use `with genomi.GenomeTables() as g` for the approved genome or pass a shared session's call function. "
@@ -65,8 +65,7 @@ _DETAILS = {
         "for dosage, genotypes and selected numeric FORMAT data.",
     ),
     "genomi.project_haplotypes": (
-        "project_haplotypes(group, reference) reconstructs possible haplotype sequence pairs "
-        "from one sample. Rows with the same POS and REF and disjoint literal ALT lists form one split site. "
+        "Reconstruct haplotypes from one sample. Rows with the same POS and REF and disjoint literal ALT lists form one split site. "
         "Other overlapping records block projection. Unlinked phase sets may swap independently.",
     ),
     "genomi.GenomeTables": (
