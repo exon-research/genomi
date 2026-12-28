@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from ..coordinates import chromosome_key
+from .chain_index import ChainIndex
 
 _BUILD_ALIASES: dict[str, str] = {
     "grch37": "GRCh37",
@@ -266,10 +267,14 @@ def _distinct_builds(source_build: str, target_build: str) -> tuple[str, str]:
     return source, target
 
 
-def _load_chain(path: Path) -> tuple[Any, str]:
+def _load_chain(path: Path) -> tuple[ChainIndex, str]:
     """Parse and digest the same compressed bytes without file discovery."""
+    data = path.read_bytes()
     try:
-        from pyliftover import LiftOver as _PyLiftOver
+        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
+            lifter = ChainIndex(stream)
+    except ValueError as exc:
+        raise LiftoverConfigurationError(str(exc)) from exc
     except ImportError as exc:  # pragma: no cover - declared as a hard dep
         raise LiftoverConfigurationError(
             _preflight_error_message(
@@ -279,40 +284,25 @@ def _load_chain(path: Path) -> tuple[Any, str]:
                 }
             )
         ) from exc
-    data = path.read_bytes()
-    with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
-        lifter = _PyLiftOver(stream, use_web=False, write_cache=False)
-    if not lifter.chain_file.chains:
+    if not lifter.sources:
         raise LiftoverConfigurationError(f"No alignments in {path.name}")
     return lifter, hashlib.sha256(data).hexdigest()
 
 
-def _unique_hit(lifter: Any, contig: str, pos0: int) -> tuple[str, int, str] | None:
-    """Keep UCSC contig names and zero-based positions until the final result."""
-    hits = lifter.convert_coordinate(contig, pos0)
-    return hits[0][:3] if hits and len(hits) == 1 else None
-
-
-def _chain_contigs(outbound: Any, inbound: Any, build: str, other: str) -> dict[str, int]:
+def _chain_contigs(outbound: ChainIndex, inbound: ChainIndex, build: str, other: str) -> dict[str, int]:
     """Reconcile the declarations for one assembly across both chain files."""
     from .primary_sequences import PRIMARY
 
     names: dict[str, str] = {}
     lengths: dict[str, int] = {}
 
-    def declare(name: str, size: int, start: int, end: int) -> None:
-        if not 0 <= start < end <= size:
-            raise LiftoverConfigurationError(f"Invalid chain interval on {name}.")
-        key = chromosome_key(name)
-        if names.setdefault(key, name) != name:
-            raise LiftoverConfigurationError(f"Multiple chain contig aliases for {name}.")
-        if lengths.setdefault(key, size) != size:
-            raise LiftoverConfigurationError(f"Conflicting chain lengths for {name}.")
-
-    for chain in outbound.chain_file.chains:
-        declare(chain.source_name, chain.source_size, chain.source_start, chain.source_end)
-    for chain in inbound.chain_file.chains:
-        declare(chain.target_name, chain.target_size, chain.target_start, chain.target_end)
+    for declarations in (outbound.sources, inbound.targets):
+        for name, size in declarations.items():
+            key = chromosome_key(name)
+            if names.setdefault(key, name) != name:
+                raise LiftoverConfigurationError(f"Multiple chain contig aliases for {name}.")
+            if lengths.setdefault(key, size) != size:
+                raise LiftoverConfigurationError(f"Conflicting chain lengths for {name}.")
 
     # A pair with exchanged filenames can still round-trip exactly. A known
     # opposite assembly length is positive evidence of a direction error.
@@ -344,8 +334,8 @@ class LocalChainPair:
     source_build: str
     target_build: str
     chain_sha256: tuple[str, str]
-    _forward: Any = field(repr=False)
-    _reverse: Any = field(repr=False)
+    _forward: ChainIndex = field(repr=False)
+    _reverse: ChainIndex = field(repr=False)
     _lengths: dict[str, dict[str, int]] = field(repr=False)
 
     def __init__(self, directory: str | Path, source_build: str, target_build: str) -> None:
@@ -381,11 +371,11 @@ class LocalChainPair:
         if pos is None or not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
         source = _ucsc_chrom(chrom)
-        hit = _unique_hit(self._forward, source, pos - 1)
+        hit = self._forward.unique(source, pos - 1)
         if hit is None:
             return None
         target, start, strand = hit
-        if _unique_hit(self._reverse, target, start) != (source, pos - 1, strand):
+        if self._reverse.unique(target, start) != (source, pos - 1, strand):
             return None
         return _strip_chr_prefix_like(chrom, target), start + 1, strand
 
@@ -455,13 +445,13 @@ class LiftOver:
         if not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
         source = _ucsc_chrom(chrom)
-        hit = _unique_hit(self._lifter, source, pos - 1)
+        hit = self._lifter.unique(source, pos - 1)
         if hit is None:
             return None
         target, start, strand = hit
         step = 1 if strand == "+" else -1
         for offset in range(1, length):
-            hit = _unique_hit(self._lifter, source, pos - 1 + offset)
+            hit = self._lifter.unique(source, pos - 1 + offset)
             if hit != (target, start + step * offset, strand):
                 return None
         left = start if strand == "+" else start - length + 1
