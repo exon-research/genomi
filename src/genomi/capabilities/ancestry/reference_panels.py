@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -195,11 +196,28 @@ def _read_tsv(path: Path) -> list[JsonObject]:
         return [dict(row) for row in csv.DictReader(handle, delimiter="\t")]
 
 
-def _read_marker_rows(path: Path) -> list[JsonObject]:
-    rows = _read_tsv(path)
-    markers = []
+class DuplicateMarkerError(ValueError):
+    """A marker ID cannot be used to join this panel's tables uniquely."""
+
+
+def unique_marker_rows(rows: Iterable[JsonObject], path: Path) -> Iterator[JsonObject]:
+    seen: set[str] = set()
     for row in rows:
-        marker = dict(row)
+        marker_id = row["marker_id"]
+        if marker_id in seen:
+            raise DuplicateMarkerError(f"duplicate marker ID in {path.name}: {marker_id}")
+        seen.add(marker_id)
+        yield row
+
+
+def marker_table_rows(path: Path) -> Iterator[JsonObject]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        yield from unique_marker_rows(csv.DictReader(handle, delimiter="\t"), path)
+
+
+def _read_marker_rows(path: Path) -> list[JsonObject]:
+    markers = []
+    for marker in marker_table_rows(path):
         marker["pos"] = int(marker["pos"])
         marker["mean"] = float(marker["mean"])
         marker["scale"] = float(marker["scale"])
@@ -208,10 +226,9 @@ def _read_marker_rows(path: Path) -> list[JsonObject]:
 
 
 def _read_loading_rows(path: Path) -> dict[str, list[float]]:
-    rows = _read_tsv(path)
     output: dict[str, list[float]] = {}
-    for row in rows:
-        marker_id = str(row.get("marker_id") or "")
+    for row in marker_table_rows(path):
+        marker_id = row["marker_id"]
         output[marker_id] = [float(value) for key, value in row.items() if key.startswith("PC")]
     return output
 

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from genomi.capabilities.ancestry import panel_build, source_context
+from genomi.capabilities.ancestry import panel_build, reference_panels, source_context
 from genomi.runtime.liftover import chain_file_path, get_liftover
 from genomi.runtime.paths import ancestry_reference_panel_dir
 
@@ -40,17 +40,22 @@ class _FakePanelLifter:
         return self._MAPPING.get((chrom, pos))
 
 
-def _write_synthetic_panel(panel_dir: Path) -> None:
+def _write_synthetic_panel(
+    panel_dir: Path,
+    markers: list[tuple[str, str, int, str, str, str, str]] | None = None,
+) -> None:
+    if markers is None:
+        markers = _SYNTHETIC_GRCH38_MARKERS
     panel_dir.mkdir(parents=True, exist_ok=True)
     with (panel_dir / "markers.tsv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
         writer.writerow(["marker_id", "chrom", "pos", "ref", "alt", "mean", "scale"])
-        for row in _SYNTHETIC_GRCH38_MARKERS:
+        for row in markers:
             writer.writerow(row)
     with (panel_dir / "pca_loadings.tsv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
         writer.writerow(["marker_id", "PC1", "PC2"])
-        for index, row in enumerate(_SYNTHETIC_GRCH38_MARKERS):
+        for index, row in enumerate(markers):
             writer.writerow([row[0], f"0.{index + 1}", f"-0.{index + 1}"])
     (panel_dir / "samples.tsv").write_text(
         "sample_id\tpopulation\tsuperpopulation\tsex\nHG00096\tGBR\tEUR\tmale\n",
@@ -66,7 +71,7 @@ def _write_synthetic_panel(panel_dir: Path) -> None:
                 "panel_id": source_context.PANEL_ID_GRCH38,
                 "library": source_context.PANEL_LIBRARY_GRCH38,
                 "genome_build": "GRCh38",
-                "marker_count": len(_SYNTHETIC_GRCH38_MARKERS),
+                "marker_count": len(markers),
                 "sample_count": 1,
                 "component_count": 2,
             },
@@ -75,7 +80,7 @@ def _write_synthetic_panel(panel_dir: Path) -> None:
         encoding="utf-8",
     )
     (panel_dir / "panel_stats.json").write_text(
-        json.dumps({"marker_count": len(_SYNTHETIC_GRCH38_MARKERS), "sample_count": 1}),
+        json.dumps({"marker_count": len(markers), "sample_count": 1}),
         encoding="utf-8",
     )
 
@@ -176,6 +181,68 @@ class PanelBuildTests(unittest.TestCase):
             (self.grch38_dir / "reference_scores.tsv").read_bytes(),
         )
 
+    def test_all_sources_of_a_target_marker_collision_are_dropped(self) -> None:
+        # The two C>T markers have different source IDs and loadings. The
+        # T>C marker shares the target position but has its own marker ID.
+        with mock.patch.object(
+            _FakePanelLifter, "lift_position_full", return_value=("1", 11, "+")
+        ):
+            result = panel_build.build_grch37_panel_from_grch38(root=self.root)
+
+        panel = reference_panels.load_panel("GRCh37", root=self.root)
+        self.assertEqual(panel["marker_ids"], ["1:11:T:C"])
+        self.assertEqual(panel["loadings"], [[0.1, -0.1]])
+        self.assertEqual(
+            _read_tsv(self.grch37_dir / "pca_loadings.tsv"),
+            [{"marker_id": "1:11:T:C", "PC1": "0.1", "PC2": "-0.1"}],
+        )
+        for summary in (result, panel["manifest"], panel["stats"]):
+            self.assertEqual(summary["marker_count"], 1)
+            self.assertEqual(summary["dropped_marker_count"], 2)
+            self.assertEqual(summary["dropped_reasons"], {"target_marker_collision": 2})
+
+    def test_duplicate_source_ids_rejected_before_writing_a_derivative(self) -> None:
+        for table in ("markers.tsv", "pca_loadings.tsv"):
+            with self.subTest(table=table):
+                _write_synthetic_panel(self.grch38_dir)
+                _duplicate_first_id(self.grch38_dir / table)
+                with self.assertRaisesRegex(ValueError, "duplicate marker ID"):
+                    reference_panels.load_panel("GRCh38", root=self.root)
+                with self.assertRaisesRegex(panel_build.PanelBuildError, "duplicate marker ID"):
+                    panel_build.build_grch37_panel_from_grch38(root=self.root)
+                self.assertFalse(reference_panels.panel_installed("GRCh37", root=self.root))
+
+    def test_collision_only_panel_preserves_headers_and_has_no_weights(self) -> None:
+        _write_synthetic_panel(
+            self.grch38_dir,
+            [(f"1:{pos}:A:T", "1", pos, "A", "T", "0.5", "0.2") for pos in (1, 2, 3)],
+        )
+        with mock.patch.object(
+            _FakePanelLifter, "lift_position_full", return_value=("1", 11, "+")
+        ):
+            result = panel_build.build_grch37_panel_from_grch38(root=self.root)
+
+        self.assertEqual(result["dropped_reasons"], {"target_marker_collision": 3})
+        panel = reference_panels.load_panel("GRCh37", root=self.root)
+        self.assertEqual(panel["marker_ids"], [])
+        self.assertEqual(panel["loadings"], [])
+        for table in ("markers.tsv", "pca_loadings.tsv"):
+            header = (self.grch38_dir / table).read_text().splitlines()[0]
+            self.assertEqual((self.grch37_dir / table).read_text().splitlines(), [header])
+
+    def test_duplicate_ids_in_cached_tables_require_a_rebuild(self) -> None:
+        panel_build.build_grch37_panel_from_grch38(root=self.root)
+        for table in ("markers.tsv", "pca_loadings.tsv"):
+            with self.subTest(table=table):
+                _duplicate_first_id(self.grch37_dir / table)
+                with self.assertRaisesRegex(ValueError, "duplicate marker ID"):
+                    reference_panels.load_panel("GRCh37", root=self.root)
+                result = panel_build.build_grch37_panel_from_grch38(root=self.root)
+                self.assertEqual(result["status"], "completed")
+                panel = reference_panels.load_panel("GRCh37", root=self.root)
+                self.assertEqual(panel["marker_ids"], _EXPECTED_GRCH37_MARKER_IDS)
+                self.assertEqual(panel["loadings"], [[0.1, -0.1], [0.2, -0.2], [0.3, -0.3]])
+
     def test_manifest_records_provenance(self) -> None:
         panel_build.build_grch37_panel_from_grch38(root=self.root)
         manifest = json.loads((self.grch37_dir / "manifest.json").read_text())
@@ -194,11 +261,17 @@ class PanelBuildTests(unittest.TestCase):
         with self.assertRaises(panel_build.PanelBuildError):
             panel_build.build_grch37_panel_from_grch38(root=self.root)
 
-    def test_cached_build_skips_when_outputs_exist(self) -> None:
+    def test_valid_cache_preserves_weights_when_loading_rows_are_reordered(self) -> None:
+        path = self.grch38_dir / "pca_loadings.tsv"
+        header, *rows = path.read_text(encoding="utf-8").splitlines()
+        path.write_text("\n".join([header, *reversed(rows)]) + "\n", encoding="utf-8")
         first = panel_build.build_grch37_panel_from_grch38(root=self.root)
         self.assertEqual(first["status"], "completed")
         second = panel_build.build_grch37_panel_from_grch38(root=self.root)
         self.assertEqual(second["status"], "cached")
+        panel = reference_panels.load_panel("GRCh37", root=self.root)
+        self.assertEqual(panel["marker_ids"], _EXPECTED_GRCH37_MARKER_IDS)
+        self.assertEqual(panel["loadings"], [[0.1, -0.1], [0.2, -0.2], [0.3, -0.3]])
 
     def test_unmapped_marker_is_dropped(self) -> None:
         # Append a synthetic marker at an impossible coordinate so liftover
@@ -215,6 +288,13 @@ class PanelBuildTests(unittest.TestCase):
         self.assertEqual(len(markers), 3)
         loadings = _read_tsv(self.grch37_dir / "pca_loadings.tsv")
         self.assertEqual(len(loadings), 3)
+
+
+def _duplicate_first_id(path: Path) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    first_id = lines[1].split("\t", 1)[0]
+    lines.append(first_id + "\t" + lines[2].split("\t", 1)[1])
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _read_tsv(path: Path) -> list[dict[str, str]]:

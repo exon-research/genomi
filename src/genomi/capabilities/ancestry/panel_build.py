@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from typing import Any
 from ...runtime.liftover import LiftoverConfigurationError, get_liftover
 from ...runtime.paths import ancestry_reference_panel_dir
 from . import reference_panels, source_context
+
 
 class PanelBuildError(RuntimeError):
     """Raised when a local panel build cannot proceed."""
@@ -44,10 +46,9 @@ def build_grch37_panel_from_grch38(
     marker_id) change. ``samples.tsv`` and ``reference_scores.tsv`` are
     coordinate-free and copied verbatim.
 
-    Markers that fail to lift (chain gap, strand-flipped) are dropped from
-    both ``markers.tsv`` and ``pca_loadings.tsv`` so the two stay in lock
-    step. Counts and the source-panel pointer are recorded in the new
-    manifest.
+    Drop unmapped and strand-flipped markers and every source of a target
+    marker ID collision from both tables. Counts and the source-panel
+    pointer are recorded in the new manifest.
     """
 
     source_dir = ancestry_reference_panel_dir(source_context.PANEL_ID_GRCH38, root=root)
@@ -63,7 +64,7 @@ def build_grch37_panel_from_grch38(
         )
 
     target_paths = _expected_panel_paths(target_dir)
-    if not force and all(path.exists() for path in target_paths.values()):
+    if not force and _cached_panel_is_usable(target_paths):
         return {
             "status": "cached",
             "panel_id": source_context.PANEL_ID_GRCH37,
@@ -85,16 +86,25 @@ def build_grch37_panel_from_grch38(
 
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    markers, marker_id_remap, dropped = _lift_markers(source_paths["markers"], lifter)
+    try:
+        markers, marker_id_remap, dropped = _lift_markers(source_paths["markers"], lifter)
+        _write_pca_loadings(
+            source_paths["pca_loadings"], target_paths["pca_loadings"], marker_id_remap
+        )
+    except reference_panels.DuplicateMarkerError as exc:
+        raise PanelBuildError(str(exc)) from exc
     _write_markers(target_paths["markers"], markers)
-    _write_pca_loadings(source_paths["pca_loadings"], target_paths["pca_loadings"], marker_id_remap)
     shutil.copyfile(source_paths["samples"], target_paths["samples"])
     shutil.copyfile(source_paths["reference_scores"], target_paths["reference_scores"])
 
     source_manifest = _read_json(source_paths["manifest"])
     source_stats = _read_json(source_paths["panel_stats"])
-    manifest = _build_manifest(source_manifest, len(markers), len(dropped))
-    stats = _build_stats(source_stats, len(markers), len(dropped))
+    drop_summary = {
+        "dropped_marker_count": len(dropped),
+        "dropped_reasons": _summarize_drop_reasons(dropped),
+    }
+    manifest = _build_manifest(source_manifest, len(markers), drop_summary)
+    stats = _build_stats(source_stats, len(markers), drop_summary)
     _write_json(target_paths["manifest"], manifest)
     _write_json(target_paths["panel_stats"], stats)
 
@@ -107,8 +117,7 @@ def build_grch37_panel_from_grch38(
         "source_panel_id": source_context.PANEL_ID_GRCH38,
         "source_panel_dir": str(source_dir),
         "marker_count": len(markers),
-        "dropped_marker_count": len(dropped),
-        "dropped_reasons": _summarize_drop_reasons(dropped),
+        **drop_summary,
         "files": {name: str(path) for name, path in target_paths.items()},
     }
 
@@ -124,39 +133,61 @@ def _expected_panel_paths(panel_dir: Path) -> dict[str, Path]:
     }
 
 
+def _cached_panel_is_usable(paths: dict[str, Path]) -> bool:
+    if not all(path.exists() for path in paths.values()):
+        return False
+    # Check the actual join keys, including panels built before collisions
+    # were excluded, without materializing the numeric loading matrix.
+    try:
+        missing = {
+            row["marker_id"] for row in reference_panels.marker_table_rows(paths["markers"])
+        }
+        for row in reference_panels.marker_table_rows(paths["pca_loadings"]):
+            missing.discard(row["marker_id"])
+    except reference_panels.DuplicateMarkerError:
+        return False
+    return not missing
+
+
 def _lift_markers(
     markers_path: Path, lifter: Any
 ) -> tuple[list[dict[str, Any]], dict[str, str], list[dict[str, Any]]]:
     lifted: list[dict[str, Any]] = []
     remap: dict[str, str] = {}
     dropped: list[dict[str, Any]] = []
-    with markers_path.open("r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter="\t")
-        for row in reader:
-            chrom = row["chrom"]
-            pos = int(row["pos"])
-            full = lifter.lift_position_full(chrom, pos)
-            old_marker_id = row["marker_id"]
-            if full is None:
-                dropped.append({"marker_id": old_marker_id, "reason": "unmapped"})
-                continue
-            target_chrom, target_pos, strand = full
-            if strand != "+":
-                dropped.append({"marker_id": old_marker_id, "reason": "strand_flipped"})
-                continue
-            new_marker_id = _make_marker_id(target_chrom, target_pos, row["ref"], row["alt"])
-            lifted.append(
-                {
-                    "marker_id": new_marker_id,
-                    "chrom": target_chrom,
-                    "pos": target_pos,
-                    "ref": row["ref"],
-                    "alt": row["alt"],
-                    "mean": row["mean"],
-                    "scale": row["scale"],
-                }
-            )
-            remap[old_marker_id] = new_marker_id
+    for row in reference_panels.marker_table_rows(markers_path):
+        old_marker_id = row["marker_id"]
+        full = lifter.lift_position_full(row["chrom"], int(row["pos"]))
+        if full is None:
+            dropped.append({"marker_id": old_marker_id, "reason": "unmapped"})
+            continue
+        target_chrom, target_pos, strand = full
+        if strand != "+":
+            dropped.append({"marker_id": old_marker_id, "reason": "strand_flipped"})
+            continue
+        new_marker_id = _make_marker_id(target_chrom, target_pos, row["ref"], row["alt"])
+        lifted.append(
+            {
+                "marker_id": new_marker_id,
+                "chrom": target_chrom,
+                "pos": target_pos,
+                "ref": row["ref"],
+                "alt": row["alt"],
+                "mean": row["mean"],
+                "scale": row["scale"],
+            }
+        )
+        remap[old_marker_id] = new_marker_id
+
+    # Separate forward lifts can still converge. No source loading has
+    # precedence, so discard the entire group, including its first member.
+    collisions = {key for key, count in Counter(remap.values()).items() if count > 1}
+    if collisions:
+        lifted = [row for row in lifted if row["marker_id"] not in collisions]
+        colliding_sources = [key for key, target in remap.items() if target in collisions]
+        for source_id in colliding_sources:
+            del remap[source_id]
+            dropped.append({"marker_id": source_id, "reason": "target_marker_collision"})
     return lifted, remap, dropped
 
 
@@ -182,7 +213,7 @@ def _write_pca_loadings(
 ) -> None:
     with source.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
-        rows = list(reader)
+        rows = list(reference_panels.unique_marker_rows(reader, source))
         fieldnames = reader.fieldnames or ["marker_id"]
     with target.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, delimiter="\t", fieldnames=fieldnames, lineterminator="\n")
@@ -197,7 +228,7 @@ def _write_pca_loadings(
 
 
 def _build_manifest(
-    source_manifest: dict[str, Any], marker_count: int, dropped_count: int
+    source_manifest: dict[str, Any], marker_count: int, drop_summary: dict[str, Any]
 ) -> dict[str, Any]:
     manifest = dict(source_manifest)
     manifest.update(
@@ -211,7 +242,7 @@ def _build_manifest(
             "source_genome_build": "GRCh38",
             "lifted_with": "UCSC hg38ToHg19 chain (pyliftover)",
             "lifted_marker_count": marker_count,
-            "dropped_marker_count": dropped_count,
+            **drop_summary,
             "files": {
                 "markers": reference_panels.MARKERS_NAME,
                 "panel_stats": reference_panels.PANEL_STATS_NAME,
@@ -225,7 +256,7 @@ def _build_manifest(
 
 
 def _build_stats(
-    source_stats: dict[str, Any], marker_count: int, dropped_count: int
+    source_stats: dict[str, Any], marker_count: int, drop_summary: dict[str, Any]
 ) -> dict[str, Any]:
     stats = dict(source_stats)
     stats.update(
@@ -235,7 +266,7 @@ def _build_stats(
             "marker_count": marker_count,
             "source_panel_id": source_context.PANEL_ID_GRCH38,
             "source_genome_build": "GRCh38",
-            "dropped_marker_count": dropped_count,
+            **drop_summary,
         }
     )
     return stats
