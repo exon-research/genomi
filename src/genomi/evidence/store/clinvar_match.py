@@ -17,6 +17,7 @@ from ...runtime.paths import run_output_path
 from ...runtime.static_dependencies import infer_genome_build_from_metadata, infer_genome_build_from_vcf
 from ...runtime.liftover import normalize_build
 
+from .clinvar_history import MatchHistory
 from .clinvar_index import IncompleteClinVarRelease
 from .clinvar_join import _write_clinvar_active_genome_index_direct_matches
 from .clinvar_records import has_sites_only_source
@@ -322,6 +323,7 @@ def match_clinvar_variants_from_active_genome_index(
         require_output_outside_store(output_path, connection)
         _ensure_schema(connection, materialize_clinvar=True)
         clinvar_identity = _clinvar_cache_identity(connection)
+        history = MatchHistory.for_run(output_path, reader, connection)
     genome_build, cache_build = _match_builds(
         clinvar_identity, genome_build, cache_genome_build, reader.genome_build,
         infer_genome_build_from_metadata(reader.header().meta),
@@ -350,7 +352,7 @@ def match_clinvar_variants_from_active_genome_index(
     if lifter is not None:
         cache_expected["chain_sha256"] = lifter.digests
     if not force:
-        cached = cached_matches(output_path, cache_expected)
+        cached = history.lookup(reader, cache_expected) if history else cached_matches(output_path, cache_expected)
         if cached is not None:
             return {
                 "status": "cached",
@@ -372,7 +374,7 @@ def match_clinvar_variants_from_active_genome_index(
     lifted_alleles = 0
     lift_dropped_alleles = 0
     with (
-        match_writer(output_path, agi_path, cache_expected) as (handle, stats),
+        match_writer(output_path, agi_path, cache_expected, history=history) as (handle, stats),
         _clinvar_snapshot(evidence_db, clinvar_identity) as evidence_connection,
     ):
         require_output_outside_store(output_path, evidence_connection)

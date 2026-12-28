@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import sqlite3
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from ...runtime.external import file_metadata, matching_manifest, read_manifest, utc_now
 from ...runtime.file_digests import content_sha256, fingerprint
@@ -17,7 +17,11 @@ from . import clinvar_binding
 from .constants import CLINVAR_MATCH_RULE_SET_VERSION, SHARED_EVIDENCE_ALIAS
 from .sample_scope import SampleEvidenceScope
 
+if TYPE_CHECKING:
+    from .clinvar_history import MatchHistory
+
 Record = dict[str, Any]
+PREVIOUS_MATCHES = "previous_matches"
 
 
 def output_lock(output: Path) -> file_lock:
@@ -71,6 +75,8 @@ def match_manifest(matches: Path) -> Record:
         return {}
     if manifest.get("sample_input_id") and not _matches_output(matches, manifest):
         raise ValueError("ClinVar match provenance does not match the supplied records.")
+    # Inventory provenance belongs to this generation alone.
+    manifest.pop(PREVIOUS_MATCHES, None)
     return manifest
 
 
@@ -128,19 +134,23 @@ def cached_matches(output: Path, expected: Record) -> Record | None:
 
 @contextmanager
 def match_writer(
-    output: Path, sample: Path, expected: Record,
+    output: Path, sample: Path, expected: Record, *, history: MatchHistory | None = None,
 ) -> Iterator[tuple[TextIO, Record]]:
     """Serialize writers so a manifest always commits the bytes from its own sample."""
     stats: Record = {}
     require_separate_output(output, release=expected.get("clinvar_evidence"))
     before = fingerprint(sample.resolve(strict=True))
     with output_lock(output):
-        with atomic_private_text_writer(output) as handle:
-            yield handle, stats
-            if fingerprint(sample.resolve(strict=True)) != before:
-                raise RuntimeError("Sample changed during ClinVar matching.")
+        # Commit the retained generation only after publishing the new stream.
+        with ExitStack() as publication:
+            with atomic_private_text_writer(output) as handle:
+                yield handle, stats
+                if fingerprint(sample.resolve(strict=True)) != before:
+                    raise RuntimeError("Sample changed during ClinVar matching.")
+                retained = publication.enter_context(history.retain(expected)) if history else {}
         atomic_write_private_json(f"{output}.genomi-manifest.json", {
             **expected,
+            **retained,
             "created_at_utc": utc_now(),
             "output_metadata": file_metadata(output),
             "output_sha256": match_checksum(output, expected["sample_input_id"]),
