@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from genomi.tables import GenomeTables, TableError
+from genomi.tables import EvidenceTable, GenomeTables, TableError
 
 
 class TableHostTests(unittest.TestCase):
@@ -53,6 +53,24 @@ class TableHostTests(unittest.TestCase):
         self.assertEqual(list(self.workspace.iterdir()), [])
         with self.assertRaisesRegex(RuntimeError, "original GenomeTables block"):
             list(first)
+
+    def test_jsonl_edit_cannot_reach_a_reader_even_with_unchanged_stat(self):
+        path = self.workspace / "export"
+        data = b'{"a":1}\n{"b":"' + b"x" * 310000 + b'"}\n'
+        path.write_bytes(data)
+        receipt = {
+            "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "row_count": 2,
+        }
+        with mock.patch("genomi.tables._fingerprint", side_effect=lambda s: (s.st_dev, s.st_ino, s.st_size)):
+            table = EvidenceTable({}, path, receipt, score=False)
+            rows = iter(table)
+            self.assertEqual(next(rows), {"a": 1})
+            with path.open("r+b") as stream:
+                stream.seek(-5, 2)
+                stream.write(b"z")
+            with self.assertRaises(TableError):
+                next(rows)
 
     def test_closing_a_reader_releases_only_its_file_and_exit_closes_the_rest(self):
         with self.client:

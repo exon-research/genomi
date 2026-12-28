@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from genomi import GenomeTables
@@ -93,6 +94,11 @@ class ScoreTableTests(unittest.TestCase):
                      b'"metadata":{"rows":[\n{"unrelated":1}\n]}}\n')
         with self.client as genome, self.assertRaises(TableError):
             genome.check_score_overlap("PGS900123")
+
+    def test_edit_within_one_filesystem_timestamp_tick(self):
+        # Simulate two writes of the same length whose stat fields coincide.
+        with patch("genomi.tables._fingerprint", side_effect=lambda s: (s.st_dev, s.st_ino, s.st_size)):
+            self.test_interrupted_read_cannot_mix_two_versions()
 
     def test_interrupted_read_cannot_mix_two_versions(self):
         self.count = 3

@@ -57,21 +57,60 @@ def _open_table(path: Path, result: Result) -> BinaryIO:
         raise TableError("Cannot open the exported evidence table.", result) from error
 
 
-class _CheckedInput(io.RawIOBase):
-    """Withhold edits made while a caller is working with rows from an earlier buffer."""
+_BLOCK_SIZE = 128 * 1024
 
-    def __init__(self, stream: BinaryIO, identity: tuple[int, ...], result: Result):
+
+def _contents(stream: BinaryIO) -> tuple[str, tuple[bytes, ...]]:
+    """Record block boundaries during the full receipt check."""
+    total = hashlib.sha256()
+    blocks = []
+    while block := stream.read(_BLOCK_SIZE):
+        total.update(block)
+        blocks.append(hashlib.sha256(block).digest())
+    stream.seek(0)
+    return total.hexdigest(), tuple(blocks)
+
+
+class _CheckedInput(io.RawIOBase):
+    """Check a complete block before returning any part, even with coarse timestamps."""
+
+    def __init__(self, stream: BinaryIO, identity: tuple[int, ...], result: Result, blocks: tuple[bytes, ...]):
         self._stream = stream
         self._identity = identity
         self._result = result
+        self._blocks = blocks
+        self._remaining = memoryview(b"")
 
     def readable(self) -> bool:
         return True
 
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._stream.tell() - len(self._remaining)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        # Legacy score documents may require a fresh parse from the start.
+        if offset != 0 or whence != os.SEEK_SET:
+            raise io.UnsupportedOperation("Only a full rewind is supported.")
+        self._remaining = memoryview(b"")
+        return self._stream.seek(0)
+
     def readinto(self, buffer: Any) -> int:
-        count = self._stream.readinto(buffer)
-        if _fingerprint(os.fstat(self._stream.fileno())) != self._identity:
-            raise TableError("The verified table has changed.", self._result)
+        if not self._remaining:
+            index = self._stream.tell() // _BLOCK_SIZE
+            block = self._stream.read(_BLOCK_SIZE)
+            if _fingerprint(os.fstat(self._stream.fileno())) != self._identity:
+                raise TableError("The verified table has changed.", self._result)
+            if not block and self._stream.tell() == self._identity[2]:
+                return 0
+            if not block or index >= len(self._blocks) or hashlib.sha256(block).digest() != self._blocks[index]:
+                raise TableError("The verified table has changed.", self._result)
+            self._remaining = memoryview(block)
+        count = min(len(buffer), len(self._remaining))
+        buffer[:count] = self._remaining[:count]
+        self._remaining = self._remaining[count:]
         return count
 
 
@@ -120,18 +159,19 @@ class EvidenceTable:
         self._score = score
         with _open_table(path, result) as stream:
             self._identity = _fingerprint(os.fstat(stream.fileno()))
-            self._digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            self._digest, blocks = _contents(stream)
             if self._identity[2] != receipt.get("size_bytes") or self._digest != receipt.get("sha256"):
                 raise TableError("Evidence bytes disagree with the export receipt.", result)
-            stream.seek(0)
-            if score:
-                try:
-                    self.metadata, self._framed = review_file.inspect(stream)
-                    self._count = self.metadata["score_terms"]["total"]
-                except ValueError as error:
-                    raise TableError("Invalid or incomplete score review.", result) from error
-            else:
-                self._count = sum(chunk.count(b"\n") for chunk in iter(lambda: stream.read(1024 * 1024), b""))
+            reader = _CheckedInput(stream, self._identity, result, blocks)
+            with io.BufferedReader(reader, _BLOCK_SIZE) as checked:
+                if score:
+                    try:
+                        self.metadata, self._framed = review_file.inspect(checked)
+                        self._count = self.metadata["score_terms"]["total"]
+                    except ValueError as error:
+                        raise TableError("Invalid or incomplete score review.", result) from error
+                else:
+                    self._count = sum(chunk.count(b"\n") for chunk in iter(lambda: checked.read(_BLOCK_SIZE), b""))
             if self._count != receipt.get("row_count") or _fingerprint(os.fstat(stream.fileno())) != self._identity:
                 raise TableError("Evidence changed or the row count disagrees with its receipt.", result)
 
@@ -143,11 +183,11 @@ class EvidenceTable:
 
     def _read_rows(self) -> Generator[Result, None, None]:
         with _open_table(self._path, self.result) as stream:
-            if (_fingerprint(os.fstat(stream.fileno())) != self._identity
-                    or hashlib.file_digest(stream, "sha256").hexdigest() != self._digest):
+            digest, blocks = _contents(stream)
+            if _fingerprint(os.fstat(stream.fileno())) != self._identity or digest != self._digest:
                 raise TableError("The verified table has changed.", self.result)
-            stream.seek(0)
-            with io.BufferedReader(_CheckedInput(stream, self._identity, self.result), 128 * 1024) as checked:
+            reader = _CheckedInput(stream, self._identity, self.result, blocks)
+            with io.BufferedReader(reader, _BLOCK_SIZE) as checked:
                 if self._score:
                     yield from review_file.read(checked, self._framed)
                 else:
