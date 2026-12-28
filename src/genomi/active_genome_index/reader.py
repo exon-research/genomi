@@ -398,6 +398,14 @@ class ActiveGenomeIndexReader:
         with self.connect() as connection:
             return read_agi_bounds(connection, self.genome_build)[1]
 
+    @cached_property
+    def text_phase_sets(self) -> bool | None:
+        """Read the source's PS declaration once per retained snapshot."""
+        from .overlap_calls import read_text_phase_sets
+
+        with self.connect() as connection:
+            return read_text_phase_sets(connection)
+
     def preflight_records(self, *, limit: int) -> list[dict[str, Any]]:
         with self.connect() as connection:
             return [

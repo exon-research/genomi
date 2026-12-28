@@ -96,12 +96,15 @@ def query_records(
         raise ValueError("Region coordinates must fit within a signed 32-bit integer.")
     groups = reader.for_personal_evidence().query_regions(intervals, complete_within=MAX_RECORDS)
     bounds = reader.contig_bounds
+    text_ps = reader.text_phase_sets
     mask = None
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
         mask = read_mask(mask_path, chain(intervals, spans), genome_build=bounds.genome_build)
     entries = [
-        record_group(coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds)
+        record_group(
+            coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds, text_ps=text_ps,
+        )
         for coords, rows in zip(intervals, groups, strict=True)
     ]
     hits = sum(map(len, groups))
