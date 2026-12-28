@@ -24,15 +24,24 @@ def _phase_tokens(value: str | None) -> list[str] | None:
     return tokens if any(token not in ("", ".") for token in tokens) else None
 
 
-def text_phase_sets(header: Iterable[str]) -> bool:
+def text_phase_sets(header: Iterable[str]) -> bool | None:
     """Only opt into opaque PS IDs on a single explicit scalar String declaration."""
     from .indexed_vcf import format_declarations
 
-    return format_declarations(header).get("PS") == ("1", "String")
+    return ps_declaration(format_declarations(header).get("PS", ("1", "Integer")))
+
+
+def ps_declaration(value: tuple[str, str] | None) -> bool | None:
+    """True for opaque labels, False for integer IDs, None if ambiguous."""
+    if value == ("1", "String"):
+        return True
+    if value == ("1", "Integer"):
+        return False
+    return None
 
 
 def phase_links(
-    genotype: str, sample: dict[str, str], *, text_ps: bool = False
+    genotype: str, sample: dict[str, str], *, text_ps: bool | None = False
 ) -> Phase | None:
     """Return only copy identities comparable within this sample and contig.
 
@@ -73,6 +82,8 @@ def phase_links(
         if "PSL" in sample:
             return None
         ps = ""
+    elif text_ps is None:
+        return None
     elif text_ps:
         # Some writers explicitly declare PS as a string. Keep the literal
         # token, including leading zeroes. Never parse an identifier as a
@@ -91,7 +102,7 @@ def phase_links(
 
 
 def diploid_links(
-    gt: str, sample: dict[str, str], *, text_ps: bool = False
+    gt: str, sample: dict[str, str], *, text_ps: bool | None = False
 ) -> Phase | None | Literal["unsupported_phase"]:
     """Distinguish an independent diploid call from unsupported annotations."""
     links = phase_links(gt, sample, text_ps=text_ps)
