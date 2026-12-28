@@ -26,7 +26,7 @@ from .active_genome_index.panel_arrays import panel_arrays
 from .active_genome_index.panel_phase import PhaseBlocks, collect_phase_blocks
 from .active_genome_index.panel_positions import Positions
 from .coordinates import chromosome_key
-from .runtime.liftover import normalize_build
+from .runtime.liftover import LocalChainPair, normalize_build
 from .tables import File
 
 if TYPE_CHECKING:
@@ -174,7 +174,7 @@ class GenotypePanel:
         join: str = "inner",
         shared: bool = False,
         batch_size: int = 512,
-        snv_chains: File | None = None,
+        snv_chains: File | LocalChainPair | None = None,
     ) -> Iterator[PanelAlignment]:
         """Stream aligned literal ALT rows across two or more open panels.
 
@@ -207,6 +207,9 @@ class GenotypePanel:
 
         To join GRCh37 and GRCh38 SNVs, set snv_chains to a local directory
         containing hg19ToHg38.over.chain.gz and hg38ToHg19.over.chain.gz.
+        To reuse both indexes, supply a LocalChainPair instead. Its source
+        build must match the first panel. The pair retains its original
+        chain bytes' digests even if the files on disk change.
         The first panel sets the input and output coordinates. Consider only
         A/C/G/T substitutions with unique reciprocal mappings on the same
         chromosome. Complement reverse-strand keys for matching. Preserve
@@ -253,9 +256,11 @@ class GenotypePanel:
             k: Source(p._open(), p.samples, p._columns) for k, p in inputs.items()
         }
         chain = None
-        if snv_chains is not None:
-            from .runtime.liftover import LocalChainPair
-
+        if isinstance(snv_chains, LocalChainPair):
+            if (snv_chains.source_build, snv_chains.target_build) != tuple(builds):
+                raise ValueError("Chain direction must match the panel builds in order.")
+            chain = snv_chains
+        elif snv_chains is not None:
             chain = LocalChainPair(snv_chains, *builds)
         stream = aligned_batches(
             sources,
@@ -269,8 +274,8 @@ class GenotypePanel:
             chain=chain,
             left=join == "left",
         )
-        # Closing either panel releases the selection and parsed chain indexes.
-        del wanted, sites, positions, chain
+        # The stream owns our only reference to the snapshot and selection.
+        del wanted, sites, positions, chain, snv_chains
         with ExitStack() as stack:
             for p in inputs.values():
                 p._streams.add(stream)

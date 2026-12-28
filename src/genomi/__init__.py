@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .active_genome_index.haplotypes import project_haplotypes
     from .callsets import Callsets
     from .panel import GenotypePanel
+    from .runtime.liftover import LocalChainPair
     from .tables import GenomeTables
     from .variant_windows import VariantWindows
 
@@ -17,6 +18,7 @@ __all__ = [
     "Callsets",
     "GenomeTables",
     "GenotypePanel",
+    "LocalChainPair",
     "VariantWindows",
     "project_haplotypes",
     "__version__",
@@ -41,6 +43,10 @@ def __getattr__(name: str):
         from .panel import GenotypePanel
 
         return GenotypePanel
+    if name == "LocalChainPair":
+        from .runtime.liftover import LocalChainPair
+
+        return LocalChainPair
     if name == "VariantWindows":
         from .variant_windows import VariantWindows
 

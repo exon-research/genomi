@@ -162,6 +162,24 @@ indel conversion or inference of missing calls. Matching alleles across
 files does not verify either reference against a FASTA. The two digests
 identify the forward and return files used by this scan.
 
+For repeated regions, parse both chains once and pass the snapshot to
+`align` as `snv_chains=pair`. Its source build must match the first panel.
+Changes on disk take effect only when you load a new pair or supply a
+directory again. You can also use the snapshot for single positions.
+
+```python
+from genomi import LocalChainPair
+
+pair = LocalChainPair("chains", "GRCh37", "GRCh38")
+hit = pair.map_position("1", 120001)
+if hit is not None:
+    chrom, position, strand = hit
+```
+
+Both positions are one-based. A point can map to a different chromosome.
+Check the returned chromosome and strand before comparing alleles. A
+missing or ambiguous reciprocal mapping gives `None`.
+
 ## Keep a filtered pysam stream
 
 Use `GenotypePanel.decode` to analyze records you already selected or changed.

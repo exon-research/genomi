@@ -16,7 +16,7 @@ import gzip
 import hashlib
 import importlib
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from numbers import Integral
 from pathlib import Path
@@ -327,36 +327,56 @@ def _chain_contigs(outbound: Any, inbound: Any, build: str, other: str) -> dict[
     return lengths
 
 
+@dataclass(frozen=True, eq=False, init=False, slots=True, weakref_slot=True)
 class LocalChainPair:
     """Reciprocal SNV coordinates using both UCSC chains in an authorized directory.
 
     The pair is an in-memory snapshot. The two SHA-256 values identify the
     compressed files in forward and return order. Construct a new pair to
-    pick up changed files.
+    pick up changed files. Verify the direction of the supplied UCSC files.
+
+    pair = LocalChainPair("chains", "GRCh37", "GRCh38")
+    hit = pair.map_position("1", 120001)
+    # For repeated joins, pass the same pair to GenotypePanel.align
+    # as snv_chains=pair, with the GRCh37 panel first.
     """
 
+    source_build: str
+    target_build: str
     chain_sha256: tuple[str, str]
+    _forward: Any = field(repr=False)
+    _reverse: Any = field(repr=False)
+    _lengths: dict[str, dict[str, int]] = field(repr=False)
 
     def __init__(self, directory: str | Path, source_build: str, target_build: str) -> None:
         src, tgt = _distinct_builds(source_build, target_build)
-        self.source_build, self.target_build = src, tgt
         if not directory:
             raise ValueError("An explicit chain directory is required.")
         directory = Path(directory)
-        self._forward, forward_digest = _load_chain(directory / CHAIN_FILES[src, tgt])
-        self._reverse, reverse_digest = _load_chain(directory / CHAIN_FILES[tgt, src])
-        self._lengths = {
-            src: _chain_contigs(self._forward, self._reverse, src, tgt),
-            tgt: _chain_contigs(self._reverse, self._forward, tgt, src),
+        forward, forward_digest = _load_chain(directory / CHAIN_FILES[src, tgt])
+        reverse, reverse_digest = _load_chain(directory / CHAIN_FILES[tgt, src])
+        lengths = {
+            src: _chain_contigs(forward, reverse, src, tgt),
+            tgt: _chain_contigs(reverse, forward, tgt, src),
         }
-        self.chain_sha256 = forward_digest, reverse_digest
+        object.__setattr__(self, "source_build", src)
+        object.__setattr__(self, "target_build", tgt)
+        object.__setattr__(self, "chain_sha256", (forward_digest, reverse_digest))
+        object.__setattr__(self, "_forward", forward)
+        object.__setattr__(self, "_reverse", reverse)
+        object.__setattr__(self, "_lengths", lengths)
 
     def contig_length(self, build: str, chrom: str) -> int | None:
         """Return the length declared by the chains, if this contig is present."""
         return self._lengths[normalize_build(build)].get(chromosome_key(chrom))
 
     def map_position(self, chrom: str, pos: int) -> tuple[str, int, str] | None:
-        """Return a unique 1-based target and strand only for an exact round trip."""
+        """Return (target contig, 1-based position, strand) or None.
+
+        Require an integer source position and one exact reciprocal mapping.
+        Check the returned contig. Individual points can change chromosomes.
+        This does not align allele strings or check a reference sequence.
+        """
         pos = _coordinate_integer(pos)
         if pos is None or not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None

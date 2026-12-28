@@ -9,7 +9,7 @@ import weakref
 import numpy as np
 import pytest
 
-from genomi import GenotypePanel
+from genomi import GenotypePanel, LocalChainPair
 from genomi.runtime import liftover
 from genomi.runtime.liftover import CHAIN_FILES
 from genomi.runtime.primary_sequences import PRIMARY
@@ -244,14 +244,13 @@ def test_closing_panel_releases_chain_indexes_while_iterator_is_held(
 ):
     chains(tmp_path)
     refs = []
-    load = liftover.LocalChainPair
+    init = LocalChainPair.__init__
 
-    def track(*args):
-        pair = load(*args)
-        refs.append(weakref.ref(pair))
-        return pair
+    def track(self, *args):
+        init(self, *args)
+        refs.append(weakref.ref(self))
 
-    monkeypatch.setattr(liftover, "LocalChainPair", track)
+    monkeypatch.setattr(LocalChainPair, "__init__", track)
     a = indexed(tmp_path, "a", ["1 1 . C T . PASS . GT 1"], build="37")
     b = indexed(tmp_path, "b", ["1 11 . C T . PASS . GT 1"], build="38")
     with GenotypePanel(a, genome_build="37") as old:
@@ -263,3 +262,36 @@ def test_closing_panel_releases_chain_indexes_while_iterator_is_held(
         gc.collect()
         assert refs[0]() is None
         assert list(stream) == []
+
+
+def test_reuse_chain_snapshot_across_queries_and_validate_direction(tmp_path, pair):
+    digests = chains(tmp_path)
+    shared = LocalChainPair(tmp_path, "hg19", "hg38")
+    reverse = LocalChainPair(tmp_path, "hg38", "hg19")
+    for filename in CHAIN_FILES.values():
+        (tmp_path / filename).unlink()
+    for pos, expected in [(1, 11), (6, 80), (7, 79)]:
+        (block,) = GenotypePanel.align(
+            pair, "1", pos, pos, snv_chains=shared, shared=True
+        )
+        assert block.liftover.pos.tolist() == [expected] * len(block.pos)
+        assert block.liftover.chain_sha256 == digests
+        assert block.shared_samples == ("x", "y")
+        assert block["new"].dosage().shape == (len(block.pos), 2)
+        assert shared.map_position("1", pos)[1] == expected
+
+    with pytest.raises(FileNotFoundError):
+        next(GenotypePanel.align(pair, 1, snv_chains=tmp_path))
+    with pytest.raises(ValueError, match="direction"):
+        next(GenotypePanel.align(pair, 1, snv_chains=reverse))
+    flipped = dict(reversed(list(pair.items())))
+    (block,) = GenotypePanel.align(flipped, "1", 11, 11, snv_chains=reverse)
+    assert block.liftover.pos.tolist() == [1]
+    assert block.liftover.chain_sha256 == digests[::-1]
+    for name, value in (
+        ("source_build", "GRCh38"),
+        ("target_build", "GRCh37"),
+        ("chain_sha256", digests[::-1]),
+    ):
+        with pytest.raises(AttributeError):
+            setattr(shared, name, value)

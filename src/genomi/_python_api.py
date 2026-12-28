@@ -10,6 +10,11 @@ _APIS = {
         "query returns overlaps, join_sites keeps records and misses, "
         "base_calls gives flat base and dosage rows for pandas, iter_alleles scans ALT observations, match_alleles intersects an indexed sites-only VCF."
     ),
+    "genomi.LocalChainPair": (
+        "Map 1-based positions between GRCh37 and GRCh38 with local UCSC chains. "
+        "Reuse pair = LocalChainPair(folder, source_build, target_build) for pair.map_position(chrom, pos) "
+        "or pass snv_chains=pair to align."
+    ),
     "genomi.GenotypePanel": (
         "Read an indexed VCF as NumPy matrices. Use `with genomi.GenotypePanel(path, genome_build=build) as p` "
         "and `p.batches(chrom, positions=sites)` for GT, phase, dosage and FORMAT. "
@@ -51,6 +56,11 @@ _DETAILS = {
         "Each hit keeps matching sites, records, copies and mask coverage.",
         "Callsets.iter_alleles(chrom, start, end) streams the union of literal variants by REF and ALT, "
         "including copy counts, FILTER and FORMAT.",
+    ),
+    "genomi.LocalChainPair": (
+        "LocalChainPair.map_position requires unique reciprocal liftover. It returns a target contig, "
+        "position and strand or None. Check the contig before interpreting SNVs.",
+        "Use chain_sha256 to identify both files in the in-memory snapshot.",
     ),
     "genomi.GenotypePanel": (
         "GenotypePanel.decode(records, genome_build=build) streams filtered pysam VariantRecord objects "

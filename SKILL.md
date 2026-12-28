@@ -17,6 +17,7 @@ select a genome. Try `import genomi` and `help(genomi.Callsets)`.
   calls. `GenotypePanel.decode` reads pysam records. `batch.alleles()` gives
   GT text alleles. `phase_blocks` links copies. `align` joins samples and ALTs.
   Use `snv_chains=folder` for cross-build SNVs. `arrays` shares matrices.
+- `LocalChainPair` maps one-based positions. Reuse it with `snv_chains=pair`.
 - `project_haplotypes` applies diploid calls to reference text.
 - `GenomeTables` reads an approved genome. Pass the host call function
   to share its session. `query_matches` selects ClinVar INFO.

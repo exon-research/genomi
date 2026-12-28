@@ -286,6 +286,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
             ("VCF region", "GenotypePanel", "GenotypePanel.batches"),
             ("numeric_fields depth", "GenotypePanel", "numeric_fields"),
             ("mapped npy", "GenotypePanel", "GenotypePanel.arrays"),
+            ("reciprocal liftover", "LocalChainPair", "LocalChainPair.map_position"),
             ("raw mask_overlap", "Callsets", "mask_covered_bases"),
             ("ClinVar single-sample", "GenomeTables", "GenomeTables.match_calls"),
             ("phase pairs", "project_haplotypes", "project_haplotypes(group, reference)"),
