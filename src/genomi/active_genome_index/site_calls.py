@@ -16,8 +16,9 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases
 from .anchor_calls import AnchorCall, calls_conflict
+from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds
-from .overlap_calls import AGREE, agi_phase_links, read_text_phase_sets, site_overlap
+from .overlap_calls import AGREE, site_overlap
 from .event_masks import EventMasks
 from .observations import normalize_allele
 from .intervals import covering_sql, panel_span_join
@@ -144,7 +145,7 @@ def classify_site_calls(
                 ),
             )
             blocks = block_policy(connection)
-            text_ps = read_text_phase_sets(connection)
+            sources = PhaseSources.read(connection)
             for query in (
                 f"""
                 select s.site_index, 0 as interior, r.sample_index,
@@ -184,8 +185,8 @@ def classify_site_calls(
                         previous = calls.setdefault(key, row)
                         if previous is not row:
                             if key not in duplicates:
-                                duplicates[key] = [_anchor_call(previous, text_ps=text_ps)]
-                            duplicates[key].append(_anchor_call(row, text_ps=text_ps))
+                                duplicates[key] = [_anchor_call(previous, sources=sources)]
+                            duplicates[key].append(_anchor_call(row, sources=sources))
                             if row["record_kind"] == RECORD_KIND_VARIANT_CALL:
                                 calls[key] = row
                     current = best.get(site_index)
@@ -208,7 +209,7 @@ def classify_site_calls(
             chrom, pos = sites[index]
             overlap = site_overlap(
                 connection, chrom, pos, spans.get(key, 1), sample,
-                spanning=index in spanning_variants, blocks=blocks, bounds=bounds, text_ps=text_ps,
+                spanning=index in spanning_variants, blocks=blocks, bounds=bounds, sources=sources,
             )
             if overlap is not None and overlap.exclusion:
                 excluded[index] = overlap.exclusion
@@ -242,13 +243,13 @@ def classify_site_calls(
     return results
 
 
-def _anchor_call(row: sqlite3.Row, *, text_ps: bool | None) -> AnchorCall:
+def _anchor_call(row: sqlite3.Row, *, sources: PhaseSources) -> AnchorCall:
     bases = tuple(json.loads(row["observed_alleles"]))
     if row["record_kind"] == RECORD_KIND_ARRAY_CALL:
         return AnchorCall(bases, None, (), None)
     sample = parse_sample(row["phase_format"], row["phase_sample"])
     alts = tuple(normalize_allele(alt) for alt in (row["alt"] or ".").split(","))
-    return AnchorCall(bases, normalize_allele(row["anchor_ref"]), alts, agi_phase_links(row, sample, text_ps=text_ps))
+    return AnchorCall(bases, normalize_allele(row["anchor_ref"]), alts, sources.links(row, sample))
 
 
 def _priority(call: JsonObject) -> tuple[bool, int, bool, str]:

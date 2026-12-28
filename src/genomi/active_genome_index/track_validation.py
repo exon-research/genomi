@@ -83,7 +83,7 @@ def _reference_policy(db, ranges):
 def validate_tracks(db, tables):
     data = {key: json.loads(value) for key, value in db.execute(
         """select key,value from metadata where key in
-            ('members','agi_read_signatures','agi_alternate_block_ranges',
+            ('members','agi_read_signatures','agi_alternate_block_ranges','agi_phase_ranges',
              'agi_alignment_contigs','agi_alignment_sample','source_format')"""
     )}
     if "agi_alignment_contigs" in data:
@@ -91,7 +91,7 @@ def validate_tracks(db, tables):
     if "agi_alignment_sample" in data and not isinstance(data["agi_alignment_sample"], str):
         raise ValueError("invalid_alignment_sample")
     if "agi_members" not in tables:
-        if "members" in data or "agi_alternate_block_ranges" in data:
+        if "members" in data or "agi_alternate_block_ranges" in data or "agi_phase_ranges" in data:
             raise ValueError("index_membership_mismatch")
         members = {0: {"role": "alignment"}} if data.get("source_format") in {"fastq", "cram", "bam"} else {}
         _signatures(data, members)

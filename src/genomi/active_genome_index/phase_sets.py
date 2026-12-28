@@ -10,9 +10,10 @@ if TYPE_CHECKING:
     from .anchor_calls import AnchorCall
 
 
-# A PS applies to ordered positions. A PSL names individual copies and has
-# its own namespace. Missing entries carry no alignment between calls.
-Copy = tuple[str, str, int]
+# Member numbers are nonnegative. Standalone and primary calls share one
+# local namespace distinct from every supplement, even for implicit phase.
+PRIMARY_PHASE = -1
+Copy = tuple[int, str, str, int]
 Phase = tuple[Copy | None, ...]
 
 
@@ -41,14 +42,14 @@ def ps_declaration(value: tuple[str, str] | None) -> bool | None:
 
 
 def phase_links(
-    genotype: str, sample: dict[str, str], *, text_ps: bool | None = False
+    genotype: str, sample: dict[str, str], *, text_ps: bool | None = False, member: int | None = PRIMARY_PHASE,
 ) -> Phase | None:
     """Return only copy identities comparable within this sample and contig.
 
     VCF 4.5 sections GT, PS and PSL. This is a local consistency check.
     It does not traverse a derivative chromosome or infer phase.
     """
-    if "|" not in genotype or _phase_tokens(sample.get("PSO")):
+    if member is None or "|" not in genotype or _phase_tokens(sample.get("PSO")):
         return None
     leading = genotype.startswith(("/", "|"))
     gt = genotype[1:] if leading else genotype
@@ -72,7 +73,7 @@ def phase_links(
             if sign != "|" or name in used:
                 return None
             used.add(name)
-            links.append(("PSL", name, 0))
+            links.append((member, "PSL", name, 0))
         return tuple(links)
     if "/" in genotype or "|" not in gt:
         return None
@@ -90,7 +91,7 @@ def phase_links(
         # position or connect it to implicit, integer or per-copy labels.
         if ps in ("", ".") or not ps.isprintable() or any(c.isspace() or c in ",:" for c in ps):
             return None
-        return tuple(("PS:String", ps, slot) for slot in range(1 + gt.count("|")))
+        return tuple((member, "PS:String", ps, slot) for slot in range(1 + gt.count("|")))
     else:
         value = ps.removeprefix("+")
         if not value.isascii() or not value.isdecimal():
@@ -98,16 +99,17 @@ def phase_links(
         ps = value.lstrip("0") or "0"
         if len(ps) > 10 or int(ps) > 2**31 - 1:
             return None
-    return tuple(("PS", ps, slot) for slot in range(1 + gt.count("|")))
+    return tuple((member, "PS", ps, slot) for slot in range(1 + gt.count("|")))
 
 
 def diploid_links(
-    gt: str, sample: dict[str, str], *, text_ps: bool | None = False
+    gt: str, sample: dict[str, str], *, text_ps: bool | None = False, member: int | None = PRIMARY_PHASE,
 ) -> Phase | None | Literal["unsupported_phase"]:
     """Distinguish an independent diploid call from unsupported annotations."""
-    links = phase_links(gt, sample, text_ps=text_ps)
+    links = phase_links(gt, sample, text_ps=text_ps, member=member)
     if not links and (
-        _phase_tokens(sample.get("PSO"))
+        (member is None and "|" in gt)
+        or _phase_tokens(sample.get("PSO"))
         or _phase_tokens(sample.get("PSL"))
         or ("|" in gt and "/" not in gt and sample.get("PS") not in (None, "", "."))
     ):

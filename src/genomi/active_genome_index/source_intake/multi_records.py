@@ -6,8 +6,9 @@ import json
 import re
 import sqlite3
 
-from .._agi_schema import _RECORD_COLUMNS, _INSERT_RECORDS
+from .._agi_schema import _RECORD_COLUMNS, _INSERT_RECORDS, _upsert_metadata
 from ..agi_info import merge_info_blocks
+from ..agi_phase import PhaseRange, read_phase_ranges
 from ..depth_storage import store_depth
 from ..filtering import is_passing_call
 from ..intervals import covering_sql
@@ -108,16 +109,14 @@ def _discordance(a, b):
     return int(sorted(json.loads(a)) != sorted(json.loads(b)))
 
 
-def _merge_reference_intervals(db, part):
+def _merge_reference_intervals(db, part, span):
     """Apply conflicts at the differing positions, never discard an unrelated flank."""
     if not db.execute("select 1 from incoming_sites where record_kind='reference_block' limit 1").fetchone():
         return
-    from .._agi_schema import _upsert_metadata
     with part.reader.connect() as other:
         incoming_policy = uses_sequencing_blocks(other)
     policy = block_policy(db)
     if policy.primary != incoming_policy:
-        span = tuple(db.execute("select min(id),max(id) from incoming_sites").fetchone())
         _upsert_metadata(db, "agi_alternate_block_ranges", [*policy.alternate_ranges, span])
     db.execute("""insert into agi_masks select distinct s.c,r.pos,r.pos,'conflicting_calls'
         from incoming_sites s cross join records r indexed by records_region_idx
@@ -130,7 +129,7 @@ def _merge_reference_intervals(db, part):
 
 
 
-def include_calls(db, part):
+def include_calls(db, part) -> PhaseRange | None:
     """Keep original supplemental rows. Project only independent, compatible calls."""
     db.commit()
     part.reader.attach_to(db, "incoming")
@@ -139,12 +138,24 @@ def include_calls(db, part):
         delta = merge_info_blocks(db, "incoming")
         cols = list(_RECORD_COLUMNS)
         cols[cols.index("info")] = "case when typeof(info)='integer' then info+? else info end"
-        db.execute(f"insert into agi_supplement select ?, {','.join(cols)} from incoming.records", (member, delta))
+        # Every inserted row receives the next rowid. Retain the whole member's
+        # range, even when only a subset is projected into records.
+        prior = db.execute("select coalesce(max(rowid),0) from agi_supplement").fetchone()[0]
+        inserted = db.execute(
+            f"insert into agi_supplement select ?, {','.join(cols)} from incoming.records", (member, delta)
+        )
+        if not inserted.rowcount:
+            db.commit()
+            return None
+        if prior < 0 or inserted.lastrowid != prior + inserted.rowcount:
+            db.rollback()
+            raise ValueError("invalid_phase_ranges")
+        span = prior + 1, inserted.lastrowid
         db.create_function("discordant_calls", 2, _discordance)
         # Different spellings of the same chromosome must agree.
         db.execute("""create temp table incoming_sites as
             select rowid as id,case when chrom like 'chr%' then substr(chrom,4) else chrom end as c,
-            pos,end,record_kind,observed_alleles,is_variant from agi_supplement where member=?""", (member,))
+            pos,end,record_kind,observed_alleles,is_variant from agi_supplement where rowid between ? and ?""", span)
         db.execute("""create temp table anchor_hits as
             select s.id,r.rowid as original,s.c,s.pos,r.record_kind,s.observed_alleles as incoming,r.observed_alleles,
                    s.is_variant as incoming_variant,r.is_variant as existing_variant,s.record_kind as incoming_kind
@@ -163,13 +174,13 @@ def include_calls(db, part):
         db.execute("""insert into agi_masks select distinct c,pos,pos,'conflicting_calls' from interior_hits
             where is_variant=1 and existing='reference_block'""")
         db.execute("insert or ignore into excluded select id from interior_hits")
-        _merge_reference_intervals(db, part)
+        _merge_reference_intervals(db, part, span)
         db.execute("""insert into agi_masks select distinct s.c,s.pos,s.end,'overlapping_variant'
             from incoming_sites s where s.record_kind in ('no_call','array_no_call')""")
         cols = list(_RECORD_COLUMNS)
         cols[cols.index("offset")] = "-rowid"
         db.execute(f"""{_INSERT_RECORDS} select {','.join(cols)} from agi_supplement
-            where member=? and rowid not in (select id from excluded)""", (member,))
+            where rowid between ? and ? and rowid not in (select id from excluded)""", span)
         db.executescript("""
             drop table incoming_sites;
             drop table anchor_hits;
@@ -177,6 +188,7 @@ def include_calls(db, part):
             drop table excluded;
         """)
         db.commit()
+        return (*span, member, part.reader.phase_sources.primary)
     finally:
         db.execute("detach database incoming")
 
@@ -226,8 +238,13 @@ def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
         members.extend(dict(member=m.ordinal, role=m.role, source_format=m.fmt,
                             record_count=m.count, primary=bool(m.primary)) for m in base.members)
     supplements = parts if base else parts[1:]
-    for part in supplements:
-        include_calls(db, part)
+    if supplements:
+        ranges = list(read_phase_ranges(db))
+        for part in supplements:
+            if span := include_calls(db, part):
+                ranges.append(span)
+        if ranges:
+            _upsert_metadata(db, "agi_phase_ranges", ranges)
     if supplements or (base and any(m.retained_events for m in base.members)):
         _refresh_calls(db)
     for item in items:

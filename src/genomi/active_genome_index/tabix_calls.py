@@ -7,6 +7,7 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds
 from .indexed_vcf import IndexedVCF
 from .interval_mask import IntervalMask
@@ -53,7 +54,7 @@ class Selection(NamedTuple):
         reason = (
             "contig_not_indexed" if missing_contig else bounds.exclusion(chrom, end)
         )
-        data = record_group(coords, rows, self.mask, reason=reason, bounds=bounds, text_ps=self.text_ps)
+        data = record_group(coords, rows, self.mask, reason=reason, bounds=bounds, sources=PhaseSources(self.text_ps))
         data["sample_name"] = self.name
         return data
 

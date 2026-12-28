@@ -6,6 +6,7 @@ from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds
 from .interval_mask import IntervalMask, read_mask
 from .observations import called_indices, is_non_ref_placeholder
@@ -24,7 +25,7 @@ def _span(row: JsonObject) -> tuple[str, int, int]:
 
 
 def _observation(
-    row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds, *, text_ps: bool | None
+    row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds, *, sources: PhaseSources
 ) -> JsonObject:
     if row["end"] < row["pos"]:
         raise ValueError("Inverted indexed record span. Check the VCF and reimport the sample.")
@@ -45,8 +46,11 @@ def _observation(
     )}
     if "offset" in row:
         result["record_offset"] = row["offset"]
-    # Supplemental records use negative offsets and have no retained declaration.
-    if text_ps is not False and "PS" in row["format"] and row.get("offset", 0) >= 0:
+    offset = row.get("offset", 0)
+    member, text_ps = sources.at(offset)
+    if offset < 0 and member is not None and "|" in (row["genotype"] or ""):
+        result["phase_member"] = member
+    if text_ps is not False and "PS" in row["format"]:
         result["phase_set_type"] = "String" if text_ps else "unsupported"
     result["allele_counts"] = copies
     if exclusion:
@@ -67,13 +71,13 @@ def _observation(
 
 def record_group(
     coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
-    *, reason: str | None, bounds: ContigBounds, text_ps: bool | None = False,
+    *, reason: str | None, bounds: ContigBounds, sources: PhaseSources,
 ) -> JsonObject:
     chrom, start, end = coords
     entry = {
         "chrom": chrom, "start": start, "end": end,
         "coverage_state": "data_returned" if rows else "in_scope_empty",
-        "records": [_observation(row, mask, bounds, text_ps=text_ps) for row in rows],
+        "records": [_observation(row, mask, bounds, sources=sources) for row in rows],
     }
     if reason:
         entry["reason"] = reason
@@ -96,14 +100,14 @@ def query_records(
         raise ValueError("Region coordinates must fit within a signed 32-bit integer.")
     groups = reader.for_personal_evidence().query_regions(intervals, complete_within=MAX_RECORDS)
     bounds = reader.contig_bounds
-    text_ps = reader.text_phase_sets
+    sources = reader.phase_sources
     mask = None
     if mask_path:
         spans = (_span(row) for rows in groups for row in rows)
         mask = read_mask(mask_path, chain(intervals, spans), genome_build=bounds.genome_build)
     entries = [
         record_group(
-            coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds, text_ps=text_ps,
+            coords, rows, mask, reason=bounds.exclusion(coords[0], coords[2]), bounds=bounds, sources=sources,
         )
         for coords, rows in zip(intervals, groups, strict=True)
     ]

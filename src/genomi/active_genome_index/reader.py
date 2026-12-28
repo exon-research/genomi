@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ..clinvar_match_model import ClinVarLifters
 
 from .agi_bounds import read_agi_bounds
+from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds, require_agi_build
 from .primary_reference import PrimaryReference, ReferenceSequenceError
 from .reference_quality import block_policy
@@ -399,12 +400,10 @@ class ActiveGenomeIndexReader:
             return read_agi_bounds(connection, self.genome_build)[1]
 
     @cached_property
-    def text_phase_sets(self) -> bool | None:
-        """Read the source's PS declaration once per retained snapshot."""
-        from .overlap_calls import read_text_phase_sets
-
+    def phase_sources(self) -> PhaseSources:
+        """Bind phase declarations to retained members once per snapshot."""
         with self.connect() as connection:
-            return read_text_phase_sets(connection)
+            return PhaseSources.read(connection)
 
     def preflight_records(self, *, limit: int) -> list[dict[str, Any]]:
         with self.connect() as connection:

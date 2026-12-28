@@ -18,7 +18,7 @@ _INDEX_FIELDS = {
     "active_genome_index_started_at", "active_genome_index_completed_at",
     "variants_complete", "reference_complete", "include_reference", "max_records",
     "source_format", "source_kind", "provider", "array_row_version",
-    "agi_alignment_contigs", "agi_alignment_sample", "agi_alternate_block_ranges",
+    "agi_alignment_contigs", "agi_alignment_sample", "agi_alternate_block_ranges", "agi_phase_ranges",
     "members", "identity_check", "agi_parent_snapshot_id", "reference_content_sha256", "agi_read_signatures",
 }
 _REGISTRY_FIELDS = {

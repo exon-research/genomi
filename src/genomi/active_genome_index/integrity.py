@@ -6,6 +6,7 @@ import json
 import sqlite3
 
 from .agi_info import InfoReader
+from .agi_phase import read_phase_ranges
 from .depth_storage import _unpack
 from .evidence_counts import retained_counts_valid
 from .source_intake.extension import _unpack_fingerprint
@@ -42,10 +43,18 @@ def _group(db, tables, digests):
         if member not in ids or left < 1 or right < left or not isinstance(json.loads(observation), dict):
             raise ValueError("invalid_structural_observation")
         events[member] = events.get(member, 0) + 1
-    for member, count in db.execute("select member,count(*) from agi_supplement group by member"):
+    spans = {member: (lo, hi) for lo, hi, member, _ in read_phase_ranges(db)}
+    primary_id = next(member for member, _, _, primary in members if primary)
+    for member, count, lo, hi in db.execute(
+        "select member,count(*),min(rowid),max(rowid) from agi_supplement group by member"
+    ):
         if member not in ids:
             raise ValueError("index_membership_mismatch")
+        if member in spans and (member == primary_id or spans[member] != (lo, hi) or count != hi - lo + 1):
+            raise ValueError("invalid_phase_ranges")
         supplements[member] = count
+    if spans.keys() - supplements.keys():
+        raise ValueError("invalid_phase_ranges")
     primary = db.execute("select count(*) from records where offset>=0").fetchone()[0]
     for member, _, count, is_primary in members:
         actual = events.get(member, 0) + (primary if is_primary else supplements.get(member, 0))

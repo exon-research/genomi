@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from ..coordinates import chromosome_key
 from .observations import called_indices
-from .phase_sets import Phase, diploid_links, diploid_orientations
+from .phase_sets import PRIMARY_PHASE, Phase, diploid_links, diploid_orientations
 
 _BASES = re.compile("[ACGTacgt]+")
 
@@ -70,7 +70,12 @@ def _edit(
         return "nonliteral_allele"
     ps_type = row.get("phase_set_type", "Integer")
     text_ps = ps_type == "String" if ps_type in ("String", "Integer") else None
-    links = diploid_links(gt, row["sample"], text_ps=text_ps)
+    member = PRIMARY_PHASE
+    if row.get("record_offset", 0) < 0:
+        member = row.get("phase_member")
+        if type(member) is not int or member < 0:
+            member = None
+    links = diploid_links(gt, row["sample"], text_ps=text_ps, member=member)
     if isinstance(links, str):
         return links
     return _Edit(left, right, (a.upper(), b.upper()), index), links

@@ -85,7 +85,7 @@ def join_sites(
     overlaps_only: bool,
 ) -> JsonObject:
     bounds = reader.contig_bounds
-    text_ps = reader.text_phase_sets
+    sources = reader.phase_sources
     mask = read_mask(mask_path, None, genome_build=bounds.genome_build) if mask_path else None
     total = unplaced = outside_count = overlapping = hits = 0
     usable_overlap = False
@@ -108,7 +108,7 @@ def join_sites(
                 elif overlaps_only:
                     outside_count += reason is not None
                     continue
-                entry = record_group(span, group, mask, reason=reason, bounds=bounds, text_ps=text_ps)
+                entry = record_group(span, group, mask, reason=reason, bounds=bounds, sources=sources)
                 outside_count += entry["coverage_state"] == "out_of_scope_for_input"
                 usable_overlap |= entry["coverage_state"] == "data_returned"
                 if site.alleles is not None:
