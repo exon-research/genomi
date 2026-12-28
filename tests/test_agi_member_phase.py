@@ -155,6 +155,59 @@ def test_phase_survives_portable_restore_without_the_vcfs(tmp_path, monkeypatch)
     _check_pairs(query_records(reader, ["1:200-203"], None)["regions"][0])
 
 
+@pytest.mark.parametrize("kind", ["text", "integer", "invalid", "duplicate", "malformed"])
+def test_redacting_primary_header_keeps_phase_evidence(tmp_path, monkeypatch, kind):
+    declared = "text" if kind in {"duplicate", "malformed"} else kind
+    entry = _calls("primary.vcf", declared,
+                   (10, "A", "C", "0|1", "007"), (11, "A", "G", "0|1", "7"),
+                   (98, "TGA", "TGC", "0|1", "007"), (100, "A", "C", "1|0", "7"))
+    path = Path(entry["path"])
+    text = path.read_text().replace('Description="Phase"', f'Description="Phase from {path}"')
+    if kind == "duplicate":
+        extra = '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase">\n'
+        text = text.replace("#CHROM", extra + "#CHROM")
+    if kind == "malformed":
+        text = text.replace("Number=1", "Number=1,Number=1")
+    path.write_text(text)
+    run = _parse(entry["path"])
+    path.unlink()
+
+    def check(reader):
+        (group,) = query_records(reader, ["1:10-11"], None)["regions"]
+        projection = project_haplotypes(group, "AA")
+        if kind in {"text", "integer"}:
+            assert len(projection.pairs) == (2 if kind == "text" else 1)
+        else:
+            assert projection.reason == "unsupported_phase"
+        state = "conflicting_calls" if kind == "integer" else "called"
+        assert [r["state"] for r in reader.classify_site_calls([("1", 98), ("1", 100)])] == [state] * 2
+
+    check(_reader(run))
+    saved = _export(run)
+    assert str(path).encode() not in Path("backup.agi").read_bytes()
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "restored"))
+    _restore(saved)
+    check(_reader(context.active_accessible_agi_record()))
+
+
+def test_integrity_checks_offsets_against_projected_observations(tmp_path):
+    run = _merged("integer", both_supplements=True)
+    index = tmp_path / "offsets.sqlite"
+    shutil.copyfile(run["agi_path"], index)
+    with closing(sqlite3.connect(index)) as db:
+        db.row_factory = sqlite3.Row
+        # Check both an absent row and a swap of two valid, distinct member offsets.
+        db.execute("update records set offset=-1000 where pos=201")
+        with pytest.raises(ValueError, match="invalid_supplement_offset"):
+            verify_evidence(db, run["agi_member_digests"])
+        db.rollback()
+        left, right = (r[0] for r in db.execute("select offset from records where pos in (201,202) order by pos"))
+        db.execute("update records set offset=case pos when 201 then ? else ? end where pos in (201,202)",
+                   (right, left))
+        with pytest.raises(ValueError, match="invalid_supplement_offset"):
+            verify_evidence(db, run["agi_member_digests"])
+
+
 def test_unattributed_phased_rows_cannot_claim_primary_links(tmp_path):
     run = _merged("integer")
     index = tmp_path / "unattributed.sqlite"

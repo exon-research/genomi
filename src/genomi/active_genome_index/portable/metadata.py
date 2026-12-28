@@ -8,6 +8,7 @@ import re
 
 from .._agi_schema import SCHEMA_VERSION
 from ..identity import AGI_SNAPSHOT_METADATA_FIELDS, mint_agi_snapshot_identity
+from ..indexed_vcf import format_declarations
 from ..source_intake import SUPPORTED_SOURCE_FORMATS
 from ..source_intake.sample_identity import portable_label
 from ..vcf import VcfHeader
@@ -38,10 +39,24 @@ _PATH = re.compile(r"""(?:^|[\s=:,"'<>])(?:file:|/|[a-zA-Z]:[\\/]|\\\\)""")
 
 
 def portable_header(header: VcfHeader) -> VcfHeader:
-    meta = [
-        line for line in header.meta
-        if line[2:].partition("=")[0] in _HEADER_KEYS and not _PATH.search(line)
-    ]
+    meta = []
+    for line in header.meta:
+        if line[2:].partition("=")[0] not in _HEADER_KEYS:
+            continue
+        if not _PATH.search(line):
+            meta.append(line)
+            continue
+        # Dropping a PS declaration would turn text or ambiguous IDs into
+        # integers. Keep each declaration, including duplicates, without
+        # copying descriptions or arbitrary attribute values into the backup.
+        fields = format_declarations([line])
+        if "PS" in fields:
+            number, dtype = fields["PS"] or ("", "")
+            if (not re.fullmatch(r"[0-9]+|[.ARGPM]|L[ARG]", number)
+                    or dtype not in {"String", "Integer", "Float", "Character"}):
+                # An unreadable declaration must still block scalar links.
+                number, dtype = ".", "String"
+            meta.append(f'##FORMAT=<ID=PS,Number={number},Type={dtype},Description="Phase set">')
     return VcfHeader(meta, [*header.columns[:9], *(portable_label(s) for s in header.samples)])
 
 

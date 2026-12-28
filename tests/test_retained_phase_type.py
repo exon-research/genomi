@@ -33,6 +33,23 @@ class RetainedPhaseSets(McpTrajectoryMixin, GenomiRuntimeTestCase):
     def test_literal_labels_preserved(self):
         self.verify_projection(fixture(), SEPARATE, label="String")
 
+    def test_redacted_phase_identifiers_cannot_link_records(self):
+        self.genomi_home.mkdir(parents=True, exist_ok=True)
+        source = self.genomi_home / "redacted.vcf"
+        for tag, first, second, prefix in [
+            ("PS", "/one/phase", "/two/phase", ""),
+            ("PSL", "a,/one/phase", "b,/two/phase", "a,"),
+        ]:
+            text = fixture(first, second)
+            if tag == "PSL":
+                text = text.replace("ID=PS,Number=1", "ID=PSL,Number=.").replace("GT:PS", "GT:PSL")
+            source.write_text(text)
+            self.tool("genomi.parse_source", source=str(source), genome_build="GRCh38", auto_reference_fasta=False)
+            source.unlink()
+            group = self.tool("active_genome_index.query_records", regions=["12:4-6"])["regions"][0]
+            self.assertEqual(group["records"][0]["sample"][tag], prefix + "[omitted_local_path]")
+            self.assertEqual(project_haplotypes(group, "AGC").reason, "unsupported_phase")
+
     def test_numeric_labels_follow_type(self):
         self.verify_projection(fixture("007", "7"), tuple(sorted(LINKED + SEPARATE)), label="String")
 

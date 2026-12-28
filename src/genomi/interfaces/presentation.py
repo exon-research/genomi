@@ -226,6 +226,21 @@ def _present_risk_investigation(result: JsonObject) -> JsonObject:
     return _drop_none(payload)
 
 
+def _present_observation(row: JsonObject) -> JsonObject:
+    """A shared path placeholder cannot serve as a shared phase identifier."""
+    shown = _compact_generic_value(row)
+    for tag in ("PS", "PSL", "PSO"):
+        raw = row.get("sample", {}).get(tag)
+        if isinstance(raw, str) and tag in shown.get("sample", {}):
+            # Each copy in a list can independently carry a path-like label.
+            values = raw.split(",")
+            labels = [_compact_scalar_value(label) for label in values]
+            if labels != values:
+                shown["sample"][tag] = ",".join(labels)
+                shown["phase_set_type"] = "redacted"
+    return shown
+
+
 def _present_generic(operation: str, result: JsonObject) -> JsonObject:
     projected = project_evidence(operation, result)
     # Publication paging already bounds these records. Preserve every notice
@@ -238,7 +253,7 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         body["regions"] = []
         for region in regions:
             group = _compact_generic_value({k: v for k, v in region.items() if k != "records"})
-            group["records"] = [_compact_generic_value(row) for row in region["records"]]
+            group["records"] = [_present_observation(row) for row in region["records"]]
             body["regions"].append(group)
     elif operation == "active_genome_index.classify_genotype_support" and "results" in projected:
         # Project each exact observation at the same depth as an individual call.

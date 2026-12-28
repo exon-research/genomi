@@ -69,6 +69,8 @@ def _edit(
     if not _BASES.fullmatch(a) or not _BASES.fullmatch(b):
         return "nonliteral_allele"
     ps_type = row.get("phase_set_type", "Integer")
+    if ps_type == "redacted" and "|" in gt:
+        return "unsupported_phase"
     text_ps = ps_type == "String" if ps_type in ("String", "Integer") else None
     member = PRIMARY_PHASE
     if row.get("record_offset", 0) < 0:
