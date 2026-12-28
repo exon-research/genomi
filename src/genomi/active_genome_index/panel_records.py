@@ -7,7 +7,8 @@ from contextlib import closing
 
 import numpy as np
 
-from .indexed_vcf import IndexedVCF
+from .coordinate_build import ContigBounds
+from .indexed_vcf import IndexedVCF, vcf_position
 from .panel_positions import windows
 from .vcf_alleles import validate_alleles
 
@@ -42,11 +43,24 @@ def selected_columns(
     return tuple(by_name[x] for x in selection)
 
 
-def projected_row(raw: str, width: int, take: np.ndarray | None) -> list[str]:
+def projected_row(
+    raw: str,
+    width: int,
+    take: np.ndarray | None,
+    bounds: ContigBounds,
+    pos: int | None = None,
+) -> list[str]:
     row = raw.split("\t", 9)
     if len(row) != 10 or row[9].count("\t") != width - 1:
         raise ValueError("VCF record disagrees with sample count.")
     validate_alleles(row[3], row[4])
+    # Indexed cursors already checked POS before selecting this row. Live
+    # records reach this point directly. Validate the literal REF only.
+    # Insertion length and symbolic event endpoints describe different spans.
+    if pos is None:
+        pos = vcf_position(bounds, row[0], row[1])
+    if len(row[3]) > 1 and (reason := bounds.span_exclusion(row[0], pos, pos, row[3])):
+        raise ValueError(f"VCF REF span exceeds contig bounds ({reason}).")
     if take is not None:
         row[9] = _select_samples(row[9], width, take)
     return row
@@ -73,8 +87,8 @@ def region_records(
     take = np.asarray(columns, dtype=np.intp) if columns is not None else None
     regions = scan_regions(start, stop, sites)
     with closing(region_lines(reader, name, regions, sites)) as stream:
-        for _, raw in stream:
-            yield projected_row(raw, len(reader.samples), take)
+        for pos, raw in stream:
+            yield projected_row(raw, len(reader.samples), take, reader.bounds, pos)
 
 
 def region_lines(

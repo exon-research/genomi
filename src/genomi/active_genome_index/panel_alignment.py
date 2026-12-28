@@ -79,7 +79,7 @@ def _records(label, source, chrom, regions, sites):
             if pos < previous:
                 raise ValueError("Indexed panel records must be sorted by position.")
             previous = pos
-            yield pos, label, raw, width, take
+            yield pos, label, raw, width, take, reader.bounds
 
 
 def _shared_positions(streams):
@@ -113,8 +113,8 @@ def _alleles(streams, width, outer):
     for pos, group in groupby(merged, by_pos):
         counts: dict[str, int] = {}
         matches: dict[tuple[str, str], dict[str, _Match]] = {}
-        for _, label, raw, sample_count, take in group:
-            row = projected_row(raw, sample_count, take)
+        for _, label, raw, sample_count, take, bounds in group:
+            row = projected_row(raw, sample_count, take, bounds, pos)
             counts[label] = counts.get(label, 0) + 1
             ref = row[3].upper()
             if not _BASES.issuperset(ref):

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .genotype_matrix import GenotypeBatch, genotype_batch
-from .indexed_vcf import vcf_layout, vcf_position
+from .indexed_vcf import vcf_layout
 from .panel_records import projected_row, selected_columns
 
 if TYPE_CHECKING:
@@ -59,8 +59,7 @@ def decode_records(
         raw = str(rec).removesuffix("\n")
         if "\n" in raw or "\r" in raw:
             raise ValueError("Expected a single VCF row per record.")
-        row = projected_row(raw, len(names), take)
-        vcf_position(bounds, row[0], row[1])
+        row = projected_row(raw, len(names), take, bounds)
         if rows and row[0] != rows[0][0]:
             yield batch()
         rows.append(row)
