@@ -23,6 +23,9 @@ except ImportError:
 
 _MISSING = -1
 _PAD = -2
+# For short GTs, operate on the sample matrix one copy at a time. Use a
+# contiguous reduction for wide calls to bound the number of strided passes.
+_SHORT_GT = 4
 _GT = re.compile(r"[/|]?(?:[0-9]+|\.)(?:[/|](?:[0-9]+|\.))*")
 _COPY = re.compile(r"([/|]?)([0-9]+|\.)")
 _PHASE = {"": -1, "/": 0, "|": 1}
@@ -144,15 +147,7 @@ class GenotypeBatch(PanelSites):
             or allele < 0
         ):
             raise ValueError("Supply a nonnegative allele index.")
-        if self.gt.shape[2] == 2:
-            values = np.add(
-                self.gt[:, :, 0] == int(allele),
-                self.gt[:, :, 1] == int(allele),
-                dtype=np.float64,
-            )
-        else:
-            values = (self.gt == int(allele)).sum(axis=2, dtype=np.float64)
-        values[~self.called] = np.nan
+        values = called_counts(self.gt, self.alt, int(allele))
         values[self._allele_count <= int(allele), :] = np.nan
         return values
 
@@ -193,25 +188,71 @@ class GenotypeBatch(PanelSites):
         return format_projection(self, names, self.gt.shape[:2])
 
 
+def _copy_counts(
+    gt: np.ndarray, allele: int | np.ndarray | None, dtype: type
+) -> np.ndarray:
+    """Count one allele per row, or all encoded slots when allele is None."""
+    compare = np.not_equal if allele is None else np.equal
+    target = _PAD if allele is None else allele
+    copies = gt.shape[2]
+    if isinstance(target, np.ndarray):
+        target = target.astype(gt.dtype, copy=False)[:, None]
+        if copies > _SHORT_GT:
+            target = target[:, :, None]
+    if copies > _SHORT_GT:
+        return compare(gt, target).sum(axis=2, dtype=dtype)
+    first = compare(gt[:, :, 0], target)
+    if copies == 1:
+        return first.astype(dtype)
+    counts = np.add(first, compare(gt[:, :, 1], target), dtype=dtype)
+    for i in range(2, copies):
+        counts += compare(gt[:, :, i], target)
+    return counts
+
+
 def encoded_ploidy(gt: np.ndarray) -> np.ndarray:
-    if gt.shape[2] == 2:
-        return np.add(gt[:, :, 0] != _PAD, gt[:, :, 1] != _PAD, dtype=np.intp)
-    return (gt != _PAD).sum(axis=2)
+    return _copy_counts(gt, None, np.intp)
+
+
+def called_counts(
+    gt: np.ndarray, alts: np.ndarray, allele: int | np.ndarray | None
+) -> np.ndarray:
+    """Return dosage or called ploidy, masking incomplete calls in place."""
+    values = _copy_counts(gt, allele, np.float64)
+    values[~complete_genotypes(gt, alts)] = np.nan
+    return values
 
 
 def complete_genotypes(gt: np.ndarray, alts: np.ndarray) -> np.ndarray:
     complete = gt[:, :, 0] >= 0
-    if gt.shape[2] == 2:
-        complete &= gt[:, :, 1] != _MISSING
-    else:
+    copies = gt.shape[2]
+    if copies > _SHORT_GT:
         complete &= ~(gt == _MISSING).any(axis=2)
+    else:
+        for i in range(1, copies):
+            complete &= gt[:, :, i] != _MISSING
+
     # A gVCF placeholder preserves the raw ALT index but cannot establish
-    # a particular allele. Match the single-sample observation policy.
+    # a particular allele. Compare one placeholder per row together, without
+    # copying the whole GT. Handle additional ones and wide GTs row by row.
+    rows = []
+    codes = []
     for i, alt in enumerate(alts):
         if "<" in alt:
             for ix, token in enumerate(alt.split(","), 1):
                 if is_non_ref_placeholder(token):
-                    complete[i] &= ~(gt[i] == ix).any(axis=1)
+                    if copies > _SHORT_GT or (rows and rows[-1] == i):
+                        complete[i] &= ~(gt[i] == ix).any(axis=1)
+                    else:
+                        rows.append(i)
+                        codes.append(ix)
+    if rows:
+        selected = np.asarray(rows, dtype=np.intp)
+        unresolved = np.asarray(codes, dtype=gt.dtype)[:, None]
+        valid = complete[selected]
+        for i in range(copies):
+            valid &= gt[selected, :, i] != unresolved
+        complete[selected] = valid
     return complete
 
 

@@ -7,11 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .format_projection import format_projection
-from .genotype_matrix import (
-    GenotypeBatch,
-    complete_genotypes,
-    encoded_ploidy,
-)
+from .genotype_matrix import GenotypeBatch, called_counts
 from .indexed_vcf import FormatDeclarations
 from .numeric_format import (
     AlleleField,
@@ -20,6 +16,10 @@ from .numeric_format import (
     numeric_keys,
     numeric_projection,
 )
+
+
+def _identity(indices: np.ndarray, size: int) -> bool:
+    return len(indices) == size and np.array_equal(indices, np.arange(size))
 
 
 @dataclass(frozen=True, eq=False)
@@ -131,23 +131,17 @@ class AlignedCalls:
         )
 
     def _counts(self, ploidy: bool, shared: bool) -> np.ndarray:
-        out = np.full(self._shape(shared), np.nan)
-        if self.batch is not None and out.shape[1]:
-            batch = self.batch
-            gt = batch.gt
-            if shared and (
-                len(self.shared_columns) != len(self.samples)
-                or not np.array_equal(self.shared_columns, np.arange(len(self.samples)))
-            ):
-                gt = gt[:, self.shared_columns]
-            values = (
-                encoded_ploidy(gt)
-                if ploidy
-                else (gt == self.alt_index[:, None, None]).sum(axis=2)
-            )
-            out[self.indices] = np.where(
-                complete_genotypes(gt, batch.alt), values, np.nan
-            )
+        shape = self._shape(shared)
+        if self.batch is None or not shape[1]:
+            return np.full(shape, np.nan)
+        gt = self.batch.gt
+        if shared and not _identity(self.shared_columns, len(self.samples)):
+            gt = gt.take(self.shared_columns, axis=1)
+        values = called_counts(gt, self.batch.alt, None if ploidy else self.alt_index)
+        if _identity(self.indices, shape[0]):
+            return values
+        out = np.full(shape, np.nan)
+        out[self.indices] = values
         return out
 
     def dosage(self, *, shared: bool = False) -> np.ndarray:
