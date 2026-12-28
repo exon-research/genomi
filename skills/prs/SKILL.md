@@ -356,3 +356,4 @@ memory for the overlap calculation.
 **Example prompts**: Find PGS Catalog scores for coronary artery disease. What is PGS000001?
 
 **Result semantics**: Returns public score candidates and source metadata only; it does not read Active Genome Index.
+

@@ -5125,8 +5125,9 @@ Explain PGS Catalog provenance, local scoring workflow, genome-build defaults, r
 
 In an approved Python session, `genomi.tables.GenomeTables` provides
 `genome.check_score_overlap(pgs_id)`. Inside its `with` block, iterate the selected
-terms and read `table.metadata` for QC, criteria and provenance. The full score
-review must fit in memory.
+terms and read `table.metadata` for QC, criteria and provenance. Each pass
+reads fresh rows from the verified local file. Large scores still require
+memory for the overlap calculation.
 
 **Not for**: Public score search; use prs.search_scores. Diagnosis or absolute risk classification.
 
