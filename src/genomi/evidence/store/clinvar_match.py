@@ -377,23 +377,9 @@ def match_clinvar_variants_from_active_genome_index(
     ):
         require_output_outside_store(output_path, evidence_connection)
         staged = reader.stage_clinvar_match_records(evidence_connection)
-        skipped_non_pass = reader.count_selected_clinvar_non_pass_records(
-            evidence_connection,
-            pass_only=pass_only,
-            max_records=max_records,
+        scanned_records, skipped_non_pass, queried_alleles = reader.clinvar_match_counts(
+            evidence_connection, pass_only=pass_only, max_records=max_records,
         )
-        selection_params = (max_records,) if max_records is not None else ()
-        stats_row = evidence_connection.execute(
-            f"""
-            {reader.clinvar_match_records_cte_sql(pass_only=pass_only, max_records=max_records)}
-            select
-                (select count(*) from selected_agi_records) as scanned_records,
-                (select count(distinct clinvar_batch_id) from selected_records) as queried_alleles
-            """,
-            selection_params,
-        ).fetchone()
-        scanned_records = int(stats_row["scanned_records"])
-        queried_alleles = int(stats_row["queried_alleles"])
 
         if lifter is not None:
             lifted_alleles, lift_dropped_alleles = reader.populate_lifted_clinvar_match_records_table(

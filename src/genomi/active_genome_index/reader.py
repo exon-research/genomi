@@ -436,7 +436,7 @@ class ActiveGenomeIndexReader:
         connection.execute(f"attach database ? as {alias}", (str(self.agi_path),))
 
     def stage_clinvar_match_records(self, connection: sqlite3.Connection) -> JsonObject:
-        """Materialize AGI-owned ClinVar sample match rows into a caller connection."""
+        """Bind lazy AGI projections to a dedicated, short-lived evidence connection."""
         from .clinvar import stage_clinvar_match_records
 
         return stage_clinvar_match_records(self, connection)
@@ -457,17 +457,17 @@ class ActiveGenomeIndexReader:
             cross_build=cross_build,
         )
 
-    def count_selected_clinvar_non_pass_records(
+    def clinvar_match_counts(
         self,
         connection: sqlite3.Connection,
         *,
         pass_only: bool,
         max_records: int | None,
-    ) -> int:
-        """Count staged ClinVar candidate rows excluded by PASS-only filtering."""
-        from .clinvar import count_selected_clinvar_non_pass_records
+    ) -> tuple[int, int, int]:
+        """Count scanned records, excluded calls and carried probes in the selected window."""
+        from .clinvar import clinvar_match_counts
 
-        return count_selected_clinvar_non_pass_records(
+        return clinvar_match_counts(
             connection,
             pass_only=pass_only,
             max_records=max_records,
