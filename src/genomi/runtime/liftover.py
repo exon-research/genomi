@@ -22,11 +22,6 @@ from numbers import Integral
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .file_digests import content_sha256
-from .libraries.transforms import sha256_file
-from .libraries import manager as library_manager
-from .paths import genomi_data_root
-
 _BUILD_ALIASES: dict[str, str] = {
     "grch37": "GRCh37",
     "hg19": "GRCh37",
@@ -55,6 +50,8 @@ class LiftoverConfigurationError(RuntimeError):
 
 
 def liftover_resources_dir(root: str | Path | None = None) -> Path:
+    from .paths import genomi_data_root
+
     return genomi_data_root(root) / "resources" / "liftover"
 
 
@@ -125,6 +122,8 @@ def liftover_preflight(
                 "reason": "same_build",
             },
         }
+
+    from .libraries import manager as library_manager
 
     chain_path = chain_file_path(src, tgt, root=root)
     chain_status = library_manager.status(LIFTOVER_CHAIN_LIBRARY, root=root)
@@ -258,6 +257,75 @@ def _coordinate_integer(value: object, *, from_table: bool = False) -> int | Non
     return value if value > 0 else None
 
 
+def _distinct_builds(source_build: str, target_build: str) -> tuple[str, str]:
+    source, target = normalize_build(source_build), normalize_build(target_build)
+    if source == target:
+        raise ValueError("source_build and target_build are identical; no liftover needed")
+    return source, target
+
+
+def _load_chain(path: Path) -> tuple[Any, str]:
+    """Parse and digest the same compressed bytes without file discovery."""
+    try:
+        from pyliftover import LiftOver as _PyLiftOver
+    except ImportError as exc:  # pragma: no cover - declared as a hard dep
+        raise LiftoverConfigurationError(
+            _preflight_error_message(
+                {
+                    "reason": "missing_python_dependency",
+                    "missing_library": _pyliftover_status(),
+                }
+            )
+        ) from exc
+    data = path.read_bytes()
+    with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
+        lifter = _PyLiftOver(stream, use_web=False, write_cache=False)
+    if not lifter.chain_file.chains:
+        raise LiftoverConfigurationError(f"No alignments in {path.name}")
+    return lifter, hashlib.sha256(data).hexdigest()
+
+
+def _unique_hit(lifter: Any, contig: str, pos0: int) -> tuple[str, int, str] | None:
+    """Keep UCSC contig names and zero-based positions until the final result."""
+    hits = lifter.convert_coordinate(contig, pos0)
+    return hits[0][:3] if hits and len(hits) == 1 else None
+
+
+class LocalChainPair:
+    """Reciprocal SNV coordinates using both UCSC chains in an authorized directory.
+
+    The pair is an in-memory snapshot. The two SHA-256 values identify the
+    compressed files in forward and return order. Construct a new pair to
+    pick up changed files.
+    """
+
+    chain_sha256: tuple[str, str]
+
+    def __init__(self, directory: str | Path, source_build: str, target_build: str) -> None:
+        src, tgt = _distinct_builds(source_build, target_build)
+        self.source_build, self.target_build = src, tgt
+        if not directory:
+            raise ValueError("An explicit chain directory is required.")
+        directory = Path(directory)
+        self._forward, forward_digest = _load_chain(directory / CHAIN_FILES[src, tgt])
+        self._reverse, reverse_digest = _load_chain(directory / CHAIN_FILES[tgt, src])
+        self.chain_sha256 = forward_digest, reverse_digest
+
+    def map_position(self, chrom: str, pos: int) -> tuple[str, int, str] | None:
+        """Return a unique 1-based target and strand only for an exact round trip."""
+        pos = _coordinate_integer(pos)
+        if pos is None or not isinstance(chrom, str) or not (chrom := chrom.strip()):
+            return None
+        source = _ucsc_chrom(chrom)
+        hit = _unique_hit(self._forward, source, pos - 1)
+        if hit is None:
+            return None
+        target, start, strand = hit
+        if _unique_hit(self._reverse, target, start) != (source, pos - 1, strand):
+            return None
+        return _strip_chr_prefix_like(chrom, target), start + 1, strand
+
+
 class LiftOver:
     """Translate coordinates from ``source_build`` to ``target_build``.
 
@@ -272,32 +340,12 @@ class LiftOver:
         *,
         root: str | Path | None = None,
     ) -> None:
-        self.source_build = normalize_build(source_build)
-        self.target_build = normalize_build(target_build)
-        if self.source_build == self.target_build:
-            raise ValueError(
-                "source_build and target_build are identical; no liftover needed"
-            )
+        self.source_build, self.target_build = _distinct_builds(source_build, target_build)
         preflight = liftover_preflight(self.source_build, self.target_build, root=root)
         if preflight.get("status") != "available":
             raise LiftoverConfigurationError(_preflight_error_message(preflight))
         self._chain_path = chain_file_path(self.source_build, self.target_build, root=root)
-        try:
-            from pyliftover import LiftOver as _PyLiftOver
-        except ImportError as exc:  # pragma: no cover - declared as a hard dep
-            raise LiftoverConfigurationError(
-                _preflight_error_message(
-                    {
-                        "reason": "missing_python_dependency",
-                        "missing_library": _pyliftover_status(),
-                    }
-                )
-            ) from exc
-        # Bind the digest to precisely the bytes used to construct this map.
-        data = self._chain_path.read_bytes()
-        self.chain_sha256 = hashlib.sha256(data).hexdigest()
-        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
-            self._lifter = _PyLiftOver(stream, use_web=False, write_cache=False)
+        self._lifter, self.chain_sha256 = _load_chain(self._chain_path)
 
     @property
     def chain_path(self) -> Path:
@@ -343,14 +391,14 @@ class LiftOver:
         if not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
         source = _ucsc_chrom(chrom)
-        hits = self._lifter.convert_coordinate(source, pos - 1)
-        if not hits or len(hits) != 1:
+        hit = _unique_hit(self._lifter, source, pos - 1)
+        if hit is None:
             return None
-        target, start, strand, _ = hits[0]
+        target, start, strand = hit
         step = 1 if strand == "+" else -1
         for offset in range(1, length):
-            hits = self._lifter.convert_coordinate(source, pos - 1 + offset)
-            if not hits or len(hits) != 1 or hits[0][:3] != (target, start + step * offset, strand):
+            hit = _unique_hit(self._lifter, source, pos - 1 + offset)
+            if hit != (target, start + step * offset, strand):
                 return None
         left = start if strand == "+" else start - length + 1
         return _strip_chr_prefix_like(chrom, target), left + 1, strand
@@ -414,6 +462,10 @@ def get_liftover(
     root: str | Path | None = None,
 ) -> LiftOver:
     """Reuse a parsed map only for the same resource location and chain bytes."""
+    from .file_digests import content_sha256
+    from .libraries.transforms import sha256_file
+    from .paths import genomi_data_root
+
     location = genomi_data_root(root).resolve()
     if normalize_build(source_build) == normalize_build(target_build):
         raise ValueError("source_build and target_build are identical; no liftover needed")
