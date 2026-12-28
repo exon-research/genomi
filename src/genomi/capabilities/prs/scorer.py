@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from math import fsum
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -133,8 +133,7 @@ def calculate_score(
         genome_build=sample_qc["genome_build"],
         min_compared_variants=policy.MIN_COMPARED_VARIANTS.value(),
     )
-    score_result = _score_result(collected["matched_variants"], reference)
-    score_result["unresolved_contribution_bounds"] = accounting.unresolved_bounds(collected)
+    score_result = _score_result(collected, reference)
     result = {
         "status": "completed",
         "personal_context": {"uses_personal_dna": True},
@@ -261,6 +260,8 @@ def collect_score_context(
     )
     for dosage in dosages:
         if dosage["status"] == "matched":
+            if not isfinite(dosage["contribution"]):
+                return _score_overflow(operation, score_summary, normalized_build)
             matched.append(dosage)
         elif dosage["status"] == "excluded":
             excluded.append(dosage)
@@ -283,11 +284,18 @@ def collect_score_context(
                 (row.get("record") or {}).get("reference_base_source") == "verified_fasta" for row in matched
             ),
         }
-    sample_qc["absolute_weight_coverage"] = accounting.weight_coverage(
-        sample_qc, manifest, matched, missing, excluded
-    )
+    # A review must not offer calculation, page terms or publish an export
+    # before checking the complete score, even when the requested page is empty.
+    try:
+        sample_qc["absolute_weight_coverage"] = accounting.weight_coverage(
+            sample_qc, manifest, matched, missing, excluded
+        )
+        raw_score = accounting.contribution_sum(matched) if sample_qc["calculation_allowed"] else None
+    except OverflowError:
+        return _score_overflow(operation, score_summary, normalized_build)
     return {
         "status": "completed",
+        "raw_weighted_score": raw_score,
         "polygenic_score": score_summary,
         "score_manifest": manifest,
         "requires_score_dir": cache["requires_score_dir"],
@@ -399,9 +407,32 @@ def _active_genome_index_build_mismatch(
     return result
 
 
-def _score_result(matched: list[JsonObject], reference: JsonObject) -> JsonObject:
+def _score_overflow(operation: str, score: JsonObject, genome_build: str) -> JsonObject:
+    target = {"pgs_id": score["pgs_id"], "genome_build": genome_build}
+    personal = {"uses_personal_dna": True}
+    reason = "score_arithmetic_overflow"
     return {
-        "raw_weighted_score": fsum(float(item["contribution"]) for item in matched),
+        **target,
+        "status": "out_of_scope_for_input",
+        "coverage_state": "out_of_scope_for_input",
+        "reason": reason,
+        "personal_context": personal,
+        "evidence_envelope": evidence_envelope.not_assessed(
+            operation=operation,
+            reason="Score weights or contributions exceed the finite numeric range.",
+            query_scope={"method": "published_polygenic_score", **target},
+            personal_context=personal,
+            observations={"reason": reason},
+            guidance=["out_of_scope_for_input:check_score_weights_and_units"],
+        ),
+    }
+
+
+def _score_result(collected: JsonObject, reference: JsonObject) -> JsonObject:
+    matched = collected["matched_variants"]
+    return {
+        "raw_weighted_score": collected["raw_weighted_score"],
+        "unresolved_contribution_bounds": accounting.unresolved_bounds(collected),
         "weighted_allele_count": sum(float(item["effect_allele_dosage"]) for item in matched),
         "matched_variant_count": len(matched),
         "reference_distribution": {key: value for key, value in reference.items() if key != "ask_user"},

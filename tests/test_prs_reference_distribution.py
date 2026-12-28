@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -189,6 +190,68 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self._use_person(f"person_{like_group}.vcf", like_group=like_group)
         return self._calculate()
+
+    def _replace_weights(self, change):
+        path = self.world.write_scoring_file()
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith(("1\t", "2\t", "X\t")):
+                row, weight = line.rsplit("\t", 1)
+                pos = int(row.split("\t")[1])
+                lines[i] = f"{row}\t{change(pos, float(weight))}"
+        path.write_text("\n".join(lines) + "\n")
+        result = call_operation("prs.import_scoring_file", {
+            "pgs_id": PGS_ID, "scoring_file": str(path), "force": True,
+        })
+        self.assertEqual(result["status"], "completed")
+
+    def test_reference_ranks_are_independent_of_score_units(self):
+        ordinary = self._ready()["score_result"]
+        baseline = ordinary["reference_distribution"]
+        for exponent in (-80, 80, 1018):
+            with self.subTest(exponent=exponent), np.errstate(over="raise", invalid="raise"):
+                self._replace_weights(lambda _, weight: math.ldexp(weight, exponent))
+                scaled = self._calculate()["score_result"]
+                self.assertEqual(scaled["raw_weighted_score"], math.ldexp(ordinary["raw_weighted_score"], exponent))
+                current = scaled["reference_distribution"]
+                self.assertEqual(current["status"], "completed")
+                self.assertEqual(
+                    current["compared_variants"]["person_score"],
+                    math.ldexp(baseline["compared_variants"]["person_score"], exponent),
+                )
+                for key in ("z_score", "percentile"):
+                    self.assertAlmostEqual(current[key], baseline[key])
+                    self.assertAlmostEqual(current["nearest_reference_group"][key], baseline["nearest_reference_group"][key])
+
+    def test_reference_dosage_can_exceed_the_sample_dosage(self):
+        # The sample has zero copies at 300, while some panel members have two.
+        self._replace_weights(lambda pos, _: 1.0 if pos == 300 else 0.0)
+        baseline = self._ready()["score_result"]["reference_distribution"]
+        self._replace_weights(lambda pos, _: 1e308 if pos == 300 else 0.0)
+        with np.errstate(over="raise", invalid="raise"):
+            current = self._calculate()["score_result"]["reference_distribution"]
+        self.assertEqual(current["status"], "completed")
+        self.assertAlmostEqual(current["z_score"], baseline["z_score"])
+        self.assertEqual(current["percentile"], baseline["percentile"])
+
+    def test_overflow_in_only_the_compared_terms_keeps_the_full_score(self):
+        # The term at 900 offsets the two largest contributions but has no panel genotype.
+        weights = {100: 8e307, 200: 3e307, 900: -3e307}
+        self._replace_weights(lambda pos, weight: weights.get(pos, weight))
+        result = self._ready()["score_result"]
+        self.assertEqual(result["raw_weighted_score"], 1.6e308)
+        self.assertEqual(result["reference_distribution"]["status"], "score_arithmetic_overflow")
+
+    def test_a_large_weight_at_zero_dosage_preserves_variation_at_other_sites(self):
+        # Both the person and every comparator have zero copies at position 300.
+        self.world.score_genotypes[2, :] = 0
+        self.world.write_reference_panel_files()
+        baseline = self._ready()["score_result"]["reference_distribution"]
+        self._replace_weights(lambda pos, weight: 1e308 if pos == 300 else weight)
+        current = self._calculate()["score_result"]["reference_distribution"]
+        self.assertEqual(current["status"], "completed")
+        self.assertEqual(current["percentile"], baseline["percentile"])
+        self.assertEqual(current["z_score"], baseline["z_score"])
 
     def test_score_is_placed_among_reference_samples_scored_on_the_same_variants(self) -> None:
         result = self._ready()

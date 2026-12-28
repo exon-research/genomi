@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from heapq import merge, nsmallest
 from itertools import chain, groupby, islice
-from math import fsum
+from math import fsum, isfinite
 from operator import itemgetter
 from typing import Any
 
@@ -54,8 +54,9 @@ def weight_coverage(
     if not qc["accounting_complete"]:
         return {"status": "incomplete_variant_accounting"}
     observed = fsum(abs(t["effect_weight"]) for t in matched)
-    unresolved = fsum(abs(t["effect_weight"]) for t in chain(missing, excluded))
-    total = observed + unresolved
+    # Sum the complete denominator once. Adding two rounded subtotals can
+    # silently produce infinity and turn a positive coverage fraction into zero.
+    total = fsum(abs(t["effect_weight"]) for t in chain(matched, missing, excluded))
     if not total:
         return {"status": "zero_total_absolute_weight"}
     return {
@@ -64,6 +65,18 @@ def weight_coverage(
         "total": total,
         "fraction": observed / total,
     }
+
+
+def contribution_sum(matched: list[JsonObject]) -> float:
+    """Sum finite contributions, allowing cancellation after a large partial sum."""
+    try:
+        return fsum(term["contribution"] for term in matched)
+    except OverflowError:
+        # fsum can overflow before it reaches a cancelling term. Only on
+        # that path, sum the binary floats exactly and round the final result.
+        from fractions import Fraction
+
+        return float(sum(Fraction(term["contribution"]) for term in matched))
 
 
 def unresolved_bounds(context: JsonObject) -> JsonObject:
@@ -81,21 +94,15 @@ def unresolved_bounds(context: JsonObject) -> JsonObject:
             return {"status": "unmapped_score_terms"}
         if str(term["chrom"]) not in _AUTOSOMES or term.get("ploidy", 2) != 2:
             return {"status": "outside_diploid_autosomal_scope"}
+    minimum = 2 * fsum(t["effect_weight"] for t in chain(missing, excluded) if t["effect_weight"] < 0)
+    maximum = 2 * fsum(t["effect_weight"] for t in chain(missing, excluded) if t["effect_weight"] > 0)
+    if not isfinite(minimum) or not isfinite(maximum):
+        return {"status": "score_arithmetic_overflow"}
     return {
         "status": "completed",
         "method": "independent_diploid_additive_terms",
-        "minimum": 2
-        * fsum(
-            t["effect_weight"]
-            for t in chain(missing, excluded)
-            if t["effect_weight"] < 0
-        ),
-        "maximum": 2
-        * fsum(
-            t["effect_weight"]
-            for t in chain(missing, excluded)
-            if t["effect_weight"] > 0
-        ),
+        "minimum": minimum,
+        "maximum": maximum,
     }
 
 

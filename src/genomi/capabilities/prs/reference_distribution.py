@@ -13,6 +13,7 @@ clinical category.
 from __future__ import annotations
 
 from itertools import chain
+from math import frexp, fsum, isfinite, ldexp, sqrt
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,7 @@ from ..ancestry import pca as ancestry_pca
 from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import reference_genotypes as panel_genotypes
 from ...runtime.parameters import prs as policy
-from . import reference_genotypes
+from . import accounting, reference_genotypes
 
 JsonObject = dict[str, Any]
 
@@ -175,12 +176,19 @@ def build_reference_distribution(
         }
     weights = np.asarray([float(item["effect_weight"]) for item in compared], dtype=float)
     dosage_rows = np.vstack([cached["dosages"][int(item["variant_index"])] for item in compared])
-    reference_scores = weights @ dosage_rows[:, reference["columns"]].astype(float)
-    person_score = float(sum(float(item["contribution"]) for item in compared))
+    overflow = {"status": "score_arithmetic_overflow", "compared_variants": compared_variants}
+    try:
+        # A term outside the panel can cancel a large sum in the full score.
+        person_score = accounting.contribution_sum(compared)
+        reference_scores, scaled_person_score = _comparison_scores(
+            weights, dosage_rows[:, reference["columns"]].astype(float), person_score,
+        )
+    except OverflowError:
+        return overflow
     person_coordinates = np.asarray(placement["component_scores"], dtype=float)
 
     adjusted = ancestry_adjusted_position(
-        person_score=person_score,
+        person_score=scaled_person_score,
         person_coordinates=person_coordinates,
         reference_scores=reference_scores,
         reference_coordinates=reference["coordinates"],
@@ -191,6 +199,8 @@ def build_reference_distribution(
             "compared_variants": compared_variants,
             "reference_panel": reference_panel,
         }
+    if not isfinite(adjusted["z_score"]):
+        return overflow
     result: JsonObject = {
         "status": "completed",
         "coverage_state": "data_returned",
@@ -214,13 +224,31 @@ def build_reference_distribution(
     }
     nearest = nearest_reference_group_position(
         placement["nearest_reference_groups"],
-        person_score=person_score,
+        person_score=scaled_person_score,
         reference_scores=reference_scores,
         reference_labels=reference["labels"],
     )
     if nearest is not None:
+        if not isfinite(nearest.get("z_score", 0.0)):
+            return overflow
         result["nearest_reference_group"] = nearest
     return result
+
+
+def _comparison_scores(
+    weights: np.ndarray, dosages: np.ndarray, person_score: float,
+) -> tuple[np.ndarray, float]:
+    """Fit and rank in common power-of-two units while retaining the original score for reporting."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        scores = weights @ dosages
+    shift = 0
+    if not np.all(np.isfinite(scores)):
+        _, shift = frexp(float(np.max(np.abs(weights))))
+        scores = np.ldexp(weights, -shift) @ dosages
+    # The variance floor and log link need a consistent scale. Use actual
+    # scores so a large coefficient at zero dosage cannot hide variation.
+    _, exponent = frexp(float(np.max(np.abs(scores))))
+    return np.ldexp(scores, -exponent), ldexp(person_score, -shift - exponent)
 
 
 def ancestry_adjusted_position(
@@ -248,7 +276,7 @@ def ancestry_adjusted_position(
     reference_variance = np.exp(np.clip(design @ variance_coefficients, -50.0, 50.0))
     person_variance = float(np.exp(np.clip(person_row @ variance_coefficients, -50.0, 50.0)))
     reference_z = residuals / np.sqrt(reference_variance)
-    person_z = float((person_score - float(person_row @ mean_coefficients)) / np.sqrt(person_variance))
+    person_z = (person_score - float(person_row @ mean_coefficients)) / sqrt(person_variance)
     return {
         "z_score": person_z,
         "percentile": _rank_percentile(person_z, reference_z),
@@ -431,8 +459,8 @@ def _labelled_reference_samples(panel_samples: list[str], placement_samples: lis
 
 
 def _compared_variants(compared: list[JsonObject], matched: list[JsonObject], score_variants: list[JsonObject]) -> JsonObject:
-    total_weight = sum(abs(float(variant["effect_weight"])) for variant in score_variants)
-    compared_weight = sum(abs(float(item["effect_weight"])) for item in compared)
+    total_weight = fsum(abs(float(variant["effect_weight"])) for variant in score_variants)
+    compared_weight = fsum(abs(float(item["effect_weight"])) for item in compared)
     return {
         "count": len(compared),
         "fraction_of_score_variants": len(compared) / len(score_variants) if score_variants else 0.0,
