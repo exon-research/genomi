@@ -1,14 +1,19 @@
 """Public cross-assembly API, checked from chain bytes through sample matrices."""
 
 from contextlib import ExitStack
+import gc
 import gzip
 import hashlib
+import weakref
 
 import numpy as np
 import pytest
 
 from genomi import GenotypePanel
+from genomi.runtime import liftover
 from genomi.runtime.liftover import CHAIN_FILES
+from genomi.runtime.primary_sequences import PRIMARY
+from tests.test_allele_intersection import write
 from tests.test_callsets import indexed
 
 
@@ -147,3 +152,114 @@ def test_opt_in_and_chain_requirements(tmp_path, pair):
     x = pair["old"]
     with pytest.raises(ValueError, match="two builds"):
         list(GenotypePanel.align({"a": x, "b": x}, 1, snv_chains=tmp_path))
+
+
+def single_site_chains(tmp_path, old, new, *, returning=None, extra=""):
+    forward = f"chain 10 {old} + 0 1 {new} + 10 11 1\n1\n\n" + extra
+    reverse = f"chain 10 {returning or new} + 10 11 {old} + 0 1 1\n1\n"
+    for key, text in [(("GRCh37", "GRCh38"), forward), (("GRCh38", "GRCh37"), reverse)]:
+        (tmp_path / CHAIN_FILES[key]).write_bytes(gzip.compress(text.encode()))
+
+
+@pytest.mark.parametrize(
+    "old,new,options,error",
+    [
+        ("chr1 248956422", "chr1 249250621", {}, "contradicts GRCh37"),
+        (
+            "chr1 100",
+            "chr1 100",
+            {"returning": "chr1 200"},
+            "Conflicting chain lengths",
+        ),
+        ("chr1 100", "chr1 5", {"returning": "chr1 100"}, "Invalid chain interval"),
+        (
+            "chr1 100",
+            "chr1 100",
+            {"extra": "chain 1 1 100 + 0 1 chr1 100 + 20 21 2\n1\n"},
+            "aliases",
+        ),
+    ],
+)
+def test_reciprocal_hit_requires_consistent_chains(
+    tmp_path, pair, old, new, options, error
+):
+    single_site_chains(tmp_path, old, new, **options)
+    with pytest.raises(liftover.LiftoverConfigurationError, match=error):
+        next(GenotypePanel.align(pair, 1, snv_chains=tmp_path))
+
+
+@pytest.mark.parametrize("chrom", ["1", "chr1"])
+def test_repeated_prefix_is_a_different_chromosome(tmp_path, pair, chrom):
+    single_site_chains(tmp_path, "chr1 100", "chrchr1 100")
+    (block,) = GenotypePanel.align(pair, chrom, end=1, snv_chains=tmp_path, join="left")
+    assert block.liftover.pos.tolist() == [0]
+    assert block["new"].match_count.tolist() == [0]
+
+
+@pytest.mark.parametrize(
+    "declaration,compatible",
+    [
+        ("length=16569", False),
+        (f"M5={PRIMARY['GRCh37']['MT'][1].upper()}", False),
+        ("length=16571", True),
+    ],
+)
+def test_mitochondrial_reference_must_match_each_chain_side(
+    tmp_path, declaration, compatible
+):
+    single_site_chains(tmp_path, "chrM 16571", "chrM 16569")
+    old = write(
+        tmp_path,
+        "a",
+        ["MT 1 . A T . PASS . GT 1"],
+        build="GRCh37",
+        samples=("s",),
+        metadata=f"##contig=<ID=MT,{declaration}>\n",
+    )
+    new = write(
+        tmp_path,
+        "b",
+        ["chrM 11 . A T . PASS . GT 1"],
+        build="GRCh38",
+        samples=("s",),
+        metadata="##contig=<ID=chrM,length=16569>\n",
+    )
+    with (
+        GenotypePanel(old, genome_build="37") as a,
+        GenotypePanel(new, genome_build="38") as b,
+    ):
+        for panels, pos in [({"a": a, "b": b}, 11), ({"b": b, "a": a}, 1)]:
+            stream = GenotypePanel.align(panels, "M", snv_chains=tmp_path)
+            if not compatible:
+                with pytest.raises(ValueError, match="chain and VCF contig lengths"):
+                    next(stream)
+            else:
+                (block,) = stream
+                assert block.liftover.pos.tolist() == [pos]
+                assert block["a"].dosage().tolist() == [[1]]
+
+
+def test_closing_panel_releases_chain_indexes_while_iterator_is_held(
+    tmp_path, monkeypatch
+):
+    chains(tmp_path)
+    refs = []
+    load = liftover.LocalChainPair
+
+    def track(*args):
+        pair = load(*args)
+        refs.append(weakref.ref(pair))
+        return pair
+
+    monkeypatch.setattr(liftover, "LocalChainPair", track)
+    a = indexed(tmp_path, "a", ["1 1 . C T . PASS . GT 1"], build="37")
+    b = indexed(tmp_path, "b", ["1 11 . C T . PASS . GT 1"], build="38")
+    with GenotypePanel(a, genome_build="37") as old:
+        with GenotypePanel(b, genome_build="38") as new:
+            stream = GenotypePanel.align(
+                {"a": old, "b": new}, 1, snv_chains=tmp_path, batch_size=1
+            )
+            assert next(stream).liftover.pos.tolist() == [11]
+        gc.collect()
+        assert refs[0]() is None
+        assert list(stream) == []

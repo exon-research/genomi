@@ -22,6 +22,8 @@ from numbers import Integral
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from ..coordinates import chromosome_key
+
 _BUILD_ALIASES: dict[str, str] = {
     "grch37": "GRCh37",
     "hg19": "GRCh37",
@@ -291,6 +293,40 @@ def _unique_hit(lifter: Any, contig: str, pos0: int) -> tuple[str, int, str] | N
     return hits[0][:3] if hits and len(hits) == 1 else None
 
 
+def _chain_contigs(outbound: Any, inbound: Any, build: str, other: str) -> dict[str, int]:
+    """Reconcile the declarations for one assembly across both chain files."""
+    from .primary_sequences import PRIMARY
+
+    names: dict[str, str] = {}
+    lengths: dict[str, int] = {}
+
+    def declare(name: str, size: int, start: int, end: int) -> None:
+        if not 0 <= start < end <= size:
+            raise LiftoverConfigurationError(f"Invalid chain interval on {name}.")
+        key = chromosome_key(name)
+        if names.setdefault(key, name) != name:
+            raise LiftoverConfigurationError(f"Multiple chain contig aliases for {name}.")
+        if lengths.setdefault(key, size) != size:
+            raise LiftoverConfigurationError(f"Conflicting chain lengths for {name}.")
+
+    for chain in outbound.chain_file.chains:
+        declare(chain.source_name, chain.source_size, chain.source_start, chain.source_end)
+    for chain in inbound.chain_file.chains:
+        declare(chain.target_name, chain.target_size, chain.target_start, chain.target_end)
+
+    # A pair with exchanged filenames can still round-trip exactly. A known
+    # opposite assembly length is positive evidence of a direction error.
+    for key, size in lengths.items():
+        if key not in PRIMARY[build]:
+            continue
+        expected = PRIMARY[build][key][0]
+        if key == "MT" and build == "GRCh37" and size == 16571:
+            continue  # UCSC hg19 uses the older mitochondrial sequence.
+        if size > expected or (size != expected and size == PRIMARY[other][key][0]):
+            raise LiftoverConfigurationError(f"Chain length for {names[key]} contradicts {build}.")
+    return lengths
+
+
 class LocalChainPair:
     """Reciprocal SNV coordinates using both UCSC chains in an authorized directory.
 
@@ -309,7 +345,15 @@ class LocalChainPair:
         directory = Path(directory)
         self._forward, forward_digest = _load_chain(directory / CHAIN_FILES[src, tgt])
         self._reverse, reverse_digest = _load_chain(directory / CHAIN_FILES[tgt, src])
+        self._lengths = {
+            src: _chain_contigs(self._forward, self._reverse, src, tgt),
+            tgt: _chain_contigs(self._reverse, self._forward, tgt, src),
+        }
         self.chain_sha256 = forward_digest, reverse_digest
+
+    def contig_length(self, build: str, chrom: str) -> int | None:
+        """Return the length declared by the chains, if this contig is present."""
+        return self._lengths[normalize_build(build)].get(chromosome_key(chrom))
 
     def map_position(self, chrom: str, pos: int) -> tuple[str, int, str] | None:
         """Return a unique 1-based target and strand only for an exact round trip."""
@@ -505,6 +549,9 @@ def _strip_chr_prefix_like(input_chrom: str, output_chrom: str) -> str:
         return output_chrom
     if output_chrom.startswith("chr"):
         stripped = output_chrom[3:]
+        if not stripped or stripped.startswith("chr"):
+            # A second prefix identifies a different contig, not an alias.
+            return output_chrom
         if stripped == "M":
             return "MT" if input_chrom in {"MT", "mt"} else "M"
         return stripped

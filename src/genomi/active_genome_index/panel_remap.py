@@ -73,8 +73,15 @@ def lifted_sites(
         for key, src in sources.items()
         if src.reader.bounds.genome_build == chain.target_build
     }
-    for selected in (targets, sources.keys() - targets.keys()):
-        require_matching_contig(chrom, (sources[key].reader.bounds for key in selected))
+    for build in (chain.source_build, chain.target_build):
+        headers = (
+            s.reader.bounds
+            for s in sources.values()
+            if s.reader.bounds.genome_build == build
+        )
+        require_matching_contig(
+            chrom, headers, chain_length=chain.contig_length(build, chrom)
+        )
     for label, source in sources.items():
         if len(source.reader.aliases(chrom)) > 1:
             raise ValueError(f"Multiple contig aliases in panel {label}.")

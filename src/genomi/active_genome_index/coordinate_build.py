@@ -5,6 +5,7 @@ from collections.abc import Iterable
 
 from ..coordinates import chromosome_key
 from ..runtime.liftover import normalize_build
+from ..runtime.primary_sequences import PRIMARY
 from ..runtime.static_dependencies import (
     contig_attributes,
     infer_genome_build_from_metadata,
@@ -71,7 +72,9 @@ class ContigBounds:
         return self.exclusion(chrom, end) or ("invalid_coordinate" if end >= 2**31 else None)
 
 
-def require_matching_contig(chrom: str, headers: Iterable[ContigBounds]) -> None:
+def require_matching_contig(
+    chrom: str, headers: Iterable[ContigBounds], *, chain_length: int | None = None
+) -> None:
     """Compare only explicit declarations for the contig being joined.
 
     The same assembly label can cover distinct mitochondrial sequences.
@@ -86,6 +89,13 @@ def require_matching_contig(chrom: str, headers: Iterable[ContigBounds]) -> None
         checksums.update(header._checksums.get(key, ()))
     if len(lengths) > 1 or len(checksums) > 1:
         raise ValueError(f"Conflicting VCF contig lengths or checksums for {chrom}.")
+    if chain_length is not None:
+        # A known M5 identifies the sequence even without an explicit length.
+        for assembly in PRIMARY.values():
+            if (record := assembly.get(key)) and record[1] in checksums:
+                lengths.add(record[0])
+        if lengths - {chain_length}:
+            raise ValueError(f"Conflicting chain and VCF contig lengths for {chrom}.")
 
 
 class AgiBuildMismatch(ValueError):

@@ -269,8 +269,8 @@ class GenotypePanel:
             chain=chain,
             left=join == "left",
         )
-        # Only the tracked stream should retain a large position selection.
-        del wanted, sites, positions
+        # Closing either panel releases the selection and parsed chain indexes.
+        del wanted, sites, positions, chain
         with ExitStack() as stack:
             for p in inputs.values():
                 p._streams.add(stream)
