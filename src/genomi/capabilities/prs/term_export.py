@@ -75,15 +75,7 @@ def _stream(
         output.write(data)
         digest.update(data)
 
-    def begin_object(fields: JsonObject) -> None:
-        emit("{")
-        for key, value in fields.items():
-            emit(encode(key) + ":" + encode(value) + ",")
-
-    begin_object(metadata)
-    emit('"score_terms":')
-    begin_object(selected)
-    emit(review_file.ROWS)
+    emit(review_file.header(metadata, selected))
     count = 0
     for row in accounting.term_rows(collected, term_status=page["term_status"], order_by=page["order_by"]):
         if count:

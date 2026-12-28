@@ -14,6 +14,7 @@ selects a genome, grants access, installs data or changes scientific filters.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -22,7 +23,7 @@ from contextlib import ExitStack
 from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Self, Union
+from typing import TYPE_CHECKING, Any, BinaryIO, Self, Union
 from weakref import WeakKeyDictionary, WeakSet
 
 from .capabilities.prs import review_file
@@ -47,6 +48,31 @@ class TableError(ValueError):
 
 def _fingerprint(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _open_table(path: Path, result: Result) -> BinaryIO:
+    try:
+        return path.open("rb")
+    except OSError as error:
+        raise TableError("Cannot open the exported evidence table.", result) from error
+
+
+class _CheckedInput(io.RawIOBase):
+    """Withhold edits made while a caller is working with rows from an earlier buffer."""
+
+    def __init__(self, stream: BinaryIO, identity: tuple[int, ...], result: Result):
+        self._stream = stream
+        self._identity = identity
+        self._result = result
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        count = self._stream.readinto(buffer)
+        if _fingerprint(os.fstat(self._stream.fileno())) != self._identity:
+            raise TableError("The verified table has changed.", self._result)
+        return count
 
 
 class _TableStreams:
@@ -92,7 +118,7 @@ class EvidenceTable:
         self.metadata: Result = {}
         self._path = path
         self._score = score
-        with path.open("rb") as stream:
+        with _open_table(path, result) as stream:
             self._identity = _fingerprint(os.fstat(stream.fileno()))
             self._digest = hashlib.file_digest(stream, "sha256").hexdigest()
             if self._identity[2] != receipt.get("size_bytes") or self._digest != receipt.get("sha256"):
@@ -100,8 +126,8 @@ class EvidenceTable:
             stream.seek(0)
             if score:
                 try:
-                    self.metadata, rows = review_file.read(stream)
-                    self._count = sum(1 for _ in rows)
+                    self.metadata, self._framed = review_file.inspect(stream)
+                    self._count = self.metadata["score_terms"]["total"]
                 except ValueError as error:
                     raise TableError("Invalid or incomplete score review.", result) from error
             else:
@@ -116,20 +142,17 @@ class EvidenceTable:
         return self._streams.track(self._read_rows())
 
     def _read_rows(self) -> Generator[Result, None, None]:
-        with self._path.open("rb") as stream:
+        with _open_table(self._path, self.result) as stream:
             if (_fingerprint(os.fstat(stream.fileno())) != self._identity
                     or hashlib.file_digest(stream, "sha256").hexdigest() != self._digest):
                 raise TableError("The verified table has changed.", self.result)
             stream.seek(0)
-            if self._score:
-                try:
-                    _, rows = review_file.read(stream)
-                    yield from rows
-                except ValueError as error:
-                    raise TableError("Invalid or incomplete score review.", self.result) from error
-            else:
-                for line in stream:
-                    yield json.loads(line)
+            with io.BufferedReader(_CheckedInput(stream, self._identity, self.result), 128 * 1024) as checked:
+                if self._score:
+                    yield from review_file.read(checked, self._framed)
+                else:
+                    for line in checked:
+                        yield json.loads(line)
 
 
 def _cell(value: Any) -> str:

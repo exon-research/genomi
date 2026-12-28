@@ -43,7 +43,8 @@ class ScoreTableTests(unittest.TestCase):
         complete = json.dumps(self.document, ensure_ascii=False, separators=(",", ":")).encode()
         start = b'"rows":['
         framed = complete.replace(start, start + b"\n").replace(b'},{', b'},\n{')[:-3] + b"\n]}}\n"
-        for data in (complete, framed, json.dumps(self.document, indent=3).encode()):
+        wrapped = complete.replace(start, start + b"\n")
+        for data in (complete, framed, wrapped, framed.rstrip(), json.dumps(self.document, indent=3).encode()):
             with self.subTest(data=data[:60]), self.client as genome:
                 self.data = data
                 self.assertEqual(json.loads(data), self.document)
@@ -73,6 +74,7 @@ class ScoreTableTests(unittest.TestCase):
         prefix = b'{"agi_snapshot_id":"example","score_terms":{"total":2,"rows":[\n'
         for tail in (
             b"{}\n{}\n]}}\n", b"{}", b"{},\n{}\n", b"{}\n]}}\n",
+            b'{},\n{"x":NaN}\n]}}\n', b'{},\n{"x":1e999}\n]}}\n',
             b"{},\n{},\n]}}\n", b"{},\n[]\n]}}\n", b"{},\n{}\n]}}\n{}",
             b"{},\n{},\n{}\n]}}\n", b'{},\n{"x":}\n]}}\n',
         ):
@@ -83,3 +85,28 @@ class ScoreTableTests(unittest.TestCase):
         self.count = 1
         with self.client as genome, self.assertRaises(TableError):
             genome.check_score_overlap("PGS900123")
+
+
+    def test_another_array_cannot_substitute_for_score_terms(self):
+        self.count = 1
+        self.data = (b'{"agi_snapshot_id":"a","score_terms":{"total":1,"rows":[]},'
+                     b'"metadata":{"rows":[\n{"unrelated":1}\n]}}\n')
+        with self.client as genome, self.assertRaises(TableError):
+            genome.check_score_overlap("PGS900123")
+
+    def test_interrupted_read_cannot_mix_two_versions(self):
+        self.count = 3
+        prefix = b'{"agi_snapshot_id":"a","score_terms":{"total":3,"rows":[\n'
+        self.data = prefix + b'{"x":1},\n{"text":"' + b"a" * 300000 + b'"},\n{"x":3}\n]}}\n'
+        with self.client as genome:
+            table = genome.check_score_overlap("PGS900123")
+            reader = iter(table)
+            self.assertEqual(next(reader), {"x": 1})
+            with self.file.open("r+b") as f:
+                f.seek(self.data.rindex(b"3"))
+                f.write(b"9")
+            with self.assertRaises(TableError):
+                list(reader)
+            self.file.unlink()
+            with self.assertRaises(TableError):
+                list(table)
