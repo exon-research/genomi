@@ -16,7 +16,11 @@ from .active_genome_index.genotype_matrix import (
     genotype_batch,
 )
 from .active_genome_index.indexed_vcf import IndexedVCF
-from .active_genome_index.packed_batch import PackedGenotypeBatch, packed_batch
+from .active_genome_index.packed_batch import (
+    PackedGenotypeBatch,
+    PackedProjection,
+    packed_batch,
+)
 from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned_batches
 from .active_genome_index.panel_arrays import panel_arrays
 from .active_genome_index.panel_phase import PhaseBlocks, collect_phase_blocks
@@ -461,12 +465,21 @@ class GenotypePanel:
     ):
         samples = self.samples
         rows = []
+        projection = (
+            PackedProjection(len(reader.samples), self._columns)
+            if packed and self._columns is not None
+            else None
+        )
 
         def batch():
             reader.check()
-            if packed:
-                return packed_batch(rows, samples, len(reader.samples), self._columns)
-            return genotype_batch(rows, samples, budget)
+            result = (
+                packed_batch(rows, samples, projection)
+                if packed
+                else genotype_batch(rows, samples, budget)
+            )
+            rows.clear()
+            return result
 
         with closing(
             panel_records.region_records(
@@ -474,9 +487,10 @@ class GenotypePanel:
             )
         ) as stream:
             for row in stream:
+                if projection is not None:
+                    projection.project(rows, row)
                 rows.append(row)
                 if len(rows) == size:
                     yield batch()
-                    rows.clear()
         if rows:
             yield batch()

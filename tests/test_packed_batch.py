@@ -1,6 +1,9 @@
 """Exercise both public paths, including projected, unmodified FORMAT values."""
 
+import tracemalloc
+
 import numpy as np
+import pysam
 import pytest
 
 from genomi import GenotypePanel
@@ -93,3 +96,61 @@ def test_validate_only_selected_gt(tmp_path, alt, bad):
             list(panel.batches(packed=1))
     with pytest.raises(ValueError, match="boolean"):
         GenotypePanel.decode([], genome_build="38", packed=1)
+
+
+def read_one_batch(stream):
+    if tracemalloc.is_tracing():
+        pytest.skip("Requires an isolated allocation trace")
+    tracemalloc.start()
+    try:
+        saved = next(stream)
+        held, peak = tracemalloc.get_traced_memory()
+        return saved, held, peak
+    finally:
+        tracemalloc.stop()
+        stream.close()
+
+
+@pytest.mark.parametrize("live, subset", [(False, True), (True, True), (False, False)])
+def test_buffer_and_release_format_text(tmp_path, live, subset):
+    """Discard skipped columns promptly and release buffered rows before yielding."""
+    h = header()
+    h.formats.add("X", 1, "String", "X")
+    record = site(h)
+    count, size = 64, 1 << 17
+    record.samples["s1"]["X"] = "kept"
+    record.samples["s2"]["X"] = "a" * size
+    path = tmp_path / "wide.vcf.gz"
+    with pysam.VariantFile(str(path), "wz", header=h) as out:
+        for _ in range(count):
+            out.write(record)
+    pysam.tabix_index(str(path), preset="vcf")
+
+    options = {"samples": ["s1"] if subset else None, "genome_build": "38"}
+    with (
+        GenotypePanel(path, **options) as panel,
+        pysam.VariantFile(str(path)) as handle,
+    ):
+        stream = (
+            GenotypePanel.decode(handle, packed=True, **options)
+            if live
+            else panel.batches(packed=True)
+        )
+        saved, held, peak = read_one_batch(stream)
+    assert held < count * size // 2
+    if subset:
+        assert peak < count * size // 2
+    expected = ["kept"] if subset else ["kept", "a" * size]
+    assert saved.unpack().field("X").tolist() == [expected] * count
+
+
+def test_narrow_gt_selection_in_wide_panel(tmp_path):
+    width, count = 4097, 512
+    names = tuple(f"s{i}" for i in range(width))
+    row = "1 42 . A C . PASS . GT " + "0|0 " * (width - 1) + "1|0"
+    source = indexed(tmp_path, "wide_gt", [row] * count, names=names)
+    with GenotypePanel(source, samples=[names[-1]], genome_build="38") as panel:
+        saved, _, peak = read_one_batch(panel.batches(packed=True))
+    assert peak < count * width * 4 // 2
+    assert saved.calls.nbytes == count
+    assert saved.unpack().field("GT").tolist() == [["1|0"]] * count

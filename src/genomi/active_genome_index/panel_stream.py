@@ -10,7 +10,7 @@ import numpy as np
 
 from .genotype_matrix import GenotypeBatch, genotype_batch
 from .indexed_vcf import vcf_layout
-from .packed_batch import PackedGenotypeBatch, packed_batch
+from .packed_batch import PackedGenotypeBatch, PackedProjection, packed_batch
 from .panel_records import projected_row, selected_columns
 
 if TYPE_CHECKING:
@@ -40,6 +40,11 @@ def decode_records(
     _, names, bounds = vcf_layout(text.splitlines(), build)
     columns = selected_columns(names, selection)
     take = None if packed or columns is None else np.asarray(columns, dtype=np.intp)
+    projection = (
+        PackedProjection(len(names), columns)
+        if packed and columns is not None
+        else None
+    )
     samples = selection or names
     rows: list[list[str]] = []
 
@@ -47,7 +52,7 @@ def decode_records(
         if str(header) != text:
             raise ValueError("The pysam header changed during decoding.")
         result = (
-            packed_batch(rows, samples, len(names), columns)
+            packed_batch(rows, samples, projection)
             if packed
             else genotype_batch(rows, samples)
         )
@@ -69,6 +74,8 @@ def decode_records(
         row = projected_row(raw, len(names), take, bounds)
         if rows and row[0] != rows[0][0]:
             yield batch()
+        if projection is not None:
+            projection.project(rows, row)
         rows.append(row)
         if len(rows) == size:
             yield batch()
