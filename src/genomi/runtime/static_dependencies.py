@@ -146,13 +146,16 @@ def contig_attributes(line: str) -> dict[str, str]:
     return {k: v.strip('"') for k, v in pairs}
 
 
-def outside_primary_contig(chrom: str, end: int, build: str | None) -> bool:
-    """Check an inclusive end only where the build defines a known primary contig."""
+def primary_contig_length(chrom: str, build: str | None) -> int | None:
+    """Return an inclusive bound only where the assembly defines the contig."""
     # Unlike assembly inference, a bounds check can use equal lengths in both builds.
-    if build not in PRIMARY:
-        return False
-    record = PRIMARY[build].get(chromosome_key(chrom))
-    return record is not None and end > record[0]
+    record = PRIMARY.get(build, {}).get(chromosome_key(chrom))
+    return record[0] if record is not None else None
+
+
+def outside_primary_contig(chrom: str, end: int, build: str | None) -> bool:
+    length = primary_contig_length(chrom, build)
+    return length is not None and end > length
 
 
 def _infer_genome_build_from_header(header: VcfHeader) -> str | None:

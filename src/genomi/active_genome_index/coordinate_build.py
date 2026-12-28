@@ -9,7 +9,7 @@ from ..runtime.static_dependencies import (
     contig_attributes,
     infer_genome_build_from_metadata,
     is_assembly_url,
-    outside_primary_contig,
+    primary_contig_length,
 )
 
 
@@ -19,6 +19,7 @@ class ContigBounds:
     def __init__(self, header: Iterable[str], build: str | None):
         self.genome_build = build
         self._lengths: dict[str, int] = {}
+        self._last: tuple[str, int | None, int | None] | None = None
         for line in header:
             if not line.startswith("##contig=<"):
                 continue
@@ -32,15 +33,22 @@ class ContigBounds:
                 raise ValueError("Invalid or conflicting VCF contig lengths.")
 
     def exclusion(self, chrom: str, end: int) -> str | None:
-        key = chromosome_key(chrom)
-        length = self._lengths.get(key)
+        # Indexed scans spend long runs on one contig. Retain only the last
+        # spelling on this header, without sharing bounds between sources.
+        limits = self._last
+        if limits is None or limits[0] != chrom:
+            key = chromosome_key(chrom)
+            length = self._lengths.get(key)
+            primary = primary_contig_length(chrom, self.genome_build)
+            # hg19 can carry an explicitly declared, older mitochondrial sequence
+            # (NC_001807). Its length does not identify the nuclear assembly.
+            if key == "MT" and self.genome_build == "GRCh37" and length == 16571:
+                primary = None
+            self._last = limits = (chrom, length, primary)
+        _, length, primary = limits
         if length is not None and end > length:
             return "outside_declared_contig"
-        # hg19 can carry an explicitly declared, older mitochondrial sequence
-        # (NC_001807). Its length does not identify the nuclear assembly.
-        if key == "MT" and self.genome_build == "GRCh37" and length == 16571:
-            return None
-        if outside_primary_contig(chrom, end, self.genome_build):
+        if primary is not None and end > primary:
             return "outside_assembly_contig"
         return None
 
