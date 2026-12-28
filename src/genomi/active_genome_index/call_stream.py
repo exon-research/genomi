@@ -103,7 +103,8 @@ def _live_lines(
 def _stream(
     records: Iterable[str] | Iterable[VariantRecord],
     supplied: list[str] | None,
-) -> tuple[list[str], Iterable[str]]:
+) -> tuple[list[str], Iterable[str], bool]:
+    """Return header, data lines and whether the data came from live records."""
     source = iter(records.splitlines() if isinstance(records, str) else records)
     try:
         first = next(source)
@@ -112,17 +113,17 @@ def _stream(
             raise ValueError(
                 "Supply a VCF header including #CHROM for an empty stream."
             )
-        return supplied, ()
+        return supplied, (), False
 
     if isinstance(first, str):
         if supplied is not None:
-            return supplied, chain((first,), source)
+            return supplied, chain((first,), source), False
         lines = []
         for line in chain((first,), source):
             lines.append(_line(line))
             if not line.startswith("##"):
                 break
-        return lines, source
+        return lines, source, False
 
     from pysam import VariantRecord
 
@@ -133,13 +134,22 @@ def _stream(
     lines = text.splitlines()
     if supplied is not None and supplied != lines:
         raise ValueError("Supplied VCF header differs from the pysam record header.")
-    return lines, _live_lines(chain((first,), source), live, text, len(live.samples))
+    rows = _live_lines(chain((first,), source), live, text, len(live.samples))
+    return lines, rows, True
 
 
 class _Layout(NamedTuple):
     width: int
     bounds: ContigBounds
     selection: Selection
+    dummy_ps: bool
+
+    def selection_for(self, *, live: bool) -> Selection:
+        # HTSlib inserts this exact declaration for an undeclared PS during
+        # parsing. A live header cannot distinguish it from a real declaration.
+        if live and self.dummy_ps:
+            return self.selection._replace(text_ps=None)
+        return self.selection
 
 
 def _layout(lines: list[str], build: str, sample: str | None) -> _Layout:
@@ -153,11 +163,15 @@ def _layout(lines: list[str], build: str, sample: str | None) -> _Layout:
     selection = Selection.select(
         {name: i for i, name in enumerate(names)}, sample, text_ps=text_phase_sets(lines)
     )
-    return _Layout(9 + len(names), bounds, selection)
+    dummy_ps = '##FORMAT=<ID=PS,Number=1,Type=String,Description="Dummy">' in lines
+    return _Layout(9 + len(names), bounds, selection, dummy_ps)
 
 
-def _group(source: Iterable[str], site: Site, layout: _Layout) -> dict[str, Any]:
-    width, bounds, selection = layout
+def _group(
+    source: Iterable[str], site: Site, layout: _Layout, *, live: bool
+) -> dict[str, Any]:
+    width, bounds = layout.width, layout.bounds
+    selection = layout.selection_for(live=live)
     contigs = chromosome_aliases(site.chrom)
     rows = []
     for raw in source:
@@ -192,16 +206,16 @@ def decode_calls(
     header: str | Iterable[str] | VariantHeader | None,
 ) -> dict[str, Any]:
     if header is None:
-        lines, source = _stream(records, None)
+        lines, source, live = _stream(records, None)
         layout = _layout(lines, build, sample)
     else:
         # Reject a bad header or sample before consuming a one-shot source.
         lines = _header_lines(header)
         layout = _layout(lines, build, sample)
-        _, source = _stream(records, lines)
-    group = _group(source, site, layout)
-    if not isinstance(header, (str, Iterable)):
-        _check_header(header, lines)
+        _, source, live = _stream(records, lines)
+    supplied_live = None if isinstance(header, (str, Iterable)) else header
+    group = _group(source, site, layout, live=live or supplied_live is not None)
+    _check_header(supplied_live, lines)
     return group
 
 
@@ -232,7 +246,7 @@ class CallDecoder:
         """Decode the supplied data rows for one one-based inclusive window."""
         site = query_site(chrom, pos, end, ref, alt, self._build)
         _check_header(self._live, self._lines)
-        _, source = _stream(records, self._lines)
-        group = _group(source, site, self._layout)
+        _, source, live = _stream(records, self._lines)
+        group = _group(source, site, self._layout, live=live or self._live is not None)
         _check_header(self._live, self._lines)
         return group

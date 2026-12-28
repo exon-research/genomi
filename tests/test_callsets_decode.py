@@ -311,3 +311,40 @@ def test_blank_sample_name_is_invalid_in_both_readers(tmp_path):
     with pytest.raises(ValueError, match="sample"):
         with Callsets({"s": indexed}, genome_build=BUILD) as panel:
             panel.query("1", 102)
+
+
+@pytest.mark.parametrize(
+    "declaration,ps",
+    [
+        ("", "strand_01"),
+        ("", "007"),
+        ('##FORMAT=<ID=PS,Number=.,Type=String,Description="List">\n', "007"),
+        ('##FORMAT=<ID=PS,Number=1,Type=Float,Description="Float">\n', "7"),
+    ],
+)
+def test_live_ambiguous_ps_cannot_establish_an_order(tmp_path, declaration, ps):
+    # HTSlib adds a synthetic scalar String declaration for undeclared PS
+    # on first use, and may serialize floats as integer-looking values.
+    path = tmp_path / "ambiguous.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.3\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        f"{declaration}{HEADER}\n"
+        f"chr1\t102\t.\tC\tT\t.\tPASS\t.\tGT:PS\t0|1:{ps}\n"
+        f"chr1\t103\t.\tG\tA\t.\tPASS\t.\tGT:PS\t1|0:{ps}\n"
+    )
+    with pysam.VariantFile(str(path)) as vcf:
+        records = list(vcf)
+        text = str(vcf.header)
+        read = Callsets.decoder(vcf.header, genome_build=BUILD)
+        snapshot = Callsets.decoder(text, genome_build=BUILD)
+        for group in (
+            Callsets.decode(records, 1, 102, 103, genome_build=BUILD),
+            Callsets.decode(records, 1, 102, 103, genome_build=BUILD, header=vcf.header),
+            read(records, 1, 102, 103),
+            read(map(str, records), 1, 102, 103),
+            snapshot(records, 1, 102, 103),
+        ):
+            assert [r["sample"]["PS"] for r in group["records"]] == [ps, ps]
+            assert [r["allele_counts"] for r in group["records"]] == [[1, 1]] * 2
+            assert project_haplotypes(group, "CG").reason == "unsupported_phase"
