@@ -254,6 +254,26 @@ index in smaller batches. A region selects one-based inclusive POS, including
 aliases such as `chr1`. Duplicates remain separate. An empty result does not
 establish a genotype.
 
+Pass `packed=True` to `batches` or `decode` to keep calls in memory for
+repeat queries. Use `batch.pack()` on an existing batch. The site columns
+and sample order stay available without decoding genotypes.
+
+```python
+with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
+    for block in panel.batches("1", packed=True):
+        print(block.calls.shape, block.calls.nbytes)
+        gt, phase = block.calls.unpack([0])  # first record, all samples
+        print(block.pos[0], gt[0], phase[0])
+```
+
+Use `block.calls.unpack(rows)` with zero-based row indices, or omit `rows`
+for all records. For complete diploid GTs with indices 0 or 1 and a single
+separator style, `block.calls.bits` holds two bits per sample, in copy order,
+most significant first with zero padding at each row end. Other layouts
+return `None` for `bits` and retain all copies and phase codes. Use
+`block.unpack()` to restore the full batch, including FORMAT text. The
+byte count above covers the stored genotype and phase payload only.
+
 For a sparse list, pass one-based integer positions on the file's assembly.
 A single chromosome accepts an iterable, including a NumPy column. Use a
 mapping to select several chromosomes. The panel checks POS before decoding

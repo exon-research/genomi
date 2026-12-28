@@ -13,9 +13,10 @@ select a genome. Try `import genomi` and `help(genomi.Callsets)`.
 - `VariantWindows.fetch` reuses pysam reads (0-based, half-open).
 - `Callsets.base_calls` joins VCF/gVCF and BED for pandas. Pass
   `reference=fasta.fetch` for blocks. `join_sites` keeps records.
-- `GenotypePanel.batches` streams NumPy GT. `GenotypePanel.decode` reads
-  pysam records. `batch.alleles()` gives GT text alleles. `phase_blocks`
-  links copies. `align` joins samples and ALTs. `arrays` shares matrices.
+- `GenotypePanel.batches` streams NumPy GT. Use `packed=True` for compact
+  calls. `GenotypePanel.decode` reads pysam records. `batch.alleles()` gives
+  GT text alleles. `phase_blocks` links copies. `align` joins samples and ALTs.
+  `arrays` shares matrices.
 - `project_haplotypes` applies diploid calls to reference text.
 - `GenomeTables` reads an approved genome. Pass the host call function
   to share its session. `query_matches` selects ClinVar INFO.

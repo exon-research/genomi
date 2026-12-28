@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -11,6 +12,9 @@ from .format_projection import format_projection
 from .numeric_format import NumericField, numeric_projection
 from .observations import is_non_ref_placeholder
 from .sample_fields import allele_cardinality, format_keys, genotype_tokens
+
+if TYPE_CHECKING:
+    from .packed_batch import PackedGenotypeBatch
 
 try:
     from ._panel_fields import genotypes as _genotypes
@@ -42,16 +46,8 @@ class PaddedCallLimit:
 
 
 @dataclass(frozen=True, eq=False)
-class GenotypeBatch:
-    """Records by samples, in original row order and requested sample order.
-
-    gt[row, sample, copy] holds the VCF allele index (0 = REF), -1 for an
-    explicit missing allele or -2 for padding. No GT means all padding.
-    phase uses the same shape with 1 for |, 0 for /, -1 where the first
-    indicator was omitted and -2 for padding. Keep PS, PSL and other phase
-    metadata when interpreting order across records. FORMAT and INFO
-    strings are as supplied, including any original cohort statistics.
-    """
+class PanelSites:
+    """Site columns in VCF order, common to compact and expanded batches."""
 
     chrom: str
     samples: tuple[str, ...]
@@ -63,10 +59,30 @@ class GenotypeBatch:
     filters: np.ndarray
     info: np.ndarray
     formats: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class GenotypeBatch(PanelSites):
+    """Records by samples, in original row order and requested sample order.
+
+    gt[row, sample, copy] holds the VCF allele index (0 = REF), -1 for an
+    explicit missing allele or -2 for padding. No GT means all padding.
+    phase uses the same shape with 1 for |, 0 for /, -1 where the first
+    indicator was omitted and -2 for padding. Keep PS, PSL and other phase
+    metadata when interpreting order across records. FORMAT and INFO
+    strings are as supplied, including any original cohort statistics.
+    """
+
     gt: np.ndarray
     phase: np.ndarray
     _values: tuple[str, ...] = field(repr=False)
     _allele_count: np.ndarray = field(repr=False)
+
+    def pack(self) -> PackedGenotypeBatch:
+        """Snapshot genotype and phase arrays while keeping site and FORMAT evidence."""
+        from .packed_batch import pack_batch
+
+        return pack_batch(self)
 
     @property
     def biallelic(self) -> np.ndarray:
@@ -318,6 +334,15 @@ def _decode(
     return gt, phase
 
 
+def site_columns(rows: list[list[str]], samples: tuple[str, ...]):
+    chrom, pos, ids, ref, alt, qual, filters, info, fmt, values = zip(*rows, strict=True)
+    fields = (
+        chrom[0], samples, np.asarray(pos, dtype=np.int64),
+        *(np.asarray(items, dtype=object) for items in (ids, ref, alt, qual, filters, info, fmt)),
+    )
+    return fields, fmt, values, np.array([allele_cardinality(a) for a in alt])
+
+
 def genotype_batch(
     rows: list[list[str]],
     samples: tuple[str, ...],
@@ -326,21 +351,6 @@ def genotype_batch(
     """Rows contain nine site columns followed by the selected sample text."""
     if budget is not None:
         budget.include(calls=len(rows) * len(samples))
-    chrom, pos, ids, ref, alt, qual, filters, info, fmt, values = zip(
-        *rows, strict=True
-    )
-    counts = np.array([allele_cardinality(a) for a in alt])
+    fields, fmt, values, counts = site_columns(rows, samples)
     gt, phase = _decode(fmt, values, counts, len(samples), budget)
-    return GenotypeBatch(
-        chrom[0],
-        samples,
-        np.asarray(pos, dtype=np.int64),
-        *(
-            np.asarray(items, dtype=object)
-            for items in (ids, ref, alt, qual, filters, info, fmt)
-        ),
-        gt,
-        phase,
-        values,
-        counts,
-    )
+    return GenotypeBatch(*fields, gt, phase, values, counts)

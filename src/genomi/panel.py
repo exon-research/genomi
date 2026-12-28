@@ -16,6 +16,7 @@ from .active_genome_index.genotype_matrix import (
     genotype_batch,
 )
 from .active_genome_index.indexed_vcf import IndexedVCF
+from .active_genome_index.packed_batch import PackedGenotypeBatch, packed_batch
 from .active_genome_index.panel_alignment import PanelAlignment, Source, aligned_batches
 from .active_genome_index.panel_arrays import panel_arrays
 from .active_genome_index.panel_phase import PhaseBlocks, collect_phase_blocks
@@ -128,7 +129,8 @@ class GenotypePanel:
         genome_build: str,
         samples: Iterable[str] | None = None,
         batch_size: int = 512,
-    ) -> Iterator[GenotypeBatch]:
+        packed: bool = False,
+    ) -> Iterator[GenotypeBatch | PackedGenotypeBatch]:
         """Decode an existing stream of pysam VariantRecord objects into NumPy batches.
 
         with pysam.VariantFile("study.bcf") as source:
@@ -143,14 +145,18 @@ class GenotypePanel:
         disk export or filtering. Each output covers a single contig and uses the
         selected sample order. Omit samples for all columns. An empty iterable
         yields no batches and provides no record header to validate.
+        Use packed=True to retain compact calls as in batches().
         """
         from .active_genome_index.panel_stream import decode_records
 
+        if not isinstance(packed, bool):
+            raise ValueError("packed must be boolean.")
         return decode_records(
             records,
             normalize_build(genome_build),
             panel_records.sample_selection(samples),
             _batch_size(batch_size),
+            packed=packed,
         )
 
     @staticmethod
@@ -247,7 +253,8 @@ class GenotypePanel:
         *,
         positions: Positions | None = None,
         batch_size: int = 512,
-    ) -> Iterator[GenotypeBatch]:
+        packed: bool = False,
+    ) -> Iterator[GenotypeBatch | PackedGenotypeBatch]:
         """Yield up to batch_size records at a time, by one-based inclusive POS.
 
         Use positions=[100, 5000] with a chromosome or positions={"1": [100],
@@ -267,10 +274,18 @@ class GenotypePanel:
         batch.dosage(i) counts the VCF allele at index i, with NaN for an
         incomplete GT, an absent index or a called placeholder. Allele indices
         are local to each record. batch.alt is the original ALT column.
+
+        With packed=True keep site columns and compact calls. Access selected
+        zero-based rows with gt, phase = batch.calls.unpack([0, 2]). Uniform
+        complete 0/1 diploids use two bits per sample plus row padding.
+        batch.unpack() restores all selected FORMAT text and usual methods.
+        Use batch.pack() to compact an existing regular batch.
         """
         start, stop = panel_positions.region(chrom, start, end)
         wanted = panel_positions.targets(chrom, start, stop, positions)
-        yield from self._batches(chrom, start, stop, batch_size, wanted)
+        if not isinstance(packed, bool):
+            raise ValueError("packed must be boolean.")
+        yield from self._batches(chrom, start, stop, batch_size, wanted, packed=packed)
 
     def phase_blocks(
         self,
@@ -343,7 +358,9 @@ class GenotypePanel:
         batch_size: int,
         wanted: panel_positions.Targets | None,
         budget: PaddedCallLimit | None = None,
-    ) -> Iterator[GenotypeBatch]:
+        *,
+        packed: bool = False,
+    ) -> Iterator[GenotypeBatch | PackedGenotypeBatch]:
         """Reuse a validated selection without reinterpreting canonical contig keys."""
         reader = self._open()
         batch_size = _batch_size(batch_size)
@@ -355,7 +372,7 @@ class GenotypePanel:
             sites = None if wanted is None else wanted.get(chromosome_key(name))
             if wanted is not None and not sites:
                 continue
-            stream = self._scan(reader, name, start, stop, batch_size, sites, budget)
+            stream = self._scan(reader, name, start, stop, batch_size, sites, budget, packed)
             self._streams.add(stream)
             try:
                 yield from stream
@@ -440,20 +457,26 @@ class GenotypePanel:
         size: int,
         sites: frozenset[int] | None,
         budget: PaddedCallLimit | None,
+        packed: bool,
     ):
         samples = self.samples
         rows = []
+
+        def batch():
+            reader.check()
+            if packed:
+                return packed_batch(rows, samples, len(reader.samples), self._columns)
+            return genotype_batch(rows, samples, budget)
+
         with closing(
             panel_records.region_records(
-                reader, name, start, stop, self._columns, sites
+                reader, name, start, stop, None if packed else self._columns, sites
             )
         ) as stream:
             for row in stream:
                 rows.append(row)
                 if len(rows) == size:
-                    reader.check()
-                    yield genotype_batch(rows, samples, budget)
+                    yield batch()
                     rows.clear()
         if rows:
-            reader.check()
-            yield genotype_batch(rows, samples, budget)
+            yield batch()

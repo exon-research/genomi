@@ -10,6 +10,7 @@ import numpy as np
 
 from .genotype_matrix import GenotypeBatch, genotype_batch
 from .indexed_vcf import vcf_layout
+from .packed_batch import PackedGenotypeBatch, packed_batch
 from .panel_records import projected_row, selected_columns
 
 if TYPE_CHECKING:
@@ -21,7 +22,9 @@ def decode_records(
     build: str,
     selection: tuple[str, ...] | None,
     size: int,
-) -> Iterator[GenotypeBatch]:
+    *,
+    packed: bool = False,
+) -> Iterator[GenotypeBatch | PackedGenotypeBatch]:
     """Snapshot each row before asking the caller for another record."""
     import pysam
 
@@ -36,14 +39,18 @@ def decode_records(
     text = str(header)
     _, names, bounds = vcf_layout(text.splitlines(), build)
     columns = selected_columns(names, selection)
-    take = None if columns is None else np.asarray(columns, dtype=np.intp)
+    take = None if packed or columns is None else np.asarray(columns, dtype=np.intp)
     samples = selection or names
     rows: list[list[str]] = []
 
-    def batch() -> GenotypeBatch:
+    def batch() -> GenotypeBatch | PackedGenotypeBatch:
         if str(header) != text:
             raise ValueError("The pysam header changed during decoding.")
-        result = genotype_batch(rows, samples)
+        result = (
+            packed_batch(rows, samples, len(names), columns)
+            if packed
+            else genotype_batch(rows, samples)
+        )
         rows.clear()
         return result
 
