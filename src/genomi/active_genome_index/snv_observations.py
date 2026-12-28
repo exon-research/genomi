@@ -39,6 +39,7 @@ class ObservedSnvAllele:
     ref: str
     alt: str
     is_pass: bool
+    called_bases: tuple[str, ...]
     depth: int | None = None
     genotype_quality: int | None = None
     genotype: str | None = None
@@ -53,9 +54,9 @@ class ObservedSnvAllele:
 
     def add_call(self, other: ObservedSnvAllele) -> None:
         """Keep distinct calls intact for joint filter, depth and quality checks."""
-        if self.is_pass != other.is_pass or (
-            self.genotype and other.genotype and self.genotype != other.genotype
-        ):
+        # GT indices are local to a record’s ALT order. The SNV evidence
+        # concerns allele copies, independent of haplotype ordering.
+        if self.is_pass != other.is_pass or sorted(self.called_bases) != sorted(other.called_bases):
             self.has_conflict = True
         if self.additional is None:
             self.additional = []
@@ -202,6 +203,7 @@ def iter_observed_snv_alleles_by_chrom(
                     ref=ref,
                     alt=alt,
                     is_pass=passing,
+                    called_bases=tuple(called),
                     depth=depth,
                     genotype_quality=gq,
                     genotype=gt_text,
