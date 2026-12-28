@@ -13,6 +13,7 @@ from ..runtime.static_dependencies import (
     vcf_attributes,
 )
 from .coordinate_build import ContigBounds, check_table_build, require_agi_build
+from .phase_sets import ps_declaration
 
 
 MAX_POS = 2**31 - 1
@@ -151,7 +152,7 @@ class IndexedVCF(IndexedPair):
         header = list(self.reader.header)
         self.header_build, self.samples, self.bounds = vcf_layout(header, build, sites_only=sites_only)
         self.format_declarations = format_declarations(header)
-        self.text_ps = self.format_declarations.get("PS") == ("1", "String")
+        self.text_ps = ps_declaration(self.format_declarations.get("PS", ("1", "Integer")))
         self.width = 8 if sites_only else 9 + len(self.samples)
         self.contigs = frozenset(self.reader.contigs)
         self._scanning = False

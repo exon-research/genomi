@@ -68,7 +68,9 @@ def _edit(
     a, b = (alts[i - 1] if i else ref for i in copies)
     if not _BASES.fullmatch(a) or not _BASES.fullmatch(b):
         return "nonliteral_allele"
-    links = diploid_links(gt, row["sample"], text_ps=row.get("phase_set_type") == "String")
+    ps_type = row.get("phase_set_type", "Integer")
+    text_ps = ps_type == "String" if ps_type in ("String", "Integer") else None
+    links = diploid_links(gt, row["sample"], text_ps=text_ps)
     if isinstance(links, str):
         return links
     return _Edit(left, right, (a.upper(), b.upper()), index), links

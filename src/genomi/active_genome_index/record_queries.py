@@ -24,7 +24,7 @@ def _span(row: JsonObject) -> tuple[str, int, int]:
 
 
 def _observation(
-    row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds, *, text_ps: bool
+    row: JsonObject, mask: IntervalMask | None, bounds: ContigBounds, *, text_ps: bool | None
 ) -> JsonObject:
     if row["end"] < row["pos"]:
         raise ValueError("Inverted indexed record span. Check the VCF and reimport the sample.")
@@ -46,8 +46,8 @@ def _observation(
     if "offset" in row:
         result["record_offset"] = row["offset"]
     # Supplemental records use negative offsets and have no retained declaration.
-    if text_ps and "PS" in row["format"] and row.get("offset", 0) >= 0:
-        result["phase_set_type"] = "String"
+    if text_ps is not False and "PS" in row["format"] and row.get("offset", 0) >= 0:
+        result["phase_set_type"] = "String" if text_ps else "unsupported"
     result["allele_counts"] = copies
     if exclusion:
         result["reason"] = exclusion
@@ -67,7 +67,7 @@ def _observation(
 
 def record_group(
     coords: tuple[str, int, int], rows: list[JsonObject], mask: IntervalMask | None,
-    *, reason: str | None, bounds: ContigBounds, text_ps: bool = False,
+    *, reason: str | None, bounds: ContigBounds, text_ps: bool | None = False,
 ) -> JsonObject:
     chrom, start, end = coords
     entry = {

@@ -22,7 +22,7 @@ class Selection(NamedTuple):
     name: str
     index: int
     mask: IntervalMask | None
-    text_ps: bool
+    text_ps: bool | None
 
     @classmethod
     def select(
@@ -31,7 +31,7 @@ class Selection(NamedTuple):
         sample: str | None,
         mask: IntervalMask | None = None,
         *,
-        text_ps: bool = False,
+        text_ps: bool | None = False,
     ) -> Selection:
         if sample is None:
             if len(indices) != 1:

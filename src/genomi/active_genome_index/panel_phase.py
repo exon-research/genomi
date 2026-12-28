@@ -38,7 +38,7 @@ class PhaseBlocks(GenotypeBatch):
     NON_DIPLOID = -5
 
 
-def _assign_blocks(rows: PhaseBlocks, *, text_ps: bool) -> None:
+def _assign_blocks(rows: PhaseBlocks, *, text_ps: bool | None) -> None:
     rows.block[rows.ploidy != 2] = rows.NON_DIPLOID
     rows.block[~rows.called] = rows.INCOMPLETE
     fields = rows.fields("GT", "PS", "PSL", "PSO")
@@ -78,7 +78,7 @@ def collect_phase_blocks(
     chrom: str,
     samples: tuple[str, ...],
     *,
-    text_ps: bool = False,
+    text_ps: bool | None = False,
 ) -> PhaseBlocks:
     """Keep source evidence in row order, padding only after bounding the selection."""
     parts = []
