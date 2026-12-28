@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Iterator, Mapping, Set
 from contextlib import closing
 
@@ -10,30 +9,7 @@ import numpy as np
 
 from .indexed_vcf import IndexedVCF
 from .panel_positions import windows
-
-
-_SEQUENCE = re.compile(r"[ACGTNacgtn]+")
-_SYMBOLIC = re.compile(r"<[^,<>\s]+>")
-# VCF 4.5 section 1.4.7. A mate can name a reference contig or an
-# assembly contig in brackets. Colons are legal inside the name too.
-_CONTIG = r"(?![*=])[A-Za-z0-9!#$%&*+./:;=?@^_|~-]+"
-_MATE = re.compile(rf"([\[\]])(?:{_CONTIG}|<{_CONTIG}>):[0-9]+\1")
-
-
-def _other_alt(value: str) -> bool:
-    """Accept symbolic, spanning deletion, single and paired breakend forms."""
-    if value == "*" or _SYMBOLIC.fullmatch(value):
-        return True
-    if value.startswith(".") or value.endswith("."):
-        return bool(
-            _SEQUENCE.fullmatch(value[1:] if value.startswith(".") else value[:-1])
-        )
-    match = _MATE.search(value)
-    if match and match.start() == 0:
-        return bool(_SEQUENCE.fullmatch(value[match.end() :]))
-    if match and match.end() == len(value):
-        return bool(_SEQUENCE.fullmatch(value[: match.start()]))
-    return False
+from .vcf_alleles import validate_alleles
 
 
 def sample_selection(samples: Iterable[str] | None) -> tuple[str, ...] | None:
@@ -70,13 +46,7 @@ def projected_row(raw: str, width: int, take: np.ndarray | None) -> list[str]:
     row = raw.split("\t", 9)
     if len(row) != 10 or row[9].count("\t") != width - 1:
         raise ValueError("VCF record disagrees with sample count.")
-    if not _SEQUENCE.fullmatch(row[3]) or (
-        row[4] != "."
-        and any(
-            not _SEQUENCE.fullmatch(a) and not _other_alt(a) for a in row[4].split(",")
-        )
-    ):
-        raise ValueError("Invalid VCF REF or ALT field.")
+    validate_alleles(row[3], row[4])
     if take is not None:
         row[9] = _select_samples(row[9], width, take)
     return row
@@ -124,11 +94,9 @@ def region_lines(
                         "Expected a placed VCF record on the selected contig."
                     )
                 field = raw[len(prefix) : limit]
-                # Tabix may return a telomeric POS 0 for the first reference base.
-                # This API selects starts, so it cannot be in a one-based window.
-                if field == "0":
-                    continue
                 pos = reader.position(name, field)
+                if pos is None:
+                    continue
                 # Tabix can return an upstream variant in multiple windows.
                 if left <= pos <= right and (sites is None or pos in sites):
                     yield pos, raw

@@ -15,6 +15,7 @@ from .sample_fields import parse_sample
 from .site_join import allele_links
 from .site_table import Site
 from .vcf import parse_record_fields
+from .vcf_alleles import validate_alleles
 
 
 class Selection(NamedTuple):
@@ -138,7 +139,9 @@ class TabixCalls(IndexedVCF):
                     raise ValueError(
                         "Indexed VCF record disagrees with the selected contig or header."
                     )
-                self.position(contig, fields[1])
+                if self.position(contig, fields[1]) is None:
+                    continue
+                validate_alleles(fields[3], fields[4])
                 for label, selection in self.columns.items():
                     row = observation(fields, selection, start, end)
                     if row is not None:

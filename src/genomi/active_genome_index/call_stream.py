@@ -14,6 +14,7 @@ from .coordinate_build import ContigBounds
 from .indexed_vcf import vcf_layout, vcf_position
 from .site_table import Columns, Site, check_site_build
 from .tabix_calls import Selection, observation
+from .vcf_alleles import validate_alleles
 
 if TYPE_CHECKING:
     from pysam import VariantHeader, VariantRecord
@@ -163,9 +164,12 @@ def _group(source: Iterable[str], site: Site, layout: _Layout) -> dict[str, Any]
             raise ValueError("VCF record disagrees with the supplied header.")
         if not chrom or chrom == "." or not chrom.isprintable() or " " in chrom:
             raise ValueError("Expected a placed VCF record with a contig.")
+        if fields[1] == "0":
+            continue
         pos = vcf_position(bounds, chrom, fields[1])
         if chrom not in contigs or pos > site.end:
             continue
+        validate_alleles(fields[3], fields[4])
         row = observation(fields, selection, site.pos, site.end)
         if row is not None:
             rows.append(row)

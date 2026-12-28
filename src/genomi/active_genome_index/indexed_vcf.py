@@ -156,8 +156,10 @@ class IndexedVCF(IndexedPair):
         self._scanning = False
         self.check()
 
-    def position(self, contig: str, field: str) -> int:
-        return vcf_position(self.bounds, contig, field)
+    def position(self, contig: str, field: str) -> int | None:
+        # Tabix can return a telomeric POS 0 for the first reference base.
+        # That sentinel is outside every one-based query.
+        return None if field == "0" else vcf_position(self.bounds, contig, field)
 
     def lines(self, contig: str, start: int, end: int) -> Iterator[str]:
         # A nested scan or point lookup needs its own cursor. A lone scan

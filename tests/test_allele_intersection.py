@@ -174,3 +174,89 @@ def test_input_scope_and_bounds(tmp_path, files):
     with pytest.raises(ValueError, match="FORMAT"):
         with Callsets({"a": annotation}, genome_build="GRCh38"):
             pass
+
+
+@pytest.mark.parametrize("csi", [True, False])
+def test_telomeric_breakend_allows_matching_the_first_base(tmp_path, csi):
+    rows = ["z 0 . N .N . PASS .", "z 1 snv A C . PASS ."]
+    sample = write(
+        tmp_path, "tel", [r + " GT 0/1" for r in rows], samples=("s",), csi=csi
+    )
+    sites = write(tmp_path, "sites", rows, csi=not csi)
+    with Callsets({"s": sample}, genome_build="GRCh38") as calls:
+        (hit,) = calls.match_alleles(sites, "z", 1, 1)
+        assert hit["pos"] == 1 and hit["sites"][0]["id"] == "snv"
+        assert hit["samples"]["s"]["records"][0]["copies"] == 1
+        assert next(calls.iter_alleles("z"))["samples"] == hit["samples"]
+        with pysam.TabixFile(
+            str(sample), index=str(sample) + (".csi" if csi else ".tbi")
+        ) as f:
+            decoded = Callsets.decode(
+                f.fetch("z", 0, 1), "z", 1, genome_build="GRCh38", header=f.header
+            )
+        assert calls.query("z", 1)["s"] == decoded
+        assert [row["id"] for row in decoded["records"]] == ["snv"]
+
+
+def test_changed_inputs_cannot_complete_as_empty_with_no_indexed_contigs(tmp_path):
+    sample = write(tmp_path, "s", [], samples=("s",))
+    sites = write(tmp_path, "sites", [], csi=True)
+    with Callsets({"s": sample}, genome_build="GRCh38") as calls:
+        assert list(calls.match_alleles(sites)) == list(calls.iter_alleles()) == []
+        Path(str(sample) + ".tbi").write_bytes(b"changed")
+        for scan in (calls.match_alleles(sites), calls.iter_alleles()):
+            with pytest.raises(ValueError, match="changed"):
+                list(scan)
+
+
+@pytest.mark.parametrize("token", ["?", "G[3:3]", "<NON_REF"])
+def test_invalid_sibling_cannot_establish_zero_dosage(tmp_path, token):
+    good = "1 4 snv A G . PASS ."
+    bad = f"1 4 bad A G,{token} . PASS ."
+    sample = write(tmp_path, "s", [bad + " GT 2/2"], samples=("s",))
+    sites = write(tmp_path, "sites", [good])
+    with Callsets({"s": sample}, genome_build="GRCh38") as calls:
+        for scan in (calls.match_alleles(sites), calls.iter_alleles()):
+            with pytest.raises(ValueError, match="Invalid VCF REF or ALT"):
+                next(scan)
+        with pytest.raises(ValueError, match="Invalid VCF REF or ALT"):
+            calls.query("1", 4)
+    sample = write(tmp_path, "valid", [good + " GT 1/1"], samples=("s",))
+    sites = write(tmp_path, "invalid_sites", [bad])
+    with Callsets({"s": sample}, genome_build="GRCh38") as calls:
+        with pytest.raises(ValueError, match="Invalid VCF REF or ALT"):
+            next(calls.match_alleles(sites))
+
+
+def test_mixed_alts_retain_site_frequency_slots_and_unresolved_calls(tmp_path):
+    samples = ("breakend", "missing", "unknown", "snv", "spanning")
+    sample = write(
+        tmp_path,
+        "mixed",
+        [
+            "1 4 m A G,A]chr2:1],<NON_REF>,N,*,<STR7> . PASS . GT 2/2 0/3 4/4 0/1 5/5",
+            "1 8 r T <NON_REF> . PASS END=12 GT 0/0 0/0 0/0 0/0 0/0",
+        ],
+        samples=samples,
+    )
+    freq = "AF=.,0.02,.,0.001"
+    sites = write(
+        tmp_path,
+        "sites",
+        [f"chr1 4 f A <*>,g,A.,C . PASS {freq}", "chr1 9 s T C . PASS AF=0.01"],
+    )
+    with Callsets(
+        dict.fromkeys(samples, sample),
+        samples={s: s for s in samples},
+        genome_build="GRCh38",
+    ) as calls:
+        (hit,) = calls.match_alleles(sites)
+        assert hit["alt"] == "G"
+        assert (hit["sites"][0]["alt_index"], hit["sites"][0]["info_raw"]) == (2, freq)
+        assert [g["records"][0]["copies"] for g in hit["samples"].values()] == [
+            0,
+            None,
+            0,
+            1,
+            0,
+        ]

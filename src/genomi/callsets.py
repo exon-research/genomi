@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 __all__ = ["Callsets"]
 
 
+def _check_empty_scan(readers: dict[str, TabixCalls]) -> None:
+    # An empty index has no per-contig scan to verify the open file pairs.
+    for reader in dict.fromkeys(readers.values()):
+        reader.check()
+
+
 def _mapped_sites(
     rows: SiteRows,
     mapping: dict[str, str] | None,
@@ -290,6 +296,8 @@ class Callsets:
                     for c in r.contigs
                 }
             )
+            if not contigs:
+                _check_empty_scan(readers)
             stop = 2**31 - 1
         else:
             request = {
@@ -348,6 +356,8 @@ class Callsets:
                     sorted({chromosome_key(name) for name in source.contigs})
                     if chrom is None else [chromosome_key(str(chrom))]
                 )
+                if not contigs:
+                    _check_empty_scan(readers)
                 for name in contigs:
                     yield from intersect(readers, source, name, first, last)
 

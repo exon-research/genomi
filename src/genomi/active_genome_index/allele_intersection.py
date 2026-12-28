@@ -14,6 +14,7 @@ from .coordinate_build import require_matching_contig
 from .indexed_vcf import IndexedVCF
 from .site_join import literal_alleles, observed_alleles
 from .tabix_calls import TabixCalls, observation
+from .vcf_alleles import validate_alleles
 
 
 def _ordered(reader: IndexedVCF, name: str, rows, start: int, end: int):
@@ -26,6 +27,8 @@ def _ordered(reader: IndexedVCF, name: str, rows, start: int, end: int):
                 "Indexed VCF record disagrees with the selected contig or header."
             )
         pos = reader.position(contig, field)
+        if pos is None:
+            continue
         if pos < previous:
             raise ValueError("Sort and reindex the VCF before matching alleles.")
         previous = pos
@@ -47,6 +50,7 @@ def _annotations(rows) -> dict[Key, list[Record]]:
     result = defaultdict(list)
     for pos, reader, raw in rows:
         chrom, _, identifier, ref, alt, qual, flt, info = raw.split("\t")
+        validate_alleles(ref, alt)
         if reader.bounds.span_exclusion(chrom, pos, pos, ref):
             raise ValueError("Sites VCF reference span exceeds the contig.")
         for index, key, _ in literal_alleles(
@@ -77,6 +81,7 @@ def _observations(
         ref = fields[3].upper()
         if not any((pos, ref, a.upper()) in wanted for a in fields[4].split(",")):
             continue
+        validate_alleles(fields[3], fields[4])
         for label, selection in reader.columns.items():
             row = observation(fields, selection, start, end)
             if row is None:
