@@ -12,7 +12,6 @@ from .agi_bounds import evidence_exclusion
 from .allele_depths import allele_depth_evidence
 from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
 from .coordinate_build import ContigBounds
-from .phase_sets import phase_links
 from .reference_quality import block_policy
 from .array_genotypes import (
     array_genotype_bases,
@@ -21,7 +20,10 @@ from .array_genotypes import (
     is_array_genotype_record,
 )
 from .event_masks import CONFLICT, EventMasks
-from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, UNRESOLVED, compare_overlaps, compare_projection
+from .overlap_calls import (
+    AGREE, MAX_LOCUS_RECORDS, UNRESOLVED,
+    agi_phase_links, compare_overlaps, compare_projection, read_text_phase_sets,
+)
 from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
@@ -46,6 +48,7 @@ class LocusResolver:
         self._bounds = bounds
         self._masks = EventMasks(connection)
         self._blocks = block_policy(connection)
+        self._text_ps = read_text_phase_sets(connection)
         row = connection.execute("select value from metadata where key = 'source_format'").fetchone()
         self._agi_format = json.loads(row["value"]) if row else None
 
@@ -73,6 +76,7 @@ class LocusResolver:
         support = resolve_locus_genotype_from_records(
             records, chrom, pos, ref, alt,
             bounds=self._bounds,
+            text_ps=self._text_ps,
             reference_fasta=reference_fasta,
             event_mask=self._masks.reason(chrom, pos, end),
             min_depth=min_depth,
@@ -94,6 +98,7 @@ def resolve_locus_genotype_from_records(
     alt: str,
     *,
     bounds: ContigBounds,
+    text_ps: bool | None,
     reference_fasta: str | Path | None = None,
     min_depth: int = 10,
     min_genotype_quality: int = 20,
@@ -144,7 +149,7 @@ def resolve_locus_genotype_from_records(
             )
     consensus: dict[int, tuple[str, ...]] = {}
     if len(records) > 1:
-        for sample, observations in _anchor_calls(records, pos).items():
+        for sample, observations in _anchor_calls(records, pos, text_ps=text_ps).items():
             if len(observations) < 2:
                 continue
             # Even an unmeasured passing GT can contradict a claim. Only
@@ -189,7 +194,7 @@ def resolve_locus_genotype_from_records(
     if exact_alt_records:
         record = preferred_call(exact_alt_records)
         if len(span) > 1:
-            overlap = compare_overlaps(span, pos, pos + len(ref) - 1, record.get("sample_index"))
+            overlap = compare_overlaps(span, pos, pos + len(ref) - 1, record.get("sample_index"), text_ps=text_ps)
             if overlap and overlap.status == "conflicting_genotypes":
                 return _conflicting_calls(span, list(overlap.calls))
             if overlap and overlap.status == "reference_mismatch":
@@ -227,7 +232,7 @@ def resolve_locus_genotype_from_records(
     if overlapping_complex_variants:
         record = preferred_call(overlapping_complex_variants)
         if len(records) > 1 and len(ref) == len(alt) == 1:
-            conflict = _projection_conflict(records, record, pos)
+            conflict = _projection_conflict(records, record, pos, text_ps=text_ps)
             if conflict:
                 return conflict
         return _classify_projected_variant_record(
@@ -353,7 +358,7 @@ def _classify_no_call_record(record: dict[str, Any], *, records: list[dict[str, 
 
 
 def _anchor_calls(
-    records: list[dict[str, Any]], pos: int,
+    records: list[dict[str, Any]], pos: int, *, text_ps: bool | None,
 ) -> dict[int, list[tuple[dict[str, Any], AnchorCall]]]:
     """Compare passing calls per sample, including explicit zero-copy rows."""
     by_sample: dict[int, list[tuple[dict[str, Any], AnchorCall]]] = {}
@@ -369,7 +374,8 @@ def _anchor_calls(
                 continue
             alleles = _genotype_allele_bases(genotype, row["ref"], row["alts"])
             call = AnchorCall(
-                tuple(alleles), row["ref"], tuple(row["alts"]), phase_links(genotype, row.get("sample") or {})
+                tuple(alleles), row["ref"], tuple(row["alts"]),
+                agi_phase_links(row, row.get("sample") or {}, text_ps=text_ps),
             )
         if call.bases:
             sample = int(row.get("sample_index") or 0)
@@ -398,10 +404,10 @@ def _conflicting_calls(records: list[dict[str, Any]], calls: list[AnchorCall]) -
 
 
 def _projection_conflict(
-    records: list[dict[str, Any]], selected: dict[str, Any], pos: int,
+    records: list[dict[str, Any]], selected: dict[str, Any], pos: int, *, text_ps: bool | None,
 ) -> dict[str, Any] | None:
     """A single source row must support the full projected genotype."""
-    overlap = compare_projection(records, pos, selected.get("sample_index"))
+    overlap = compare_projection(records, pos, selected.get("sample_index"), text_ps=text_ps)
     if overlap is None:
         return None
     if overlap.status == "reference_mismatch":

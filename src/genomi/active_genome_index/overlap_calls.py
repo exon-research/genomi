@@ -18,7 +18,7 @@ from ._agi_query import read_region
 from .agi_bounds import evidence_exclusion
 from .anchor_calls import AnchorCall, calls_conflict, reconcile_calls
 from .coordinate_build import ContigBounds
-from .phase_sets import Phase, constrained_copies, phase_links
+from .phase_sets import Phase, constrained_copies, phase_links, text_phase_sets
 from .filtering import is_passing_call
 from .observations import called_indices, normalize_allele
 from .record_kinds import is_reference_block_record
@@ -38,7 +38,23 @@ UNRESOLVED = Overlap("complex_projection_unresolved")
 AGREE = "concordant"
 
 
-def _whole_call(row: dict[str, Any]) -> AnchorCall | None:
+def read_text_phase_sets(connection: sqlite3.Connection) -> bool | None:
+    """Read every retained FORMAT declaration once per batch, including duplicates."""
+    rows = connection.execute(
+        "select line from source_header_lines where line glob '##FORMAT=*' order by line_number"
+    )
+    return text_phase_sets(line for (line,) in rows)
+
+
+def agi_phase_links(
+    row: sqlite3.Row | dict[str, Any], sample: dict[str, str], *, text_ps: bool | None,
+) -> Phase | None:
+    # Only the primary VCF's header is retained. A supplemental call
+    # (negative offset) must not inherit its text labels.
+    return phase_links(row["genotype"], sample, text_ps=text_ps if row["offset"] >= 0 else False)
+
+
+def _whole_call(row: dict[str, Any], *, text_ps: bool | None) -> AnchorCall | None:
     ref = normalize_allele(row["ref"] or "")
     alts = tuple(normalize_allele(a) for a in row["alts"])
     indices = called_indices(row["genotype"], list(alts))
@@ -47,7 +63,7 @@ def _whole_call(row: dict[str, Any]) -> AnchorCall | None:
     copies = tuple((ref, *alts)[i] for i in indices)
     if any(len(a) != len(ref) or set(a) - set("ACGT") for a in copies):
         return None
-    return AnchorCall(copies, ref, alts, phase_links(row["genotype"], row.get("sample") or {}))
+    return AnchorCall(copies, ref, alts, agi_phase_links(row, row.get("sample") or {}, text_ps=text_ps))
 
 
 def _phased_copies(
@@ -71,12 +87,12 @@ def _phased_copies(
 
 
 def _project_group(
-    rows: list[dict[str, Any]], left: int, right: int,
+    rows: list[dict[str, Any]], left: int, right: int, *, text_ps: bool | None,
 ) -> tuple[AnchorCall, ...] | None:
     """Resolve the original genotype before distinct ALTs can project to the same substring."""
     calls = []
     for row in rows:
-        call = _whole_call(row)
+        call = _whole_call(row, text_ps=text_ps)
         if call is None:
             return None
         calls.append(call)
@@ -103,13 +119,13 @@ def _project_group(
     return tuple(projected)
 
 
-def _compare(groups: list[list[dict[str, Any]]], left: int, right: int) -> Overlap:
+def _compare(groups: list[list[dict[str, Any]]], left: int, right: int, *, text_ps: bool | None) -> Overlap:
     # Compare entire intersections to retain which bases occur on the same copy.
     calls = []
     for group in groups:
         rows = [r for r in group if r["end"] >= right]
         if rows:
-            projected = _project_group(rows, left, right)
+            projected = _project_group(rows, left, right, text_ps=text_ps)
             if projected is None:
                 return UNRESOLVED
             calls.extend(projected)
@@ -139,17 +155,17 @@ def _groups(
 
 
 def compare_projection(
-    records: list[dict[str, Any]], pos: int, sample: int | None,
+    records: list[dict[str, Any]], pos: int, sample: int | None, *, text_ps: bool | None,
 ) -> Overlap | None:
     """Reconcile split calls even if every record has the same upstream anchor."""
     groups = _groups(records, pos, pos, sample)
     if sum(map(len, groups.values())) < 2:
         return None
-    return _compare(list(groups.values()), pos, pos)
+    return _compare(list(groups.values()), pos, pos, text_ps=text_ps)
 
 
 def compare_overlaps(
-    records: list[dict[str, Any]], pos: int, end: int, sample: int | None,
+    records: list[dict[str, Any]], pos: int, end: int, sample: int | None, *, text_ps: bool | None,
 ) -> Overlap | None:
     """Assess independent passing calls on and inside the queried REF span."""
     groups = _groups(records, pos, end, sample)
@@ -167,7 +183,7 @@ def compare_overlaps(
         for right in sorted({min(end, r["end"]) for group in active for r in group}):
             if sum(any(r["end"] >= right for r in group) for group in active) < 2:
                 continue
-            check = _compare(active, left, right)
+            check = _compare(active, left, right, text_ps=text_ps)
             if check.status in {"conflicting_genotypes", "reference_mismatch"}:
                 return check
             if result is None or check == UNRESOLVED:
@@ -177,7 +193,7 @@ def compare_overlaps(
 
 def site_overlap(
     connection: sqlite3.Connection, chrom: str, pos: int, length: int, sample: int | None,
-    *, spanning: bool, blocks: BlockPolicy, bounds: ContigBounds,
+    *, spanning: bool, blocks: BlockPolicy, bounds: ContigBounds, text_ps: bool | None,
 ) -> Overlap | None:
     """Only decode full records for the uncommon sites with multiple anchors."""
     end = pos + length - 1
@@ -197,4 +213,4 @@ def site_overlap(
         return Overlap("out_of_scope_for_input", exclusion=reason)
     if len(rows) > MAX_LOCUS_RECORDS:
         return UNRESOLVED
-    return compare_overlaps(rows, pos, end, sample)
+    return compare_overlaps(rows, pos, end, sample, text_ps=text_ps)

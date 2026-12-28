@@ -8,13 +8,15 @@ from genomi.active_genome_index.active_genome_index import (
     open_reader,
 )
 
+TEXT_PS = '##FORMAT=<ID=PS,Number=1,Type=String,Description="Phase set">\n'
+
 
 @pytest.fixture(params=[False, True], ids=["forward", "reversed"])
 def read_calls(request, tmp_path):
-    def build(rows):
+    def build(rows, *, header=""):
         path = tmp_path / "calls.vcf"
         path.write_text(
-            "##fileformat=VCFv4.5\n##reference=GRCh38\n"
+            f"##fileformat=VCFv4.5\n##reference=GRCh38\n{header}"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
             + "".join(
                 f"1\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ{fmt}\t{gt}:30:80{value}\n"
@@ -42,6 +44,82 @@ def check(reader, pos, conflict):
         assert entry["state"] == "called"
         assert observation["support_status"] == "supported"
         assert observation["site_observation"]["alt_allele_count"] == 1
+
+
+@pytest.mark.parametrize("header,conflicts", [
+    (TEXT_PS, {100, 115}),
+    ("", {110, 115}),
+    (TEXT_PS.replace("String", "Integer"), {110, 115}),
+    (TEXT_PS.replace("Number=1", "Number=."), set()),
+    (TEXT_PS * 2, set()),
+], ids=["scalar-string", "undeclared", "integer", "variable-length", "duplicate"])
+def test_only_declared_scalar_text_ps_preserves_literal_identifiers(read_calls, header, conflicts):
+    reader = read_calls([
+        (pos, "A", "C", gt, ":PS", ":" + label)
+        for pos, first, second, left in [
+            (100, "block_A", "block_A", "0|1"),
+            (110, "007", "7", "0|1"),
+            (115, "7", "7", "0|1"),
+            (120, "block_A", "block_A", "0/1"),
+            (130, "block_A", "block_a", "0|1"),
+            (140, ".", ".", "0|1"),
+        ]
+        for gt, label in [(left, first), ("1|0", second)]
+    ], header=header)
+    for pos in (100, 110, 115, 120, 130, 140):
+        check(reader, pos, pos in conflicts)
+
+
+@pytest.mark.parametrize("second,conflict", [("block_A", True), ("block_B", False)])
+def test_text_ps_survives_overlapping_substitutions_and_dosage(read_calls, second, conflict):
+    reader = read_calls([
+        (98, "TGA", "TGC", "0|1", ":PS", ":block_A"),
+        (99, "GA", "GC", "1|0", ":PS", ":" + second),
+    ], header=TEXT_PS)
+    sites = reader.classify_site_calls([("1", 98), ("1", 99)])
+    assert [s["state"] for s in sites] == ["conflicting_calls" if conflict else "called"] * 2
+    with reader.locus_genotypes() as resolver:
+        for pos, ref, alt in [(98, "TGA", "TGC"), (99, "GA", "GC"), (100, "A", "C")]:
+            support = resolver.resolve_locus_genotype("1", pos, ref, alt)
+            if conflict:
+                assert support["site_observation"]["site_status"] == "conflicting_genotypes"
+                assert support["sample_observation"]["alt_allele_count"] is None
+            else:
+                assert support["support_status"] == "supported"
+                assert support["sample_observation"]["alt_allele_count"] == 1
+    (dose,) = reader.dosage_for_variants([
+        dict(chrom="1", pos=98, variant_index=0, effect_weight=1, effect_allele="TGC", other_allele="TGA")
+    ])
+    if conflict:
+        assert (dose["status"], dose["reason"]) == ("excluded", "conflicting_genotype_calls")
+    else:
+        assert (dose["status"], dose["effect_allele_dosage"]) == ("matched", 1)
+
+
+def test_text_ps_copy_identity_is_local_to_a_sample_and_contig(tmp_path):
+    path = tmp_path / "cohort.vcf"
+    path.write_text(
+        f"##fileformat=VCFv4.2\n##reference=GRCh38\n{TEXT_PS}"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tFIRST\tSECOND\n"
+        + "".join(
+            f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ:PS\t"
+            f"{first}:30:80:block_A\t{second}:30:80:block_A\n"
+            for chrom, first, second in [("1", "0|1", "1|0"), ("2", "1|0", "0|1")]
+            for pos, ref, alt in [(98, "TGA", "TGC"), (100, "A", "C"), (100, "A", "C")]
+        )
+    )
+    index = tmp_path / "calls.sqlite"
+    create_active_genome_index(path, index, parallel_workers=1)
+    path.unlink()
+    reader = open_reader(index, need=ActiveGenomeIndexNeed.REFERENCE)
+    sites = [(chrom, pos) for chrom in "12" for pos in (98, 100)]
+    assert [row["state"] for row in reader.classify_site_calls(sites)] == ["called"] * 4
+    with reader.locus_genotypes() as resolver:
+        for chrom, expected in [("1", ["A|C", "C|A"]), ("2", ["C|A", "A|C"])]:
+            for sample, gt in enumerate(expected):
+                call = resolver.resolve_locus_genotype(chrom, 100, "A", "C", sample_index=sample)
+                assert call["support_status"] == "supported"
+                assert call["sample_observation"]["observed_genotype"] == gt
 
 
 def test_phase_requires_the_same_copy(read_calls):

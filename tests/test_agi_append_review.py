@@ -77,6 +77,24 @@ def test_reference_and_variant_conflict_is_symmetric_after_offline_append(block_
     assert raw["genotype_quality"] == (0 if block_first else 57)
 
 
+@pytest.mark.parametrize("label", ["block_A", "7"])
+def test_identical_text_phase_sets_in_distinct_vcfs_do_not_link(label):
+    primary = vcf("primary.vcf", f"1 100 . A C . PASS . GT:DP:GQ:PS 1|0:30:80:{label}")
+    other = vcf("other.vcf", f"1 98 . TGA TGC . PASS . GT:DP:GQ:PS 0|1:30:80:{label}")
+    for member in [primary, other]:
+        path = Path(member["path"])
+        header = '##FORMAT=<ID=PS,Number=1,Type=String,Description="Phase set">\n'
+        path.write_text(path.read_text().replace("#CHROM", header + "#CHROM"))
+    parent = _parse(primary["path"])
+    merged = _reader(_parse(_append(parent, other)))
+    records = merged.query_region("1", 98, 100)
+    assert [r["pos"] for r in records] == [98, 100]
+    assert records[0]["offset"] < 0 <= records[1]["offset"]
+    assert [r["state"] for r in merged.classify_site_calls([("1", 98), ("1", 100)])] == ["called"] * 2
+    for pos, ref, alt in [(98, "TGA", "TGC"), (100, "A", "C")]:
+        assert merged.resolve_locus_genotype("1", pos, ref, alt)["support_status"] == "supported"
+
+
 def test_new_session_needs_an_explicit_grant_before_offline_extension(monkeypatch):
     first, second, third = delivery()
     selected = _parse(group(first, second))

@@ -13,7 +13,7 @@ from .dosage_records import fetch_panel_records, span_anchors
 from .event_masks import CONFLICT, EventMasks
 from .filtering import is_passing_call, is_passing_filter
 from .observations import called_indices
-from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps
+from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps, read_text_phase_sets
 from .reference_quality import BlockPolicy, block_policy
 from .primary_reference import PrimaryReference
 from .vcf import alt_is_reference_only
@@ -39,6 +39,7 @@ def dosage_for_variants(
     if bounds is None:
         _, bounds = read_agi_bounds(connection)
     masks = EventMasks(connection)
+    text_ps = read_text_phase_sets(connection)
     results: list[JsonObject] = [{}] * len(variants)
 
     def resolve(indices: list[int] | range, bases: bytearray | None) -> None:
@@ -46,7 +47,7 @@ def dosage_for_variants(
             group = indices[start:start + 32768]
             batch = _batch(
                 connection, [variants[i] for i in group], masks, bounds,
-                skip_ambiguous_palindromic, bases,
+                skip_ambiguous_palindromic, bases, text_ps=text_ps,
             )
             for i, result in zip(group, batch, strict=True):
                 results[i] = result
@@ -67,7 +68,7 @@ def dosage_for_variants(
 
 def _batch(
     connection: sqlite3.Connection, variants: list[JsonObject], masks: EventMasks, bounds: ContigBounds,
-    skip_ambiguous_palindromic: bool, bases: bytearray | None,
+    skip_ambiguous_palindromic: bool, bases: bytearray | None, *, text_ps: bool | None,
 ) -> list[JsonObject]:
     results: list[JsonObject | None] = [None] * len(variants)
     candidates_per_variant: list[list[str]] = []
@@ -134,7 +135,7 @@ def _batch(
             results[i] = excluded(variant, reason, record=candidate_records[0] if len(candidate_records) == 1 else None)
             continue
         if width > 1 and candidate_records:
-            issue = _span_issue(connection, variant, pos, end, candidate_records, bounds, blocks)
+            issue = _span_issue(connection, variant, pos, end, candidate_records, bounds, blocks, text_ps=text_ps)
             if issue:
                 results[i] = issue
                 continue
@@ -233,7 +234,7 @@ def dosage_for_variant(
 
 def _span_issue(
     connection: sqlite3.Connection, variant: JsonObject, pos: int, end: int,
-    records: list[JsonObject], bounds: ContigBounds, blocks: BlockPolicy,
+    records: list[JsonObject], bounds: ContigBounds, blocks: BlockPolicy, *, text_ps: bool | None,
 ) -> JsonObject | None:
     """Check additional anchors only for score terms consuming several bases."""
     chrom = str(variant["chrom"])
@@ -248,7 +249,7 @@ def _span_issue(
             return missing(variant, "no_call", record=row)
     if later:
         for sample in {row["sample_index"] for row in records}:
-            overlap = compare_overlaps(span, pos, end, sample)
+            overlap = compare_overlaps(span, pos, end, sample, text_ps=text_ps)
             if overlap and overlap.status != AGREE:
                 issue = "conflicting_genotype_calls" if overlap.status == "conflicting_genotypes" else overlap.status
                 return excluded(variant, issue)
