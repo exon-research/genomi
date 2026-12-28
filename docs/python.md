@@ -305,7 +305,9 @@ establish a genotype.
 
 Pass `packed=True` to `batches` or `decode` to keep calls in memory for
 repeat queries. Use `batch.pack()` on an existing batch. The site columns
-and sample order stay available without decoding genotypes.
+and sample order stay available without decoding genotypes. Packing and
+unpacking copy the site columns, so edits to an expanded batch do not
+change the saved evidence.
 
 ```python
 with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:

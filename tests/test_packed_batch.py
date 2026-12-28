@@ -154,3 +154,29 @@ def test_narrow_gt_selection_in_wide_panel(tmp_path):
     assert peak < count * width * 4 // 2
     assert saved.calls.nbytes == count
     assert saved.unpack().field("GT").tolist() == [["1|0"]] * count
+
+
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("alt,gt", [("C,<NON_REF>", "1/2"), ("C", "0|1")])
+def test_packed_sites_survive_edits_to_expanded_batches(tmp_path, direct, alt, gt):
+    source = indexed(
+        tmp_path, "snapshot", [f"1 2 rs5 A {alt} 15 PASS . GT {gt}"], names=("a",)
+    )
+    with GenotypePanel(source, genome_build="38") as panel:
+        (base,) = panel.batches("1")
+        if direct:
+            (saved,) = panel.batches("1", packed=True)
+        else:
+            saved = base.pack()
+    expected = base.dosage()
+    for changed in (base, saved.unpack()):
+        for field in ("pos", "ids", "ref", "alt", "qual", "filters", "info", "formats"):
+            value = getattr(changed, field)
+            assert not np.shares_memory(getattr(saved, field), value)
+            value[0] = 9 if field == "pos" else "C,T"
+        fresh = saved.unpack()
+        assert (fresh.pos[0], fresh.alt[0]) == (2, alt)
+        assert fresh.ids[0] == "rs5"
+        assert fresh.formats[0] == "GT"
+        np.testing.assert_equal(fresh.dosage(), expected)
+        assert fresh.biallelic.tolist() == [alt == "C"]

@@ -30,7 +30,7 @@ class PackedGenotypeBatch(PanelSites):
     _allele_count: np.ndarray = field(repr=False)
 
     def unpack(self) -> GenotypeBatch:
-        """Restore a regular batch, including all selected FORMAT fields."""
+        """Restore an independent regular batch, including the selected FORMAT fields."""
         gt, phase = self.calls.unpack()
         if self._text is None:
             # The direct encoder accepts only canonical GT-only diploids.
@@ -41,11 +41,16 @@ class PackedGenotypeBatch(PanelSites):
             values = tuple(row.tobytes()[:-1].decode("ascii") for row in cells)
         else:
             values = tuple(zlib.decompress(self._text).decode().split("\n"))
-        return GenotypeBatch(*_sites(self), gt, phase, values, self._allele_count)
+        return GenotypeBatch(
+            *_copy_sites(self), gt, phase, values, self._allele_count.copy()
+        )
 
 
-def _sites(batch: PanelSites):
-    return tuple(getattr(batch, f.name) for f in fields(PanelSites))
+def _copy_sites(batch: PanelSites):
+    # A changed ALT can turn a placeholder into a called allele. Keep every
+    # expanded view independent of the saved evidence and of its siblings.
+    values = (getattr(batch, f.name) for f in fields(PanelSites))
+    return tuple(v.copy() if isinstance(v, np.ndarray) else v for v in values)
 
 
 def _save(values: tuple[str, ...]) -> bytes:
@@ -54,10 +59,10 @@ def _save(values: tuple[str, ...]) -> bytes:
 
 def pack_batch(batch: GenotypeBatch) -> PackedGenotypeBatch:
     return PackedGenotypeBatch(
-        *_sites(batch),
+        *_copy_sites(batch),
         PackedCalls.from_arrays(batch.gt, batch.phase),
         _save(batch._values),
-        batch._allele_count,
+        batch._allele_count.copy(),
     )
 
 
