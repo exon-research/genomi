@@ -100,7 +100,9 @@ def _reconcile_call(row: JsonObject, conflicts: JsonObject) -> JsonObject:
     calls = conflicts.get(f"{chrom.removeprefix('chr')}:{pos}")
     if not calls:
         return row
-    call_fields = {"genotype", "observed_alleles", "homozygous_alternate", "filter", "depth", "genotype_quality"}
+    call_fields = {
+        "genotype", "observed_alleles", "homozygous_alternate", "filter", "genotype_filter", "depth", "genotype_quality",
+    }
     return {
         **{key: value for key, value in row.items() if key not in call_fields},
         "genotype_support": "unknown",

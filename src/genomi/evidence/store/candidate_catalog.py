@@ -87,6 +87,7 @@ def _build_clinvar_annotation(group: dict[str, Any], *, multiple_samples: bool) 
             "alt": sample.get("alt"),
             "id": sample.get("id"),
             "filter": sample.get("filter"),
+            "genotype_filter": sample.get("genotype_filter"),
             "genotype": sample.get("genotype"),
             "depth": sample.get("depth"),
             "genotype_quality": sample.get("genotype_quality"),

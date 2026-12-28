@@ -219,7 +219,7 @@ def _write_clinvar_match_rows(
             "depth": row["depth"],
             "genotype_quality": row["genotype_quality"],
         }
-        if genotype_filter := _row_value(row, row_keys, "genotype_filter"):
+        if (genotype_filter := _row_value(row, row_keys, "genotype_filter")) is not None:
             sample_variant["genotype_filter"] = genotype_filter
         if agi_record.get("record_kind") is not None:
             sample_variant["record_kind"] = agi_record["record_kind"]

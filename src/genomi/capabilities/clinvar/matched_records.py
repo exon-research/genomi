@@ -269,13 +269,16 @@ def query_matches(
         "query_scope": params,
         "coverage": {
             "source": "clinvar_vcf_aggregate_records",
-            "pass_only": True,
-            "filter_fields": manifest["filter_fields"],
+            "pass_only": manifest["pass_only"],
+            "accepted_filters": manifest["accepted_filters"],
             "matched_rows": count,
             **({"trimmed_sample_matches": trimmed} if selection.include_trimmed_sample_alleles else {}),
             **{
                 k: stats[k]
-                for k in ("scanned_records", "queried_alleles", "matched_alleles", "lift_dropped_alleles")
+                for k in (
+                    "scanned_records", "skipped_non_pass_records", "queried_alleles",
+                    "matched_alleles", "lift_dropped_alleles",
+                )
                 if k in stats
             },
         },

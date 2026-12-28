@@ -6,7 +6,7 @@ from typing import Any
 from ...active_genome_index.active_genome_index import (
     ActiveGenomeIndexReader,
 )
-from ...active_genome_index.filtering import is_passing_call
+from ...active_genome_index.filtering import PASSING_FILTER_VALUES, is_passing_call, is_passing_filter
 from ...active_genome_index.identity import source_content_sha256
 from ...active_genome_index.observations import normalize_allele, observed_alleles_from_vcf_genotype
 from ...active_genome_index.vcf import parse_sample
@@ -23,7 +23,6 @@ from .clinvar_records import has_sites_only_source
 from .clinvar_files import cached_matches, match_writer, require_output_outside_store, require_separate_output
 from .constants import CLINVAR_MATCH_RULE_SET_VERSION, CLINVAR_TRIMMED_QUERY_VERSION
 from .helpers import (
-    _is_passing_filter,
     _iter_vcf_record_groups,
     _none_if_dot,
 )
@@ -43,6 +42,14 @@ from .clinvar_match_provenance import (
     MATCH_BASIS_MULTIALLELIC_ALT,
     build_clinvar_match_payload,
 )
+
+
+def match_filter_coverage(pass_only: bool) -> dict[str, Any]:
+    """Keep an omitted trailing FT ("") distinct from an absent FORMAT key (None)."""
+    if not pass_only:
+        return {"pass_only": False}
+    values = sorted(PASSING_FILTER_VALUES)
+    return {"pass_only": True, "accepted_filters": {"FILTER": values, "FORMAT/FT": [*values, "", None]}}
 
 
 def _match_builds(
@@ -106,8 +113,7 @@ def match_clinvar_variants(
         "output": str(output_path),
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
-        "pass_only": pass_only,
-        "filter_fields": ["FILTER", "FORMAT/FT"],
+        **match_filter_coverage(pass_only),
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
     }
@@ -147,7 +153,7 @@ def match_clinvar_variants(
                 break
             scanned_records += 1
 
-            if pass_only and not _is_passing_filter(record["filter"]):
+            if pass_only and not is_passing_filter(record["filter"]):
                 skipped_non_pass += 1
                 continue
 
@@ -235,7 +241,7 @@ def match_clinvar_variants(
                             "genotype_quality": sample_fields.get("GQ"),
                             "genome_build": genome_build,
                         }
-                        if sample_fields.get("FT"):
+                        if "FT" in sample_fields:
                             sample_variant["genotype_filter"] = sample_fields["FT"]
                         liftover = None
                         if lifted is not None:
@@ -336,8 +342,7 @@ def match_clinvar_variants_from_active_genome_index(
         "output": str(output_path),
         "genome_build": genome_build,
         "cache_genome_build": cache_build,
-        "pass_only": pass_only,
-        "filter_fields": ["FILTER", "FORMAT/FT"],
+        **match_filter_coverage(pass_only),
         "max_records": max_records,
         "max_evidence_per_allele": max_evidence_per_allele,
         "batch_size": batch_size,

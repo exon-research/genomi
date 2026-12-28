@@ -26,6 +26,7 @@ from .constants import (
 )
 from .candidate_cache import CandidateCache
 from .clinvar_files import match_checksum, match_manifest, output_lock, require_separate_output
+from .clinvar_match import match_filter_coverage
 from .candidate_catalog import CandidateCatalog, select_matches
 from .allele_evidence import Allele, AlleleEvidence, read_allele_evidence
 from .candidate_scoring import (
@@ -138,6 +139,7 @@ def extract_clinvar_candidates(
             evidence = evidence_for(alleles)
         payload = _build_inventory(
             matches_path, output, selection, catalog, evidence, complete_group_rows=complete_group_rows,
+            pass_only=provenance.get("pass_only"),
         )
         evidence_sha256 = evidence.digest() if evidence and (cache or complete_group_rows) else None
         if cache:
@@ -153,6 +155,7 @@ def _build_inventory(
     evidence: AlleleEvidence | None,
     *,
     complete_group_rows: bool,
+    pass_only: bool | None,
 ) -> dict[str, Any]:
     genome_build = selection["genome_build"]
     population_source = selection["population_source"]
@@ -269,6 +272,7 @@ def _build_inventory(
         candidate_evidence,
         operation="clinvar.scan_candidates",
         personal_context=_env._personal_context(uses_personal_dna=True, source="clinvar_matches"),
+        coverage=match_filter_coverage(pass_only) if pass_only is not None else None,
     )
     return payload
 

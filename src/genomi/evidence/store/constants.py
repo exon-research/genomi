@@ -8,10 +8,10 @@ from ...runtime.sqlite_support import (
     LONG_WRITE_BUSY_TIMEOUT_SECONDS,
 )
 
-CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v12"
+CLINVAR_MATCH_RULE_SET_VERSION = "clinvar-observed-allele-matches-v13"
 CLINVAR_TRIMMED_QUERY_VERSION = CLINVAR_MATCH_RULE_SET_VERSION + "-trimmed-sample-v1"
-CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v21"
-CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v5"
+CANDIDATE_RULE_SET_VERSION = "clinvar-candidate-inventory-v22"
+CLINVAR_ANNOTATION_INDEX_RULE_SET_VERSION = "clinvar-annotation-index-v6"
 CLINVAR_GENE_INDEX_RULE_SET_VERSION = "clinvar-gene-index-v2"
 CLINVAR_RSID_INDEX_RULE_SET_VERSION = "clinvar-rsid-index-v1"
 CLINVAR_RSID_ANNOTATION_RULE_SET_VERSION = "clinvar-rsid-annotation-v3"

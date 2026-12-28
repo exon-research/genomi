@@ -59,11 +59,11 @@ def selected_clinvar_record_columns(alias: str | None = None) -> str:
 
 # Filter sample rows before expanding carried alleles. Both the selection
 # and the skipped count use the same predicate after applying max_records.
-_PASSING_CALL = passing_filter_sql() + " and " + passing_filter_sql("coalesce(genotype_filter, '.')")
+_PASSING_CALL = passing_filter_sql() + " and " + passing_filter_sql("coalesce(nullif(genotype_filter, ''), '.')")
 
 
 def _genotype_filter(fmt: str, sample: str) -> str | None:
-    return parse_sample(fmt, sample).get("FT") or None
+    return parse_sample(fmt, sample).get("FT")
 
 
 def stage_clinvar_match_records(

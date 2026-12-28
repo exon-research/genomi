@@ -333,7 +333,3 @@ def _string_value(value: str | bool | None) -> str | None:
     if value is None or value is True:
         return None
     return str(value)
-
-
-def _is_passing_filter(value: str) -> bool:
-    return value in ("PASS", ".")

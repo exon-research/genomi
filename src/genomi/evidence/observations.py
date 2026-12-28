@@ -27,7 +27,9 @@ _INDEX_FIELDS = {
 
 def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] | None:
     status = result.get("status")
-    if status not in {"completed", "matched", "no_match", "not_matched"}:
+    if status not in {"completed", "matched", "no_match", "not_matched"} and not (
+        operation == "clinvar.match_variants" and status == "cached"
+    ):
         return None
     if operation in _INDEX_FIELDS:
         facts = {key: result[key] for key in _INDEX_FIELDS[operation] if key in result}
@@ -87,6 +89,8 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
             )
         return env.evidence_present(**context, answer_readiness=env.SCOPED_ANSWER_ONLY)
     if operation == "clinvar.match_variants":
+        from .store.clinvar_match import match_filter_coverage
+
         stats = result.get("stats") or {}
         if "matched_alleles" in stats:
             count = stats["matched_alleles"]
@@ -94,9 +98,10 @@ def measured_envelope(operation: str, result: dict[str, Any]) -> dict[str, Any] 
                 operation=operation,
                 observations={"matched_alleles": count},
                 personal_context=env._personal_context(uses_personal_dna=True),
-                coverage=env._coverage(
-                    consulted_sources=["active_genome_index", "clinvar"]
-                ),
+                coverage={
+                    **env._coverage(consulted_sources=["active_genome_index", "clinvar"]),
+                    **match_filter_coverage(pass_only=True),
+                },
             )
             if not count:
                 return env.empty_consulted_scope(**context)

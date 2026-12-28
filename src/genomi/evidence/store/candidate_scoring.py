@@ -345,7 +345,7 @@ def _is_heterozygous_genotype(genotype: Any) -> bool:
 
 
 def _sample_quality_context_needed(variant: dict[str, Any]) -> bool:
-    if str(variant.get("filter") or "") not in {"", "PASS"}:
+    if any(variant.get(field) not in (None, "", "PASS") for field in ("filter", "genotype_filter")):
         return True
     depth = _optional_int_value(variant.get("depth"))
     genotype_quality = _optional_int_value(variant.get("genotype_quality"))
@@ -534,6 +534,10 @@ def _candidate_group_row(candidate: dict[str, Any], group: str) -> dict[str, Any
         "global_allele_frequency": candidate["population_evidence"].get("max_global_allele_frequency"),
         "genotype_support": candidate["genotype_support"].get("support_status"),
     }
+    if "filter" in row:
+        # A nullable column keeps absent FT distinct from a trailing empty
+        # sample value when mixed FORMAT layouts share a compact table.
+        row["genotype_filter"] = candidate["variant"]["genotype_filter"]
     if len(records) > 1:
         row["clinvar_records"] = records
     elif records[0]["condition_identifiers"] is not None:

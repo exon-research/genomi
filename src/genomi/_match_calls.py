@@ -86,7 +86,7 @@ def _row(
         or record.get("alts") != call.get("genotype_alts", [call["alt"]])
         or not _carried(record, call["alt"])
         or sample.get("GT") != call["genotype"]
-        or (sample.get("FT") or None) != call.get("genotype_filter")
+        or sample.get("FT") != call.get("genotype_filter")
     ):
         raise TableError(
             "The indexed observation disagrees with the matched sample call.",
