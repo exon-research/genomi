@@ -295,3 +295,12 @@ def test_reuse_chain_snapshot_across_queries_and_validate_direction(tmp_path, pa
     ):
         with pytest.raises(AttributeError):
             setattr(shared, name, value)
+
+
+def test_consistent_bare_chain_names_join_prefixed_records(tmp_path, pair):
+    single_site_chains(tmp_path, "1 100", "1 100")
+    chains = LocalChainPair(tmp_path, "37", "38")
+    (block,) = GenotypePanel.align(pair, "chr1", 1, 1, snv_chains=chains, shared=True)
+    assert block.pos.tolist() == [1]
+    assert block.liftover.pos.tolist() == [11]
+    assert block["new"].dosage().tolist() == [[1, 2]]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 from .coordinates import chromosome_key
@@ -27,9 +28,13 @@ MATCH_BASIS_VALUES = {
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
-class ClinVarLifters(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ClinVarLifters:
     forward: LiftOver
     reverse: LiftOver
+
+    def __post_init__(self) -> None:
+        self.forward.require_inverse(self.reverse)
 
     @classmethod
     def for_builds(cls, source: str, target: str) -> ClinVarLifters:

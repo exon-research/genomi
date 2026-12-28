@@ -16,6 +16,7 @@ import gzip
 import hashlib
 import importlib
 import io
+import zlib
 from dataclasses import dataclass, field
 from functools import lru_cache
 from numbers import Integral
@@ -271,8 +272,11 @@ def _load_chain(path: Path) -> tuple[ChainIndex, str]:
     """Parse and digest the same compressed bytes without file discovery."""
     data = path.read_bytes()
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
+        compressed = gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb")
+        with io.BufferedReader(compressed, buffer_size=128 * 1024) as stream:
             lifter = ChainIndex(stream)
+    except (EOFError, gzip.BadGzipFile, zlib.error) as exc:
+        raise LiftoverConfigurationError(f"Invalid gzip data in {path.name}.") from exc
     except ValueError as exc:
         raise LiftoverConfigurationError(str(exc)) from exc
     except ImportError as exc:  # pragma: no cover - declared as a hard dep
@@ -289,14 +293,14 @@ def _load_chain(path: Path) -> tuple[ChainIndex, str]:
     return lifter, hashlib.sha256(data).hexdigest()
 
 
-def _chain_contigs(outbound: ChainIndex, inbound: ChainIndex, build: str, other: str) -> dict[str, int]:
-    """Reconcile the declarations for one assembly across both chain files."""
+def _chain_contigs(build: str, other: str, *sources: Mapping[str, int]) -> dict[str, int]:
+    """Validate direction and reconcile one assembly's contigs across maps."""
     from .primary_sequences import PRIMARY
 
     names: dict[str, str] = {}
     lengths: dict[str, int] = {}
 
-    for declarations in (outbound.sources, inbound.targets):
+    for declarations in sources:
         for name, size in declarations.items():
             key = chromosome_key(name)
             if names.setdefault(key, name) != name:
@@ -346,8 +350,8 @@ class LocalChainPair:
         forward, forward_digest = _load_chain(directory / CHAIN_FILES[src, tgt])
         reverse, reverse_digest = _load_chain(directory / CHAIN_FILES[tgt, src])
         lengths = {
-            src: _chain_contigs(forward, reverse, src, tgt),
-            tgt: _chain_contigs(reverse, forward, tgt, src),
+            src: _chain_contigs(src, tgt, forward.sources, reverse.targets),
+            tgt: _chain_contigs(tgt, src, reverse.sources, forward.targets),
         }
         object.__setattr__(self, "source_build", src)
         object.__setattr__(self, "target_build", tgt)
@@ -370,7 +374,9 @@ class LocalChainPair:
         pos = _coordinate_integer(pos)
         if pos is None or not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
-        source = _ucsc_chrom(chrom)
+        source = self._forward.source_name("MT" if chrom == "mt" else chrom)
+        if source is None:
+            return None
         hit = self._forward.unique(source, pos - 1)
         if hit is None:
             return None
@@ -400,6 +406,16 @@ class LiftOver:
             raise LiftoverConfigurationError(_preflight_error_message(preflight))
         self._chain_path = chain_file_path(self.source_build, self.target_build, root=root)
         self._lifter, self.chain_sha256 = _load_chain(self._chain_path)
+        _chain_contigs(self.source_build, self.target_build, self._lifter.sources)
+        _chain_contigs(self.target_build, self.source_build, self._lifter.targets)
+
+    def require_inverse(self, reverse: LiftOver) -> None:
+        """Reject inconsistent declarations before checking reciprocal placements."""
+        src, tgt = self.source_build, self.target_build
+        if (reverse.source_build, reverse.target_build) != (tgt, src):
+            raise LiftoverConfigurationError("Expected the inverse chain direction.")
+        _chain_contigs(src, tgt, self._lifter.sources, reverse._lifter.targets)
+        _chain_contigs(tgt, src, reverse._lifter.sources, self._lifter.targets)
 
     @property
     def chain_path(self) -> Path:
@@ -444,7 +460,9 @@ class LiftOver:
             return None
         if not isinstance(chrom, str) or not (chrom := chrom.strip()):
             return None
-        source = _ucsc_chrom(chrom)
+        source = self._lifter.source_name("MT" if chrom == "mt" else chrom)
+        if source is None:
+            return None
         hit = self._lifter.unique(source, pos - 1)
         if hit is None:
             return None
@@ -536,33 +554,13 @@ def get_liftover(
 get_liftover.cache_clear = _cached_map.cache_clear
 
 
-def _ucsc_chrom(chrom: str) -> str:
-    """pyliftover expects UCSC-style ``chrN`` contig names."""
-
-    if chrom in {"MT", "mt", "chrMT"}:
-        return "chrM"
-    if chrom.startswith("chr"):
-        return chrom
-    return f"chr{chrom}"
-
-
 def _strip_chr_prefix_like(input_chrom: str, output_chrom: str) -> str:
-    """Match the caller's contig naming convention.
-
-    If the caller passed ``chr1`` we return ``chr1``; if they passed ``1`` we
-    strip the ``chr`` prefix on the way out so records round-trip cleanly.
-    """
-
-    if input_chrom == "chrMT" and output_chrom == "chrM":
-        return input_chrom
-    if input_chrom.startswith("chr"):
+    """Apply the caller's contig style without collapsing a repeated prefix."""
+    key = chromosome_key(output_chrom)
+    if key.startswith("chr"):
         return output_chrom
-    if output_chrom.startswith("chr"):
-        stripped = output_chrom[3:]
-        if not stripped or stripped.startswith("chr"):
-            # A second prefix identifies a different contig, not an alias.
-            return output_chrom
-        if stripped == "M":
-            return "MT" if input_chrom in {"MT", "mt"} else "M"
-        return stripped
-    return output_chrom
+    if key == "MT":
+        if input_chrom.startswith("chr"):
+            return "chrMT" if input_chrom == "chrMT" else "chrM"
+        return "MT" if input_chrom in {"MT", "mt"} else "M"
+    return f"chr{key}" if input_chrom.startswith("chr") else key

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
+
+from ..coordinates import chromosome_key
 
 
-@dataclass(frozen=True, slots=True)
-class _Block:
+class _Block(NamedTuple):
     start: int
     end: int
     target: str
@@ -57,6 +57,15 @@ def _declare(
         raise ValueError(f"Invalid chain interval on {name}.")
     if lengths.setdefault(name, size) != size:
         raise ValueError(f"Conflicting chain lengths for {name}.")
+
+
+def _spellings(declarations: dict[str, int]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for name in declarations:
+        key = chromosome_key(name)
+        if names.setdefault(key, name) != name:
+            raise ValueError(f"Multiple chain contig aliases for {name}.")
+    return names
 
 
 class ChainIndex:
@@ -108,7 +117,13 @@ class ChainIndex:
                     intercept = chain.target_size - 1 - intercept
                 records.append(_Block(start, end, chain.target_name, strand, intercept))
         self.sources, self.targets = sources, targets
+        self._names = _spellings(sources)
+        _spellings(targets)
         self._contigs = {name: _Contig(blocks) for name, blocks in grouped.items()}
+
+    def source_name(self, chrom: str) -> str | None:
+        """Resolve aliases to the original source spelling of one declared contig."""
+        return self._names.get(chromosome_key(chrom))
 
     def unique(self, contig: str, pos: int) -> tuple[str, int, str] | None:
         """Return (contig, position, strand) in zero-based coordinates."""

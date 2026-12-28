@@ -28,6 +28,9 @@ _APOE_GRCH37_POS = 45411941
 class _IdentityLifter:
     chain_sha256 = "a" * 64
 
+    def require_inverse(self, reverse: _IdentityLifter) -> None:
+        assert isinstance(reverse, _IdentityLifter)
+
     def lift_span(self, chrom: str, pos: int, length: int) -> tuple[str, int, str]:
         return (chrom, pos, "+")
 
