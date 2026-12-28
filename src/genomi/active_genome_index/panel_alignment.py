@@ -8,6 +8,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -17,7 +18,22 @@ from .genotype_matrix import genotype_batch
 from .indexed_vcf import IndexedVCF
 from .panel_records import projected_row, region_lines, scan_regions
 
+if TYPE_CHECKING:
+    from ..runtime.liftover import LocalChainPair
+
 _BASES = frozenset("ACGT")
+_COMPLEMENT = dict(zip("ACGT", "TGCA", strict=True))
+
+
+@dataclass(frozen=True, eq=False)
+class LiftedPositions:
+    """Coordinates in the other assembly. Position zero and empty strand mean no accepted mapping."""
+
+    source_build: str
+    target_build: str
+    chain_sha256: tuple[str, str]
+    pos: np.ndarray
+    strand: np.ndarray
 
 
 @dataclass(frozen=True, eq=False)
@@ -30,6 +46,7 @@ class PanelAlignment:
     alt: np.ndarray
     shared_samples: tuple[str, ...]
     sources: dict[str, AlignedCalls]
+    liftover: LiftedPositions | None = None
 
     def __getitem__(self, label: str) -> AlignedCalls:
         return self.sources[label]
@@ -49,13 +66,57 @@ class _Match:
     count: int = 1
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Site:
     pos: int
     ref: str
     alt: str
     records: dict[str, int]
     matches: dict[str, _Match]
+    mapped: tuple[int, str] | None = None
+
+
+class _Locus:
+    """Count one position before deciding which literal alleles to decode."""
+
+    def __init__(self, pos: int):
+        self.pos = pos
+        self.records: dict[str, int] = {}
+        self.matches: dict[tuple[str, str], dict[str, _Match]] = {}
+        self.mapped: tuple[int, str] | None = None
+
+    def add(self, item, *, snvs=False, reverse=False, existing_only=False):
+        pos, label, raw, width, take, bounds = item
+        row = projected_row(raw, width, take, bounds, pos)
+        self.records[label] = self.records.get(label, 0) + 1
+        ref = row[3].upper()
+        if not _BASES.issuperset(ref) or (snvs and len(ref) != 1):
+            return
+        seen = set()
+        for i, alt in enumerate(row[4].upper().split(","), 1):
+            if not _BASES.issuperset(alt):
+                continue
+            if alt == ref or alt in seen:
+                raise ValueError(
+                    "Expected distinct literal alleles within a VCF record."
+                )
+            seen.add(alt)
+            if snvs and len(alt) != 1:
+                continue
+            # Compare oriented keys only. Never rewrite native REF/ALT or GT.
+            key = (_COMPLEMENT[ref], _COMPLEMENT[alt]) if reverse else (ref, alt)
+            if existing_only and key not in self.matches:
+                continue
+            hit = self.matches.setdefault(key, {})
+            if label in hit:
+                hit[label].count += 1
+            else:
+                hit[label] = _Match(row, i)
+
+    def alleles(self, width, include_partial):
+        for (ref, alt), hits in sorted(self.matches.items()):
+            if include_partial or len(hits) == width:
+                yield _Site(self.pos, ref, alt, self.records, hits, self.mapped)
 
 
 def _records(label, source, chrom, regions, sites):
@@ -111,31 +172,10 @@ def _alleles(streams, width, outer):
     by_pos = itemgetter(0)
     merged = heapq.merge(*streams, key=by_pos) if outer else _shared_positions(streams)
     for pos, group in groupby(merged, by_pos):
-        counts: dict[str, int] = {}
-        matches: dict[tuple[str, str], dict[str, _Match]] = {}
-        for _, label, raw, sample_count, take, bounds in group:
-            row = projected_row(raw, sample_count, take, bounds, pos)
-            counts[label] = counts.get(label, 0) + 1
-            ref = row[3].upper()
-            if not _BASES.issuperset(ref):
-                continue
-            seen = set()
-            for i, alt in enumerate(row[4].upper().split(","), 1):
-                if not _BASES.issuperset(alt):
-                    continue
-                if alt == ref or alt in seen:
-                    raise ValueError(
-                        "Expected distinct literal alleles within a VCF record."
-                    )
-                seen.add(alt)
-                hit = matches.setdefault((ref, alt), {})
-                if label in hit:
-                    hit[label].count += 1
-                else:
-                    hit[label] = _Match(row, i)
-        for (ref, alt), hit in sorted(matches.items()):
-            if outer or len(hit) == width:
-                yield _Site(pos, ref, alt, counts, hit)
+        locus = _Locus(pos)
+        for item in group:
+            locus.add(item)
+        yield from locus.alleles(width, outer)
 
 
 def _calls(
@@ -203,6 +243,8 @@ def aligned_batches(
     size: int,
     *,
     shared_only: bool,
+    chain: LocalChainPair | None = None,
+    left: bool = False,
 ) -> Iterator[PanelAlignment]:
     if not isinstance(shared_only, bool):
         raise ValueError("shared must be boolean.")
@@ -221,6 +263,16 @@ def aligned_batches(
             source.reader.check()
 
     def batch(rows):
+        lifted = None
+        if chain is not None:
+            mapped = [r.mapped or (0, "") for r in rows]
+            lifted = LiftedPositions(
+                chain.source_build,
+                chain.target_build,
+                chain.chain_sha256,
+                np.asarray([p for p, _ in mapped], dtype=np.int64),
+                np.asarray([s for _, s in mapped], dtype="U1"),
+            )
         group = PanelAlignment(
             chrom,
             np.asarray([r.pos for r in rows], dtype=np.int64),
@@ -231,20 +283,27 @@ def aligned_batches(
                 name: _calls(rows, name, src, columns[name])
                 for name, src in sources.items()
             },
+            lifted,
         )
         check()
         return group
 
     check()
-    require_matching_contig(chrom, (src.reader.bounds for src in sources.values()))
     regions = scan_regions(start, stop, sites)
     with ExitStack() as stack:
-        streams = [
-            stack.enter_context(closing(_records(name, src, chrom, regions, sites)))
-            for name, src in sources.items()
-        ]
+        if chain is None:
+            require_matching_contig(chrom, (s.reader.bounds for s in sources.values()))
+            streams = [
+                stack.enter_context(closing(_records(name, src, chrom, regions, sites)))
+                for name, src in sources.items()
+            ]
+            selected = _alleles(streams, len(sources), outer)
+        else:
+            from .panel_remap import lifted_sites
+
+            selected = lifted_sites(sources, chrom, regions, sites, chain, left, size)
         rows = []
-        for site in _alleles(streams, len(sources), outer):
+        for site in stack.enter_context(closing(selected)):
             rows.append(site)
             if len(rows) == size:
                 yield batch(rows)

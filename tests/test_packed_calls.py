@@ -36,6 +36,7 @@ def test_diploid_copy_order_tail_bits_and_snapshot(samples, phased):
     bits.fill(0)
     for packed in (direct, inferred):
         assert packed.nbytes == 3 * ((samples + 3) // 4)
+        assert packed.uniform_phased is bool(phased)
         view = packed.bits
         np.testing.assert_array_equal(view, expected_bits, strict=True)
         assert np.shares_memory(view, packed.bits)
@@ -80,6 +81,7 @@ def test_allele_range_and_sentinel_values(maximum, width):
     gt = np.array([[[maximum, -1]], [[-1, -2]], [[-2, -2]]], np.int32)
     phase = np.array([[[0, 1]], [[-1, -2]], [[-2, -2]]], np.int8)
     packed = PackedCalls.from_arrays(gt.astype(np.int64), phase.astype(np.int16))
+    assert packed.uniform_phased is None
     assert packed.nbytes == gt.size * width
     check_calls(packed, gt, phase)
 

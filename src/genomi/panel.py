@@ -174,6 +174,7 @@ class GenotypePanel:
         join: str = "inner",
         shared: bool = False,
         batch_size: int = 512,
+        snv_chains: File | None = None,
     ) -> Iterator[PanelAlignment]:
         """Stream aligned literal ALT rows across two or more open panels.
 
@@ -203,6 +204,20 @@ class GenotypePanel:
         fields() and numeric_fields() keep source lists. allele_field() selects
         the matched ALT for numeric Number=A or R, plus REF for Number=R.
         See source.batch and source.indices for original genotypes and phase.
+
+        To join GRCh37 and GRCh38 SNVs, set snv_chains to a local directory
+        containing hg19ToHg38.over.chain.gz and hg38ToHg19.over.chain.gz.
+        The first panel sets the input and output coordinates. Consider only
+        A/C/G/T substitutions with unique reciprocal mappings on the same
+        chromosome. Complement reverse-strand keys for matching. Preserve
+        each original record and its allele indices. No REF/ALT swapping.
+
+        In this mode use join="left" to inspect all literal SNVs from the
+        first panel, including failed mappings. block.liftover.pos and
+        .strand are aligned with block.pos. Zero and "" mean no accepted
+        mapping. Inspect position_count and match_count separately. Chain
+        digests are in block.liftover.chain_sha256, forward then return.
+        The default inner join includes only matches in every panel.
         """
         if (
             not isinstance(panels, Mapping)
@@ -214,10 +229,16 @@ class GenotypePanel:
         ):
             raise ValueError("Supply two or more named, open GenotypePanel instances.")
         inputs = dict(panels)
-        if len({p.genome_build for p in inputs.values()}) != 1:
-            raise ValueError("Panels must use the same genome build.")
-        if join not in ("inner", "outer"):
-            raise ValueError("join must be 'inner' or 'outer'.")
+        builds = list(dict.fromkeys(p.genome_build for p in inputs.values()))
+        if snv_chains is None:
+            if len(builds) != 1:
+                raise ValueError(
+                    "Panels must use the same genome build. For cross-build SNVs supply snv_chains."
+                )
+            if join not in ("inner", "outer"):
+                raise ValueError("join must be 'inner' or 'outer'.")
+        elif len(builds) != 2 or join not in ("inner", "left"):
+            raise ValueError("snv_chains requires two builds and join='inner' or 'left'.")
         if chrom is None:
             raise ValueError("Provide one chromosome for alignment.")
         start, stop = panel_positions.region(chrom, start, end)
@@ -231,6 +252,11 @@ class GenotypePanel:
         sources = {
             k: Source(p._open(), p.samples, p._columns) for k, p in inputs.items()
         }
+        chain = None
+        if snv_chains is not None:
+            from .runtime.liftover import LocalChainPair
+
+            chain = LocalChainPair(snv_chains, *builds)
         stream = aligned_batches(
             sources,
             str(chrom),
@@ -240,6 +266,8 @@ class GenotypePanel:
             join == "outer",
             size,
             shared_only=shared,
+            chain=chain,
+            left=join == "left",
         )
         # Only the tracked stream should retain a large position selection.
         del wanted, sites, positions

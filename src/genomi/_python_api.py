@@ -14,7 +14,7 @@ _APIS = {
         "Read an indexed VCF as NumPy matrices. Use `with genomi.GenotypePanel(path, genome_build=build) as p` "
         "and `p.batches(chrom, positions=sites)` for GT, phase, dosage and FORMAT. "
         "Use packed=True for compact storage and selective decoding. "
-        "GenotypePanel.decode takes existing pysam records. GenotypePanel.align joins alleles. Pass shared=True for common sample order across fields. "
+        "GenotypePanel.decode takes existing pysam records. GenotypePanel.align joins alleles, including cross-build SNVs with snv_chains=folder. Pass shared=True for common sample order across fields. "
         "batch.alleles() gives REF or ALT text per GT copy. p.phase_blocks links reported copies. p.arrays shares temporary files."
     ),
     "genomi.project_haplotypes": (
@@ -65,6 +65,8 @@ _DETAILS = {
         "for read depth and allele depths.",
         "GenotypePanel.align(panels, chrom, shared=True) joins exact REF and ALT sequences across files. "
         "Check match_count and position_count for duplicates. allele_field('AD') selects matched allele depths.",
+        "GenotypePanel.align(panels, chrom, snv_chains=folder) joins GRCh37 and GRCh38 SNVs "
+        "by reciprocal liftover using local chains and checks strand. Use join='left' to inspect missing matches.",
         "GenotypePanel.phase_blocks(chrom) compares phased genotypes using PS and PSL phase sets.",
         "GenotypePanel.arrays(chrom, workspace=folder) writes temporary memory mapped .npy files "
         "for dosage, genotypes and selected numeric FORMAT data.",

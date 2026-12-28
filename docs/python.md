@@ -70,8 +70,8 @@ with (
 Each row is a literal REF and individual ALT at an exact POS, in coordinate
 and allele order. ALT order may differ by file. Only A, C, G and T sequences
 participate, ignoring case. Symbolic alleles and reference blocks supply no
-literal ALT rows. Representations must already agree. No strand correction,
-liftover, normalization or quality filtering is performed. There must be at
+literal ALT rows. By default both files must use the same assembly and
+representation. The join does no normalization or quality filtering. There must be at
 most one spelling of the requested contig per file. As with `batches`, use
 one-based inclusive limits and optionally `positions`.
 
@@ -130,6 +130,37 @@ if a.batch is not None:
 The merge buffers the current position and up to `batch_size` allele rows.
 Only emitted unique matches are decoded into genotype arrays. Use smaller
 batches for wide cohorts.
+
+### Join GRCh37 and GRCh38 substitutions
+
+Pass `snv_chains` to `align` with a local directory containing
+`hg19ToHg38.over.chain.gz` and `hg38ToHg19.over.chain.gz`. Supply and verify
+both UCSC files yourself. The first panel sets the chromosome coordinates,
+selection and allele order. The reader requires a unique mapping in both
+directions on the same chromosome. It complements reverse-strand SNVs for
+comparison and keeps original allele indices, phase and FORMAT values.
+
+```python
+with (
+    GenotypePanel("array.vcf.gz", genome_build="GRCh37") as old,
+    GenotypePanel("panel.vcf.gz", genome_build="GRCh38") as new,
+):
+    for block in GenotypePanel.align(
+        {"old": old, "new": new}, "1", snv_chains="chains", join="left", shared=True
+    ):
+        m = block.liftover
+        print(m.source_build, m.target_build, m.chain_sha256)
+        print(block.pos, m.pos, m.strand, block["new"].match_count)
+```
+
+The default inner join keeps matches present in every source. A left join
+keeps every literal A/C/G/T substitution in the first panel. A zero in
+`m.pos` and empty strand flag an unaccepted mapping. At mapped positions
+`position_count` includes mismatched alleles. Compare `match_count` and
+check duplicate positions before using dosage. There is no REF/ALT swap,
+indel conversion or inference of missing calls. Matching alleles across
+files does not verify either reference against a FASTA. The two digests
+identify the forward and return files used by this scan.
 
 ## Keep a filtered pysam stream
 
@@ -269,7 +300,8 @@ with GenotypePanel("cohort.vcf.gz", genome_build="GRCh38") as panel:
 Use `block.calls.unpack(rows)` with zero-based row indices, or omit `rows`
 for all records. For complete diploid GTs with indices 0 or 1 and a single
 separator style, `block.calls.bits` holds two bits per sample, in copy order,
-most significant first with zero padding at each row end. Other layouts
+most significant first with zero padding at each row end. Read
+`block.calls.uniform_phased` for the separator of that view. Other layouts
 return `None` for `bits` and retain all copies and phase codes. Use
 `block.unpack()` to restore the full batch, including FORMAT text. The
 byte count above covers the stored genotype and phase payload only.

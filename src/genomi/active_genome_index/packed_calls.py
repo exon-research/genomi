@@ -106,6 +106,11 @@ class PackedCalls:
         return len(self._data)
 
     @property
+    def uniform_phased(self) -> bool | None:
+        """Separator flag for the two-bit view. None when that view is unavailable."""
+        return self._phased
+
+    @property
     def bits(self) -> np.ndarray | None:
         """Read-only big-endian GT bits with per-row byte padding, or None for general calls."""
         if self._phased is None:
