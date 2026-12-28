@@ -25,6 +25,8 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Self, Union
 from weakref import WeakKeyDictionary, WeakSet
 
+from .capabilities.prs import review_file
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -79,6 +81,7 @@ class EvidenceTable:
     result is the original operation response, including scope, limitations and any
     interactive preview. For scores, metadata holds the full export's provenance
     and settings without the row array. len(table) counts the complete selection.
+    Each pass returns fresh dictionaries. Editing a row leaves later reads intact.
     """
 
     def __init__(
@@ -88,7 +91,7 @@ class EvidenceTable:
         self.result = result
         self.metadata: Result = {}
         self._path = path
-        self._rows: list[Result] | None = None
+        self._score = score
         with path.open("rb") as stream:
             self._identity = _fingerprint(os.fstat(stream.fileno()))
             self._digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -96,11 +99,11 @@ class EvidenceTable:
                 raise TableError("Evidence bytes disagree with the export receipt.", result)
             stream.seek(0)
             if score:
-                self.metadata = json.load(stream)
-                self._rows = self.metadata["score_terms"].pop("rows")
-                self._count = len(self._rows)
-                if self._count != self.metadata["score_terms"]["total"]:
-                    raise TableError("Incomplete score terms.", result)
+                try:
+                    self.metadata, rows = review_file.read(stream)
+                    self._count = sum(1 for _ in rows)
+                except ValueError as error:
+                    raise TableError("Invalid or incomplete score review.", result) from error
             else:
                 self._count = sum(chunk.count(b"\n") for chunk in iter(lambda: stream.read(1024 * 1024), b""))
             if self._count != receipt.get("row_count") or _fingerprint(os.fstat(stream.fileno())) != self._identity:
@@ -118,8 +121,12 @@ class EvidenceTable:
                     or hashlib.file_digest(stream, "sha256").hexdigest() != self._digest):
                 raise TableError("The verified table has changed.", self.result)
             stream.seek(0)
-            if self._rows is not None:
-                yield from self._rows
+            if self._score:
+                try:
+                    _, rows = review_file.read(stream)
+                    yield from rows
+                except ValueError as error:
+                    raise TableError("Invalid or incomplete score review.", self.result) from error
             else:
                 for line in stream:
                     yield json.loads(line)
@@ -320,7 +327,7 @@ class GenomeTables:
         return self._streams.track(rows)
 
     def check_score_overlap(self, pgs_id: str, **params: Any) -> EvidenceTable:
-        """Load the complete selected score term review in memory, including QC and provenance."""
+        """Stream the selected score terms and retain QC and provenance in table.metadata."""
         return self._read("prs.check_score_overlap", "score_terms_export", self._directory(),
                           dict(params, pgs_id=pgs_id), score=True)
 

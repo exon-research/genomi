@@ -72,9 +72,12 @@ with GenomeTables() as genome:
 A TSV or sites-only VCF path also works. Each row retains its original fields.
 An empty record list describes an index lookup and cannot establish a reference genotype.
 `genome.query_matches(genes=[...])` returns the full filtered ClinVar selection.
-`genome.check_score_overlap(pgs_id)` loads all selected terms and their review criteria
-(`table.metadata`). Iterate within the block, or materialize selected fields there.
-The site and ClinVar tables stay on disk. Score reviews load into memory.
+`genome.check_score_overlap(pgs_id)` exposes every selected term and retains
+the review criteria in `table.metadata`. Iterate inside the block. Each pass reads
+fresh rows from the verified file, so changing one row cannot affect a later pass.
+The overlap calculation still needs memory for the score. When connecting to an
+older host that writes a compact JSON document, the client also loads the full
+review on each pass.
 
 For a synchronous adapter to an existing approved host, use `GenomeTables(call, workspace=path)`.
 The callback receives an operation name and a parameter dictionary and returns the decoded

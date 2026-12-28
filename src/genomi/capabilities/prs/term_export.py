@@ -12,7 +12,7 @@ from typing import Any, BinaryIO
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...runtime.parameters import prs as policy
 from ...runtime.private_storage import new_private_export
-from . import accounting, score_identity
+from . import accounting, review_file, score_identity
 
 JsonObject = dict[str, Any]
 
@@ -83,14 +83,16 @@ def _stream(
     begin_object(metadata)
     emit('"score_terms":')
     begin_object(selected)
-    emit('"rows":[')
+    emit(review_file.ROWS)
     count = 0
     for row in accounting.term_rows(collected, term_status=page["term_status"], order_by=page["order_by"]):
         if count:
-            emit(",")
+            emit(",\n")
         emit(encode(row))
         count += 1
     if count != page["total"]:
         raise TermExportError("The selected score terms could not be completely accounted for.")
-    emit("]}}\n")
+    if count:
+        emit("\n")
+    emit(review_file.END)
     return {"sha256": digest.hexdigest(), "size_bytes": output.tell(), "row_count": count}
