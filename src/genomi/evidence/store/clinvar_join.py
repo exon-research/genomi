@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
@@ -16,6 +18,21 @@ def _sample_probes(pos: int, ref: str, alt: str) -> str:
     """A null probe keeps the original key. A second probe must describe a different representation."""
     shortened = trim_allele(pos, ref, alt)
     return json.dumps([None, shortened]) if shortened else "[null]"
+
+
+@contextmanager
+def _use_release_index(connection: sqlite3.Connection) -> Iterator[None]:
+    # Without ANALYZE, SQLite may copy the full release (including INFO on
+    # local imports) to a covering index for one join. Both release formats
+    # already index (chrom, pos). INDEXED BY cannot name an index on a view.
+    automatic = connection.execute("pragma automatic_index").fetchone()[0]
+    if automatic:
+        connection.execute("pragma automatic_index=off")
+    try:
+        yield
+    finally:
+        if automatic:
+            connection.execute("pragma automatic_index=on")
 
 
 def _write_clinvar_active_genome_index_direct_matches(
@@ -67,17 +84,15 @@ def _write_clinvar_active_genome_index_direct_matches(
         where evidence_rank <= ?
         order by batch_id, evidence_rank
         """
-    rows = connection.execute(
-        f"""
+    sql = f"""
         {reader.clinvar_match_records_cte_sql(pass_only=pass_only, max_records=max_records, cross_build=cross_build)},
         clinvar_joined as (
             {joined_sql}
         )
         {selection}
-        """,
-        params,
-    )
-    with reader.locus_genotypes() as panel:
+        """
+    with reader.locus_genotypes() as panel, _use_release_index(connection):
+        rows = connection.execute(sql, params)
         return _write_clinvar_match_rows(
             handle,
             rows,
