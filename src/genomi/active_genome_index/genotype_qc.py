@@ -29,6 +29,7 @@ from .record_kinds import RECORD_KIND_NO_CALL, array_no_call_sql, reference_bloc
 from .reference_coverage import reference_segments
 from .reference_quality import block_minimum_count_sql
 from .site_calls import SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS, callset_scope
+from .site_filter_counts import site_filter_counts
 from .vcf import parse_region
 
 DEFAULT_MIN_DEPTH = DEPTH.default
@@ -91,8 +92,8 @@ def assess_sample_qc_from_agi(
         "total_records": counts["total_records"],
         "variant_records": counts["variant_records"],
         "reference_records": counts["reference_records"],
-        "pass_records": counts["pass_records"],
-        "fail_records": counts["fail_records"],
+        "filter_scope": "site_filter_per_indexed_record",
+        **site_filter_counts(counts["filter_counts"].items()),
         "no_call_records": counts["no_call_records"],
         "array_no_call_records": counts["array_no_call_records"],
         "depth_present_records": counts["depth_present_records"],
@@ -407,8 +408,6 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
               {block_minimum_count_sql(connection)} as block_minimum_records,
               sum(case when record_kind = 'variant_call' then 1 else 0 end) as variant_records,
               sum(case when {reference_block_predicate} then 1 else 0 end) as reference_records,
-              sum(case when filter in ('PASS', '.') then 1 else 0 end) as pass_records,
-              sum(case when filter not in ('PASS', '.') then 1 else 0 end) as fail_records,
               sum(case when depth is not null then 1 else 0 end) as depth_present_records,
               sum(case when depth is not null and depth < ? then 1 else 0 end) as low_depth_records,
               sum(case when genotype_quality is not null then 1 else 0 end) as genotype_quality_present_records,
@@ -445,8 +444,6 @@ def _active_genome_index_counts(agi_path: Path) -> dict[str, Any]:
             "total_records",
             "variant_records",
             "reference_records",
-            "pass_records",
-            "fail_records",
             "depth_present_records",
             "low_depth_records",
             "genotype_quality_present_records",

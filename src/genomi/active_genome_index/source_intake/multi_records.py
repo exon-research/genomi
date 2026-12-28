@@ -12,6 +12,7 @@ from ..depth_storage import store_depth
 from ..filtering import is_passing_call
 from ..intervals import covering_sql
 from ..reference_quality import block_policy, uses_sequencing_blocks
+from ..site_filter_counts import site_filter_counts
 from ..vcf import parse_sample
 from .extension import store_identity
 from .multi_alignment import iter_depth_tiles
@@ -212,9 +213,10 @@ def _refresh_calls(db):
                   where rowid in (select record_id from agi_original_filters)""")
     db.execute("""insert or replace into stats select 'total_records',count(*) from records""")
     for name, predicate in (("variant_records","is_variant=1"),("reference_records","record_kind='reference_block'"),
-                            ("no_call_records","record_kind in ('array_no_call','no_call')"),
-                            ("pass_records","filter in ('PASS','.')"),("fail_records","filter not in ('PASS','.')")):
+                            ("no_call_records","record_kind in ('array_no_call','no_call')")):
         db.execute(f"insert or replace into stats select ?,count(*) from records where {predicate}", (name,))
+    filters = site_filter_counts(db.execute("select filter, count(*) from records group by filter"))
+    db.executemany("insert or replace into stats(key, value) values(?, ?)", filters.items())
 
 
 def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):

@@ -20,6 +20,7 @@ from ._agi_readiness import (
 from ._agi_schema import _ROW_FILTER, ActiveGenomeIndexStats, SCHEMA_VERSION, _ReferenceRunCoalescer, _ROW_RECORD_KIND, _ROW_IS_VARIANT, _active_genome_index_build_lock, _byte_ranges, _create_query_indexes, _insert_metadata, _insert_record_batch, _insert_stat_rows, _merge_records, _is_plain_vcf, _mark_active_genome_index_build_completed, _mark_active_genome_index_variants_ready, _multiprocessing_context, _record_row, _reset_schema, _shard_path, _upsert_metadata, connect, connect_existing, default_agi_path
 from .identity import agi_snapshot_identity_from_metadata, mint_agi_snapshot_identity, source_content_sha256 as _source_content_sha256
 from .record_kinds import RECORD_KIND_NO_CALL
+from .site_filter_counts import site_filter_bucket, site_filter_counts
 from ._agi_schema import _build_connection
 from .revisions import require_mutable_agi_build_path
 from ..runtime.sqlite_support import enable_wal
@@ -559,8 +560,7 @@ def _populate_records_from_byte_range(
     variant = 0
     reference = 0
     no_call = 0
-    pass_count = 0
-    fail_count = 0
+    filters = site_filter_counts()
     batch: list[tuple[Any, ...]] = []
 
     with vcf_path.open("rb") as handle:
@@ -608,10 +608,7 @@ def _populate_records_from_byte_range(
                         no_call += 1
                     else:
                         reference += 1
-                    if record.filter == "PASS":
-                        pass_count += 1
-                    elif record.filter == "FAIL":
-                        fail_count += 1
+                    filters[site_filter_bucket(record.filter)] += 1
                 if is_variant:
                     if not store_variants:
                         continue
@@ -630,20 +627,20 @@ def _populate_records_from_byte_range(
         variant_records=variant,
         reference_records=reference,
         no_call_records=no_call,
-        pass_records=pass_count,
-        fail_records=fail_count,
+        **filters,
     )
 
 def _merge_active_genome_index_shards(connection: sqlite3.Connection, shard_results: list[dict[str, Any]]) -> ActiveGenomeIndexStats:
-    total = variant = reference = no_call = pass_count = fail_count = 0
+    total = variant = reference = no_call = 0
+    filters = site_filter_counts()
     for index, result in enumerate(shard_results):
         stats = result.get("stats") or {}
         total += int(stats.get("total_records") or 0)
         variant += int(stats.get("variant_records") or 0)
         reference += int(stats.get("reference_records") or 0)
         no_call += int(stats.get("no_call_records") or 0)
-        pass_count += int(stats.get("pass_records") or 0)
-        fail_count += int(stats.get("fail_records") or 0)
+        for key in filters:
+            filters[key] += stats[key]
         alias = f"shard_{index}"
         connection.execute(f"attach database ? as {alias}", (str(result["shard_path"]),))
         try:
@@ -656,8 +653,7 @@ def _merge_active_genome_index_shards(connection: sqlite3.Connection, shard_resu
         variant_records=variant,
         reference_records=reference,
         no_call_records=no_call,
-        pass_records=pass_count,
-        fail_records=fail_count,
+        **filters,
     )
 
 def _resolved_parallel_workers(vcf_path: Path, *, parallel_workers: int | None, max_records: int | None) -> int:
@@ -705,8 +701,7 @@ def _populate_records(
     variant = 0
     reference = 0
     no_call = 0
-    pass_count = 0
-    fail_count = 0
+    filters = site_filter_counts()
     batch: list[tuple[Any, ...]] = []
     coalescer = _ReferenceRunCoalescer()
 
@@ -730,10 +725,7 @@ def _populate_records(
                 no_call += 1
             else:
                 reference += 1
-            if row[_ROW_FILTER] == "PASS":
-                pass_count += 1
-            elif row[_ROW_FILTER] == "FAIL":
-                fail_count += 1
+            filters[site_filter_bucket(row[_ROW_FILTER])] += 1
             if not include_reference and not is_variant:
                 continue
             # Coalesce contiguous reference blocks with the same FILTER, DP and GQ
@@ -762,6 +754,5 @@ def _populate_records(
         variant_records=variant,
         reference_records=reference,
         no_call_records=no_call,
-        pass_records=pass_count,
-        fail_records=fail_count,
+        **filters,
     )

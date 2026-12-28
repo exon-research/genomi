@@ -120,6 +120,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
     from ._agi_schema import _ROW_RECORD_KIND
     from .observations import vcf_call
     from .record_kinds import RECORD_KIND_NO_CALL
+    from .site_filter_counts import site_filter_bucket, site_filter_counts
     from .vcf import alt_is_reference_only, parse_record_fields, parse_sample, sample_count_from_parts
 
     store_variants = mode in ("all", "variants")
@@ -127,7 +128,8 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
     count_stats = mode != "reference"
 
     connection = connect(shard_path)
-    total = variant = reference = no_call = pass_count = fail_count = 0
+    total = variant = reference = no_call = 0
+    filters = site_filter_counts()
     batch: list[tuple[Any, ...]] = []
     coalescer = _ReferenceRunCoalescer()
 
@@ -171,7 +173,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                 reference_only = len(parts) >= 8 and alt_is_reference_only(parts[4])
                 if reference_only and not store_reference:
                     if count_stats:
-                        filt = parts[6] if len(parts) > 6 else "."
+                        filters[site_filter_bucket(parts[6])] += sample_count
                         format_field = parts[8] if len(parts) > 8 else ""
                         for sample_index in range(sample_count):
                             sample_field = parts[9 + sample_index] if len(parts) > 9 + sample_index else ""
@@ -181,10 +183,6 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                                 no_call += 1
                             else:
                                 reference += 1
-                            if filt == "PASS":
-                                pass_count += 1
-                            elif filt == "FAIL":
-                                fail_count += 1
                     continue
                 for sample_index in range(sample_count):
                     if count_stats:
@@ -206,10 +204,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                             no_call += 1
                         else:
                             reference += 1
-                        if record.filter == "PASS":
-                            pass_count += 1
-                        elif record.filter == "FAIL":
-                            fail_count += 1
+                        filters[site_filter_bucket(record.filter)] += 1
                     if is_variant:
                         if not store_variants:
                             continue
@@ -238,8 +233,7 @@ def build_shard_from_bgzf_range(args: tuple[Any, ...]) -> dict[str, Any]:
                 variant_records=variant,
                 reference_records=reference,
                 no_call_records=no_call,
-                pass_records=pass_count,
-                fail_records=fail_count,
+                **filters,
             ).to_dict(),
         }
     finally:

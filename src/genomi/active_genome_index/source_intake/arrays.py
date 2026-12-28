@@ -22,7 +22,9 @@ from ...runtime.paths import (
 from .._agi_schema import _build_connection, _create_query_indexes, _insert_record_batch
 from ..array_genotypes import ARRAY_NO_CALLS, SUPPORTED_ARRAY_BASES
 from ..active_genome_index import SCHEMA_VERSION, _chrom_sort
+from ..record_kinds import ARRAY_NO_CALL_FILTER
 from ..revisions import require_mutable_agi_build_path
+from ..site_filter_counts import site_filter_counts
 from .agi_store import (
     JsonObject,
     _array_record_row,
@@ -45,8 +47,7 @@ def _array_record_stats(*, total: int, called: int, no_call: int, rsid_count: in
         "total_records": total,
         "variant_records": 0,
         "reference_records": 0,
-        "pass_records": called,
-        "fail_records": no_call,
+        **site_filter_counts((("PASS", called), (ARRAY_NO_CALL_FILTER, no_call))),
         "no_call_records": no_call,
         "array_call_records": called,
         "array_no_call_records": no_call,

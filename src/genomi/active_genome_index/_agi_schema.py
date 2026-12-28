@@ -18,7 +18,7 @@ from .vcf import VcfRecord
 from .identity import mint_agi_snapshot_identity
 from .record_kinds import RECORD_KIND_VARIANT_CALL
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 import contextlib
@@ -69,22 +69,19 @@ REQUIRED_QUERY_OBJECTS = {
 
 @dataclass(frozen=True)
 class ActiveGenomeIndexStats:
+    """Input sample rows by kind and site FILTER, before reference compaction."""
+
     total_records: int
     variant_records: int
     reference_records: int
     no_call_records: int
     pass_records: int
     fail_records: int
+    unassessed_filter_records: int = 0
+    invalid_filter_records: int = 0
 
     def to_dict(self) -> dict[str, int]:
-        return {
-            "total_records": self.total_records,
-            "variant_records": self.variant_records,
-            "reference_records": self.reference_records,
-            "no_call_records": self.no_call_records,
-            "pass_records": self.pass_records,
-            "fail_records": self.fail_records,
-        }
+        return asdict(self)
 
 def default_agi_path(vcf_path: str | Path, root: str | Path | None = None) -> Path:
     return run_output_path(vcf_path, ACTIVE_GENOME_INDEX_DB_NAME, root=root)

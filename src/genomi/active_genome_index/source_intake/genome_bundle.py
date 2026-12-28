@@ -18,7 +18,14 @@ from ...runtime.paths import (
     sample_slug_from_source,
     shared_evidence_db_path,
 )
-from .._agi_schema import _build_connection, SCHEMA_VERSION, _create_query_indexes, _insert_record_batch
+from .._agi_schema import (
+    SCHEMA_VERSION,
+    _ROW_FILTER,
+    _ROW_RECORD_KIND,
+    _build_connection,
+    _create_query_indexes,
+    _insert_record_batch,
+)
 from ..active_genome_index import _chrom_sort
 from ..import_space import check_workspace
 from ..observations import normalize_allele, normalize_alt, vcf_call
@@ -28,6 +35,7 @@ from ..record_kinds import (
     RECORD_KIND_VARIANT_CALL,
 )
 from ..revisions import require_mutable_agi_build_path
+from ..site_filter_counts import site_filter_bucket, site_filter_counts
 from ..vcf_info import format_vcf_info
 from .agi_store import (
     JsonObject,
@@ -212,8 +220,7 @@ def _populate_genome_bundle_records(
         {limit_clause}
     """
     total = 0
-    pass_records = 0
-    fail_records = 0
+    filters = site_filter_counts()
     variant_records = 0
     reference_records = 0
     no_call_records = 0
@@ -238,15 +245,13 @@ def _populate_genome_bundle_records(
                     record = _genome_bundle_record_row(row, row_index=total)
                     chrom = str(record[0])
                     chrom_counts[chrom] += 1
-                    if record[21] == RECORD_KIND_NO_CALL:
+                    filters[site_filter_bucket(record[_ROW_FILTER])] += 1
+                    if record[_ROW_RECORD_KIND] == RECORD_KIND_NO_CALL:
                         no_call_records += 1
-                        fail_records += 1
+                    elif record[_ROW_RECORD_KIND] == RECORD_KIND_REFERENCE_BLOCK:
+                        reference_records += 1
                     else:
-                        pass_records += 1
-                        if record[21] == RECORD_KIND_REFERENCE_BLOCK:
-                            reference_records += 1
-                        else:
-                            variant_records += 1
+                        variant_records += 1
                     batch.append(record)
                 _insert_record_batch(connection, batch)
                 connection.commit()
@@ -259,8 +264,7 @@ def _populate_genome_bundle_records(
         "total_records": total,
         "variant_records": variant_records,
         "reference_records": reference_records,
-        "pass_records": pass_records,
-        "fail_records": fail_records,
+        **filters,
         "no_call_records": no_call_records,
     }
     return stats, chrom_counts
