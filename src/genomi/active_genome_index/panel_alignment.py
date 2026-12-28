@@ -12,6 +12,7 @@ from operator import itemgetter
 import numpy as np
 
 from .aligned_calls import AlignedCalls
+from .coordinate_build import require_matching_contig
 from .genotype_matrix import genotype_batch
 from .indexed_vcf import IndexedVCF
 from .panel_records import projected_row, region_lines, scan_regions
@@ -235,6 +236,7 @@ def aligned_batches(
         return group
 
     check()
+    require_matching_contig(chrom, (src.reader.bounds for src in sources.values()))
     regions = scan_regions(start, stop, sites)
     with ExitStack() as stack:
         streams = [

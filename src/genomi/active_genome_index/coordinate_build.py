@@ -19,15 +19,22 @@ class ContigBounds:
     def __init__(self, header: Iterable[str], build: str | None):
         self.genome_build = build
         self._lengths: dict[str, int] = {}
+        self._checksums: dict[str, set[str]] = {}
         self._last: tuple[str, int | None, int | None] | None = None
         for line in header:
             if not line.startswith("##contig=<"):
                 continue
             attrs = contig_attributes(line)
             name, length = attrs.get("ID"), attrs.get("length")
-            if not name or length is None:
+            if not name:
                 continue
             key = chromosome_key(name)
+            for attribute in ("md5", "MD5", "M5"):
+                checksum = attrs.get(attribute)
+                if checksum and checksum != ".":
+                    self._checksums.setdefault(key, set()).add(checksum.lower())
+            if length is None:
+                continue
             size = int(length) if length.isdecimal() else 0
             if size < 1 or self._lengths.setdefault(key, size) != size:
                 raise ValueError("Invalid or conflicting VCF contig lengths.")
@@ -62,6 +69,23 @@ class ContigBounds:
             return "invalid_coordinate"
         end = max(end, start + len(ref) - 1) if ref else end
         return self.exclusion(chrom, end) or ("invalid_coordinate" if end >= 2**31 else None)
+
+
+def require_matching_contig(chrom: str, headers: Iterable[ContigBounds]) -> None:
+    """Compare only explicit declarations for the contig being joined.
+
+    The same assembly label can cover distinct mitochondrial sequences.
+    Missing declarations supply no evidence for or against identity.
+    """
+    key = chromosome_key(chrom)
+    lengths: set[int] = set()
+    checksums: set[str] = set()
+    for header in headers:
+        if key in header._lengths:
+            lengths.add(header._lengths[key])
+        checksums.update(header._checksums.get(key, ()))
+    if len(lengths) > 1 or len(checksums) > 1:
+        raise ValueError(f"Conflicting VCF contig lengths or checksums for {chrom}.")
 
 
 class AgiBuildMismatch(ValueError):

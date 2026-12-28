@@ -8,6 +8,7 @@ from itertools import combinations
 from operator import itemgetter
 from typing import Any
 
+from .coordinate_build import require_matching_contig
 from .site_join import compatible_references, observed_alleles
 from .tabix_calls import TabixCalls
 
@@ -69,6 +70,7 @@ def sweep(
     aliases = {
         reader: reader.aliases(chrom) for reader in dict.fromkeys(readers.values())
     }
+    require_matching_contig(chrom, (reader.bounds for reader in aliases))
     streams = []
     for reader, names in aliases.items():
         reader.check()

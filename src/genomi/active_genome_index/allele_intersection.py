@@ -10,6 +10,7 @@ from itertools import groupby
 from operator import itemgetter
 
 from .allele_sweep import Key, Matches, Record, allele_row
+from .coordinate_build import require_matching_contig
 from .indexed_vcf import IndexedVCF
 from .site_join import literal_alleles, observed_alleles
 from .tabix_calls import TabixCalls, observation
@@ -91,6 +92,7 @@ def intersect(
 ) -> Iterator[Record]:
     """Use sorted cursors on each side. Ties are bounded by one POS per source."""
     aliases = {r: r.aliases(chrom) for r in dict.fromkeys(readers.values())}
+    require_matching_contig(chrom, (reader.bounds for reader in (sites, *aliases)))
     with ExitStack() as stack:
         observed = _anchored(stack, aliases, start, end)
         annotated = _anchored(stack, {sites: sites.aliases(chrom)}, start, end)
