@@ -210,6 +210,15 @@ def test_only_a_complete_verified_search_can_establish_a_removed_match(agi):
 
 
 def test_incomplete_negative_lookup_is_never_a_verified_baseline(agi):
+    def check_incomplete(params):
+        options = {"db": str(agi["evidence_db"]), "genome_build": "GRCh37", "include_active_genome_index": False}
+        public = call_operation("variant.resolve", {**params, **options})["evidence_envelope"]
+        assert public["finding_state"] == "not_assessed"
+        assert "clinvar" in public["coverage"]["unavailable_sources"]
+        personal = call_operation("variant.resolve", params)
+        assert reading_digest(params, personal) is None
+        assert "clinvar" in personal["evidence_envelope"]["coverage"]["unavailable_sources"]
+
     earlier = reading_digest(RSID, call_operation("variant.resolve", RSID))
     missing = {**ALLELE, "alt": "C"}
     complete = reading_digest(missing, call_operation("variant.resolve", missing))
@@ -217,8 +226,9 @@ def test_incomplete_negative_lookup_is_never_a_verified_baseline(agi):
     source = Path(manager.status("clinvar-grch37")["required_paths"][0])
     import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", max_records=1, force=True)
     assert ClinVarRecheck(agi).check(missing, complete) == UNVERIFIED
+    check_incomplete(missing)
     import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", force=True)
     assert ClinVarRecheck(agi).check(RSID, earlier) == UNVERIFIED
-    assert reading_digest(RSID, call_operation("variant.resolve", RSID)) is None
+    check_incomplete(RSID)
     build_clinvar_rsid_index(agi["evidence_db"])
     assert ClinVarRecheck(agi).check(RSID, earlier) is None
