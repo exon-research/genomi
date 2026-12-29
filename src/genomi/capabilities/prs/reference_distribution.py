@@ -186,7 +186,7 @@ def build_reference_distribution(
         # A term outside the panel can cancel a large sum in the full score.
         person_score = accounting.contribution_sum(compared)
         reference_scores, scaled_person_score = _comparison_scores(
-            weights, dosage_rows[:, reference["columns"]].astype(float), person_score,
+            weights, dosage_rows[:, reference["columns"]], person_score,
         )
     except OverflowError:
         return overflow
@@ -244,12 +244,19 @@ def _comparison_scores(
     weights: np.ndarray, dosages: np.ndarray, person_score: float,
 ) -> tuple[np.ndarray, float]:
     """Fit and rank in common power-of-two units while retaining the original score for reporting."""
-    with np.errstate(over="ignore", invalid="ignore"):
-        scores = weights @ dosages
+    def panel_scores(coefficients: np.ndarray) -> np.ndarray:
+        # Match contribution_sum's reduction so identical genotypes tie in every BLAS implementation.
+        return np.fromiter(
+            (fsum((coefficients * column).tolist()) for column in dosages.T), dtype=float, count=dosages.shape[1]
+        )
+
     shift = 0
-    if not np.all(np.isfinite(scores)):
+    try:
+        with np.errstate(over="raise"):
+            scores = panel_scores(weights)
+    except (OverflowError, FloatingPointError):
         _, shift = frexp(float(np.max(np.abs(weights))))
-        scores = np.ldexp(weights, -shift) @ dosages
+        scores = panel_scores(np.ldexp(weights, -shift))
     # The variance floor and log link need a consistent scale. Use actual
     # scores so a large coefficient at zero dosage cannot hide variation.
     _, exponent = frexp(float(np.max(np.abs(scores))))
@@ -434,7 +441,7 @@ def _fit_log_variance(design: np.ndarray, squared_residuals: np.ndarray, overall
 
 
 def _rank_percentile(value: float, reference_values: np.ndarray) -> float:
-    """Percent of reference values below ``value``; ties count half, and the ends stay inside (0, 100)."""
+    """Count exact ties at half weight. Distinct representable scores retain their order."""
 
     below = float(np.sum(reference_values < value))
     equal = float(np.sum(reference_values == value))
