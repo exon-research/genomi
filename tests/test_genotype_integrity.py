@@ -295,7 +295,8 @@ class GenotypeIntegrityTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             "active_genome_index.classify_genotype_support", error=True, **target
         )
         self.assertEqual(result["status"], "invalid_params")
-        result = self.tool("variant.resolve", **target)
+        result = self.tool("variant.resolve", error=True, **target)
+        self.assertEqual(result["status"], "out_of_scope_for_input")
         self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
 
     def test_long_reference_block_remains_visible_beyond_short_spans(self):
