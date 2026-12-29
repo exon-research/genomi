@@ -56,7 +56,7 @@ SCOPE_VARIANT_SITES_ONLY = "variant_sites_only"
 SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS = "variant_sites_and_reference_blocks"
 CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT_SITES_AND_REFERENCE_BLOCKS)
 
-_STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: 2}
+_STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: -1}
 _COLUMNS = """
     r.pos, r.end, r.ref as anchor_ref,
     r.offset, r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,

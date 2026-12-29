@@ -75,6 +75,8 @@ def test_split_calls_require_a_score_model_covering_both_carried_alleles(read_ca
     reader = read_calls((100, "A", "C", "0|1:30:80:7"), (100, "A", "G", "1|0:30:80:7"))
     pair, ref, outside = reader.dosage_for_variants([score("C", "G"), score("A", ""), score("C", "A")])
     assert pair["effect_allele_dosage"] == 1
+    assert pair["record"]["genotype"] == "0|1"
+    assert pair["record"]["additional_call_records"][0]["genotype"] == "1|0"
     assert ref["effect_allele_dosage"] == 0
     assert (outside["status"], outside["reason"]) == ("missing", "genotype_allele_outside_score_alleles")
 

@@ -21,6 +21,7 @@ _RECORD_COLUMNS = (
 )
 _MINIMAL_COLUMNS = (
     _RECORD_COLUMNS + ", case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) "
+    "or (instr(r.genotype, '|') and instr(r.format, 'PS')) "
     "then r.sample end as filtered_sample"
 )
 
@@ -114,8 +115,7 @@ def span_anchors(
 ) -> list[JsonObject]:
     aliases = chromosome_aliases(chrom)
     marks = ",".join("?" for _ in aliases)
-    # Read phase fields for the whole comparison, including the original
-    # anchor. Keep the point-only batch free of full sample parsing.
+    # Read the original anchor and any additional FORMAT fields such as LEN.
     rows = connection.execute(
         f"select {_RECORD_COLUMNS}, r.sample as filtered_sample from records r "
         f"where r.chrom in ({marks}) and r.pos between ? and ? limit ?",

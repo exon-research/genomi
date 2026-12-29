@@ -129,9 +129,13 @@ def resolve_locus_genotype_from_records(
     # A later row can contradict a multi-base call, but it cannot itself
     # supply a genotype or no-call at the requested starting position.
     records = [r for r in span if r["pos"] <= pos <= r["end"]]
+    no_calls = [r for r in records if r["record_kind"] == RECORD_KIND_NO_CALL]
+    if no_calls:
+        target = [r for r in no_calls if r["pos"] == pos and r["ref"] == ref and alt in r["alts"]]
+        return _classify_no_call_record(_best_record(target or no_calls), records=records)
     if event_mask:
         for row in records:
-            if row["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
+            if row["record_kind"] == RECORD_KIND_ARRAY_NO_CALL:
                 return _classify_no_call_record(row, records=records)
         # Only a directly observed copy can survive an event mask. A different
         # alternate or a projected base must never support absence here.
@@ -269,16 +273,6 @@ def resolve_locus_genotype_from_records(
                 "A variant record exists at the site, but the exact target ref/alt was not observed in that row."
             ),
         )
-
-    no_call_records = [
-        record
-        for record in records
-        if record.get("record_kind") == RECORD_KIND_NO_CALL
-        and int(record.get("pos") or 0) <= int(pos) <= int(record.get("end") or 0)
-    ]
-    if no_call_records:
-        record = _best_record(no_call_records)
-        return _classify_no_call_record(record, records=records)
 
     reference_blocks = [
         record
