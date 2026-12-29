@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from ....evidence.store.clinvar_compaction import _local_import
 from ....evidence.store.clinvar_release import installed_release, stored_release
+from ....evidence.store.constants import CLINVAR_RSID_INDEX_RULE_SET_VERSION
 from ....runtime.libraries import manager as library_manager
 from ....runtime.sqlite_support import connect_readonly_sqlite
 from .parsing import _chrom_aliases, _dedupe_records
@@ -45,14 +47,30 @@ def select_store(
         if require_current and index["clinvar_source_version"] != installed:
             return None, None
         path = library_manager.clinvar_index_path(build, digest)
-        return {"path": str(path), "label": "clinvar_index", "shared": True}, None
-    if require_current and fallback:
-        with connect_readonly_sqlite(fallback["path"]) as db:
-            local = _local_import(db)
+        return {
+            "path": str(path), "label": "clinvar_index", "shared": True,
+            "verified_release": installed if index["clinvar_source_version"] == installed else None,
+            "rsids_indexed": True,
+        }, None
+    if fallback and installed and digest:
+        try:
+            with connect_readonly_sqlite(fallback["path"]) as db:
+                local = _local_import(db)
+        except (OSError, sqlite3.Error, ValueError):
+            local = {}
         if (
-            local.get("clinvar_source_sha256") != digest or local.get("clinvar_source_version") != installed
-            or local.get("clinvar_max_records", 0) is not None
+            local.get("clinvar_source_sha256") == digest and local.get("clinvar_source_version") == installed
+            and local.get("clinvar_genome_build") == build and local.get("clinvar_max_records", 0) is None
         ):
+            rsids = local.get("clinvar_rsid_index")
+            indexed = isinstance(rsids, dict) and (
+                rsids.get("rule_set_version") == CLINVAR_RSID_INDEX_RULE_SET_VERSION
+                and all(rsids.get(key) == local.get(key) for key in (
+                    "clinvar_source", "clinvar_source_version", "clinvar_genome_build",
+                ))
+            )
+            fallback = {**fallback, "verified_release": installed, "rsids_indexed": indexed}
+        elif require_current:
             return None, None
     if not fallback and unavailable:
         return None, {"installed": installed, "stored": sorted(stale)}
@@ -94,8 +112,14 @@ def query_targets(
                         genome_build=genome_build, limit=limit, warnings=warnings,
                     ))
 
+    release = (store or {}).get("verified_release")
+    if any(target["target_type"] == "rsid" for target in targets) and not (store or {}).get("rsids_indexed"):
+        release = None
+    if store and not release and not (by_rsid or by_allele or by_locus):
+        warnings.append("clinvar_empty_lookup_unverified:check_library_and_index")
     keys = ("evidence_store", "chrom", "pos", "ref", "alt", "clinvar_id")
     return {
+        **({"clinvar_verified_release": release} if release and targets and not warnings else {}),
         "clinvar_by_rsid": _dedupe_records(by_rsid, (*keys, "rsid")),
         "clinvar_by_allele": _dedupe_records(by_allele, keys),
         "clinvar_by_locus": _dedupe_records(by_locus, keys),

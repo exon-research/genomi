@@ -20,6 +20,9 @@ from . import clinvar_context
 from .parsing import _bounded_limit, _clean_allele, _resolve_targets
 from .runs import _selected_evidence_dbs
 
+# The receipt distinguishes a sample reading with no ClinVar source (null)
+# from a verified query returning no records ([]) and a legacy receipt (no digest).
+_NO_CLINVAR_READING = hashlib.sha256(b"null").hexdigest()
 _UNVERIFIED = "clinvar_evidence_unverified"
 _SECTIONS = ("clinvar_by_rsid", "clinvar_by_allele", "clinvar_by_locus")
 
@@ -67,7 +70,7 @@ def _digest(context: dict) -> str | None:
         rows = {_facts(row) for section in _SECTIONS for row in context.get(section, [])}
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
-    if not rows:
+    if not rows and not context.get("clinvar_verified_release"):
         return None
     return hashlib.sha256(json.dumps(sorted(rows), separators=(",", ":")).encode()).hexdigest()
 
@@ -87,6 +90,21 @@ def reading_digest(params: dict, result: dict) -> str | None:
     return _digest(context)
 
 
+def receipt_digest(params: dict, result: dict) -> str | None:
+    """A completed personal lookup can carry sample evidence without a ClinVar reading."""
+    context = result.get("public_context") or {}
+    if context.get("clinvar_release_gap") or any(
+        warning in {
+            "clinvar_empty_lookup_unverified:check_library_and_index",
+            "evidence_store_query_failed:public_context_incomplete",
+        } for warning in result.get("warnings") or []
+    ):
+        return None
+    if not context.get("clinvar_verified_release") and not any(context.get(name) for name in _SECTIONS):
+        return _NO_CLINVAR_READING
+    return reading_digest(params, result)
+
+
 class ClinVarRecheck:
     """One journal read can compare several links against the same selected local release."""
 
@@ -101,7 +119,9 @@ class ClinVarRecheck:
         )
         return selected
 
-    def check(self, params: dict, digest: str) -> str | None:
+    def check(self, params: dict, digest: str | None) -> str | None:
+        if digest == _NO_CLINVAR_READING:
+            return None
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             return _UNVERIFIED
         if not _repeatable(params) or params.get("agi_id") not in (None, self.agi.get("agi_id")):
@@ -123,7 +143,7 @@ class ClinVarRecheck:
             context = clinvar_context.query_targets(
                 targets, self._store, genome_build=build, limit=_bounded_limit(params.get("limit")), warnings=warnings,
             )
-            current = _digest(context)
+            current = _digest(context) if context.get("clinvar_verified_release") else None
         except (OSError, sqlite3.Error, zlib.error, KeyError, AttributeError, TypeError, ValueError, OverflowError):
             return _UNVERIFIED
         if warnings or not current:

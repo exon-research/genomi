@@ -125,10 +125,11 @@ def clinvar_reviewer(
         reason = None
         for payload, digest in connection.execute(
             """select l.linked_payload_json, c.clinvar_digest
-               from journal_evidence_links l join journal_link_clinvar c using (link_id)
+               from journal_evidence_links l left join journal_link_clinvar c using (link_id)
                join journal_link_genomes g using (link_id)
                join journal_entries j using (entry_id) join notebooks n using (notebook_id)
-               where l.entry_id = ? and n.scope = ? and n.scope_id = ? and g.agi_id = ?""",
+               where l.entry_id = ? and n.scope = ? and n.scope_id = ? and g.agi_id = ?
+                 and l.operation = 'variant.resolve' and l.input_digest is not null and l.output_digest is not null""",
             (entry_id, scope, scope_id, genome["agi_id"]),
         ):
             result = check.check(_json_loads(payload, {}).get("params"), digest)

@@ -238,7 +238,9 @@ def append_entry(
             changes = changes_from_superseded(
                 connection, entry_id, superseded_entry_id, current_agi_snapshots=current
             )
-        if normalized_status == "supported" and any(link.get("clinvar_digest") for link in normalized_links):
+        if normalized_status == "supported" and any(
+            link["operation"] == "variant.resolve" and link.get("read_agi_snapshot_id") for link in normalized_links
+        ):
             # Under a limited approval only the new entry may be checked here.
             # _insert_link verified each receipt against the current read targets.
             review = current.clinvar_review or clinvar_reviewer(

@@ -277,9 +277,9 @@ def _record_evidence(operation: Operation, params: JsonObject, result: object, *
         clinvar_digest = None
         if operation.name == "variant.resolve" and agi:
             try:
-                from ...capabilities.variant.variant_lookup.clinvar_revision import reading_digest
+                from ...capabilities.variant.variant_lookup.clinvar_revision import receipt_digest
 
-                clinvar_digest = reading_digest(params, result)
+                clinvar_digest = receipt_digest(params, result)
             except Exception:  # noqa: BLE001 - keep the ordinary receipt even if the reading cannot be identified
                 pass
         record_completed_call(operation.name, params, result, agi=agi, clinvar_digest=clinvar_digest)

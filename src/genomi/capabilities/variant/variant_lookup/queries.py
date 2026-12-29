@@ -264,6 +264,7 @@ def _query_research_by_target_id(
 
 def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, warnings: list[str]) -> list[JsonObject]:
     if not path.exists():
+        warnings.append("evidence_store_query_failed:public_context_incomplete")
         return []
     try:
         with _connect_readonly(path) as connection:
@@ -276,6 +277,8 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
                     clinvar_binding.attach_index(connection, binding)
                     clinvar_binding.install_attached_views(connection)
                 elif not _table_exists(connection, table):
+                    if table.startswith("clinvar_"):
+                        warnings.append("evidence_store_query_failed:public_context_incomplete")
                     return []
                 elif table.startswith("clinvar_") and _table_exists(connection, "metadata"):
                     clinvar_binding.prepare_import(connection, "main")

@@ -206,11 +206,11 @@ def test_only_a_complete_verified_search_can_establish_a_removed_match(agi):
     assert ClinVarRecheck(agi).check(ALLELE, digest) == CHANGED
     Path(agi["evidence_db"]).write_bytes(b"unreadable")
     assert ClinVarRecheck(agi).check(ALLELE, digest) == UNVERIFIED
-
     assert ClinVarRecheck(agi).check(ALLELE, empty) == UNVERIFIED
 
 
 def test_incomplete_negative_lookup_is_never_a_verified_baseline(agi):
+    earlier = reading_digest(RSID, call_operation("variant.resolve", RSID))
     missing = {**ALLELE, "alt": "C"}
     complete = reading_digest(missing, call_operation("variant.resolve", missing))
     assert complete and ClinVarRecheck(agi).check(missing, complete) is None
@@ -218,7 +218,7 @@ def test_incomplete_negative_lookup_is_never_a_verified_baseline(agi):
     import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", max_records=1, force=True)
     assert ClinVarRecheck(agi).check(missing, complete) == UNVERIFIED
     import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", force=True)
-    rsid = {"rsid": "rs42"}
-    assert ClinVarRecheck(agi).check(rsid, complete) == UNVERIFIED
+    assert ClinVarRecheck(agi).check(RSID, earlier) == UNVERIFIED
+    assert reading_digest(RSID, call_operation("variant.resolve", RSID)) is None
     build_clinvar_rsid_index(agi["evidence_db"])
-    assert ClinVarRecheck(agi).check(rsid, complete) == CHANGED
+    assert ClinVarRecheck(agi).check(RSID, earlier) is None
