@@ -63,3 +63,59 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
             self.assertEqual(rows[decision]["review_reasons"], ["cited_entry_clinvar_evidence_changed"])
             self.assertTrue(rows[observation]["genome_snapshot"]["is_current"])
             self.assertEqual(rows[observation]["decision_status"], "supported")
+
+    def test_missing_library_leaves_dependencies_unverified_until_the_same_release_returns(self):
+        invoke(fx.RECORD)
+        observation, decision = self.save(CHANGED)
+        library = self.genomi_home / "resources/clinvar/GRCh38/clinvar.vcf.gz"
+        saved = library.rename(library.with_suffix(".offline"))
+        self.reopen("missing")
+        entries = call("journal.search_entries", scope="genome")["entries"]
+        reasons = {e["entry_id"]: e.get("review_reasons") for e in entries}
+        self.assertEqual(reasons[observation], ["clinvar_evidence_unverified"])
+        self.assertEqual(reasons[decision], ["cited_entry_clinvar_evidence_unverified"])
+        saved.rename(library)
+        self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
+
+    def test_an_old_link_cannot_silently_supply_current_support(self):
+        invoke(fx.RECORD)
+        observation, decision = self.save(CHANGED)
+        stable, _ = self.save(STEADY)
+        self.install_later_release()
+        self.reopen("update")
+        invoke(fx.COMPARE)
+        for citation in (observation, decision):
+            refused = call(
+                "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+                content="Use the same interpretation for this release.", cited_entry_ids=[citation], rejected=True,
+            )
+            self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+        carried = call(
+            "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+            content="Retain the stable annotation.", cited_entry_ids=[stable],
+        )
+        self.assertEqual(carried["entry"]["decision_status"], "supported")
+        call("active_genome_index.approve_access", approved_by_user=True, agi_id=self.agi["agi_id"],
+             read_targets={"rsids": ["rs900006000"]})
+        restricted = call("journal.summarize", scope="genome")
+        self.assertEqual(restricted["entries_to_review_count"], 0)
+
+    def test_the_receipt_belongs_to_the_reading_before_the_notebook_write(self):
+        invoke(fx.RECORD)
+        invoke("variant.resolve", **CHANGED)
+        self.install_later_release()
+        invoke(fx.COMPARE)
+        historical = call(
+            "journal.append_entry", scope="genome", entry_type="observation",
+            content="Earlier lookup for the January record.",
+            evidence_links=[{"operation": "variant.resolve", "params": CHANGED}],
+        )
+        self.assertEqual(historical["entry"].get("review_reasons"), ["clinvar_evidence_changed"])
+        invoke("variant.resolve", **CHANGED)
+        updated = call(
+            "journal.append_entry", scope="genome", entry_type="observation", content="February record.",
+            supersedes_entry_id=historical["entry"]["entry_id"],
+            evidence_links=[{"operation": "variant.resolve", "params": CHANGED}],
+        )
+        self.assertEqual(updated["entry"]["version"], 2)
+        self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
