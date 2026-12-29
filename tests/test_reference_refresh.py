@@ -180,3 +180,21 @@ def test_partial_upgrade_keeps_the_installed_pair(tmp_path, failed_name, monkeyp
     manager.refresh(library, root=tmp_path)
     with pysam.FastaFile(str(fasta)) as reader:
         assert reader.fetch("chr1") == "TTTT"
+
+
+def test_context_reference_survives_later_refreshes_without_duplicate_genomes(reference):
+    saved = Path(reference.status()["required_paths"][0])
+    reference.etag = "v2"
+    reference.refresh(force=True)
+    repeated = Path(reference.status()["required_paths"][0])
+    reference.fasta, reference.etag = b">chr1\nCCC\n", "v3"
+    reference.refresh(force=True)
+    assert_current(reference, "CCC", "v3")
+    assert saved.samefile(repeated)
+    with pysam.FastaFile(str(saved)) as reader:
+        assert reader.fetch("chr1") == "AAA"
+    reference.fasta, reference.etag = b">chr1\nTTTTTTTT\n", "v4"
+    reference.refresh()
+    assert_current(reference, "TTTTTTTT", "v4")
+    with pysam.FastaFile(str(saved)) as reader:
+        assert reader.fetch("chr1") == "AAA"
