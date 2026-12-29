@@ -26,6 +26,17 @@ _ALLELE_CONTINUATION = re.compile(
 _INCOMPLETE_SELECTION = re.compile(r"\s*(?:[:<>/\[*-]|[ACGTN]+\s*[:>/])", re.IGNORECASE)
 
 
+_BREAKEND = r"(?P<bracket>[\[\]])[^\s,\[\]:]+:[1-9][0-9]*(?P=bracket)"
+
+
+def _valid_alternate(alt: str) -> bool:
+    if re.fullmatch(r"[ACGTN]+|\*|<[^\s,<>]+>|\.[ACGTN]+|[ACGTN]+\.", alt):
+        return True
+    return bool(
+        re.fullmatch(r"[ACGTN]+" + _BREAKEND, alt) or re.fullmatch(_BREAKEND + r"[ACGTN]+", alt)
+    )
+
+
 class UnsupportedSelector(ValueError):
     """An explicit selector cannot be represented by the requested lookup."""
 
@@ -33,8 +44,8 @@ class UnsupportedSelector(ValueError):
 def _allele_targets(chrom: str, pos: int, ref: str, alt: str, genome_build: str, *, source: str) -> list[JsonObject]:
     ref = _clean_allele(ref)
     alternates = [_clean_allele(value) for value in alt.split(",")]
-    if not all(re.fullmatch("[ACGTN]+", base) for base in (ref, *alternates)) or ref in alternates:
-        raise UnsupportedSelector("Supply distinct REF and ALT sequences at the same position.")
+    if not re.fullmatch("[ACGTN]+", ref) or not all(map(_valid_alternate, alternates)) or ref in alternates:
+        raise UnsupportedSelector("Supply distinct REF and ALT alleles at the same position.")
     return [_allele_target(chrom, pos, ref, value, genome_build, source=source) for value in alternates]
 
 
