@@ -76,12 +76,12 @@ def test_unique_member_is_named_on_import_and_reuse(tmp_path):
         assert context.active_agi_record()["agi_source_member"] == member
 
 
-@pytest.mark.parametrize("second", ["B.genome", "B.vcf"])
+@pytest.mark.parametrize("second", ["B.genome", "B.vcf", "A.genome/secondary.dat", "./A.genome/manifest.json"])
 def test_dedicated_bundle_cannot_hide_competing_calls(tmp_path, second):
     path = tmp_path / "bundle.zip"
     with zipfile.ZipFile(path, "w") as archive:
         for name in ("A.genome", second):
-            if name.endswith(".vcf"):
+            if not name.endswith(".genome"):
                 archive.writestr(name, _vcf("B"))
             else:
                 archive.writestr(f"{name}/manifest.json", '{"genome_build":"GRCh38"}')

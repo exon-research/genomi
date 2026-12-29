@@ -160,19 +160,26 @@ def test_provenance_and_filters_survive_reuse_export_and_restore(tmp_path, monke
     _check_evidence()
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_original_reimport_replaces_an_unverified_pin_without_editing_it(tmp_path, grouped):
+@pytest.mark.parametrize("grouped,missing_members", [(False, False), (True, False), (True, True)])
+def test_original_reimport_replaces_an_unverified_pin_without_editing_it(tmp_path, grouped, missing_members):
     source = _source(_bundle(tmp_path), grouped)
     result = parse_source(source)
     work = Path(result["outputs"]["agi_path"])
     with connect_existing(work) as db:
         db.execute("delete from metadata where key='bundle_row_version'")
+        if missing_members:
+            db.execute("delete from metadata where key='members'")
     old = context.set_active_agi_from_source(
         result["source"], status="parsed", operation_result=result, grant_access=True, user_nickname="Original owner",
     )
     work.unlink()
     path = Path(old["agi_path"])
     assert active_genome_index_readiness(path)["status"] == "needs_reparse"
+    with pytest.raises(OperationError) as caught:
+        call_operation("active_genome_index.classify_genotype_support", {
+            "chrom": "1", "pos": 100, "ref": "A", "alt": "G",
+        })
+    assert caught.value.code == "active_genome_index_needs_reparse"
     blocked = call_operation("active_genome_index.migrate", {"agi_snapshot_id": old["agi_snapshot_id"]})
     assert blocked["reason"] == "incomplete_bundle_call_evidence"
     run = _parse(source)
