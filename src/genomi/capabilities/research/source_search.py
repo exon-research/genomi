@@ -35,7 +35,7 @@ def fetch_source_records(source: str, query: str, *, limit: int = 10, timeout: i
     found = _FETCH[source](base, query, limit, calls, timeout)
     result: JsonObject = {"source": source, "query": query, "source_calls": calls}
     context = dict(operation=OPERATION, query_scope={"source": source, "query": query, "limit": limit})
-    if found is None and calls and calls[-1].get("status") == _BAD_REQUEST:
+    if found is None and len(calls) == 1 and calls[0].get("status") == _BAD_REQUEST:
         # The source read the query and refused it as written: a different query is needed, not a retry.
         return {
             **result,
@@ -73,14 +73,18 @@ def fetch_source_records(source: str, query: str, *, limit: int = 10, timeout: i
                 **context, coverage=_coverage(consulted=source), requires_for_true_negative=[evidence.REQ_SCOPE_ALIGNMENT],
             ),
         }
+    unread = min(total, limit) - len(records)
+    observations = {"returned_records": len(records), "matching_records": total}
+    if unread:
+        observations["unread_records"] = unread
     return {
         **result,
         "coverage_state": "data_returned",
         "evidence_envelope": evidence.evidence_present(
             **context,
-            coverage=_coverage(consulted=source),
+            coverage=_coverage(consulted=source, unavailable=source if unread else None),
             answer_readiness=evidence.SCOPED_ANSWER_ONLY,
-            observations={"returned_records": len(records), "matching_records": total},
+            observations=observations,
         ),
     }
 
@@ -99,23 +103,31 @@ def _pubmed(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
         base, "esearch.fcgi", raw_calls=calls, timeout=timeout,
         query={"db": "pubmed", "retmode": "json", "sort": "relevance", "retmax": str(limit), "term": query},
     )
-    search = found.get("esearchresult") if isinstance(found, dict) else None
-    if not isinstance(search, dict) or not isinstance(search.get("idlist"), list):
+    search = found.get("esearchresult") if _usable(found) else None
+    if not _usable(search) or not isinstance(search.get("idlist"), list):
         return None
-    pmids = [pmid for pmid in search["idlist"] if isinstance(pmid, str) and pmid.isdigit()]
+    total = _count(search.get("count"), search["idlist"], limit)
+    if total is None:
+        return None
+    pmids = list(dict.fromkeys(
+        pmid for pmid in search["idlist"]
+        if isinstance(pmid, str) and pmid.isascii() and pmid.isdigit() and not pmid.startswith("0")
+    ))
     if not pmids:
-        return _count(search.get("count")), []
+        return total, []
     summaries = fetch_json_with_trace(
         base, "esummary.fcgi", raw_calls=calls, timeout=timeout,
         query={"db": "pubmed", "retmode": "json", "id": ",".join(pmids)},
     )
-    by_pmid = summaries.get("result") if isinstance(summaries, dict) else None
-    if not isinstance(by_pmid, dict):
+    by_pmid = summaries.get("result") if _usable(summaries) else None
+    if not _usable(by_pmid):
         return None
     records = []
     for pmid in pmids:
         entry = by_pmid.get(pmid)
-        if not isinstance(entry, dict):
+        if not _usable(entry) or str(entry.get("uid", pmid)) != pmid:
+            continue
+        if not any(_text(entry.get(key)) for key in ("title", "fulljournalname", "source", "pubdate")):
             continue
         authors = [author.get("name") for author in _dicts(entry.get("authors")) if _text(author.get("name"))]
         records.append(_kept({
@@ -129,7 +141,7 @@ def _pubmed(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
             "doi": next((_text(item.get("value")) for item in _dicts(entry.get("articleids")) if item.get("idtype") == "doi"), None),
             "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
         }))
-    return _count(search.get("count")), records
+    return total, records
 
 
 def _trials(base: str, query: str, limit: int, calls: list[JsonObject], timeout: int) -> tuple[int, list[JsonObject]] | None:
@@ -137,10 +149,15 @@ def _trials(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
         base, "studies", raw_calls=calls, timeout=timeout,
         query={"query.term": query, "pageSize": str(limit), "countTotal": "true", "fields": _TRIAL_FIELDS},
     )
-    if not isinstance(found, dict) or not isinstance(found.get("studies"), list):
+    if not _usable(found) or not isinstance(found.get("studies"), list):
+        return None
+    total = _count(found.get("totalCount"), found["studies"], limit)
+    if total is None:
         return None
     records = []
     for study in _dicts(found["studies"]):
+        if not _usable(study):
+            continue
         protocol = study.get("protocolSection") if isinstance(study.get("protocolSection"), dict) else {}
         section = {name: value for name, value in protocol.items() if isinstance(value, dict)}
         trial_id = _text(section.get("identificationModule", {}).get("nctId"))
@@ -162,7 +179,7 @@ def _trials(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
             if isinstance(status.get("lastUpdatePostDateStruct"), dict) else None,
             "url": f"https://clinicaltrials.gov/study/{trial_id}",
         }))
-    return _count(found.get("totalCount")), records
+    return total, records
 
 
 def _labels(base: str, query: str, limit: int, calls: list[JsonObject], timeout: int) -> tuple[int, list[JsonObject]] | None:
@@ -171,10 +188,17 @@ def _labels(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
         query={"search": _all_terms(query), "limit": str(limit)},
         not_found_payload={"meta": {"results": {"total": 0}}, "results": []},  # openFDA answers no match with 404.
     )
-    if not isinstance(found, dict) or not isinstance(found.get("results"), list):
+    if not _usable(found) or not isinstance(found.get("results"), list):
+        return None
+    meta = found.get("meta") if isinstance(found.get("meta"), dict) else {}
+    counts = meta.get("results") if isinstance(meta.get("results"), dict) else {}
+    total = _count(counts.get("total"), found["results"], limit)
+    if total is None:
         return None
     records = []
     for label in _dicts(found["results"]):
+        if not _usable(label):
+            continue
         names = label.get("openfda") if isinstance(label.get("openfda"), dict) else {}
         set_id = _text(label.get("set_id"))
         if not set_id:
@@ -192,8 +216,7 @@ def _labels(base: str, query: str, limit: int, calls: list[JsonObject], timeout:
             "sections": sorted(name for name, value in label.items() if isinstance(value, list) and not name.endswith("_table")),
             "url": f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={set_id}",
         }))
-    meta = found.get("meta") if isinstance(found.get("meta"), dict) else {}
-    return _count((meta.get("results") or {}).get("total") if isinstance(meta.get("results"), dict) else None), records
+    return total, records
 
 
 def _all_terms(query: str) -> str:
@@ -218,11 +241,18 @@ def _all_terms(query: str) -> str:
 _FETCH = {"pubmed": _pubmed, "clinicaltrials_gov": _trials, "openfda_drug_label": _labels}
 
 
-def _count(value: object) -> int:
+def _usable(payload: object) -> bool:
+    return isinstance(payload, dict) and not any(
+        value for key, value in payload.items() if key.lower() in {"error", "errors", "errorlist"}
+    )
+
+
+def _count(value: object, page: list[Any], limit: int) -> int | None:
     try:
-        return max(0, int(str(value)))
+        total = int(str(value))
     except ValueError:
-        return 0
+        return None
+    return total if len(page) <= min(total, limit) else None
 
 
 def _text(value: object) -> str | None:
