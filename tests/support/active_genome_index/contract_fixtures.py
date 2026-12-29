@@ -147,7 +147,10 @@ class ActiveGenomeIndexContractFixtureMixin:
         return f"@contract/{mate}\n{sequence}\n+\n{'I' * len(sequence)}\n".encode("utf-8")
 
     def _write_reference_fasta(self, path: Path) -> Path:
-        path.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
+        bases = ["A"] * 1000
+        for locus in LOCUS_MODEL:
+            bases[locus["pos"] - 1] = locus["ref"]
+        path.write_text(">1\n" + "".join(bases) + "\n", encoding="utf-8")
         return path
 
     def _write_cram_source(self, path: Path) -> Path:
