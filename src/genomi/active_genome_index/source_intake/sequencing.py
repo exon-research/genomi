@@ -220,6 +220,7 @@ def parse_bam_source(
         "source": str(source_path),
         "source_format": fmt,
         "source_kind": detection.source_kind,
+        "source_member": detection.member_name,
         "sample_slug": sample_slug_from_source(source_path, source_format=fmt),
         "genome_build": effective_build,
         "bam_header_genome_build": inferred_build,

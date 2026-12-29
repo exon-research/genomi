@@ -14,7 +14,7 @@ from ...runtime.static_dependencies import _BUILD_REFERENCE_TOKENS, _BUILD_BY_CH
 from ..identity import source_content_sha256
 from .arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 from .detection import SourceDetection, detect_source
-from ..text_io import archive_member_names, open_genomic_binary, _member_is_junk
+from ..text_io import open_genomic_binary
 
 
 @dataclass(repr=False)
@@ -127,13 +127,6 @@ def plan(source, requested, *, prior_build=None, reanalysis=False):
         path = expand_user_path(entry["path"]).resolve(strict=True)
         det = detect_source(path)
         fmt = det.source_format
-        if det.member_name and fmt != "genome":
-            payloads = [
-                name for name in archive_member_names(path)
-                if not _member_is_junk(name) and not name.lower().endswith((".tbi", ".csi", ".bai", ".crai", ".md5"))
-            ]
-            if len(payloads) != (2 if fmt == "fastq" else 1):
-                raise ValueError("ambiguous_genome_archive")
         item = Member(path, det, source_content_sha256(path), entry.get("role", ""), entry.get("pair", ""))
         if fmt in ("vcf", "gvcf"):
             _inspect_vcf(item)

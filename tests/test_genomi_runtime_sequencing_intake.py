@@ -341,6 +341,7 @@ class GenomiRuntimeSequencingIntakeTests(GenomiRuntimeTestCase):
 
                 self.assertEqual(parsed["status"], "completed")
                 self.assertEqual(parsed["source_format"], "bam")
+                self.assertEqual(parsed["source_member"], "nested/sample.bam")
                 self.assertIn("materialize-bam-archive-member", [step["name"] for step in parsed["steps"]])
                 self.assertEqual(len(seen_bam_paths), 1)
                 self.assertNotEqual(seen_bam_paths[0], archive)

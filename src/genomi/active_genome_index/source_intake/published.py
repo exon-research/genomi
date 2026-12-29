@@ -87,7 +87,8 @@ def cached_single_build(source, detection, work_dir, *, build, limit, force, ref
     fmt = detection.source_format
     agi_id = sample_slug_from_source(source, source_format=fmt)
     run = context.load_registry().get("agis", {}).get(agi_id)
-    if not run or run.get("genome_build") != build or run.get("agi_source_format") != fmt:
+    if (not run or run.get("genome_build") != build or run.get("agi_source_format") != fmt
+            or run.get("agi_source_member") != detection.member_name):
         return None
     # A sequencing snapshot can identify the derived callset in its SQLite
     # identity. Verify both original containers and the ordered mate separately.
