@@ -15,6 +15,7 @@ import shlex
 import sqlite3
 import time
 import urllib.error
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
 from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
-from ..sqlite_support import connect_sqlite
+from ..sqlite_support import connect_readonly_sqlite, connect_sqlite
 from . import registry, tabix_range
 from .spec import Kind
 
@@ -44,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "diploid_gt"
+GENOTYPE_MODEL = "diploid_distinct_alternates"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -207,13 +208,12 @@ def materialize(
         score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
     )
     existing = _read_manifest(directory)
-    if directory.is_dir() and (
-        existing.get("variants_digest") != variants_digest or existing.get("genotype_model") != GENOTYPE_MODEL
-    ):
+    state = _cache_state(directory, existing, variants_digest)
+    if state == "installed":
+        return existing
+    if directory.is_dir() and state != "incomplete":
         _remove_cache(directory)
         existing = {}
-    if existing.get("complete") and _cache_state(directory, existing, variants_digest) == "installed":
-        return existing
     directory.mkdir(parents=True, exist_ok=True)
     base_manifest: JsonObject = {
         "library": CACHE_LIBRARY,
@@ -357,6 +357,8 @@ def _sample_ids(source: str, *, user_agent: str) -> list[str]:
 
 
 def _store_or_check_samples(connection: sqlite3.Connection, sample_ids: list[str], source: str) -> None:
+    if not sample_ids or not _unique_samples(sample_ids):
+        raise tabix_range.TabixRangeError("panel VCF requires a unique ID for every sample")
     stored = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
     if not stored:
         connection.executemany(
@@ -377,12 +379,12 @@ def _match_window(
     import numpy as np
 
     wanted_positions = {int(request.pos) for request in requests if request.pos is not None}
-    records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray]]] = {}
+    records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray | None]]] = {}
     for line in lines:
         if not line or line.startswith(b"#"):
             continue
         fields = line.split(b"\t", 9)
-        if len(fields) < 10 or fields[8].split(b":", 1)[0] != b"GT":
+        if len(fields) < 5:
             continue
         try:
             pos = int(fields[1])
@@ -390,12 +392,14 @@ def _match_window(
             continue
         if pos not in wanted_positions:
             continue
-        alts = [alt for alt in fields[4].decode("ascii", errors="replace").upper().split(",")]
+        alts = fields[4].decode("ascii", errors="replace").upper().split(",")
         if any(alt.startswith("<") or alt in {"", ".", "*"} for alt in alts):
             continue
-        dosages = _alt_dosages(fields[9], sample_count, len(alts))
-        if dosages is None:
-            continue
+        # Keep unusable literal rows. Silently dropping one can turn a
+        # sibling ALT into reference copies in a split multi-allelic site.
+        dosages = None
+        if len(fields) == 10 and fields[8].split(b":", 1)[0] == b"GT":
+            dosages = _alt_dosages(fields[9], sample_count, len(alts))
         records_by_pos.setdefault(pos, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
     rows: list[tuple[int, str, str | None, str | None, bytes | None]] = []
     for request in requests:
@@ -410,7 +414,7 @@ def _match_window(
 
 def _effect_dosage(
     request: VariantRequest,
-    records: list[tuple[str, list[str], np.ndarray]],
+    records: list[tuple[str, list[str], np.ndarray | None]],
 ) -> tuple[str, str, np.ndarray] | None:
     """Per-sample dosage of the score's effect allele, matched on the forward strand like the personal genome."""
 
@@ -418,21 +422,29 @@ def _effect_dosage(
 
     effect = request.effect_allele.upper()
     other = (request.other_allele or "").upper()
-    for ref, alts, dosages in records:
-        for alt_index, alt in enumerate(alts):
-            if alt == effect and (not other or other == ref):
-                row = dosages[alt_index]
-                return (ref, alt, row) if not np.any(row == MISSING_DOSAGE) else None
-    same_ref = [record for record in records if record[0] == effect]
-    if not same_ref or (other and not any(other in alts for _, alts, _ in same_ref)):
+    references = {
+        ref for ref, alts, _ in records
+        if (effect in alts and (not other or other == ref)) or (ref == effect and (not other or other in alts))
+    }
+    if len(references) != 1:
         return None
-    alt_total = np.zeros(same_ref[0][2].shape[1], dtype=np.int16)
-    for _, _, dosages in same_ref:
-        if np.any(dosages == MISSING_DOSAGE):
+    ref = references.pop()
+    by_alt: dict[str, np.ndarray] = {}
+    for record_ref, alts, dosages in records:
+        if record_ref != ref:
+            continue
+        if dosages is None or np.any(dosages == MISSING_DOSAGE) or ref in alts or len(set(alts)) != len(alts):
             return None
-        alt_total += dosages.sum(axis=0, dtype=np.int16)
-    row = np.clip(2 - alt_total, 0, 2)
-    return effect, other or same_ref[0][1][0], row
+        for alt, counts in zip(alts, dosages, strict=True):
+            if alt in by_alt and not np.array_equal(by_alt[alt], counts):
+                return None
+            by_alt[alt] = counts
+    total = np.sum(list(by_alt.values()), axis=0, dtype=np.int64)
+    if np.any(total > 2):
+        return None
+    if effect == ref:
+        return ref, other or min(by_alt), 2 - total
+    return ref, effect, by_alt[effect]
 
 
 def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.ndarray | None:
@@ -500,12 +512,57 @@ def _store(connection: sqlite3.Connection, rows: list[tuple[int, str, str | None
     )
 
 
+def _unique_samples(ids: list[str]) -> bool:
+    return len(set(ids)) == len(ids) and all(isinstance(value, str) and value.strip() not in {"", "."} for value in ids)
+
+
+def _valid_cache_rows(connection: sqlite3.Connection, manifest: JsonObject) -> bool:
+    """Validate every stored dosage before using or resuming a per-score panel."""
+    requested = manifest.get("requested_variant_count")
+    if not isinstance(requested, int) or not 0 <= requested <= VARIANT_LIMIT:
+        return False
+    samples = []
+    for index, sample_id in connection.execute("select sample_index, sample_id from samples order by sample_index"):
+        if index != len(samples):
+            return False
+        samples.append(sample_id)
+    if not _unique_samples(samples):
+        return False
+    counts: Counter[str] = Counter()
+    for index, state, blob in connection.execute("select variant_index, state, dosages from variants"):
+        if not 0 <= index < requested:
+            return False
+        if state == STATE_FOUND:
+            if not samples or not isinstance(blob, bytes) or len(blob) != len(samples):
+                return False
+            # Removing all diploid dosages must leave no missing codes or other bytes.
+            if blob.translate(None, b"\x00\x01\x02"):
+                return False
+        elif state not in {STATE_NOT_IN_PANEL, STATE_OUTSIDE_PANEL_SCOPE} or blob is not None:
+            return False
+        counts[state] += 1
+    if not manifest.get("complete"):
+        return True
+    return (
+        counts.total() == requested and len(samples) == manifest.get("sample_count")
+        and counts[STATE_FOUND] == manifest.get("found_variant_count")
+        and counts[STATE_NOT_IN_PANEL] == manifest.get("not_in_panel_variant_count")
+        and counts[STATE_OUTSIDE_PANEL_SCOPE] == manifest.get("outside_panel_scope_variant_count")
+    )
+
+
 def _cache_state(directory: Path, manifest_payload: JsonObject, variants_digest: str | None) -> str:
     if not manifest_payload or not (directory / GENOTYPES_DB_NAME).exists():
         return "not_installed"
     if manifest_payload.get("genotype_model") != GENOTYPE_MODEL:
         return "stale"
     if variants_digest is not None and manifest_payload.get("variants_digest") != variants_digest:
+        return "stale"
+    try:
+        with connect_readonly_sqlite(directory / GENOTYPES_DB_NAME) as connection:
+            if not _valid_cache_rows(connection, manifest_payload):
+                return "stale"
+    except sqlite3.DatabaseError:
         return "stale"
     if not manifest_payload.get("complete"):
         return "incomplete"

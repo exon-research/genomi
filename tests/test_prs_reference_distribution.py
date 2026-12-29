@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import math
 import unittest
 from pathlib import Path
@@ -7,10 +8,14 @@ from unittest import mock
 
 import numpy as np
 
+from genomi.active_genome_index.active_genome_index import create_active_genome_index
+from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.prs import reference_distribution
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 from genomi.runtime.libraries import reference_genotypes as panel_genotypes
+from genomi.runtime.liftover import chain_file_path, get_liftover
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.capabilities import prs_reference
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
@@ -72,6 +77,30 @@ class AncestryAdjustedPositionTests(unittest.TestCase):
     def test_percentile_stays_inside_the_open_interval_at_the_extremes(self) -> None:
         self.assertGreater(self._position(-100.0, -10.0)["percentile"], 0.0)
         self.assertLess(self._position(100.0, 10.0)["percentile"], 100.0)
+
+    def test_adjustment_preserves_exact_score_and_coordinate_ties(self) -> None:
+        # Thirty of forty samples match this person exactly. Only the ten
+        # remaining samples can contribute anything other than half a rank.
+        for seed in (1, 7, 13):
+            rng = np.random.default_rng(seed)
+            coordinates = rng.normal(size=(40, 2))
+            coordinates[:30] = coordinates[0]
+            scores = rng.integers(-10, 10, size=40)
+            scores[:30] = scores[0]
+            ranks = set()
+            for factor in (1.0, 0.1, 0.01):
+                with self.subTest(seed=seed, factor=factor):
+                    scaled = scores * factor
+                    scaled = np.ldexp(scaled, -np.frexp(np.max(np.abs(scaled)))[1])
+                    position = reference_distribution.ancestry_adjusted_position(
+                        person_score=float(scaled[0]), person_coordinates=coordinates[0],
+                        reference_scores=scaled, reference_coordinates=coordinates,
+                    )
+                    percentile = position["percentile"]
+                    self.assertGreaterEqual(percentile, 100 * 15.5 / 41)
+                    self.assertLessEqual(percentile, 100 * 25.5 / 41)
+                    ranks.add(percentile)
+            self.assertEqual(len(ranks), 1)
 
     def test_reference_scores_without_variation_give_no_position(self) -> None:
         position = reference_distribution.ancestry_adjusted_position(
@@ -428,6 +457,75 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(reference["reference_panel"]["sample_count"], 120)
         self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
 
+    def test_panel_components_and_rows_align_by_name(self) -> None:
+        reference = self._ready()["score_result"]["reference_distribution"]
+        projection = call_operation("ancestry.project_pca", {})
+        paths = reference_panels.panel_paths()
+        for table in ("pca_loadings", "reference_scores"):
+            with self.subTest(table=table):
+                path = paths[table]
+                lines = path.read_text().splitlines()
+                columns = []
+                for line in [lines[0], *reversed(lines[1:])]:
+                    row = line.split("\t")
+                    columns.append("\t".join([*row[:-2], row[-1], row[-2]]))
+                path.write_text("\n".join(columns) + "\n")
+                current = call_operation("ancestry.project_pca", {})
+                self.assertEqual(current["pca_projection"], projection["pca_projection"])
+                self.assertEqual(self._calculate()["score_result"]["reference_distribution"], reference)
+                path.write_text("\n".join(lines) + "\n")
+
+    def test_truncated_marker_table_requires_repair_and_preserves_raw_score(self) -> None:
+        baseline = self._ready()["score_result"]
+        path = reference_panels.panel_paths()["markers"]
+        path.write_text("\n".join(path.read_text().splitlines()[:3]) + "\n")
+        result = self._calculate()
+        score = result["score_result"]
+        self.assertEqual(score["raw_weighted_score"], baseline["raw_weighted_score"])
+        reference = score["reference_distribution"]
+        self.assertEqual(reference["status"], "ancestry_placement_unavailable")
+        self.assertEqual(reference["ancestry_placement"]["status"], "invalid_reference_panel")
+        self.assertNotIn("percentile", reference)
+        self.assertEqual(result["next_actions"][0]["library"], "ancestry-1000g-30x-grch38")
+        self.assertIn("--force", result["next_actions"][0]["install_command"])
+        self.assertEqual(result["next_actions"][1]["operation"], "prs.calculate_score")
+
+    def test_damaged_reference_cache_requires_reimport_before_comparison(self) -> None:
+        baseline = self._ready()["score_result"]
+        directory = panel_genotypes.cache_dir(PGS_ID, "GRCh38")
+        database = directory / panel_genotypes.GENOTYPES_DB_NAME
+        saved = database.read_bytes()
+        dosage = "update variants set dosages=? where variant_index=0"
+        for name, query, params in (
+            ("missing code", dosage, (bytes([255]) + bytes(119),)),
+            ("out of range", dosage, (bytes(119) + b"\x03",)),
+            ("short", dosage, (bytes(119),)),
+            ("long", dosage, (bytes(121),)),
+            ("null", dosage, (None,)),
+            ("missing variant", "delete from variants where variant_index=0", ()),
+            ("missing sample", "delete from samples where sample_index=0", ()),
+            ("duplicate sample", "update samples set sample_id=? where sample_index=0", (self.world.sample_ids[1],)),
+        ):
+            with self.subTest(name=name):
+                database.write_bytes(saved)
+                with connect_sqlite(database) as db:
+                    db.execute(query, params)
+                result = self._calculate()
+                score = result["score_result"]
+                self.assertEqual(score["raw_weighted_score"], baseline["raw_weighted_score"])
+                reference = score["reference_distribution"]
+                self.assertEqual(reference["status"], "requires_reference_genotypes")
+                self.assertEqual(reference["missing_library"]["status"], "stale")
+                self.assertNotIn("percentile", reference)
+                with self.assertRaises(ValueError):
+                    panel_genotypes.load_dosages(score_id=PGS_ID, genome_build="GRCh38", variant_indexes=[0])
+                action = result["next_actions"][0]
+                self.assertEqual(action["operation"], "prs.import_reference_genotypes")
+                self.assertEqual(call_operation(action["operation"], action["params"])["status"], "completed")
+                repaired = self._calculate()["score_result"]["reference_distribution"]
+                self.assertEqual(repaired["percentile"], baseline["reference_distribution"]["percentile"])
+                self.assertEqual(repaired["nearest_reference_group"], baseline["reference_distribution"]["nearest_reference_group"])
+
     def test_missing_reference_genotypes_ask_before_any_percentile(self) -> None:
         self.world.install_ancestry_panel()
         self._use_person()
@@ -508,6 +606,48 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
                 self.assertEqual(result["evidence_envelope"]["guidance"], [
                     "prs_raw_score_only:do_not_state_percentile_or_risk"
                 ])
+
+    def test_out_of_scope_terms_do_not_prompt_for_an_ancestry_panel(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("incompatible.vcf", genotype_overrides={("1", 100): "1", ("3", 1000): "1"})
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                if installed:
+                    self.world.install_ancestry_panel()
+                result = self._calculate()
+                status = result["score_result"]["reference_distribution"]["status"]
+                self.assertEqual(status, "outside_diploid_autosomal_scope")
+                self.assertNotIn("ask_user", result)
+
+    def test_compared_term_must_remain_autosomal_on_the_sample_build(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.world.install_ancestry_panel(genome_build="GRCh37")
+        self.addCleanup(get_liftover.cache_clear)
+        path = chain_file_path("38", "37")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(
+            b"chain 10 chr1 100000 + 0 100 chrX 100000 + 0 100 1\n100\n\n"
+            b"chain 10 chr1 100000 + 100 100000 chr1 100000 + 100 100000 2\n99900\n\n"
+            b"chain 10 chr2 100000 + 0 100000 chr2 100000 + 0 100000 3\n100000\n\n"
+        ))
+        rows = self.world.write_person_vcf("person.vcf").read_text().splitlines()
+        site = next(line for line in rows if line.startswith("1\t100\t"))
+        rows.remove(site)
+        for index, genotype in enumerate(("0/1", "1", "1/1/1")):
+            with self.subTest(genotype=genotype):
+                vcf = self.world.directory / f"mapped-{index}.vcf"
+                moved = "X" + site[1:].rsplit("\t", 1)[0] + "\t" + genotype
+                vcf.write_text("\n".join([*rows, moved]) + "\n")
+                create_active_genome_index(vcf, parallel_workers=1, reuse_existing=False)
+                self._select_approved_agi(vcf, genome_build="GRCh37")
+                result = self._calculate(genome_build="GRCh37", skip_ambiguous_palindromic=False)
+                score = result["score_result"]
+                self.assertAlmostEqual(score["raw_weighted_score"], 1.45 + 0.5 * genotype.count("1"))
+                reference = score["reference_distribution"]
+                self.assertEqual(reference["status"], "outside_diploid_autosomal_scope")
+                self.assertEqual(reference["non_autosomal_term_count"], 1)
+                self.assertNotIn("percentile", reference)
+                self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
 
     def test_incompatible_ancestry_ploidy_blocks_projection_and_adjustment(self):
         self.world.install_ancestry_panel()

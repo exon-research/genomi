@@ -13,7 +13,7 @@ clinical category.
 from __future__ import annotations
 
 from itertools import chain
-from math import frexp, fsum, isfinite, ldexp, sqrt
+from math import frexp, fsum, isfinite, ldexp
 from typing import Any
 
 import numpy as np
@@ -61,16 +61,6 @@ def build_reference_distribution(
         # The coefficient mass of omitted terms is unknown. A panel matched
         # only to imported rows cannot establish coverage of this score.
         return {"status": "incomplete_scoring_file"}
-    non_diploid = sum(
-        term["ploidy"] != 2 and str(term["chrom"]).removeprefix("chr") in panel_genotypes.PANEL_CONTIGS
-        for term in matched
-    )
-    if non_diploid:
-        return {
-            "status": "outside_diploid_autosomal_scope",
-            "coverage_state": "out_of_scope_for_input",
-            "non_diploid_term_count": non_diploid,
-        }
     score_id = str(score_manifest.get("pgs_id") or "")
     score_build = str(score_manifest.get("genome_build") or genome_build)
     # A gVCF explicitly selects these intervals on the basis of a reference
@@ -117,24 +107,6 @@ def build_reference_distribution(
             "missing_library": request["missing_library"],
             "ask_user": request["ask_user"],
         }
-    placement = ancestry_pca.place_sample_among_reference(agi_reader, genome_build=genome_build)
-    if placement["status"] == "panel_not_installed":
-        library = str(placement["reference_panel"]["library"])
-        request = library_manager.missing_request(
-            library,
-            intent="placing the genome among 1000 Genomes reference samples so the polygenic score can be adjusted for ancestry",
-            operation="prs.calculate_score",
-            genome_build=genome_build,
-        )
-        return {
-            "status": "requires_library_install",
-            "missing_library": request["missing_library"],
-            "ask_user": request["ask_user"],
-        }
-    ancestry_placement = _ancestry_placement_summary(placement)
-    if placement["status"] != "completed":
-        return {"status": "ancestry_placement_unavailable", "ancestry_placement": ancestry_placement}
-
     # A reference call outside the comparison does not establish coverage
     # inside it. Include the unresolved sample rows in this lookup too. A
     # policy exclusion or a failed coordinate transfer precedes observation
@@ -152,6 +124,17 @@ def build_reference_distribution(
         variant_indexes=[int(item["variant_index"]) for item in chain(matched, unknown)],
     )
     compared = [item for item in matched if int(item["variant_index"]) in cached["dosages"]]
+    # The panel and the sample can map a score term to different contigs.
+    # Check sample coordinates and ploidy on the exact set being compared.
+    non_diploid = sum(term["ploidy"] != 2 for term in compared)
+    non_autosomal = sum(str(term["chrom"]).removeprefix("chr") not in panel_genotypes.PANEL_CONTIGS for term in compared)
+    if non_diploid or non_autosomal:
+        return {
+            "status": "outside_diploid_autosomal_scope",
+            "coverage_state": "out_of_scope_for_input",
+            "non_diploid_term_count": non_diploid,
+            "non_autosomal_term_count": non_autosomal,
+        }
     unobserved = sum(int(term["variant_index"]) in cached["dosages"] for term in unknown)
     if unobserved:
         return {
@@ -178,6 +161,24 @@ def build_reference_distribution(
             "minimum_compared_variant_count": min_compared_variants,
             "reference_panel": reference_panel,
         }
+
+    placement = ancestry_pca.place_sample_among_reference(agi_reader, genome_build=genome_build)
+    if placement["status"] == "panel_not_installed":
+        library = str(placement["reference_panel"]["library"])
+        request = library_manager.missing_request(
+            library,
+            intent="placing the genome among 1000 Genomes reference samples so the polygenic score can be adjusted for ancestry",
+            operation="prs.calculate_score",
+            genome_build=genome_build,
+        )
+        return {
+            "status": "requires_library_install",
+            "missing_library": request["missing_library"],
+            "ask_user": request["ask_user"],
+        }
+    ancestry_placement = _ancestry_placement_summary(placement)
+    if placement["status"] != "completed":
+        return {"status": "ancestry_placement_unavailable", "ancestry_placement": ancestry_placement}
 
     reference = _labelled_reference_samples(cached["samples"], placement["reference_samples"])
     # At least one principal component is required for ancestry adjustment.
@@ -287,21 +288,24 @@ def ancestry_adjusted_position(
 
     sample_count = int(reference_scores.shape[0])
     component_count = max(1, min(reference_coordinates.shape[1], sample_count // policy.SAMPLES_PER_COMPONENT.value()))
-    design = np.column_stack([np.ones(sample_count), reference_coordinates[:, :component_count]])
-    person_row = np.concatenate([[1.0], person_coordinates[:component_count]])
+    # Fit only the reference rows. Predict all rows with the same reduction,
+    # including the person, so identical inputs remain tied after adjustment.
+    coordinates = np.vstack((reference_coordinates[:, :component_count], person_coordinates[:component_count]))
+    rows = np.column_stack((np.ones(sample_count + 1), coordinates))
+    design = rows[:-1]
     mean_coefficients, *_ = np.linalg.lstsq(design, reference_scores, rcond=None)
-    residuals = reference_scores - design @ mean_coefficients
-    overall_variance = float(np.mean(residuals**2))
+    residuals = np.append(reference_scores, person_score) - np.sum(rows * mean_coefficients, axis=1)
+    squared_reference_residuals = residuals[:-1] ** 2
+    overall_variance = float(np.mean(squared_reference_residuals))
     if not np.isfinite(overall_variance) or overall_variance <= 1e-18 * max(1.0, float(np.mean(reference_scores**2))):
         return None
-    variance_coefficients = _fit_log_variance(design, residuals**2, overall_variance)
-    reference_variance = np.exp(np.clip(design @ variance_coefficients, -50.0, 50.0))
-    person_variance = float(np.exp(np.clip(person_row @ variance_coefficients, -50.0, 50.0)))
-    reference_z = residuals / np.sqrt(reference_variance)
-    person_z = (person_score - float(person_row @ mean_coefficients)) / sqrt(person_variance)
+    variance_coefficients = _fit_log_variance(design, squared_reference_residuals, overall_variance)
+    variance = np.exp(np.clip(np.sum(rows * variance_coefficients, axis=1), -50.0, 50.0))
+    adjusted = residuals / np.sqrt(variance)
+    person_z = float(adjusted[-1])
     return {
         "z_score": person_z,
-        "percentile": _rank_percentile(person_z, reference_z),
+        "percentile": _rank_percentile(person_z, adjusted[:-1]),
         "principal_component_count": component_count,
     }
 
@@ -498,6 +502,7 @@ def _ancestry_placement_summary(placement: JsonObject) -> JsonObject:
         "status": placement.get("status"),
         "reference_panel": panel.get("panel_id"),
         "library": panel.get("library"),
+        **({"install_command": sample_qc["install_command"]} if sample_qc.get("install_command") else {}),
         "usable_marker_fraction": sample_qc.get("overlap_fraction"),
         "marker_overlap_quality": sample_qc.get("marker_overlap_quality"),
     }

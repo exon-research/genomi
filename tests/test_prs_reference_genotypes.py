@@ -106,6 +106,58 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         self.assertEqual(result["reference_genotypes"]["found_variant_count"], 3)
         self.assertEqual(set(self._cached_dosages()["dosages"]), {5, 6, 7})
 
+    def _replace_sites(self, replacements: dict[int, list[tuple[str, list[str]]]]) -> None:
+        panel = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{panel}.gz", "rt") as handle:
+            lines = handle.read().splitlines()
+        with panel.open("w") as out:
+            for line in lines:
+                fields = line.split("\t")
+                if line.startswith("#") or int(fields[1]) not in replacements:
+                    out.write(line + "\n")
+                    continue
+                for alt, genotypes in replacements[int(fields[1])]:
+                    fields[4] = alt
+                    fields[9:] = genotypes
+                    out.write("\t".join(fields) + "\n")
+        pysam.tabix_index(str(panel), preset="vcf", force=True)
+
+    def test_reference_split_rows_must_agree_and_fit_two_copies(self) -> None:
+        count = len(self.world.samples)
+        heterozygotes = ["1|0"] * count
+        conflict = ["1|1", *heterozygotes[1:]]
+        self._replace_sites({
+            100: [("C", heterozygotes), ("C", conflict)],
+            200: [("T", heterozygotes), ("A", ["1", *heterozygotes[1:]])],
+            400: [("T", heterozygotes), ("T", heterozygotes)],
+            20000: [("A", heterozygotes), ("C", conflict)],
+        })
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        doses = self._cached_dosages()["dosages"]
+        self.assertEqual(set(doses), {2, 3, 5, 6, 7})
+        np.testing.assert_array_equal(doses[3], np.ones(count))
+
+    def test_reference_complement_counts_each_distinct_alternate_once(self) -> None:
+        first = ["1|0", "1|0", "0|0"] * (len(self.world.samples) // 3)
+        second = ["0|1", "0|0", "0|0"] * (len(self.world.samples) // 3)
+        self._replace_sites({200: [("T", first), ("A", second), ("T", first)]})
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        doses = self._cached_dosages()["dosages"]
+        np.testing.assert_array_equal(doses[1], [0, 1, 2] * (len(self.world.samples) // 3))
+
+    def test_duplicate_panel_sample_labels_block_import(self) -> None:
+        path = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{path}.gz", "rt") as handle:
+            text = handle.read()
+        path.write_text(text.replace(self.world.sample_ids[1], self.world.sample_ids[0]))
+        pysam.tabix_index(str(path), preset="vcf", force=True)
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertIn("sample", result["source_status"]["error"])
+        self.assertEqual(result["progress"]["stored_variant_count"], 1)
+        self.world.write_reference_panel_files()
+        self.assertEqual(call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})["status"], "completed")
+
     def test_unverified_reference_ploidy_requires_a_fresh_import(self):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         manifest = panel_genotypes.cache_dir(PGS_ID, "GRCh38") / panel_genotypes.MANIFEST_NAME

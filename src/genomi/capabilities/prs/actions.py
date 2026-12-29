@@ -144,11 +144,22 @@ def after_calculation(
             }
         )
     elif reference_status == "ancestry_placement_unavailable":
-        actions.append({
-            "action": "check_ancestry_marker_overlap",
-            "operation": "ancestry.check_sample_overlap",
-            "params": ancestry_policy.overlap_params(agi_id, sample_qc["genome_build"]),
-        })
+        placement = reference["ancestry_placement"]
+        if placement.get("install_command"):
+            actions.append({
+                "action": "install_library",
+                "library": placement["library"],
+                "install_command": placement["install_command"],
+            })
+            actions.append(_retry_calculation(
+                agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, with_sequence=False,
+            ))
+        else:
+            actions.append({
+                "action": "check_ancestry_marker_overlap",
+                "operation": "ancestry.check_sample_overlap",
+                "params": ancestry_policy.overlap_params(agi_id, sample_qc["genome_build"]),
+            })
     if reference_status in {"requires_reference_genotypes", "requires_library_install"}:
         actions.append(_retry_calculation(
             agi_id, collected, skip_ambiguous_palindromic=skip_ambiguous_palindromic, with_sequence=False,
