@@ -226,12 +226,6 @@ def _open_text_source(source_path: Path, *, member_name: str | None = None) -> I
             # binary context manager already owns.
             text.detach()
 
-def _effective_array_build(requested: str, declared: str | None) -> str:
-    normalized = (requested or "auto").strip()
-    if normalized.lower() == "auto":
-        return declared or "GRCh37"
-    return normalized
-
 
 def _clean_array_chrom(value: str) -> str:
     chrom = value.strip()

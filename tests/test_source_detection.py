@@ -11,7 +11,6 @@ import zipfile
 from pathlib import Path
 
 from genomi.active_genome_index.source_intake import detect_source
-from genomi.active_genome_index.text_io import _effective_array_build
 
 _ANCESTRY_TXT = (
     "#AncestryDNA raw data download\n"
@@ -335,18 +334,13 @@ class ArrayReferenceBuildTests(unittest.TestCase):
             self.assertEqual(detection.source_format, "23andme")
             self.assertIsNone(detection.reference_build)
 
-    def test_ftdna_export_can_never_declare_a_build(self) -> None:
+    def test_ftdna_without_declaration_or_filename_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ftdna.csv"
             path.write_text(_FTDNA_CSV, encoding="utf-8")
             detection = detect_source(path)
             self.assertEqual(detection.source_format, "ftdna")
             self.assertIsNone(detection.reference_build)
-
-    def test_intake_still_resolves_an_undeclared_build_to_grch37(self) -> None:
-        self.assertEqual(_effective_array_build("auto", None), "GRCh37")
-        self.assertEqual(_effective_array_build("auto", "GRCh37"), "GRCh37")
-        self.assertEqual(_effective_array_build("GRCh38", None), "GRCh38")
 
 
 if __name__ == "__main__":

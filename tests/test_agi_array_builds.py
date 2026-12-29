@@ -66,6 +66,14 @@ def test_no_override_can_relabel_unsupported_or_conflicting_coordinates(tmp_path
     assert not context.load_registry().get("agis")
 
 
+@pytest.mark.parametrize("label", ["GRCh38.p14", "hg18", "hg38", "genome_build=39", "T2T-CHM13", "b38"])
+def test_unsupported_build_spellings_cannot_fall_back_to_grch37(tmp_path, label):
+    path = tmp_path / "sample"
+    path.write_text(f"# Reference: {label}\n" + _EXPORTS["23andme"])
+    with pytest.raises(OperationError, match="unsupported_array_genome_build"):
+        _parse(path)
+
+
 def test_requested_build_cannot_change_array_coordinates(tmp_path):
     path = tmp_path / "sample"
     path.write_text(_EXPORTS["23andme"])

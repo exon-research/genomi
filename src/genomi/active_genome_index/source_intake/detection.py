@@ -64,12 +64,14 @@ class _Probe:
 
     head: bytes
     lines: list[str]
+    filenames: tuple[str, ...]
 
 
 def _probe(source_path: Path, member_name: str | None) -> _Probe:
     with open_genomic_binary(source_path, member_name=member_name) as binary:
         head = binary.read(_PROBE_BYTES)
-    return _Probe(head=head, lines=head.decode("utf-8", "replace").splitlines())
+    names = (source_path.name, Path(member_name).name) if member_name else (source_path.name,)
+    return _Probe(head=head, lines=head.decode("utf-8-sig", "replace").splitlines(), filenames=names)
 
 
 def detect_source(source: str | Path) -> SourceDetection:
@@ -311,13 +313,12 @@ class _ArraySignature:
     delimiter: str
     header: tuple[str, ...]
     vendor_tokens: tuple[str, ...] = ()
-    forbid_comments: bool = False
     header_in_comments: bool = False
     accept_rs_data_row: bool = False
 
 
 # Order matters: providers that share a column header are disambiguated by a
-# required vendor token in the comment block (or by its absence, for FTDNA).
+# required vendor token before trying the unbranded Family Finder CSV shape.
 _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
     _ArraySignature(
         "23andme", None, "\t", ("rsid", "chromosome", "position", "genotype"),
@@ -339,15 +340,14 @@ _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
         "myheritage", "myheritage", ",", ("RSID", "CHROMOSOME", "POSITION", "RESULT"),
         vendor_tokens=("myheritage",),
     ),
-    # FamilyTreeDNA Family Finder shares MyHeritage's CSV header but ships no
-    # comment block — the absence of comments is its distinguishing signal.
     _ArraySignature(
         "ftdna", "ftdna", ",", ("RSID", "CHROMOSOME", "POSITION", "RESULT"),
-        forbid_comments=True,
     ),
 )
 
-_BUILD37_TOKENS = ("build 37", "build37", "grch37", "reference build 37", "annotation release 104")
+_BUILD_NUMBER = re.compile(r"(?<![a-z0-9])(?:build|assembly|grch|ncbi)\s*[:=_-]?\s*([0-9]+)", re.I)
+_UCSC_BUILD = re.compile(r"\bhg\s*([0-9]+)\b", re.I)
+_FAMILY_FINDER_BUILD = re.compile(r"(?:^|[_-])autosomal[_-]o([0-9]+)(?:[-_.]|$)", re.I)
 
 
 def _split_columns(text: str, delimiter: str) -> list[str]:
@@ -382,28 +382,25 @@ def _scan_array(lines: list[str], delimiter: str) -> tuple[list[str], list[str] 
     return comments, header, first_data
 
 
-def _array_reference_build(comments: list[str]) -> str | None:
-    """Return the build the export declares, or ``None`` when it declares none.
-
-    Consumer arrays are GRCh37 in practice and the intake pipeline still assumes
-    exactly that: ``_effective_array_build`` resolves an undeclared build to
-    GRCh37. What changes here is where the assumption lives. Returned as a
-    detection result, "GRCh37" cannot be told apart from a build that was
-    actually read out of the header — and one array format can never declare
-    one, since FamilyTreeDNA exports are recognised by having no comment block
-    at all. Detection reports what the file says; the fallback stays in the one
-    place that has to pick a build in order to do coordinate work.
-    """
-    joined = "\n".join(comments).lower()
-    if any(token in joined for token in _BUILD37_TOKENS):
-        return "GRCh37"
-    return None
+def _array_reference_build(comments: list[str], filenames: tuple[str, ...]) -> str | None:
+    header = "\n".join(comments)
+    builds = {"GRCh" + number for number in _BUILD_NUMBER.findall(header)}
+    builds.update("GRCh" + number for number in re.findall(r"\bb(3[678])\b", header, re.I))
+    for number in _UCSC_BUILD.findall(header):
+        builds.add({"18": "GRCh36", "19": "GRCh37", "38": "GRCh38"}.get(number, "hg" + number))
+    if re.search(r"\bannotation release 104\b", header, re.I):
+        builds.add("GRCh37")
+    if re.search(r"\b(?:T2T|CHM13)\b", header, re.I):
+        builds.add("T2T")
+    for name in filenames:
+        builds.update("GRCh" + number for number in _FAMILY_FINDER_BUILD.findall(name))
+    if len(builds) > 1:
+        raise ValueError("conflicting_genome_build")
+    return next(iter(builds), None)
 
 
 def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
     comments, header, _first_data = _scan_array(probe.lines, sig.delimiter)
-    if sig.forbid_comments and comments:
-        return None
     if sig.vendor_tokens:
         joined = "\n".join(comments).lower()
         if not any(token in joined for token in sig.vendor_tokens):
@@ -418,10 +415,16 @@ def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
     if not header_ok:
         return None
 
+    family_finder = sig.source_format == "ftdna"
+    declared = _array_reference_build(comments, probe.filenames if family_finder else ())
+    if family_finder and comments and not declared and not any(
+        re.search(r"family\s*tree\s*dna|family finder|ftdna", comment, re.I) for comment in comments
+    ):
+        return None
     return SourceDetection(
         source_format=sig.source_format,
         source_kind="consumer_genotype_array",
-        reference_build=_array_reference_build(comments),
+        reference_build=declared,
         provider=sig.provider,
     )
 
