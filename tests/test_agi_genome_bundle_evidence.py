@@ -314,3 +314,10 @@ def test_archive_manifest_build_beyond_probe_limit_cannot_be_overridden_in_group
     assert mismatch.value.details["reason"] == "genome_build_mismatch"
     assert not context.load_registry().get("agis")
     assert _parse(_source(archive, True))["genome_build"] == "GRCh38"
+
+def test_a_bundle_still_needs_verified_rows_if_the_source_kind_is_missing(tmp_path):
+    result = parse_source(_bundle(tmp_path))
+    path = Path(result["outputs"]["agi_path"])
+    with connect_existing(path) as db:
+        db.execute("delete from metadata where key in ('source_kind', 'bundle_row_version')")
+    assert active_genome_index_readiness(path)["status"] == "needs_reparse"
