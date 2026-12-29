@@ -271,6 +271,58 @@ class GenotypeIntegrityTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                             self.assertFalse(site["reference_call_supported"])
                             self.assertIsNone(site["alt_allele_count"])
 
+    def test_supplied_reference_cannot_hide_conflicting_blocks_at_an_interior_site(self):
+        with self.path.open("a") as handle:
+            for pos, pairs in [
+                (2000, [("A", "0/0"), ("C", "0/0")]),
+                (2100, [("C", "0/0"), ("A", "0/0")]),
+                (2200, [("A", "0/0"), ("A", "0")]),
+                (2300, [("A", "0/0"), ("A", "0|0")]),
+            ]:
+                for ref, gt in pairs:
+                    handle.write(f"chr8\t{pos}\t.\t{ref}\t<NON_REF>\t.\tPASS\tEND={pos+15}\tGT:DP:GQ\t{gt}:33:65\n")
+        reader = self.parse()
+        self.path.unlink()
+        for ref in ("A", "AA"):
+            terms = [
+                dict(score(p, "G"), reference_allele=ref, other_allele=ref)
+                for p in (2005, 2105, 2205, 2305)
+            ]
+            for term, dose in zip(terms, reader.dosage_for_variants(terms), strict=True):
+                with self.subTest(pos=term["pos"], ref=ref):
+                    self.assertEqual(reader.dosage_for_variants([term]), [dose])
+                    if term["pos"] == 2305:
+                        self.assertEqual(dose["effect_allele_dosage"], 0)
+                    else:
+                        self.assertEqual(dose["status"], "excluded")
+                        self.assertEqual(dose["reason"], "conflicting_genotype_calls")
+
+    def test_fasta_needs_one_matching_contig_even_after_all_bases_were_read(self):
+        with self.path.open("a") as handle:
+            handle.write("chr8\t2000\t.\tA\t<NON_REF>\t.\tPASS\tEND=2010\tGT:DP:GQ\t0/0:33:65\n")
+        reader = self.parse()
+        self.path.unlink()
+        for first, last in [("8", "chr8"), ("chr8", "8"), ("8", "8"), ("8", "9")]:
+            fasta = self.genomi_home / f"{first}-{last}.fa"
+            data = ""
+            rows = []
+            for name, base in [(first, "A"), ("7", "C"), (last, "C")]:
+                data += f">{name} description\n"
+                rows.append(f"{name}\t2010\t{len(data)}\t2010\t2011\n")
+                data += base * 2010 + "\n"
+            fasta.write_text(data)
+            for indexed in (False, True):
+                if indexed:
+                    fasta.with_suffix(".fa.fai").write_text("".join(rows))
+                for pos in (2000, 2005):
+                    with self.subTest(first=first, last=last, indexed=indexed, pos=pos):
+                        point = reader.resolve_locus_genotype("8", pos, "A", "G", reference_fasta=fasta)
+                        site = point["site_observation"]
+                        self.assertEqual(site["reference_call_supported"], last == "9")
+                        if last != "9":
+                            self.assertEqual(site["site_status"], "reference_block_unresolved")
+                            self.assertIsNone(site["alt_allele_count"])
+
     def test_dosage_withholds_filtered_contradictory_and_spanning_calls(self):
         with self.path.open("a") as handle:
             handle.write(
