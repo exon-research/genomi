@@ -106,8 +106,9 @@ def cached_single_build(source, detection, work_dir, *, build, limit, force, ref
         readiness = _active_genome_index_readiness_from_connection(db)
         if fmt in ("fastq", "bam", "cram") and limit is None:
             from .. import genome_tracks
+            from .projection import compatible_alignment
             reports = genome_tracks.summaries(db)
-            if not reports or reports[0]["state"] != "observed":
+            if len(reports) != 1 or not compatible_alignment(reports[0]):
                 return None
         if fmt == "fastq" and limit is None:
             from ..read_capture import summaries

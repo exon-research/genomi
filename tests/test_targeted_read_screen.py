@@ -3,10 +3,10 @@ import gzip
 from pathlib import Path
 import random
 import shutil
-import unittest
 
 import pysam
 
+from genomi.active_genome_index.source_intake import projection
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation, OperationError
 from genomi.runtime.job_context import operation_context_fingerprint
@@ -57,6 +57,14 @@ class TargetedScreenTests(RareVariantTestCase):
             with gzip.open(path, "wt") as out:
                 for i, read in enumerate(reads):
                     out.write(f"@read{i}/{mate}\n{read}\n+\n{'I'*len(read)}\n")
+
+    def _assert_unavailable_projection(self, parsed):
+        receipt = parsed["preservation"]
+        reads, = [r for r in receipt["input_scope"] if r["format"] == "fastq"]
+        self.assertIn(reads["genome_track"], {"missing_projection_engine", "missing_aligner"})
+        self.assertEqual(reads["genome_track"], projection.method())
+        self.assertIn("inspect_reads", receipt["offline_operations"])
+        self.assertNotIn("query_retained_position_counts", receipt["offline_operations"])
 
     def test_block_minimum_projection_keeps_screen_intact(self):
         baseline = call_operation(SCREEN, {})
@@ -128,7 +136,7 @@ class TargetedScreenTests(RareVariantTestCase):
         params = {k: row[k] for k in ("chrom", "pos", "ref", "alt")}
         support = call_operation("active_genome_index.classify_genotype_support", params)
         self.assertEqual(support["read_panels"][0]["alleles"][0]["reference_pairs"], 12)
-        if shutil.which("minimap2"):
+        if projection.method() == "minimap2_sr":
             # The short fragments may not produce usable alignments.
             # Regardless, their conflicting votes must keep the gap open.
             assessment = row["retained_assessment"]
@@ -136,6 +144,10 @@ class TargetedScreenTests(RareVariantTestCase):
             self.assertEqual(support["retained_assessment"]["state"], assessment["state"])
             gene = next(g for g in current["genes"] if g["gene"] == "GLA")
             self.assertEqual(gene["technical_assessment"]["not_assessed_variant_count"], 1)
+        else:
+            self._assert_unavailable_projection(result)
+            self.assertNotIn("retained_assessment", row)
+            self.assertNotIn("retained_assessment", support)
         from genomi.runtime import context
         from genomi.active_genome_index.migration import agi_migration_needed
         from genomi.active_genome_index._agi_schema import SCHEMA_VERSION
@@ -153,7 +165,6 @@ class TargetedScreenTests(RareVariantTestCase):
             self.assertEqual(backed["rows"], report["rows"])
             self.assertEqual(backed["agi_snapshot_id"], restored["agi_snapshot_id"])
 
-    @unittest.skipUnless(shutil.which("minimap2"), "native FASTQ aligner")
     def test_haploid_reference_and_nearby_variant_after_originals_retired(self):
         from genomi.active_genome_index.paired_windows import reverse
         from genomi.active_genome_index.reader import ActiveGenomeIndexNeed, open_reader
@@ -216,6 +227,13 @@ class TargetedScreenTests(RareVariantTestCase):
         self.assertEqual(gene["not_assessed_reasons"], {"limited_reference_block_depth": 4})
         rows = report["read_review"]["rows"]
         self.assertEqual([(r["pos"], r["reference_pairs"]) for r in rows], [(a[1], 16) for a in targets])
+        if projection.method() != "minimap2_sr":
+            self._assert_unavailable_projection(parsed)
+            for allele in targets:
+                self.assertEqual(agi_reader.position_evidence(*allele[:2]), [])
+            self.assertEqual(agi_reader.retained_assessments(targets), {})
+            self.assertFalse(any("retained_assessment" in row for row in rows))
+            return
         for allele in targets:
             panel, = agi_reader.position_evidence(*allele[:2])
             point, = panel["observations"]
@@ -452,8 +470,12 @@ class TargetedScreenTests(RareVariantTestCase):
             self.assertTrue(observed["truncated"])
             self.assertEqual(observed["panel"]["repeat"], panel["repeat"])
             review = observed["repeat_review"]
-            self.assertEqual(review["state"], "candidate_pair", review)
-            self.assertEqual(review["candidate_pair"], [{"tg":12,"poly_t":5},{"tg":11,"poly_t":7}])
-            self.assertEqual([sum(t["pairs"] for t in w["tracts"]) for w in review["windows"]], [7,8,9])
+            if projection.method() == "minimap2_sr":
+                self.assertEqual(review["state"], "candidate_pair", review)
+                self.assertEqual(review["candidate_pair"], [{"tg":12,"poly_t":5},{"tg":11,"poly_t":7}])
+                self.assertEqual([sum(t["pairs"] for t in w["tracts"]) for w in review["windows"]], [7,8,9])
+            else:
+                self._assert_unavailable_projection(result)
+                self.assertEqual(review, {"state": "unresolved", "reason": "missing_reference_track"})
             self.assertEqual(review, present_result(name, observed)["repeat_review"])
             self.assertEqual(review, call_operation(name, dict(params, member=panel["member"]))["repeat_review"])

@@ -1,7 +1,6 @@
 """End-to-end streaming projection fixtures. No private data or network required."""
 
 from contextlib import closing
-import json
 import sqlite3
 
 import pysam
@@ -9,6 +8,20 @@ import pytest
 
 from genomi.active_genome_index import genome_tracks as tracks
 from genomi.active_genome_index.source_intake import projection
+
+
+_native_packing = pytest.mark.skipif(
+    projection.engine is None, reason="direct calls to the optional _genome_runs packing extension"
+)
+
+
+def _check_unavailable(db, state):
+    tracks.validate(db, tracks.TABLES)
+    report, = tracks.summaries(db)
+    assert report["state"] == state
+    assert report["covered_positions"] == report["exceptional_examples"] == 0
+    assert tracks.regions(db, "1", 1, 40, 10) == []
+    assert tracks.inspect(db, 0, "1:1-4", 10) is None
 
 
 @pytest.fixture
@@ -59,6 +72,9 @@ def test_position_counts_and_bounded_exceptions_survive_offline(
         projection.project(db, 0, reference, tmp_path, alignment=path)
         path.unlink()
         reference.unlink()
+        if projection.engine is None:
+            _check_unavailable(db, "missing_projection_engine")
+            return
         tracks.validate(db, tracks.TABLES)
         (report,) = tracks.summaries(db)
         assert report["state"] == "observed"
@@ -94,8 +110,12 @@ def test_placement_is_bound_to_the_complete_read_stream(
         yield [b"read\t0\tchr1\t1\t60\t4=\t*\t0\t0\tACGT\tIIII\n"]
 
     monkeypatch.setattr(projection, "_batches", batches)
-    monkeypatch.setattr(projection, "method", lambda: "minimap2_sr")
     with closing(sqlite3.connect(":memory:")) as db:
+        if projection.engine is None:
+            projection.project(db, 0, reference, tmp_path, paths=["r1", "r2"], expected=1)
+            _check_unavailable(db, "missing_projection_engine")
+            return
+        monkeypatch.setattr(projection, "method", lambda: "minimap2_sr")
         with pytest.raises(ValueError, match="incomplete_projection_read_count"):
             projection.project(
                 db, 0, reference, tmp_path, paths=["r1", "r2"], expected=1
@@ -103,6 +123,7 @@ def test_placement_is_bound_to_the_complete_read_stream(
         assert tracks.summaries(db) == []
 
 
+@_native_packing
 def test_batch_boundaries_saturation_and_reference_binding(tmp_path):
     import numpy as np
 
@@ -129,14 +150,7 @@ def test_unavailable_native_reader_is_explicit(reference, tmp_path, monkeypatch)
     monkeypatch.setattr(projection, "engine", None)
     with closing(sqlite3.connect(":memory:")) as db:
         projection.project(db, 0, reference, tmp_path, paths=["r1", "r2"])
-        (report,) = tracks.summaries(db)
-        assert report["state"] == "missing_projection_engine"
-        assert (
-            json.loads(
-                db.execute("select report from agi_genome_tracks").fetchone()[0]
-            )["covered_positions"]
-            == 0
-        )
+        _check_unavailable(db, "missing_projection_engine")
 
 
 def test_paired_projection_matches_reference_in_both_directions(tmp_path):
@@ -156,6 +170,9 @@ def test_paired_projection_matches_reference_in_both_directions(tmp_path):
         projection.project(db, 0, ref, tmp_path, paths=pair, expected=1)
         for f in [*pair, ref]:
             f.unlink()
+        if projection.method() != "minimap2_sr":
+            _check_unavailable(db, projection.method())
+            return
         tracks.validate(db, tracks.TABLES)
         (report,) = tracks.summaries(db)
         assert report["method"] == "minimap2_sr" and report["primary_reads"] == 2
@@ -166,6 +183,7 @@ def test_paired_projection_matches_reference_in_both_directions(tmp_path):
         }
 
 
+@_native_packing
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 7, 100, 151, 255])
 def test_exact_match_packing_preserves_all_quality_bands(n):
     import numpy as np

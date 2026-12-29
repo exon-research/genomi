@@ -49,6 +49,14 @@ def method():
     return "minimap2_sr" if resolve_aligner_binary("minimap2") else "missing_aligner"
 
 
+def compatible_alignment(report):
+    """A full retained track is readable even if this installation cannot build one."""
+    if report.get("member") != 0 or report.get("method") != "provided_alignment":
+        return False
+    state = report.get("state")
+    return state == "observed" or (state == "missing_projection_engine" and engine is None)
+
+
 def _sam_batches(stream):
     # Discard only the SAM header. Do not treat read names as private metadata.
     line = stream.readline()
