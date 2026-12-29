@@ -16,6 +16,7 @@ from .context import (
     _unanswered_components,
 )
 from .parsing import (
+    _bounded_limit,
     _clean_allele,
     _clean_chrom,
     _dedupe_targets,
@@ -56,7 +57,7 @@ def lookup_variant(
     separate tools selected by the host agent.
     """
 
-    bounded_limit = max(1, min(int(limit or 20), 200))
+    bounded_limit = _bounded_limit(limit)
     warnings: list[str] = []
     runs = _selected_runs(
         agi_id=agi_id,

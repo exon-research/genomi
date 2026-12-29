@@ -12,19 +12,14 @@ from ....active_genome_index.active_genome_index import (
 from ....active_genome_index.observations import observed_alleles_from_record
 from ....active_genome_index.record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL
 from ....evidence import envelope as _env
-from ....evidence.store.clinvar_release import installed_release, stored_release
 from ....evidence.store.research_scope import latest_findings
 from ....runtime.context.agi_access import open_approved_agi_revision, session_read_targets
-from ....runtime.libraries import manager as library_manager
 from ...health_markers.actions import public_marker_actions
 from ..effect_evidence import effect_evidence_actions
+from . import clinvar_context
 from .parsing import _chrom_aliases, _dedupe_records
 from .queries import (
     _query_active_genome_index,
-    _query_clinvar_allele,
-    _query_clinvar_locus,
-    _query_clinvar_region,
-    _query_clinvar_rsid,
     _query_population_allele,
     _query_research_topic,
     _query_research_variant,
@@ -37,34 +32,6 @@ JsonObject = dict[str, Any]
 _NUCLEOTIDES_RE = re.compile(r"[ACGT]+")
 
 
-def _clinvar_store(stores: list[JsonObject], build: str) -> tuple[JsonObject | None, JsonObject | None]:
-    """Use one release for all targets, leaving other stores available for research and frequencies."""
-    installed = installed_release(build)
-    digest = library_manager.installed_clinvar_digest(build)
-    fallback = None
-    stale = set()
-    unavailable = False
-    for store in stores:
-        release = stored_release(Path(store["path"]), build)
-        if release is None:
-            continue
-        if release.stale(installed, digest):
-            unavailable = True
-            if release.version:
-                stale.add(release.version)
-            continue
-        if store["label"] == "explicit_db" and not release.digest:
-            return store, None
-        if fallback is None:
-            fallback = store
-    if digest and library_manager.verified_clinvar_index(build, digest):
-        path = library_manager.clinvar_index_path(build, digest)
-        return {"path": str(path), "label": "clinvar_index", "shared": True}, None
-    if not fallback and unavailable:
-        return None, {"installed": installed, "stored": sorted(stale)}
-    return fallback, None
-
-
 def _public_context(
     targets: list[JsonObject],
     *,
@@ -73,60 +40,30 @@ def _public_context(
     limit: int,
     warnings: list[str],
 ) -> JsonObject:
-    clinvar_by_rsid: list[JsonObject] = []
-    clinvar_by_allele: list[JsonObject] = []
-    clinvar_by_locus: list[JsonObject] = []
+    selected, gap = clinvar_context.select_store(evidence_dbs, genome_build)
+    clinvar = clinvar_context.query_targets(
+        targets, selected, genome_build=genome_build, limit=limit, warnings=warnings,
+    )
     population_frequencies: list[JsonObject] = []
     reviewed_research: list[JsonObject] = []
-
-    selected, gap = _clinvar_store(evidence_dbs, genome_build)
-    if selected and selected["label"] == "clinvar_index":
-        evidence_dbs = [*evidence_dbs, selected]
     for database in evidence_dbs:
         path = Path(database["path"])
         label = database["label"]
-        use_clinvar = database is selected
         for target in targets:
-            target_type = target["target_type"]
-            if target_type == "rsid":
-                if use_clinvar:
-                    clinvar_by_rsid.extend(_query_clinvar_rsid(path, label, str(target["rsid"]), genome_build=genome_build, limit=limit, warnings=warnings))
-                if label != "clinvar_index":
-                    reviewed_research.extend(_query_research_topic(path, label, str(target["rsid"]), limit=limit, warnings=warnings))
-            elif target_type == "allele":
+            if target["target_type"] == "rsid":
+                reviewed_research.extend(_query_research_topic(path, label, str(target["rsid"]), limit=limit, warnings=warnings))
+            elif target["target_type"] == "allele":
                 for chrom_value in _chrom_aliases(str(target["chrom"])):
                     allele = {**target, "chrom": chrom_value}
-                    if use_clinvar:
-                        clinvar_by_allele.extend(_query_clinvar_allele(path, label, allele, limit=limit, warnings=warnings))
-                    if label != "clinvar_index":
-                        population_frequencies.extend(_query_population_allele(path, label, allele, limit=limit, warnings=warnings))
-                        reviewed_research.extend(_query_research_variant(path, label, allele, limit=limit, warnings=warnings))
-            elif use_clinvar and target_type == "locus":
-                for chrom_value in _chrom_aliases(str(target["chrom"])):
-                    clinvar_by_locus.extend(
-                        _query_clinvar_locus(path, label, chrom_value, int(target["pos"]), genome_build=genome_build, limit=limit, warnings=warnings)
-                    )
-            elif use_clinvar and target_type == "region":
-                for chrom_value in _chrom_aliases(str(target["chrom"])):
-                    clinvar_by_locus.extend(
-                        _query_clinvar_region(
-                            path,
-                            label,
-                            chrom_value,
-                            int(target["start"]),
-                            int(target["end"]),
-                            genome_build=genome_build,
-                            limit=limit,
-                            warnings=warnings,
-                        )
-                    )
+                    population_frequencies.extend(_query_population_allele(path, label, allele, limit=limit, warnings=warnings))
+                    reviewed_research.extend(_query_research_variant(path, label, allele, limit=limit, warnings=warnings))
 
+    if selected and selected["label"] == "clinvar_index":
+        evidence_dbs = [*evidence_dbs, selected]
     return {
         **({"clinvar_release_gap": gap} if gap else {}),
         "evidence_stores": [_public_db_descriptor(database) for database in evidence_dbs],
-        "clinvar_by_rsid": _dedupe_records(clinvar_by_rsid, ("evidence_store", "rsid", "chrom", "pos", "ref", "alt", "clinvar_id")),
-        "clinvar_by_allele": _dedupe_records(clinvar_by_allele, ("evidence_store", "chrom", "pos", "ref", "alt", "clinvar_id")),
-        "clinvar_by_locus": _dedupe_records(clinvar_by_locus, ("evidence_store", "chrom", "pos", "ref", "alt", "clinvar_id")),
+        **clinvar,
         "population_frequencies": _dedupe_records(
             population_frequencies,
             ("evidence_store", "chrom", "pos", "ref", "alt", "source", "population"),

@@ -26,6 +26,10 @@ REGION_RE = re.compile(
 LOCUS_RE = re.compile(r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9,]+)\b", re.IGNORECASE)
 
 
+def _bounded_limit(limit: int) -> int:
+    return max(1, min(int(limit or 20), 200))
+
+
 def _resolve_targets(
     *,
     query: str | None,
