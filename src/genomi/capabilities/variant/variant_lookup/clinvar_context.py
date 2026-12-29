@@ -115,11 +115,14 @@ def query_targets(
     release = (store or {}).get("verified_release")
     if any(target["target_type"] == "rsid" for target in targets) and not (store or {}).get("rsids_indexed"):
         release = None
-    if store and not release and not (by_rsid or by_allele or by_locus):
-        warnings.append("clinvar_empty_lookup_unverified:check_library_and_index")
+    metadata = {}
+    if release and targets and not warnings:
+        metadata["clinvar_verified_release"] = release
+    elif store and targets and not (by_rsid or by_allele or by_locus):
+        metadata["clinvar_release_gap"] = {"reason": "incomplete_or_unverified_index"}
     keys = ("evidence_store", "chrom", "pos", "ref", "alt", "clinvar_id")
     return {
-        **({"clinvar_verified_release": release} if release and targets and not warnings else {}),
+        **metadata,
         "clinvar_by_rsid": _dedupe_records(by_rsid, (*keys, "rsid")),
         "clinvar_by_allele": _dedupe_records(by_allele, keys),
         "clinvar_by_locus": _dedupe_records(by_locus, keys),

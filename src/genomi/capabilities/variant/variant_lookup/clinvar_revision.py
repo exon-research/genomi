@@ -93,11 +93,8 @@ def reading_digest(params: dict, result: dict) -> str | None:
 def receipt_digest(params: dict, result: dict) -> str | None:
     """A completed personal lookup can carry sample evidence without a ClinVar reading."""
     context = result.get("public_context") or {}
-    if context.get("clinvar_release_gap") or any(
-        warning in {
-            "clinvar_empty_lookup_unverified:check_library_and_index",
-            "evidence_store_query_failed:public_context_incomplete",
-        } for warning in result.get("warnings") or []
+    if context.get("clinvar_release_gap") or "evidence_store_query_failed:public_context_incomplete" in (
+        result.get("warnings") or []
     ):
         return None
     if not context.get("clinvar_verified_release") and not any(context.get(name) for name in _SECTIONS):
