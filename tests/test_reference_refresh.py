@@ -198,3 +198,52 @@ def test_context_reference_survives_later_refreshes_without_duplicate_genomes(re
     assert_current(reference, "TTTTTTTT", "v4")
     with pysam.FastaFile(str(saved)) as reader:
         assert reader.fetch("chr1") == "AAA"
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_genotype_support_uses_one_reference_pair_during_publication(tmp_path, monkeypatch, legacy):
+    from genomi.active_genome_index import genotype_resolver
+    from genomi.operations import call_operation
+
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path))
+    monkeypatch.setenv("GENOMI_SESSION_ID", "reference-switch")
+    block = tmp_path / "blocks.g.vcf"
+    block.write_text(
+        "##fileformat=VCFv4.2\n##reference=GRCh38\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+        "1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=4\tGT:DP:GQ\t0/0:35:50\n"
+        "1\t5\trs5\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:42:99\n"
+    )
+    library = "reference-grch38"
+    sequence = b">chr1\nAAAAA\n"
+
+    def download(url, output, **kwargs):
+        output.write_bytes(gzip.compress(sequence))
+        return {}
+
+    monkeypatch.setattr(manager.source_fetch, "download", download)
+    if legacy:
+        path = tmp_path / manager.get(library).targets[0]
+        path.parent.mkdir(parents=True)
+        path.write_bytes(sequence)
+        pysam.faidx(str(path))
+    else:
+        path = Path(manager.refresh(library, force=True)["output"])
+    result = call_operation("genomi.parse_source", {"source": str(block), "genome_build": "GRCh38", "parallel_workers": 1})
+    assert result["status"] == "completed"
+    query = {"chrom": "1", "pos": 3, "ref": "G", "alt": "T", "reference_fasta": str(path)}
+    operation = "active_genome_index.classify_genotype_support"
+    assert call_operation(operation, query)["support_status"] == "unknown"
+    # Under the old offsets, the new header and sequence would falsely read A and G.
+    sequence = b">chr1 A\nGTCCC\n"
+    read_index = genotype_resolver._read_fai
+
+    def publish_after_index(*args):
+        rows = read_index(*args)
+        manager.refresh(library, force=True)
+        return rows
+
+    with patch.object(genotype_resolver, "_read_fai", publish_after_index):
+        assert call_operation(operation, query)["support_status"] == "unknown"
+    assert call_operation(operation, query)["support_status"] == "unknown"
