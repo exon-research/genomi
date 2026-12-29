@@ -160,9 +160,13 @@ test -f "$GENOMI_HOME/genomi/pyproject.toml" && echo installed || echo not-insta
   `genomi` isn't on PATH. It git-pulls the runtime, reinstalls, fills missing
   libraries, refreshes any whose upstream source changed, re-links any
   host-agent skill symlinks that went stale or dangling, and removes obsolete
-  Genomi-owned skill symlinks for capabilities that no longer exist
-  (idempotent). Then
-  stop — skip the rest of this doc.
+  Genomi-owned skill symlinks for capabilities that no longer exist.
+  Separately managed integrations, including Muse, keep their links.
+  Check the returned status before finishing. A `partial` result exits
+  with code 1 and keeps the full JSON report. Review the runtime and
+  dependency steps, host links, library results, public index refresh,
+  migration jobs and journal sealing. Resolve the reported failures and
+  rerun the same command. Skip the first-time bootstrap below.
 - **Not installed** → **first-time install**: follow the steps below to
   bootstrap from source with `scripts/install_for_agents.py`.
 
@@ -4808,8 +4812,10 @@ Do not treat a missing panel as evidence about the sample.
 
 - Report marker overlap, projection readiness, marker-overlap quality, nearest reference
   group labels, and the method boundary.
-- Marker-overlap quality is graded by the fraction of the loaded panel covered
-  by usable sample dosages. There is no absolute marker-count floor.
+- Marker overlap is the fraction of the original PCA panel with usable
+  diploid sample dosages. Markers lost during coordinate conversion count
+  as missing. Even at high overlap, projection requires enough independent
+  marker information to recover every component.
 - Read `sample_qc.thresholds` for the active projection and grading cutoffs.
   An allowed projection carries the approved index ID, build and cutoffs
   in the `params` of its `ancestry.project_pca` action. A direct request
@@ -5087,6 +5093,8 @@ Other `status` values return the raw score with no percentile:
 `requires_reference_genotypes` and `requires_library_install` are missing
 libraries. `not_comparable_genotype_source_omits_reference_calls` indicates
 missing records and no matched reference genotypes.
+`outside_diploid_autosomal_scope` means a term falls outside the diploid
+autosomal comparison. Keep the raw score separate from population placement.
 `not_comparable_incomplete_sample_genotypes` means the comparison panel
 has weighted terms with unresolved sample genotypes. Check these before
 ranking. A reference genotype at a different site cannot clear this gap.

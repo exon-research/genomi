@@ -1,5 +1,10 @@
 # Unreleased
 
+- Run `genomi install` to update the runtime and schedule approved AGI
+  migrations. A partial install returns its JSON report and exits with
+  code 1. See [storage and recovery](docs/agi-storage.md) for older array
+  and bundle imports that require the original data.
+
 - GenomiLab and the decode dashboard are dissolved into Genomi's own tools.
   The host agent owns the conversation, planning, subagents and the written
   answer; Genomi supplies evidence and the record. `genomilab.*`, `decode.*`,
@@ -59,7 +64,7 @@
   include the journal. When a restore replaces an index, the entries written
   in the replaced index's journal are kept in the incoming one and reported
   as `journal_entries_kept_from_replaced_index`. Journal entries stay current
-  when `genomi update` migrates an index.
+  when `genomi install` migrates an index.
 
 - Journal entries have one way to be replaced: a new entry with
   `supersedes_entry_id`. The `superseded` decision status and the
@@ -106,7 +111,7 @@
   in VCF and gVCF files. A passing reference block with explicit positive
   `MIN_DP` can support a call at the required depth even when its recorded
   `GQ` is zero. Variant calls and other providers keep their existing quality
-  rules. Current AGI 12 snapshots already contain the necessary evidence.
+  rules. AGI 12 and 13 snapshots already contain the necessary evidence.
 
 - Reparse earlier Active Genome Indexes from the approved source for schema 8.
   Genomi now checks every genotype copy against the ordered ALT list before
@@ -504,8 +509,7 @@ overview, source support, privacy model, and setup flow.
   described in the README.
 - Pharmacogenomic and ClinVar review paths now report clearer evidence state,
   missing-source state, and sample-specific context.
-- Install/update runs are idempotent, so re-running `genomi install` or
-  `genomi update` is the supported maintenance path.
+- Run `genomi install` again to update an existing installation.
 
 ## Decode Dashboard
 
@@ -542,9 +546,8 @@ overview, source support, privacy model, and setup flow.
 
 ## Install And Update
 
-`genomi install` and `genomi update` are the same update path. Re-running either
-command is safe and will only refresh what needs refreshing unless a forced
-download is requested.
+Run `genomi install` to update an existing installation. It refreshes
+changed libraries. Use `--force` for an unconditional download.
 
 The updater can:
 

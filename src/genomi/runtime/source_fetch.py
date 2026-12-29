@@ -1,9 +1,8 @@
 """Conditional refresh for downloaded public reference libraries.
 
-`genomi update` checks every installed library against its source and
-re-downloads only what actually changed upstream — no version pinning, no
-blind re-downloads. Freshness is decided from HTTP validators (`ETag` /
-`Last-Modified`) persisted in each library's `*.genomi-manifest.json`.
+`genomi install` checks selected HTTP libraries against their sources.
+It uses the `ETag` and `Last-Modified` validators saved in each library's
+`*.genomi-manifest.json` to decide when to download a replacement.
 
 The network check is opt-in (`refresh=True`): runtime code that lazily
 materializes a library must NOT pay a round-trip on every query, so the

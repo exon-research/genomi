@@ -107,9 +107,13 @@ test -f "$GENOMI_HOME/genomi/pyproject.toml" && echo installed || echo not-insta
   `genomi` isn't on PATH. It git-pulls the runtime, reinstalls, fills missing
   libraries, refreshes any whose upstream source changed, re-links any
   host-agent skill symlinks that went stale or dangling, and removes obsolete
-  Genomi-owned skill symlinks for capabilities that no longer exist
-  (idempotent). Then
-  stop — skip the rest of this doc.
+  Genomi-owned skill symlinks for capabilities that no longer exist.
+  Separately managed integrations, including Muse, keep their links.
+  Check the returned status before finishing. A `partial` result exits
+  with code 1 and keeps the full JSON report. Review the runtime and
+  dependency steps, host links, library results, public index refresh,
+  migration jobs and journal sealing. Resolve the reported failures and
+  rerun the same command. Skip the first-time bootstrap below.
 - **Not installed** → **first-time install**: follow the steps below to
   bootstrap from source with `scripts/install_for_agents.py`.
 

@@ -46,10 +46,18 @@ a region outside the assay and a low-quality observation are different gaps.
   depth unchanged. Standalone alignment adds derived calls and depth too.
   Compact storage cannot reconstruct the original reads or repeat a genome-wide
   analysis.
-- **Consumer arrays and genome.computer bundles** retain the imported calls
-  and available no-call and quality information. Unassayed positions remain
-  unknown. Recovery of the original text layout, compressed stream, Parquet
-  partitions or other files in a bundle requires the original bytes.
+- **Consumer arrays** retain assayed calls and explicit no-calls. The supported
+  provider formats use GRCh37. The import receipt distinguishes a declared
+  build, a build supplied by the caller and an assumption made when neither
+  supplied one. A conflicting or unsupported declaration blocks import.
+  Unassayed positions remain unknown.
+- **Genome.computer bundles** must agree with their declared row counts.
+  A direct call requires an observed, high-confidence genotype without
+  imputation metadata. Other rows retain their original genotype in
+  `FORMAT/OGT` with `FILTER=UnverifiedGenomeCall` and a missing `GT`.
+  They contribute no direct genotype or dosage. Recovering the original
+  file layout, compressed stream and Parquet partitions requires the
+  original bytes.
 
 A complete archive preserves the supplied delivery. Archiving a VCF cannot
 recover reads that were never supplied. Reference FASTA files, external
@@ -71,7 +79,12 @@ It consumes the input again after the identity and targeted pass. The
 projection uses temporary compressed tiles, without constructing a
 coordinate-sorted BAM. An existing BAM/CRAM or the alignment used to
 call standalone reads can supply the same observations directly.
-A missing native projection engine or aligner is explicit in the receipt.
+The receipt identifies a missing native projection engine or aligner.
+Without the projection engine, independent calls, fragment depths and
+targeted read evidence can still be available. An unchanged compatible
+import can reuse a snapshot marked `missing_projection_engine`. Reimport
+after the engine becomes available to build the missing track. An explicit
+`force=true` requests a fresh import.
 The reference digest, method and mapping options identify the source.
 
 Use `active_genome_index.classify_region_callability` for per-position
@@ -100,6 +113,13 @@ overlap. An empty sample cannot establish absence. Raw read names are
 discarded. The counts and examples cannot reconstruct the input.
 
 ## Import and check
+
+A ZIP or tar delivery must identify one supported payload or one recognized
+pair of reads. For an ambiguous archive, separate the intended files and
+approve those inputs. An older snapshot may lack the selected member name.
+If the original archive contained multiple candidates, confirm which sample
+was intended before relying on the result. Without the original delivery,
+the snapshot alone may be unable to establish which member was selected.
 
 For a compact import, supply an approved path to `genomi.parse_source`.
 For exact recovery, first explain the additional storage and obtain the
@@ -182,7 +202,7 @@ user has approved.
 | `extract_originals` | Confirm the snapshot and a new `destination` directory. Verifies and recovers the original files, including the original compression and bundle contents. Filesystem permissions and timestamps are outside the recovery guarantee. |
 | `inspect_reads` | Supply the snapshot, alignment `member` (0 for a standalone alignment), and `region` of at most 1,000 bases. `limit` controls the number of example alignments, up to 500. CRAM requires `reference_fasta`. |
 | `reanalyze` | Confirm the snapshot. Supply the matching local `reference_fasta` for sequencing data. Rebuilds in a private workspace, verifies the result, and selects a new snapshot. The prior snapshot remains available. |
-| `migrate` | Supply the snapshot. Supported completed AGI 9–11 revisions can be upgraded to AGI 12 from retained records. Incomplete, unsupported or insufficient evidence can require reimport. |
+| `migrate` | Supply the snapshot. Supported completed AGI 9–12 revisions can be upgraded to AGI 13 from retained records. Incomplete, unsupported or insufficient evidence can require reimport. |
 
 Read inspection can scan the entire alignment. Its primary-read base counts
 include duplicates and reads failing QC. Filtered fragment depth in an AGI
@@ -190,10 +210,21 @@ has different semantics. For FASTQ members, inspection is limited to captured ta
 The archive preserves input bytes so further analyses can use other tools
 after explicit extraction.
 
-`genomi update` schedules eligible migrations for approved registered
+`genomi install` schedules eligible migrations for approved registered
 snapshots in the current session. It does not authorize opening unrelated
 original files. Old pins remain available. A blocked migration reports its
 reason and whether the original evidence must be imported again.
+
+If migration reports `unverified_array_genome_build` or
+`incomplete_bundle_call_evidence`, obtain approval to import the original
+array or bundle again. This also applies when it was one member of a group.
+Retained calls alone cannot recover missing build or imputation evidence.
+Verify the new snapshot ID and receipt before using the results.
+
+An installed reference and its index are published together. A saved
+snapshot can still point to a previous reference, so keep those files
+available. Refreshing an unchanged reference reuses the existing pair.
+Distinct reference versions can require additional disk space.
 
 ## Backup and restore
 

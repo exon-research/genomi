@@ -62,7 +62,7 @@ def install_genomi_command_shim() -> Path:
     # shim pointed at the venv interpreter. `python -m venv --copies` (real file,
     # not a symlink) also works either way.
     python = Path(os.path.abspath(os.path.expanduser(sys.executable)))
-    # The runtime updates itself: `genomi update` runs `git pull --ff-only` on
+    # `genomi install` runs `git pull --ff-only` on
     # the checkout it lives in (an editable `pip install -e` install picks up the
     # pulled source directly). No update command is exported here — and we must
     # not export the legacy GENOMI_RUNTIME_UPDATE, which now signals "skip the

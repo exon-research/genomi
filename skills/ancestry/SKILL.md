@@ -83,8 +83,10 @@ Do not treat a missing panel as evidence about the sample.
 
 - Report marker overlap, projection readiness, marker-overlap quality, nearest reference
   group labels, and the method boundary.
-- Marker-overlap quality is graded by the fraction of the loaded panel covered
-  by usable sample dosages. There is no absolute marker-count floor.
+- Marker overlap is the fraction of the original PCA panel with usable
+  diploid sample dosages. Markers lost during coordinate conversion count
+  as missing. Even at high overlap, projection requires enough independent
+  marker information to recover every component.
 - Read `sample_qc.thresholds` for the active projection and grading cutoffs.
   An allowed projection carries the approved index ID, build and cutoffs
   in the `params` of its `ancestry.project_pca` action. A direct request

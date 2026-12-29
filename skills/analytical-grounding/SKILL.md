@@ -91,5 +91,5 @@ unexamined is a host-agent failure mode.
 
 **Params**: `assembly` (string, required, one of GRCh37 | GRCh38); `min_overlap_bp` (integer [1, 1000000000] = 1); `chrom` (string); `start` (integer, at least 1); `end` (integer, at least 1); `region` (string); `gencode_gtf` (path); `encode_ccre_bed` (path); `limit` (integer, default 100). Supply exactly one group (region or chrom, start, end).
 
-**Result semantics**: Returns source-declared interval overlaps for the assembly shown in query. Empty results mean no overlap in declared files, not biological absence outside declared coverage.
+**Result semantics**: Classification uses all eligible overlaps before the display limit. An empty search means no overlap met `min_overlap_bp` in the consulted tracks. Gene classification requires gene records on the queried chromosome. Missing or unreadable tracks limit coverage.
 

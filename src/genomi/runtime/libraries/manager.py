@@ -1,12 +1,9 @@
 """The single code path for every Genomi data source.
 
-`install`, `genomi update`, and on-demand runtime materialization all go through
-this manager reading the central ``registry``. There is no per-subsystem
-download code with its own lifetime any more: a capability that needs a library
-calls :func:`ensure` (which never downloads — it reports availability and, when
-missing, the install request to surface to the user), and the installer calls
-:func:`install` / :func:`refresh` (the only download path). Freshness is tracked
-uniformly through ``source_fetch`` validators in each library's manifest.
+The `genomi install` command and runtime library checks use the central
+registry. A capability calls :func:`ensure` to check availability and
+obtain an install request for a missing library. The installer calls
+:func:`refresh` to download the selected resources.
 
 The dict shapes returned by :func:`status` and :func:`missing_request` are
 load-bearing: ``evidence/envelope.py`` reads ``missing_library`` /

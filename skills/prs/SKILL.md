@@ -182,6 +182,8 @@ Other `status` values return the raw score with no percentile:
 `requires_reference_genotypes` and `requires_library_install` are missing
 libraries. `not_comparable_genotype_source_omits_reference_calls` indicates
 missing records and no matched reference genotypes.
+`outside_diploid_autosomal_scope` means a term falls outside the diploid
+autosomal comparison. Keep the raw score separate from population placement.
 `not_comparable_incomplete_sample_genotypes` means the comparison panel
 has weighted terms with unresolved sample genotypes. Check these before
 ranking. A reference genotype at a different site cannot clear this gap.
