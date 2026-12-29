@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import Mock
 
 from tests.support.capabilities.gwas import _variant_association
 
@@ -12,6 +13,26 @@ from genomi.interfaces.presentation import present_result
 
 
 class GwasCatalogVariantTests(unittest.TestCase):
+    def test_invalid_identifier_blocks_the_whole_comparison_before_fetch(self) -> None:
+        for invalid in ["rsINVALID", "rs0", "rs-1", "rs12a", "rs０", "rs001", " ", "123"]:
+            with self.subTest(invalid=invalid):
+                fetch = Mock(return_value={"_embedded": {"associations": []}})
+                result = compare_gwas_variant_evidence("LDL", ["rs123", invalid], fetch_json=fetch)
+
+                fetch.assert_not_called()
+                self.assertEqual(result["status"], "invalid_rsid")
+                self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+                self.assertFalse(result.get("candidate_matrix"))
+
+    def test_canonical_identifier_is_queried_once(self) -> None:
+        fetch = Mock(return_value={"_embedded": {"associations": []}})
+        result = compare_gwas_variant_evidence("LDL", [" RS123 ", "rs123"], fetch_json=fetch)
+
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(result["query"]["variants"], ["rs123"])
+        self.assertEqual(result["coverage_state"], "in_scope_empty")
+
     def test_compare_gwas_variant_evidence_ranks_candidate_by_trait_and_pvalue(self) -> None:
         def fake_fetch(url: str) -> dict:
             if "rs3738934" in url:
@@ -107,37 +128,37 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
     def test_narrower_trait_containing_the_phenotype_words_is_a_nearby_match(self) -> None:
         associations = {
-            "rsSubfraction": _variant_association(
-                "rsSubfraction",
+            "rs817": _variant_association(
+                "rs817",
                 "free cholesterol to total lipids in small ldl percentage",
                 0.0,
-                "rsSubfraction-G",
+                "rs817-G",
                 "LPA",
                 "GCST1",
                 "101",
             ),
-            "rsSameTrait": _variant_association(
-                "rsSameTrait", "LDL cholesterol levels", 1e-12, "rsSameTrait-T", "APOE", "GCST2", "102"
+            "rs816": _variant_association(
+                "rs816", "LDL cholesterol levels", 1e-12, "rs816-T", "APOE", "GCST2", "102"
             ),
         }
-        associations["rsSubfraction"].update({"pvalue_mantissa": 2, "pvalue_exponent": -369})
+        associations["rs817"].update({"pvalue_mantissa": 2, "pvalue_exponent": -369})
 
         result = compare_gwas_variant_evidence(
             "LDL cholesterol",
-            ["rsSubfraction", "rsSameTrait"],
+            ["rs817", "rs816"],
             fetch_json=lambda url: {
                 "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
             },
         )
 
         lanes = {row["candidate_id"]: row["best_evidence_lane"] for row in result["candidate_matrix"]}
-        self.assertEqual(lanes, {"rsSameTrait": "exact_trait_match", "rsSubfraction": "nearby_trait_match"})
-        self.assertEqual(result["top_observed"]["candidate_id"], "rsSameTrait")
-        subfraction = next(row for row in result["ranked_associations"] if row["variant"] == "rsSubfraction")
+        self.assertEqual(lanes, {"rs816": "exact_trait_match", "rs817": "nearby_trait_match"})
+        self.assertEqual(result["top_observed"]["candidate_id"], "rs816")
+        subfraction = next(row for row in result["ranked_associations"] if row["variant"] == "rs817")
         self.assertEqual(
             subfraction["finding"],
-            "rsSubfraction is associated with free cholesterol to total lipids in small ldl percentage "
-            "in GWAS Catalog; p-value 2e-369; reported effect allele(s): rsSubfraction-G; odds ratio 1.33.",
+            "rs817 is associated with free cholesterol to total lipids in small ldl percentage "
+            "in GWAS Catalog; p-value 2e-369; reported effect allele(s): rs817-G; odds ratio 1.33.",
         )
 
     def test_heavily_studied_variant_is_read_for_the_phenotype_beyond_its_strongest_page(self) -> None:
@@ -204,11 +225,11 @@ class GwasCatalogVariantTests(unittest.TestCase):
             association.update({"p_value": 0.0, "pvalue_mantissa": 2, "pvalue_exponent": exponent})
             return association
 
-        associations = {"rsA": underflowed("rsA", -400), "rsZ": underflowed("rsZ", -9000)}
+        associations = {"rs810": underflowed("rs810", -400), "rs819": underflowed("rs819", -9000)}
 
         result = compare_gwas_variant_evidence(
             "LDL cholesterol",
-            ["rsA", "rsZ"],
+            ["rs810", "rs819"],
             fetch_json=lambda url: {
                 "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
             },
@@ -216,24 +237,24 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
         self.assertEqual(
             [(row["candidate_id"], row["best_pvalue"]) for row in result["candidate_matrix"]],
-            [("rsZ", "2e-9000"), ("rsA", "2e-400")],
+            [("rs819", "2e-9000"), ("rs810", "2e-400")],
         )
         strength = result["candidate_matrix"][0]["support_axes"]["association_strength"]
         self.assertEqual((strength["support_level"], strength["pvalue"]), ("high", "2e-9000"))
 
     def test_spelled_out_lipoprotein_trait_matches_its_abbreviation(self) -> None:
         associations = {
-            "rsLdl": _variant_association(
-                "rsLdl", "Low density lipoprotein cholesterol levels", 3e-68, "rsLdl-C", "LPA", "GCST1", "1"
+            "rs812": _variant_association(
+                "rs812", "Low density lipoprotein cholesterol levels", 3e-68, "rs812-C", "LPA", "GCST1", "1"
             ),
-            "rsNonHdl": _variant_association(
-                "rsNonHdl", "Non-high density lipoprotein cholesterol levels", 1e-90, "rsNonHdl-A", "APOB", "GCST2", "2"
+            "rs815": _variant_association(
+                "rs815", "Non-high density lipoprotein cholesterol levels", 1e-90, "rs815-A", "APOB", "GCST2", "2"
             ),
         }
 
         result = compare_gwas_variant_evidence(
             "LDL cholesterol",
-            ["rsLdl", "rsNonHdl"],
+            ["rs812", "rs815"],
             fetch_json=lambda url: {
                 "_embedded": {"associations": [record for rsid, record in associations.items() if rsid in url]}
             },
@@ -241,7 +262,7 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
         self.assertEqual(
             [(row["candidate_id"], row["best_evidence_lane"]) for row in result["candidate_matrix"]],
-            [("rsLdl", "exact_trait_match"), ("rsNonHdl", "nearby_trait_match")],
+            [("rs812", "exact_trait_match"), ("rs815", "nearby_trait_match")],
         )
 
     def test_presented_result_carries_the_candidate_ranking_once(self) -> None:
@@ -364,15 +385,15 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
     def test_compare_gwas_variant_evidence_exact_trait_match_beats_lower_pvalue_nearby_trait(self) -> None:
         def fake_fetch(url: str) -> dict:
-            if "rsExact" in url:
+            if "rs811" in url:
                 return {
                     "_embedded": {
                         "associations": [
                             _variant_association(
-                                "rsExact",
+                                "rs811",
                                 "D-glucose levels",
                                 1e-8,
-                                "rsExact-A",
+                                "rs811-A",
                                 "GENE1",
                                 "GCST5",
                                 "105",
@@ -380,15 +401,15 @@ class GwasCatalogVariantTests(unittest.TestCase):
                         ]
                     }
                 }
-            if "rsNearby" in url:
+            if "rs814" in url:
                 return {
                     "_embedded": {
                         "associations": [
                             _variant_association(
-                                "rsNearby",
+                                "rs814",
                                 "fasting insulin and glucose metabolism",
                                 1e-100,
-                                "rsNearby-G",
+                                "rs814-G",
                                 "GENE2",
                                 "GCST6",
                                 "106",
@@ -400,13 +421,13 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
         result = compare_gwas_variant_evidence(
             "D-glucose",
-            ["rsNearby", "rsExact"],
+            ["rs814", "rs811"],
             fetch_json=fake_fetch,
         )
 
-        self.assertEqual(result["top_observed"]["candidate_id"], "rsExact")
+        self.assertEqual(result["top_observed"]["candidate_id"], "rs811")
         self.assertEqual(result["top_observed"]["best_evidence_lane"], "exact_trait_match")
-        nearby = next(row for row in result["candidate_matrix"] if row["candidate_id"] == "rsNearby")
+        nearby = next(row for row in result["candidate_matrix"] if row["candidate_id"] == "rs814")
         self.assertIn("weaker than selected lane", nearby["why_not_selected"][0])
 
     def test_compare_gwas_variant_evidence_matches_hyphenated_metabolite_terms(self) -> None:
@@ -456,15 +477,15 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
     def test_compare_gwas_variant_evidence_treats_measurement_and_levels_as_trait_qualifiers(self) -> None:
         def fake_fetch(url: str) -> dict:
-            if "rsTransformed" in url:
+            if "rs818" in url:
                 return {
                     "_embedded": {
                         "associations": [
                             _variant_association(
-                                "rsTransformed",
+                                "rs818",
                                 "high density lipoprotein cholesterol (HDLC, mean, inv-norm transformed)",
                                 3e-43,
-                                "rsTransformed-A",
+                                "rs818-A",
                                 "GENE1",
                                 "GCST9",
                                 "109",
@@ -472,15 +493,15 @@ class GwasCatalogVariantTests(unittest.TestCase):
                         ]
                     }
                 }
-            if "rsLevels" in url:
+            if "rs813" in url:
                 return {
                     "_embedded": {
                         "associations": [
                             _variant_association(
-                                "rsLevels",
+                                "rs813",
                                 "high density lipoprotein cholesterol levels",
                                 2e-9,
-                                "rsLevels-C",
+                                "rs813-C",
                                 "GENE2",
                                 "GCST10",
                                 "110",
@@ -492,13 +513,13 @@ class GwasCatalogVariantTests(unittest.TestCase):
 
         result = compare_gwas_variant_evidence(
             "high density lipoprotein cholesterol measurement",
-            ["rsTransformed", "rsLevels"],
+            ["rs818", "rs813"],
             fetch_json=fake_fetch,
         )
 
-        self.assertEqual(result["top_observed"]["candidate_id"], "rsLevels")
+        self.assertEqual(result["top_observed"]["candidate_id"], "rs813")
         self.assertEqual(result["top_observed"]["best_evidence_lane"], "exact_trait_match")
-        transformed = next(row for row in result["candidate_matrix"] if row["candidate_id"] == "rsTransformed")
+        transformed = next(row for row in result["candidate_matrix"] if row["candidate_id"] == "rs818")
         self.assertEqual(transformed["best_evidence_lane"], "nearby_trait_match")
 
     def test_compare_gwas_variant_evidence_uses_host_semantic_trait_hint(self) -> None:

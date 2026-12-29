@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from genomi.capabilities.nutrigenomics import catalog, operations, source_context
 
@@ -125,9 +126,17 @@ class NutrigenomicsOperationTests(unittest.TestCase):
         self.assertEqual(result["coverage_state"], "in_scope_empty")
 
     def test_retrieve_variant_records_rejects_invalid_rsid(self) -> None:
-        result = operations.retrieve_variant_records(rsid="chr1:11796321")
-        self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
-        self.assertEqual(result["status"], "invalid_rsid")
+        for invalid in ["chr1:11796321", "rsINVALID", "rs0", "rs01", "rs12a", "rs１", "rs", "rs-1"]:
+            with self.subTest(invalid=invalid), patch.object(catalog, "variant_records", return_value=[]) as lookup:
+                result = operations.retrieve_variant_records(rsid=invalid)
+                lookup.assert_not_called()
+                self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+                self.assertEqual(result["status"], "invalid_rsid")
+
+    def test_canonical_rsid_is_used_for_lookup_and_response(self) -> None:
+        result = operations.retrieve_variant_records(rsid=" RS1801133 ")
+        self.assertEqual(result["coverage_state"], "data_returned")
+        self.assertEqual(result["variant"]["rsid"], "rs1801133")
 
     def test_retrieve_variant_records_apoe_haplotype_partner_present(self) -> None:
         result = operations.retrieve_variant_records(rsid="rs429358")
