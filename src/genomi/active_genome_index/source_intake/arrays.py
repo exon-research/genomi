@@ -35,6 +35,7 @@ from .agi_store import (
     _mark_source_active_genome_index_completed,
     _reset_source_active_genome_index_schema,
 )
+from .array_coordinates import array_build
 from .detection import (
     SourceDetection,
     detect_source,
@@ -184,17 +185,6 @@ _CONSUMER_ARRAY_SPECS: dict[str, _ConsumerArraySpec] = {
 }
 
 SUPPORTED_CONSUMER_ARRAY_FORMATS = frozenset(_CONSUMER_ARRAY_SPECS)
-
-
-def array_build(requested: str, declared: str | None) -> tuple[str, str]:
-    from ...runtime.liftover import build_spellings
-
-    label = (requested or "auto").strip().lower()
-    if declared not in (None, "GRCh37") or (label != "auto" and label not in build_spellings("GRCh37")):
-        raise ValueError("unsupported_array_genome_build")
-    if declared:
-        return declared, "declared"
-    return "GRCh37", "assumed" if label == "auto" else "explicit"
 
 
 def parse_consumer_array_source(
