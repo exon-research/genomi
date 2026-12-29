@@ -264,7 +264,10 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
         rows = {e["entry_id"]: e for e in summary["summary"]["entries_to_review"]}
         self.assertEqual(set(rows), {observations[0], decision["entry_id"], parent["entry_id"]})
         first, = rows[parent["entry_id"]]["cited_entries"]
-        source, = rows[first["entry_id"]]["cited_entries"]
+        middle, = call("journal.search_entries", scope="genome", text=first["entry_id"])["entries"]
+        self.assertEqual(middle["entry_id"], decision["entry_id"])
+        self.assertEqual(call("journal.search_entries", scope="session", text=first["entry_id"])["count"], 0)
+        source, = middle["cited_entries"]
         self.assertEqual(source["review_reasons"], ["clinvar_evidence_changed"])
         entry, = call(
             "journal.search_entries", scope="genome", text=source["entry_id"], evidence_operation="variant.resolve",
@@ -291,3 +294,28 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
                  for link in e.get("evidence_links", [])]
         self.assertEqual(len(links), 2)
         self.assertTrue(all(link.get("private_evidence_omitted") and "linked_payload" not in link for link in links))
+
+    def test_unindexed_clinvar_is_not_an_empty_search_or_new_support(self):
+        from genomi.runtime.libraries import manager
+
+        result = invoke("variant.resolve", **CHANGED)
+        self.assertEqual(result["sample_context"]["count"], 1)
+        self.assertTrue(result["public_context"]["clinvar_release_gap"])
+        envelope = result["evidence_envelope"]
+        self.assertIn("clinvar", envelope["coverage"]["unavailable_sources"])
+        self.assertIn("clinvar.match_variants", [a["operation"] for a in envelope["next_actions"]])
+        self.assertFalse(any(a["action"] == "fetch_computational_effect_predictions" for a in envelope["next_actions"]))
+        link = {"operation": "variant.resolve", "params": CHANGED}
+        prior = call(
+            "journal.append_entry", scope="genome", entry_type="observation", content="Looked up the site.",
+            evidence_links=[link],
+        )["entry"]
+        self.assertEqual(prior["review_reasons"], ["clinvar_evidence_unverified"])
+        manager.materialize_clinvar_index("GRCh38")
+        refreshed = invoke("variant.resolve", **CHANGED)
+        self.assertEqual(len(refreshed["public_context"]["clinvar_by_allele"]), 1)
+        refused = call(
+            "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+            content="Use the old lookup.", cited_entry_ids=[prior["entry_id"]], rejected=True,
+        )
+        self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")

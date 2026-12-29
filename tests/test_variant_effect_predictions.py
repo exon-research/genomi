@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import urllib.error
 from pathlib import Path
 from unittest import mock
@@ -725,11 +726,24 @@ class EffectEvidenceActionTests(GenomiRuntimeTestCase):
 
 
 class VariantResolvePredictionActionTests(GenomiRuntimeTestCase):
-    def _install_clinvar_library(self) -> None:
-        for relative_path in library_registry.get("clinvar-grch38").required_paths:
-            path = self.genomi_home / relative_path
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("installed", encoding="utf-8")
+    def _install_clinvar_library(self, *, index: bool = True) -> None:
+        path = self.genomi_home / library_registry.get("clinvar-grch38").required_paths[0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(path, "wt") as handle:
+            handle.write(
+                "##fileformat=VCFv4.2\n##reference=GRCh38\n##fileDate=20260105\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "1\t101\t9999\tC\tT\t.\t.\tRS=7;CLNSIG=Uncertain_significance\n"
+            )
+        if index:
+            library_manager.materialize_clinvar_index("GRCh38")
+
+    def test_an_unindexed_library_cannot_establish_a_missing_public_record(self) -> None:
+        self._install_clinvar_library(index=False)
+        result = call_operation("variant.resolve", {"chrom": "1", "pos": 101, "ref": "C", "alt": "T"})
+        self.assertEqual(self._prediction_actions(result), [])
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+        self.assertIn("clinvar", result["evidence_envelope"]["coverage"]["unavailable_sources"])
 
     def _shared_db(self, *, clinvar_allele: tuple[str, int, str, str] | None = None) -> Path:
         shared_db = self.genomi_home / "shared-evidence.sqlite"
