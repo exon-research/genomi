@@ -14,15 +14,15 @@ RSID_RE = re.compile(r"\brs[1-9][0-9]*\b", re.IGNORECASE)
 # Scan candidates first. Matching only valid tokens would drop a malformed
 # second selector. The words "rsID" and "rsIDs" introduce identifiers in prose.
 _RSID_TOKEN = re.compile(r"\brs(?!ids?\b)[+-]?\w+\b", re.IGNORECASE)
-_COORDINATE_START = re.compile(r"\b(?:chr[\w.]+:|(?:[0-9]{1,2}|X|Y|M|MT):(?=\S))", re.IGNORECASE)
+_COORDINATE_START = re.compile(r"\b(?:chr[\w.]+|[0-9]{1,2}|X|Y|M|MT):(?=\S|$)", re.IGNORECASE)
 # A comma belongs to a position only inside a group of three digits.
 # Use the same grammar at both ends of an interval and for single loci.
 _POSITION = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _CHROM = r"\b(?:chr)?(?P<chrom>[1-9][0-9]?|X|Y|M|MT):"
 _COORDINATE = _CHROM + rf"(?P<pos>{_POSITION})\b"
-# After a comma, retain compact lists, capitalized bases and terminal
-# sequences. A lowercase word starting another clause may be prose ("can").
-_MORE_ALT = r"\s*,(?:[ACGTN]+|\s+(?-i:[ACGTN]+)|\s+[ACGTN]+(?!\s+\w))\b"
+# A spaced lowercase word followed by more text can start a prose clause
+# ("a variant", "can you"). Compact lists and single bases stay selectors.
+_MORE_ALT = r"\s*,(?!\s+(?-i:a|[a-z]{2,})\s+\w)\s*[ACGTN]+\b"
 _ALTERNATES = rf"(?P<alt>[ACGTN]+\b(?:{_MORE_ALT})*)"
 EXACT_COLON_RE = re.compile(_COORDINATE + r":(?P<ref>[ACGTN]+):" + _ALTERNATES, re.IGNORECASE)
 EXACT_ARROW_RE = re.compile(_COORDINATE + r"\s+(?P<ref>[ACGTN]+)\s*(?:>|/)\s*" + _ALTERNATES, re.IGNORECASE)
@@ -30,9 +30,12 @@ REGION_RE = re.compile(_CHROM + rf"(?P<start>{_POSITION})-(?P<end>{_POSITION})\b
 _REGION_PARAMETER = re.compile(rf"[^\s,:]+:{_POSITION}(?:-{_POSITION})?")
 LOCUS_RE = re.compile(_COORDINATE, re.IGNORECASE)
 _COMMA = re.compile(r"\s*,(?P<space>\s*)")
-_UNSUPPORTED_TOKEN = re.compile(r"$|[,\.]|[0-9]+:|[A-Z]+\b(?=\s*(?:$|[,?!.]))")
-_INCOMPLETE_SELECTION = re.compile(
-    r"\s*(?:[:<>/\[\]*+Δ-]|(?:REF|ALT)\s*[=:]|[ACGTN]+\s*[:>/]|(?-i:[ACGTN]+\s+[ACGTN]+\b))",
+_UNSUPPORTED_TOKEN = re.compile(
+    r"$|[,.]|[0-9]+(?=:|\s*$)|(?:[A-Z]+|[a-z])\b(?=\s*(?:$|[,?!.]))|(?i:x|del|ins|dup|inv)\b"
+)
+_ALLELE_SYMBOL = re.compile(r"\s*[:<>/\[\]*+Δ-]")
+_UNSUPPORTED_FILTER = re.compile(
+    r"\s*(?::(?=\S)|\.[0-9]|(?:REF|ALT)\s*[=:]|[ACGTN]+\s*[:>/]|(?-i:[ACGTN]+\s+[ACGTN]+\b))",
     re.IGNORECASE,
 )
 
@@ -107,6 +110,7 @@ def _resolve_targets(
 
     if query:
         for match in _RSID_TOKEN.finditer(query):
+            _check_selector_end(query, match.end(), identifier=True)
             targets.append({"target_type": "rsid", "rsid": _normalize_rsid(match.group(0)), "resolution_status": "identifier"})
         targets.extend(_coordinate_targets(query, genome_build))
 
@@ -116,15 +120,17 @@ def _resolve_targets(
     return targets
 
 
-def _check_selector_end(query: str, end: int) -> None:
-    if _INCOMPLETE_SELECTION.match(query, end):
+def _check_selector_end(query: str, end: int, *, identifier: bool = False) -> None:
+    if _UNSUPPORTED_FILTER.match(query, end) or (not identifier and _ALLELE_SYMBOL.match(query, end)):
         raise UnsupportedSelector("Supply a complete allele, locus or region.")
     comma = _COMMA.match(query, end)
     if not comma or LOCUS_RE.match(query, comma.end()) or RSID_RE.match(query, comma.end()):
         return
     # A comma may introduce a prose clause, but a broken list or an
     # additional allele selector cannot be treated as punctuation.
-    if not comma["space"] or _UNSUPPORTED_TOKEN.match(query, comma.end()) or _INCOMPLETE_SELECTION.match(query, comma.end()):
+    if not comma["space"] or any(
+        pattern.match(query, comma.end()) for pattern in (_UNSUPPORTED_TOKEN, _ALLELE_SYMBOL, _UNSUPPORTED_FILTER)
+    ):
         raise UnsupportedSelector("Supply complete positions, rsIDs or ALT sequences after a comma.")
 
 
