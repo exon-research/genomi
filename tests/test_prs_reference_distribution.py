@@ -9,6 +9,7 @@ from unittest import mock
 import numpy as np
 
 from genomi.active_genome_index.active_genome_index import create_active_genome_index
+from genomi.capabilities.ancestry import reference_panels
 from genomi.capabilities.prs import reference_distribution
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
@@ -455,6 +456,39 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(reference["reference_sample_count"], 0)
         self.assertEqual(reference["reference_panel"]["sample_count"], 120)
         self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
+
+    def test_panel_components_and_rows_align_by_name(self) -> None:
+        reference = self._ready()["score_result"]["reference_distribution"]
+        projection = call_operation("ancestry.project_pca", {})
+        paths = reference_panels.panel_paths()
+        for table in ("pca_loadings", "reference_scores"):
+            with self.subTest(table=table):
+                path = paths[table]
+                lines = path.read_text().splitlines()
+                columns = []
+                for line in [lines[0], *reversed(lines[1:])]:
+                    row = line.split("\t")
+                    columns.append("\t".join([*row[:-2], row[-1], row[-2]]))
+                path.write_text("\n".join(columns) + "\n")
+                current = call_operation("ancestry.project_pca", {})
+                self.assertEqual(current["pca_projection"], projection["pca_projection"])
+                self.assertEqual(self._calculate()["score_result"]["reference_distribution"], reference)
+                path.write_text("\n".join(lines) + "\n")
+
+    def test_truncated_marker_table_requires_repair_and_preserves_raw_score(self) -> None:
+        baseline = self._ready()["score_result"]
+        path = reference_panels.panel_paths()["markers"]
+        path.write_text("\n".join(path.read_text().splitlines()[:3]) + "\n")
+        result = self._calculate()
+        score = result["score_result"]
+        self.assertEqual(score["raw_weighted_score"], baseline["raw_weighted_score"])
+        reference = score["reference_distribution"]
+        self.assertEqual(reference["status"], "ancestry_placement_unavailable")
+        self.assertEqual(reference["ancestry_placement"]["status"], "invalid_reference_panel")
+        self.assertNotIn("percentile", reference)
+        self.assertEqual(result["next_actions"][0]["library"], "ancestry-1000g-30x-grch38")
+        self.assertIn("--force", result["next_actions"][0]["install_command"])
+        self.assertEqual(result["next_actions"][1]["operation"], "prs.calculate_score")
 
     def test_damaged_reference_cache_requires_reimport_before_comparison(self) -> None:
         baseline = self._ready()["score_result"]

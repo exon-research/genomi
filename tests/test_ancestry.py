@@ -211,15 +211,46 @@ class AncestryCapabilityTests(unittest.TestCase):
     def test_complete_sample_cannot_project_onto_collinear_loadings(self) -> None:
         markers = self._install_synthetic_panel(marker_count=8)
         self._write_indexed_vcf("complete.vcf", markers, usable_count=8)
-        for columns, values in (("PC1\tPC2", "1\t-1"), ("PC1", "1")):
-            with self.subTest(columns=columns):
-                reference_panels.panel_paths()["pca_loadings"].write_text(
-                    f"marker_id\t{columns}\n" + "".join(f"m{i}\t{values}\n" for i in range(8)), encoding="utf-8"
-                )
-                result = call_operation("ancestry.project_pca", {})
-                self.assertEqual(result["status"], "insufficient_component_rank")
-                self.assertEqual(result["sample_qc"]["projection_rank"], 1)
-                self.assertIsNone(result["pca_projection"])
+        reference_panels.panel_paths()["pca_loadings"].write_text(
+            "marker_id\tPC1\tPC2\n" + "".join(f"m{i}\t1\t-1\n" for i in range(8)), encoding="utf-8"
+        )
+        result = call_operation("ancestry.project_pca", {})
+        self.assertEqual(result["status"], "insufficient_component_rank")
+        self.assertEqual(result["sample_qc"]["projection_rank"], 1)
+        self.assertIsNone(result["pca_projection"])
+
+    def test_panel_counts_keys_and_component_labels_must_agree(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=8)
+        self._write_indexed_vcf("sample.vcf", markers, usable_count=8)
+        paths = reference_panels.panel_paths()
+        for index, (table, change) in enumerate((
+            ("manifest", lambda text: json.dumps({**json.loads(text), "sample_count": 3})),
+            ("panel_stats", lambda text: json.dumps({**json.loads(text), "marker_count": 7})),
+            ("manifest", lambda text: json.dumps({**json.loads(text), "component_count": 1})),
+            ("markers", lambda text: "\n".join(text.splitlines()[:3])),
+            ("markers", lambda text: text.replace("m0\t1\t", "m0\tX\t")),
+            ("pca_loadings", lambda text: text + "unknown\t1\t2\n"),
+            ("pca_loadings", lambda text: "\n".join(row.rsplit("\t", 1)[0] for row in text.splitlines())),
+            ("pca_loadings", lambda text: text.replace("PC2", "PC3")),
+            ("pca_loadings", lambda text: text.replace("PC2", "PC1")),
+            ("samples", lambda text: text.replace("EUR1", "EUR2")),
+            ("reference_scores", lambda text: text.replace("EUR1", "OTHER")),
+            ("reference_scores", lambda text: text.replace("EUR1", "EUR2")),
+            ("reference_scores", lambda text: text.replace("PC2", "PC3")),
+        )):
+            with self.subTest(table=table, case=index):
+                original = paths[table].read_text()
+                try:
+                    paths[table].write_text(change(original))
+                    result = call_operation("ancestry.project_pca", {})
+                    self.assertEqual(result["status"], "invalid_reference_panel")
+                    self.assertIsNone(result["pca_projection"])
+                    self.assertFalse(result["sample_qc"]["projection_allowed"])
+                    self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+                    self.assertIn("--force", result["next_actions"][0]["install_command"])
+                finally:
+                    paths[table].write_text(original)
+        self.assertEqual(call_operation("ancestry.project_pca", {})["status"], "completed")
 
     def test_lifted_panel_keeps_the_original_score_scale_and_overlap_denominator(self) -> None:
         markers = self._install_synthetic_panel(marker_count=24)

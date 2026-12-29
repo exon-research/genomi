@@ -288,6 +288,9 @@ class PanelBuildTests(unittest.TestCase):
             handle.write("1:99999999999:A:T\t1\t99999999999\tA\tT\t0.5\t0.5\n")
         with (self.grch38_dir / "pca_loadings.tsv").open("a", encoding="utf-8") as handle:
             handle.write("1:99999999999:A:T\t0.0\t0.0\n")
+        for table in ("manifest.json", "panel_stats.json"):
+            path = self.grch38_dir / table
+            path.write_text(json.dumps({**json.loads(path.read_text()), "marker_count": 4}))
         result = panel_build.build_grch37_panel_from_grch38(root=self.root, force=True)
         self.assertEqual(result["marker_count"], 3)
         self.assertEqual(result["dropped_marker_count"], 1)
@@ -296,6 +299,25 @@ class PanelBuildTests(unittest.TestCase):
         self.assertEqual(len(markers), 3)
         loadings = _read_tsv(self.grch37_dir / "pca_loadings.tsv")
         self.assertEqual(len(loadings), 3)
+
+    def test_non_autosomal_lift_is_counted_as_a_dropped_marker(self) -> None:
+        mapping = dict(_FakePanelLifter._MAPPING)
+        mapping[("19", 44908684)] = ("X", 1234, "+")
+        with mock.patch.object(_FakePanelLifter, "_MAPPING", mapping):
+            result = panel_build.build_grch37_panel_from_grch38(root=self.root)
+        self.assertEqual(result["marker_count"], 2)
+        self.assertEqual(result["dropped_reasons"], {"non_autosomal": 1})
+        self.assertEqual(reference_panels.load_panel("GRCh37", self.root)["marker_ids"], _EXPECTED_GRCH37_MARKER_IDS[1:])
+
+    def test_cached_panel_with_extra_loading_or_mismatched_count_is_rebuilt(self) -> None:
+        panel_build.build_grch37_panel_from_grch38(root=self.root)
+        with (self.grch37_dir / "pca_loadings.tsv").open("a") as handle:
+            handle.write("extra\t1\t0\n")
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38(root=self.root)["status"], "completed")
+        path = self.grch37_dir / "manifest.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "marker_count": 1}))
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38(root=self.root)["status"], "completed")
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38(root=self.root)["status"], "cached")
 
 
 def _duplicate_first_id(path: Path) -> None:
