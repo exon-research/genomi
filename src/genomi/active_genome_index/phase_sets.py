@@ -178,6 +178,21 @@ def diploid_orientations(
     return parents, offsets
 
 
+def relative_phase(left: list[Phase], right: list[Phase]) -> str | None:
+    """Compare phased diploid rows aligned with their allele of interest first at each locus."""
+    if not left or not right:
+        return None
+    # Duplicate rows at one marker describe the same effect copy in every phase set.
+    constraints = [(0, i, 0) for i in range(1, len(left))]
+    constraints.extend((len(left), len(left) + i, 0) for i in range(1, len(right)))
+    groups, flips = diploid_orientations([*left, *right], slot_constraints=constraints)
+    if -1 in flips:
+        return "conflicting"
+    if groups[0] != groups[-1]:
+        return None
+    return "cis" if flips[0] == flips[-1] else "trans"
+
+
 def _fits(
     copies: frozenset[Copy], options: dict[Copy, set[str]], genotype: tuple[str, ...]
 ) -> bool:

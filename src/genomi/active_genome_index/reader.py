@@ -553,6 +553,7 @@ class ActiveGenomeIndexReader:
         reference_fasta: str | Path | None = None,
         min_depth: int = 10,
         min_genotype_quality: int = 20,
+        include_phase: bool = False,
     ) -> dict[str, Any]:
         """Return AGI-owned support semantics for one target allele."""
         with self.locus_genotypes() as resolver:
@@ -561,6 +562,7 @@ class ActiveGenomeIndexReader:
                 reference_fasta=reference_fasta,
                 min_depth=min_depth,
                 min_genotype_quality=min_genotype_quality,
+                include_phase=include_phase,
             )
 
     def event_masks_for_intervals(self, intervals: Sequence[tuple[str, int, int]]) -> list[str | None]:

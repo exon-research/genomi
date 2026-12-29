@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Any
 
 from ....active_genome_index.coordinate_build import require_agi_build
+from ....active_genome_index.overlap_calls import MAX_LOCUS_RECORDS
+from ....coordinates import chromosome_key
 from ....runtime.context.agi_access import session_read_targets
 from ...clinvar.actions import refresh_matches_action
 
@@ -16,6 +18,7 @@ from .context import (
     _unanswered_components,
 )
 from .parsing import (
+    _allele_target,
     _bounded_limit,
     _clean_allele,
     _clean_chrom,
@@ -49,6 +52,7 @@ def lookup_variant(
     include_fail: bool = False,
     limit: int = 20,
     clinvar_library_installed: bool = False,
+    marker_alleles: tuple[str, str] | None = None,
 ) -> JsonObject:
     """Return deterministic facts for flexible variant-like input.
 
@@ -99,9 +103,15 @@ def lookup_variant(
         runs=runs,
         allow_locus_reads=allow_locus_reads,
         include_fail=include_fail,
-        limit=bounded_limit,
+        limit=MAX_LOCUS_RECORDS + 1 if marker_alleles else bounded_limit,
         warnings=warnings,
     )
+    if marker_alleles and allow_locus_reads:
+        anchors = {(chromosome_key(row["chrom"]), row["pos"]) for row in sample_context["matches"]}
+        if len(anchors) == 1:
+            chrom, pos = anchors.pop()
+            marker = _allele_target(chrom, pos, *marker_alleles, effective_build, source="marker_definition")
+            all_targets = _dedupe_targets([marker, *all_targets])
     support_context = _support_context(
         all_targets,
         runs=locus_runs,
@@ -109,6 +119,7 @@ def lookup_variant(
         limit=bounded_limit,
         warnings=warnings,
         opened_agi_readers=opened_agi_readers,
+        include_phase=bool(marker_alleles),
     )
     target_inventory = _target_inventory(
         targets=all_targets,

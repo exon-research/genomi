@@ -88,8 +88,9 @@ def build_grch37_panel_from_grch38(
 
     try:
         markers, marker_id_remap, dropped = _lift_markers(source_paths["markers"], lifter)
-        _write_pca_loadings(
-            source_paths["pca_loadings"], target_paths["pca_loadings"], marker_id_remap
+        dropped_gram = _write_pca_loadings(
+            source_paths["pca_loadings"], target_paths["pca_loadings"], marker_id_remap,
+            {row["marker_id"] for row in dropped},
         )
     except reference_panels.DuplicateMarkerError as exc:
         raise PanelBuildError(str(exc)) from exc
@@ -105,6 +106,8 @@ def build_grch37_panel_from_grch38(
     }
     manifest = _build_manifest(source_manifest, len(markers), drop_summary)
     stats = _build_stats(source_stats, len(markers), drop_summary)
+    if dropped_gram is not None:
+        stats["dropped_loading_gram"] = dropped_gram
     _write_json(target_paths["manifest"], manifest)
     _write_json(target_paths["panel_stats"], stats)
 
@@ -135,6 +138,8 @@ def _expected_panel_paths(panel_dir: Path) -> dict[str, Path]:
 
 def _cached_panel_is_usable(paths: dict[str, Path]) -> bool:
     if not all(path.exists() for path in paths.values()):
+        return False
+    if not reference_panels.has_loading_scale(_read_json(paths["manifest"]), _read_json(paths["panel_stats"])):
         return False
     # Check the actual join keys, including panels built before collisions
     # were excluded, without materializing the numeric loading matrix.
@@ -209,15 +214,28 @@ def _write_markers(path: Path, markers: list[dict[str, Any]]) -> None:
 
 
 def _write_pca_loadings(
-    source: Path, target: Path, marker_id_remap: dict[str, str]
-) -> None:
+    source: Path, target: Path, marker_id_remap: dict[str, str], dropped_ids: set[str]
+) -> list[list[float]] | None:
     with source.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         rows = list(reference_panels.unique_marker_rows(reader, source))
         fieldnames = reader.fieldnames or ["marker_id"]
-    missing = marker_id_remap.keys() - {row["marker_id"] for row in rows}
+    missing = (marker_id_remap.keys() | dropped_ids) - {row["marker_id"] for row in rows}
     if missing:
         raise PanelBuildError(f"panel loadings missing marker IDs: {sorted(missing)[:3]}")
+    dropped_gram = None
+    if dropped_ids:
+        import numpy as np
+
+        # The copied reference scores still include these markers. Their
+        # contribution to the full loading Gram matrix is only PCs x PCs.
+        dropped = np.asarray([
+            reference_panels.component_values(row) for row in rows if row["marker_id"] in dropped_ids
+        ])
+        gram = dropped.T @ dropped
+        if not gram.size or not np.isfinite(gram).all():
+            raise PanelBuildError("invalid ancestry panel loading scale")
+        dropped_gram = gram.tolist()
     with target.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, delimiter="\t", fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
@@ -228,6 +246,7 @@ def _write_pca_loadings(
             new_row = dict(row)
             new_row["marker_id"] = new_marker_id
             writer.writerow(new_row)
+    return dropped_gram
 
 
 def _build_manifest(

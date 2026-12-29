@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -225,11 +226,30 @@ def _read_marker_rows(path: Path) -> list[JsonObject]:
     return markers
 
 
+def has_loading_scale(manifest: JsonObject, stats: JsonObject) -> bool:
+    """A partial lift needs the omitted rows' contribution to every component."""
+    if not manifest.get("dropped_marker_count"):
+        return True
+    gram = stats.get("dropped_loading_gram")
+    if not isinstance(gram, list) or not gram:
+        return False
+    size = int(manifest.get("component_count") or stats.get("component_count") or len(gram))
+    return len(gram) == size and all(
+        isinstance(row, list) and len(row) == size
+        and all(isinstance(value, (int, float)) and math.isfinite(value) for value in row)
+        for row in gram
+    )
+
+
+def component_values(row: JsonObject) -> list[float]:
+    return [float(value) for key, value in row.items() if key.startswith("PC")]
+
+
 def _read_loading_rows(path: Path) -> dict[str, list[float]]:
     output: dict[str, list[float]] = {}
     for row in marker_table_rows(path):
         marker_id = row["marker_id"]
-        output[marker_id] = [float(value) for key, value in row.items() if key.startswith("PC")]
+        output[marker_id] = component_values(row)
     return output
 
 
@@ -238,7 +258,7 @@ def _read_reference_score_rows(path: Path) -> list[JsonObject]:
     output = []
     for row in rows:
         payload = dict(row)
-        payload["scores"] = [float(value) for key, value in row.items() if key.startswith("PC")]
+        payload["scores"] = component_values(row)
         output.append(payload)
     return output
 

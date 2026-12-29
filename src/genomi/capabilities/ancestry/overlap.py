@@ -123,7 +123,9 @@ def collect_sample_genotypes(
     normalized_build = _normalize_build(genome_build)
     panel_payload = panel or reference_panels.load_panel(normalized_build)
     markers = list(panel_payload["markers"])
-    panel_marker_count = len(markers)
+    manifest = panel_payload.get("manifest") or {}
+    dropped = int(manifest.get("dropped_marker_count", 0))
+    panel_marker_count = len(markers) + dropped
 
     # No readiness / incompleteness handling here: open_agi gated access
     # upstream (missing / incomplete -> active_genome_index_incomplete). A
@@ -133,9 +135,13 @@ def collect_sample_genotypes(
     dosages: dict[str, float] = {}
     missing_marker_ids: list[str] = []
     missing_marker_reasons: dict[str, int] = {}
+    if dropped:
+        missing_marker_reasons["liftover_dropped"] = dropped
     missing_marker_examples: list[JsonObject] = []
     for marker, marker_result in zip(markers, marker_results):
         marker_id = str(marker["marker_id"])
+        if marker_result["status"] == "matched" and marker_result["ploidy"] != 2:
+            marker_result = {**marker_result, "status": "missing", "reason": "unsupported_ploidy"}
         if marker_result.get("status") != "matched":
             missing_marker_ids.append(marker_id)
             reason = _ancestry_missing_reason(str(marker_result.get("reason") or "unusable_marker"))
@@ -171,21 +177,41 @@ def collect_sample_genotypes(
         "supported_genome_builds": list(reference_panels.SUPPORTED_BUILDS),
         "panel_marker_count": panel_marker_count,
         "usable_marker_count": usable_marker_count,
-        "missing_marker_count": len(missing_marker_ids),
+        "missing_marker_count": len(missing_marker_ids) + dropped,
         "missing_marker_reasons": missing_marker_reasons,
         "missing_marker_examples": missing_marker_examples,
         **policy.assess_overlap(usable_marker_count / panel_marker_count if panel_marker_count else 0.0),
     }
     scores = None
-    if sample_qc["projection_allowed"] and "loadings" in panel_payload:
-        scores, rank = projection.fit_components(panel_payload, dosages)
-        if scores is None:
+    if "unsupported_ploidy" in missing_marker_reasons:
+        sample_qc.pop("note")
+        sample_qc.update(
+            overlap_status="outside_diploid_autosomal_scope",
+            marker_overlap_quality="insufficient",
+            projection_allowed=False,
+        )
+    elif not reference_panels.has_loading_scale(manifest, panel_payload.get("stats") or {}):
+        from ...runtime.libraries import manager
+
+        library = source_context.panel_library_for_build(normalized_build)
+        sample_qc.update(
+            overlap_status="reference_scale_unavailable",
+            projection_allowed=False,
+            required_library=library,
+            install_command=manager.install_command([library]),
+            note="Rebuild the lifted panel to recover the original reference score scale.",
+        )
+    elif markers and "loadings" in panel_payload and (sample_qc["projection_allowed"] or usable_marker_count == len(markers)):
+        fitted, rank = projection.fit_components(panel_payload, dosages)
+        if fitted is None:
             sample_qc.pop("note")
             sample_qc.update(
                 projection_allowed=False,
                 projection_rank=rank,
                 projection_blocker="insufficient_component_rank",
             )
+        elif sample_qc["projection_allowed"]:
+            scores = fitted
     return {
         "component_scores": scores,
         "sample_qc": sample_qc,
@@ -279,7 +305,7 @@ def _record_basis(record: JsonObject) -> str | None:
 
 def _overlap_next_actions(agi_id: str, sample_qc: JsonObject) -> list[JsonObject]:
     status = str(sample_qc.get("overlap_status") or "")
-    if status == "panel_not_installed":
+    if status in {"panel_not_installed", "reference_scale_unavailable"}:
         return [
             {
                 "action": "install_library",
@@ -290,6 +316,8 @@ def _overlap_next_actions(agi_id: str, sample_qc: JsonObject) -> list[JsonObject
         ]
     if status == "active_genome_index_incomplete":
         return [{"action": "parse_source", "operation": "genomi.parse_source"}]
+    if status == "outside_diploid_autosomal_scope":
+        return [{"action": "use_diploid_autosomal_genotypes"}]
     if not sample_qc.get("projection_allowed"):
         return [{"action": "use_higher_overlap_index", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note")}]
     return [{

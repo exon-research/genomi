@@ -12,6 +12,8 @@ from functools import lru_cache
 from typing import Any
 
 from ...active_genome_index.reference_coverage import reference_issue
+from ...coordinates import is_rsid
+from ...evidence.store.candidate_calls import sample_identifiers
 from ...evidence.store.clinvar_match_provenance import candidate_allele_from_match
 from ...evidence.store.constants import LOW_PENETRANCE_CLINSIG, STRICT_PATHOGENIC_CLINSIG
 from ...evidence.store.helpers import canonical_significance
@@ -168,10 +170,10 @@ def clinvar_reported_frequencies(records: list[JsonObject]) -> list[JsonObject]:
     return frequencies
 
 
-def rsids(record: JsonObject) -> list[str]:
+def _clinvar_rsids(record: JsonObject) -> set[str]:
     info = record["info"]
     values = [part for value in _info_values(info.get("RS")) for part in value.split("|")]
-    return [f"rs{value.removeprefix('rs')}" for value in values if value and value != "."]
+    return {rsid for value in values if is_rsid(rsid := f"rs{value.removeprefix('rs')}")}
 
 
 def clinvar_allele(record: JsonObject) -> Allele:
@@ -273,10 +275,11 @@ def variant_identity(match: JsonObject) -> JsonObject:
         "alt": str(native["alt"]),
         "genome_build": sample.get("genome_build"),
     }
-    sample_rsid = sample.get("id")
-    rsid = sample_rsid if sample_rsid and str(sample_rsid) != "." else next(iter(rsids(record)), None)
-    if rsid:
-        identity["rsid"] = rsid
+    labels = sample_identifiers({"id": sample.get("id")})
+    if labels:
+        identity.update(labels)
+    elif len(rsids := _clinvar_rsids(record)) == 1:
+        identity["rsid"] = next(iter(rsids))
     if record.get("hgvs"):
         identity["hgvs"] = record["hgvs"]
     return identity

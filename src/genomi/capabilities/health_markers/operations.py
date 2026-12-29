@@ -124,7 +124,7 @@ def scan_markers(
                         "domain_id": domain_id,
                         "position": f"{locus['chrom']}:{locus['pos']}",
                         "effect_allele": record["effect_allele"],
-                        **observation,
+                        **{key: value for key, value in observation.items() if key != "effect_first_phases"},
                     }
                 )
                 if "observed_genotype" in observation:

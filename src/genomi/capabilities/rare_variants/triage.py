@@ -28,7 +28,6 @@ JsonObject = dict[str, Any]
 CAPABILITY_ID = "rare-variants"
 TRIAGE_OPERATION = "rare_variants.triage_candidates"
 MAX_ALLOWED_POPULATION_FREQUENCY = 0.05
-COMMON_PATHOGENIC_ROW_LIMIT = 25
 
 TIER_PATHOGENIC_WITH_CRITERIA = "pathogenic_assertion_with_review_criteria"
 TIER_PATHOGENIC_WEAK = "pathogenic_assertion_without_criteria_or_conflicting"
@@ -123,10 +122,9 @@ def triage_candidates(
         candidates.append(row)
 
     common_pathogenic.sort(key=lambda row: _position_key(row["variant"]))
-    common_listed = common_pathogenic[:COMMON_PATHOGENIC_ROW_LIMIT]
     # Resolve all candidates before ranking or pairing them, including
     # partners beyond the display limit and the separate common-allele list.
-    reviewed = candidates + common_listed
+    reviewed = candidates + common_pathogenic
     selected = {allele_by_row_id[row["row_id"]] for row in reviewed}
     genotypes = matched_genotypes(agi_reader, {allele: best[allele] for allele in sorted(selected)})
     gene_info = {}
@@ -135,7 +133,7 @@ def triage_candidates(
         row["genotype"] = genotypes[allele]
         gene_info[row["row_id"]] = best[allele]["clinvar"].get("gene_info")
 
-    optional_libraries, repeated_genes = gene_assignment.annotate_genes(candidates, common_listed, gene_info, hpo_ids)
+    optional_libraries, repeated_genes = gene_assignment.annotate_genes(candidates, common_pathogenic, gene_info, hpo_ids)
     effects = predicted_effect.predicted_effects_for_alleles(
         sorted(allele_by_row_id[row["row_id"]] for row in candidates), genome_build=clinvar_build
     )
@@ -150,6 +148,7 @@ def triage_candidates(
     for rank, row in enumerate(candidates, start=1):
         row["rank"] = rank
     listed = candidates[: max(0, limit)]
+    common_listed = common_pathogenic[: max(0, limit)]
 
     result: JsonObject = {
         "capability": CAPABILITY_ID,
@@ -204,6 +203,8 @@ def triage_candidates(
             "genes_with_more_than_one_candidate": repeated_genes,
             "unresolved_candidate_genotypes": dict(unresolved),
             "pathogenic_assertions_above_frequency_threshold_count": len(common_pathogenic),
+            "listed_pathogenic_assertions_above_frequency_threshold_count": len(common_listed),
+            "pathogenic_assertions_above_frequency_threshold_beyond_limit": len(common_pathogenic) - len(common_listed),
         },
     }
     scope_code = "candidates_restricted_to_alleles_with_clinvar_record:state_that_other_variants_were_not_assessed"
@@ -246,14 +247,18 @@ def triage_candidates(
             guidance.append("composite_prediction_model:do_not_double_count_dependent_sources")
         if unresolved or any("issue" in row["genotype"] for row in common_listed):
             guidance.append("unresolved_genotype:do_not_infer_inheritance_or_carrier_status")
-        if len(candidates) > len(listed):
-            next_actions.append(
-                {
-                    "action": "list_remaining_candidates", "operation": TRIAGE_OPERATION,
-                    "params": {"agi_id": agi_id, **criteria, "limit": len(candidates)},
-                    **({"required_params": ["db"]} if custom_db else {}),
-                }
-            )
+        for name, rows in (
+            ("candidates", candidates),
+            ("pathogenic_assertions_above_frequency_threshold", common_pathogenic),
+        ):
+            if len(rows) > limit:
+                next_actions.append(
+                    {
+                        "action": f"list_remaining_{name}", "operation": TRIAGE_OPERATION,
+                        "params": {"agi_id": agi_id, **criteria, "limit": len(rows)},
+                        **({"required_params": ["db"]} if custom_db else {}),
+                    }
+                )
         envelope = _env.evidence_present(
             answer_readiness=_env.NEEDS_CLINICAL_CONFIRMATION if pathogenic_observed else _env.SCOPED_ANSWER_ONLY,
             guidance=guidance,

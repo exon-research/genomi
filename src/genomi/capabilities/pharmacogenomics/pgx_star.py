@@ -5,7 +5,14 @@ from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.array_genotypes import is_array_genotype_record
+from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.observations import observed_alleles_from_record
+from ...active_genome_index.overlap_calls import MAX_LOCUS_RECORDS
+from ...active_genome_index.phase_sets import Phase, relative_phase
+from ...active_genome_index.reference_coverage import reference_issue
+from ...coordinates import chromosome_key
+from ...runtime.parameters.observations import DEPTH, GQ
 from ..variant import variant_lookup
 
 JsonObject = dict[str, Any]
@@ -90,6 +97,7 @@ def call_star_alleles(
         marker = {**marker, "gene": gene_symbol}
         lookup = variant_lookup.lookup_variant(
             rsid=marker["rsid"],
+            marker_alleles=(marker["reference_allele"], marker["effect_allele"]),
             genome_build=genome_build,
             db=db,
             shared_db=shared_db,
@@ -101,7 +109,8 @@ def call_star_alleles(
         marker_calls.append(_marker_call(marker, lookup))
         warnings.extend(str(item) for item in lookup.get("warnings") or [])
 
-    diplotype = _infer_cyp2c19(marker_calls, definition)
+    called = _called_star_alleles(marker_calls)
+    diplotype = _infer_cyp2c19(marker_calls, definition, called)
     return {
         "status": "completed",
         "gene": gene_symbol,
@@ -109,7 +118,7 @@ def call_star_alleles(
         "definition_set": definition["definition_set"],
         "definition_scope": definition.get("definition_scope", marker_definition_catalog().get("curation_scope")),
         "marker_calls": marker_calls,
-        "called_star_alleles": _called_star_alleles(marker_calls),
+        "called_star_alleles": called or [],
         "diplotype": diplotype,
         "traceability": {
             "definition_sources": definition["sources"],
@@ -140,25 +149,12 @@ def _marker_call(marker: JsonObject, lookup: JsonObject) -> JsonObject:
         for item in support_context.get("genotype_support") or []
         if isinstance(item, dict)
     ]
-    sample_calls = []
-    total_effect_count = 0
-    called = False
-    for match in matches:
-        call = _sample_marker_call(match, marker["effect_allele"])
-        sample_calls.append(call)
-        if call["called"]:
-            called = True
-            total_effect_count += call["effect_allele_count"]
-    if total_effect_count:
-        evidence_status = "observed_effect_allele"
-    elif called:
-        evidence_status = "observed_reference_or_other_allele"
-    else:
-        evidence_status = "not_observed_in_active_genome_index"
+    sample_calls = [_sample_marker_call(match, marker) for match in matches]
+    evidence_status, count = _resolve_marker(sample_calls, marker, genotype_support, lookup)
     return {
         **marker,
         "evidence_status": evidence_status,
-        "effect_allele_count": total_effect_count,
+        "effect_allele_count": count,
         "sample_calls": sample_calls,
         "genotype_support": genotype_support,
         "target_inventory": lookup.get("target_inventory") if isinstance(lookup.get("target_inventory"), dict) else {},
@@ -169,32 +165,98 @@ def _marker_call(marker: JsonObject, lookup: JsonObject) -> JsonObject:
     }
 
 
-def _sample_marker_call(match: JsonObject, effect_allele: str) -> JsonObject:
-    alleles = _observed_alleles(match)
-    effect_count = sum(1 for allele in alleles if allele == effect_allele.upper())
+def _sample_marker_call(match: JsonObject, marker: JsonObject) -> JsonObject:
+    alleles = observed_alleles_from_record(match)
+    issue = None
+    if not alleles:
+        issue = "no_call"
+    elif len(alleles) != 2:
+        issue = "unsupported_ploidy"
+    elif set(alleles) - {marker["reference_allele"], marker["effect_allele"]}:
+        issue = "unexpected_alleles"
+    elif is_array_genotype_record(match):
+        if not is_passing_call(match.get("filter"), match.get("sample")):
+            issue = "filtered"
+    elif match.get("ref") != marker["reference_allele"]:
+        issue = "reference_mismatch"
+    else:
+        issue = reference_issue(match, min_depth=DEPTH.value(), min_genotype_quality=GQ.value())
     return {
-        "called": bool(alleles),
+        "called": issue is None,
+        **({"issue": issue} if issue else {}),
         "observed_alleles": alleles,
-        "effect_allele_count": effect_count,
+        "effect_allele_count": alleles.count(marker["effect_allele"]),
         "genotype": match.get("genotype"),
         "chrom": match.get("chrom"),
         "pos": match.get("pos"),
         "ref": match.get("ref"),
         "alt": match.get("alt"),
         "filter": match.get("filter"),
+        "genotype_filter": (match.get("sample") or {}).get("FT"),
+        "depth": match.get("depth"),
+        "genotype_quality": match.get("genotype_quality"),
+        "sample_index": match.get("sample_index"),
         "agi_source_format": match.get("agi_source_format"),
         "agi_id": match.get("agi_id"),
     }
 
 
-def _observed_alleles(match: JsonObject) -> list[str]:
-    return observed_alleles_from_record(match)
+def _resolve_marker(
+    calls: list[JsonObject], marker: JsonObject, support: list[JsonObject], lookup: JsonObject,
+) -> tuple[str, int | None]:
+    if len(calls) > MAX_LOCUS_RECORDS or any(
+        warning.endswith((":sample_context_incomplete", ":support_context_incomplete"))
+        for warning in lookup.get("warnings") or []
+    ):
+        return "incomplete_marker_evidence", None
+    genotypes = {
+        (row["agi_id"], row["sample_index"], chromosome_key(row["chrom"] or ""), row["pos"],
+         tuple(sorted(row["observed_alleles"])))
+        for row in calls if row["observed_alleles"]
+    }
+    if not genotypes:
+        return "not_observed_in_active_genome_index", 0
+    if len(genotypes) != 1:
+        return "conflicting_genotypes", None
+    eligible = next((row for row in calls if row["called"]), None)
+    if not eligible:
+        return next(row["issue"] for row in calls if row["observed_alleles"]), None
+    for row in support:
+        if row.get("alt") != marker["effect_allele"]:
+            continue
+        site = row["site_observation"]
+        if sorted(site.get("allele_bases") or []) != sorted(eligible["observed_alleles"]):
+            return "conflicting_genotypes", None
+        if site.get("record_type") != "consumer_array" and row["support_status"] not in {"supported", "not_observed"}:
+            return "unresolved_genotype", None
+    count = eligible["effect_allele_count"]
+    return ("observed_effect_allele" if count else "observed_reference_or_other_allele"), count
 
 
-def _called_star_alleles(marker_calls: list[JsonObject]) -> list[JsonObject]:
+def _effect_phases(marker: JsonObject) -> list[Phase]:
+    phases = []
+    for row in marker["genotype_support"]:
+        if row.get("alt") == marker["effect_allele"]:
+            site = row["site_observation"]
+            for phase in site.get("allele_phases", []):
+                phases.append(phase if site["allele_bases"][0] == marker["effect_allele"] else phase[::-1])
+    return phases
+
+
+def _called_star_alleles(marker_calls: list[JsonObject]) -> list[JsonObject] | None:
+    sample_contigs = {
+        (row["agi_id"], row["sample_index"], chromosome_key(row["chrom"] or ""))
+        for marker in marker_calls
+        for row in marker["sample_calls"] if row["called"]
+    }
+    effects = [marker for marker in marker_calls if marker["effect_allele_count"]]
+    if len(sample_contigs) != 1 or sum(marker["effect_allele_count"] for marker in effects) > 2:
+        return None
+    if len(effects) == 2 and relative_phase(_effect_phases(effects[0]), _effect_phases(effects[1])) != "trans":
+        return None
     alleles = []
-    for call in marker_calls:
-        for _ in range(int(call.get("effect_allele_count") or 0)):
+    for call in effects:
+        for _ in range(call["effect_allele_count"]):
             alleles.append(
                 {
                     "gene": call.get("gene"),
@@ -222,19 +284,17 @@ def _no_sample_diplotype(gene: str) -> JsonObject:
     }
 
 
-def _infer_cyp2c19(marker_calls: list[JsonObject], definition: JsonObject) -> JsonObject:
+def _infer_cyp2c19(marker_calls: list[JsonObject], definition: JsonObject, called: list[JsonObject] | None) -> JsonObject:
     observed_statuses = {"observed_effect_allele", "observed_reference_or_other_allele"}
     observed_all_markers = all(call["evidence_status"] in observed_statuses for call in marker_calls)
-    no_function = sum(int(call.get("effect_allele_count") or 0) for call in marker_calls if call["function"] == "no_function")
-    increased = sum(int(call.get("effect_allele_count") or 0) for call in marker_calls if call["function"] == "increased_function")
-    allele_tokens = [allele["star_allele"] for allele in _called_star_alleles(marker_calls)]
-    if observed_all_markers and len(allele_tokens) < 2:
-        allele_tokens.extend([definition["normal_function_allele"]] * (2 - len(allele_tokens)))
-    if not allele_tokens:
-        allele_tokens = []
+    allele_tokens = []
     phenotype = None
     marker_support_status = "marker_evidence_only"
-    if observed_all_markers:
+    if observed_all_markers and called is not None:
+        allele_tokens = [allele["star_allele"] for allele in called]
+        allele_tokens.extend([definition["normal_function_allele"]] * (2 - len(allele_tokens)))
+        no_function = sum(allele["function"] == "no_function" for allele in called)
+        increased = sum(allele["function"] == "increased_function" for allele in called)
         marker_support_status = "common_marker_subset_observed"
         if no_function >= 2:
             phenotype = "poor_metabolizer"

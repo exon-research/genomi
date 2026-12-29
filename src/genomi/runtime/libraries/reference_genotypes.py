@@ -44,6 +44,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
+GENOTYPE_MODEL = "diploid_gt"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -206,7 +207,9 @@ def materialize(
         score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
     )
     existing = _read_manifest(directory)
-    if directory.is_dir() and existing.get("variants_digest") != variants_digest:
+    if directory.is_dir() and (
+        existing.get("variants_digest") != variants_digest or existing.get("genotype_model") != GENOTYPE_MODEL
+    ):
         _remove_cache(directory)
         existing = {}
     if existing.get("complete") and _cache_state(directory, existing, variants_digest) == "installed":
@@ -219,6 +222,7 @@ def materialize(
         "score_id": score_id,
         "genome_build": genome_build,
         "variants_digest": variants_digest,
+        "genotype_model": GENOTYPE_MODEL,
         "requested_variant_count": len(request_list),
         "source": registry.get(PANEL_LIBRARY).source.api_base,
         "started_at": existing.get("started_at") or utc_now(),
@@ -378,7 +382,7 @@ def _match_window(
         if not line or line.startswith(b"#"):
             continue
         fields = line.split(b"\t", 9)
-        if len(fields) < 10:
+        if len(fields) < 10 or fields[8].split(b":", 1)[0] != b"GT":
             continue
         try:
             pos = int(fields[1])
@@ -438,8 +442,13 @@ def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.
 
     if alt_count == 1 and len(genotype_text) == 4 * sample_count - 1:
         raw = np.frombuffer(genotype_text, dtype=np.uint8)
-        first, second = raw[0::4], raw[2::4]
-        if np.all((first == 48) | (first == 49)) and np.all((second == 48) | (second == 49)):
+        first, separators, second = raw[0::4], raw[1::4], raw[2::4]
+        if (
+            np.all(raw[3::4] == ord("\t"))
+            and np.all((separators == ord("/")) | (separators == ord("|")))
+            and np.all((first == 48) | (first == 49))
+            and np.all((second == 48) | (second == 49))
+        ):
             return ((first == 49).astype(np.uint8) + (second == 49).astype(np.uint8)).reshape(1, sample_count)
     fields = genotype_text.split(b"\t")
     if len(fields) != sample_count:
@@ -453,6 +462,8 @@ def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.
             if allele == b".":
                 dosages[:, sample_index] = MISSING_DOSAGE
                 break
+            if not allele.isdigit():
+                return None
             try:
                 allele_index = int(allele)
             except ValueError:
@@ -492,6 +503,8 @@ def _store(connection: sqlite3.Connection, rows: list[tuple[int, str, str | None
 def _cache_state(directory: Path, manifest_payload: JsonObject, variants_digest: str | None) -> str:
     if not manifest_payload or not (directory / GENOTYPES_DB_NAME).exists():
         return "not_installed"
+    if manifest_payload.get("genotype_model") != GENOTYPE_MODEL:
+        return "stale"
     if variants_digest is not None and manifest_payload.get("variants_digest") != variants_digest:
         return "stale"
     if not manifest_payload.get("complete"):
