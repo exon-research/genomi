@@ -223,6 +223,46 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
                     self.assertAlmostEqual(current[key], baseline[key])
                     self.assertAlmostEqual(current["nearest_reference_group"][key], baseline["nearest_reference_group"][key])
 
+    def _tied_panel(self, *, near_ties=False):
+        self.world.install_ancestry_panel()
+        for i, (_, _, _, alt, effect, *_) in enumerate(prs_reference.SCORE_VARIANTS):
+            dosage = np.array(([0] * 10 + [1] * 20 + [2] * 10) * 3)
+            if near_ties and i == 0:
+                dosage.reshape(3, 40)[:, 10:15] = 0
+            self.world.score_genotypes[i] = dosage if effect == alt else 2 - dosage
+        self.world.write_reference_panel_files()
+        with mock.patch.dict(prs_reference.PERSON_ALT_COUNTS, dict.fromkeys(prs_reference.PERSON_ALT_COUNTS, 1)):
+            self._use_person()
+
+    def _group_position(self, weights, *, reverse=False):
+        score = self.world.write_scoring_file()
+        lines = score.read_text().splitlines()
+        rows = [row.rsplit("\t", 1)[0] + f"\t{w}" for row, w in zip(lines[4:-2], weights, strict=True)]
+        score.write_text("\n".join(lines[:4] + (rows[::-1] if reverse else rows)) + "\n")
+        imported = call_operation("prs.import_scoring_file", {
+            "pgs_id": PGS_ID, "scoring_file": str(score), "force": True,
+        })
+        self.assertEqual(imported["status"], "completed")
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        reference = self._calculate(skip_ambiguous_palindromic=False)["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "completed", reference)
+        return reference["nearest_reference_group"]
+
+    def test_identical_genotypes_tie_at_each_scale_and_term_order(self):
+        self._tied_panel()
+        for divisor in (1, 10, 1000):
+            for reverse in (False, True):
+                with self.subTest(divisor=divisor, reverse=reverse):
+                    group = self._group_position([w / divisor for w in (3, 8, 5, 3, 4, 7, 5, 4)], reverse=reverse)
+                    self.assertEqual(group["reference_sample_count"], 40)
+                    self.assertAlmostEqual(group["z_score"], 0.0)
+                    self.assertEqual(group["percentile"], 50.0)
+
+    def test_distinct_scores_near_the_tie_stay_ordered(self):
+        self._tied_panel(near_ties=True)
+        group = self._group_position([1e-13, 0.8, 0.5, 0.3, 0.4, 0.7, 0.5, 0.4])
+        self.assertEqual(group["percentile"], 100 * (15 + 15 / 2 + 0.5) / 41)
+
     def test_reference_dosage_can_exceed_the_sample_dosage(self):
         # The sample has zero copies at 300, while some panel members have two.
         self._replace_weights(lambda pos, _: 1.0 if pos == 300 else 0.0)
