@@ -145,6 +145,24 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         doses = self._cached_dosages()["dosages"]
         np.testing.assert_array_equal(doses[1], [0, 1, 2] * (len(self.world.samples) // 3))
 
+    def test_mixed_panel_alternates_preserve_literal_genotype_indexes(self) -> None:
+        count = len(self.world.samples)
+        first = ["1|1", "1|0", "0|0"] * (count // 3)
+        second = ["2|2", "2|0", "0|0"] * (count // 3)
+        self._replace_sites({
+            100: [("<NON_REF>,C", second)],
+            200: [("T", ["0|0"] * count), ("A,*", first)],
+            300: [("G", first), ("<DUP>", ["1|0"] * count)],
+            400: [("T", first), ("G,*", ["0|2", *first[1:]])],
+            20000: [("A,<NON_REF>", ["2|1", *first[1:]])],
+        })
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        doses = self._cached_dosages()["dosages"]
+        self.assertEqual(set(doses), {0, 1, 2, 5, 6, 7})
+        np.testing.assert_array_equal(doses[0], [2, 1, 0] * (count // 3))
+        np.testing.assert_array_equal(doses[1], [0, 1, 2] * (count // 3))
+        np.testing.assert_array_equal(doses[2], doses[0])
+
     def test_duplicate_panel_sample_labels_block_import(self) -> None:
         path = self.world.directory / "panel.chr1.vcf"
         with gzip.open(f"{path}.gz", "rt") as handle:
