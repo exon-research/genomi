@@ -119,9 +119,10 @@ def fetch_effect_predictions(
     records = _prediction_records(inputs, refused=refused, allele_records=allele_records, rsid_records=rsid_records)
     consulted = [vep_library] if readable or rsids else []
     unavailable: list[str] = []
-    if _attach_gene_constraint(records, genome_build=genome_build, timeout=timeout):
+    constraint_states = _attach_gene_constraint(records, genome_build=genome_build, timeout=timeout)
+    if constraint_states.intersection({DATA_RETURNED, IN_SCOPE_EMPTY}):
         consulted.append(gene_constraint.LIBRARY)
-    elif any("gene_constraint" in record for record in records):
+    if SOURCE_UNAVAILABLE in constraint_states:
         unavailable.append(gene_constraint.LIBRARY)
 
     models = model_declarations(genome_build=genome_build, vep_library=vep_library)
@@ -331,20 +332,21 @@ def _loftee_prediction(consequence: JsonObject) -> JsonObject:
     return prediction
 
 
-def _attach_gene_constraint(records: list[JsonObject], *, genome_build: str, timeout: int) -> bool:
-    """Fill each record's gene constraint; False when none was fetched."""
+def _attach_gene_constraint(records: list[JsonObject], *, genome_build: str, timeout: int) -> set[str]:
+    """Fill each record's constraint and report both readable and unavailable genes."""
 
-    gene_ids = [record["gene_id"] for record in records if "gene_constraint" in record]
-    if not gene_ids:
-        return False
+    targets = [record for record in records if "gene_constraint" in record]
+    if not targets:
+        return set()
     try:
-        constraint = gene_constraint.fetch_gene_constraint(gene_ids, genome_build=genome_build, timeout=timeout)
+        constraint = gene_constraint.fetch_gene_constraint(
+            [record["gene_id"] for record in targets], genome_build=genome_build, timeout=timeout
+        )
     except gene_constraint.GeneConstraintUnavailableError:
-        return False
-    for record in records:
-        if "gene_constraint" in record:
-            record["gene_constraint"] = dict(constraint.get(record["gene_id"]) or {"coverage_state": IN_SCOPE_EMPTY})
-    return True
+        return {SOURCE_UNAVAILABLE}
+    for record in targets:
+        record["gene_constraint"] = dict(constraint.get(record["gene_id"], record["gene_constraint"]))
+    return {record["gene_constraint"]["coverage_state"] for record in targets}
 
 
 def _avi_only(inputs: list[JsonObject], scope: JsonObject, timeout: int) -> JsonObject:

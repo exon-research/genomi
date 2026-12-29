@@ -9,6 +9,7 @@ sent.
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.error
 from typing import Any
@@ -44,15 +45,24 @@ def fetch_gene_constraint(gene_ids: list[str], *, genome_build: str, timeout: in
         raise ValueError(f"gnomAD publishes no gene constraint for genome build {genome_build}")
     wanted = list(dict.fromkeys(gene_id for gene_id in gene_ids if _GENE_ID_RE.fullmatch(gene_id)))
     constraint: dict[str, JsonObject] = {}
+    failure = None
     for offset in range(0, len(wanted), GENES_PER_REQUEST):
         batch = wanted[offset : offset + GENES_PER_REQUEST]
-        genes = _post_gene_query(batch, genome_build=genome_build, timeout=timeout)
+        try:
+            genes, failed = _post_gene_query(batch, genome_build=genome_build, timeout=timeout)
+        except GeneConstraintUnavailableError as exc:
+            failure = exc
+            continue
         for index, gene_id in enumerate(batch):
-            constraint[gene_id] = _constraint_record(genes.get(f"gene_{index}"))
-    return constraint
+            alias = f"gene_{index}"
+            if alias in genes and alias not in failed:
+                constraint[gene_id] = _constraint_record(genes[alias], gene_id)
+    if failure is not None and not constraint:
+        raise failure
+    return {gene_id: constraint.get(gene_id, {"coverage_state": "source_unavailable"}) for gene_id in wanted}
 
 
-def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) -> JsonObject:
+def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) -> tuple[JsonObject, set[str]]:
     selections = " ".join(
         f'gene_{index}: gene(gene_id: "{gene_id}", reference_genome: {genome_build}) {{ {_GENE_FIELDS} }}'
         for index, gene_id in enumerate(gene_ids)
@@ -62,19 +72,52 @@ def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) ->
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise GeneConstraintUnavailableError(str(exc)) from exc
     genes = payload.get("data") if isinstance(payload, dict) else None
-    # A gene gnomAD does not hold comes back as null beside a "Gene not found"
-    # error; a reply with no data at all is a failed query.
     if not isinstance(genes, dict):
         raise GeneConstraintUnavailableError("gnomAD returned no gene data")
-    return genes
+    aliases = {f"gene_{index}" for index in range(len(gene_ids))}
+    failed: set[str] = set()
+    errors = payload.get("errors", [])
+    if not isinstance(errors, list) or payload.get("error"):
+        return genes, aliases
+    for error in errors:
+        path = error.get("path") if isinstance(error, dict) else None
+        if not isinstance(path, list) or not path or not isinstance(path[0], str) or path[0] not in aliases:
+            return genes, aliases
+        alias = path[0]
+        if len(path) == 1 and genes.get(alias) is None and error.get("message") == "Gene not found":
+            continue
+        failed.add(alias)
+    return genes, failed
 
 
-def _constraint_record(gene: object) -> JsonObject:
-    metrics = gene.get("gnomad_constraint") if isinstance(gene, dict) else None
-    flags = [str(flag) for flag in (metrics or {}).get("flags") or []]
-    if not isinstance(metrics, dict) or any(flag.startswith("no_exp") for flag in flags):
-        return {"coverage_state": "in_scope_empty"}
-    mane_select = gene.get("mane_select_transcript") or {}
+def _constraint_record(gene: object, gene_id: str) -> JsonObject:
+    unavailable = {"coverage_state": "source_unavailable"}
+    empty = {"coverage_state": "in_scope_empty"}
+    if gene is None:
+        return empty
+    if not isinstance(gene, dict) or gene.get("gene_id") != gene_id or "gnomad_constraint" not in gene:
+        return unavailable
+    metrics = gene["gnomad_constraint"]
+    if metrics is None:
+        return empty
+    if not isinstance(metrics, dict):
+        return unavailable
+    flags = metrics.get("flags")
+    if flags is None:
+        flags = []
+    if not isinstance(flags, list) or any(not isinstance(flag, str) for flag in flags):
+        return unavailable
+    if any(flag.startswith("no_exp") for flag in flags):
+        return empty
+    fields = ("oe_lof_upper", "oe_lof_percentile", "pLI", "oe_lof", "oe_mis", "mis_z")
+    values = [metrics[field] for field in fields if metrics.get(field) is not None]
+    if not values or any(type(value) not in (float, int) or not math.isfinite(value) for value in values):
+        return unavailable
+    mane_select = gene.get("mane_select_transcript")
+    if mane_select is None:
+        mane_select = {}
+    if not isinstance(mane_select, dict):
+        return unavailable
     record: JsonObject = {
         "coverage_state": "data_returned",
         "transcript_id": mane_select.get("ensembl_id") or gene.get("canonical_transcript_id"),
