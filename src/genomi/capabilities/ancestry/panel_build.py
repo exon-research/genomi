@@ -46,8 +46,8 @@ def build_grch37_panel_from_grch38(
     marker_id) change. ``samples.tsv`` and ``reference_scores.tsv`` are
     coordinate-free and copied verbatim.
 
-    Drop unmapped and strand-flipped markers and every source of a target
-    marker ID collision from both tables. Counts and the source-panel
+    Drop unmapped, strand-flipped and non-autosomal markers, and every source
+    of a target marker ID collision, from both tables. Counts and the source-panel
     pointer are recorded in the new manifest.
     """
 

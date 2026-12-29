@@ -245,10 +245,19 @@ def _read_panel_tables(genome_build: str, root: str | Path | None) -> PanelTable
     manifest = _read_json(paths["manifest"])
     stats = _read_json(paths["panel_stats"])
     _, markers = _table(paths["markers"], "marker_id")
+    sites = set()
     for marker in markers.values():
         marker["pos"] = int(marker["pos"])
-        if marker["chrom"].removeprefix("chr") not in AUTOSOMES or marker["pos"] < 1:
+        chrom = marker["chrom"].removeprefix("chr")
+        if chrom not in AUTOSOMES or marker["pos"] < 1:
             raise ValueError("invalid autosomal panel position")
+        ref, alt = marker["ref"].upper(), marker["alt"].upper()
+        if ref == alt or not {ref, alt} <= {"A", "C", "G", "T"}:
+            raise ValueError("ancestry panel markers must be biallelic SNPs")
+        site = (chrom, marker["pos"], ref, alt)
+        if site in sites:
+            raise ValueError("duplicate ancestry panel marker")
+        sites.add(site)
         if not math.isfinite(float(marker["mean"])) or not 0 < float(marker["scale"]) < math.inf:
             raise ValueError("invalid ancestry marker mean or scale")
     columns, weights = _table(paths["pca_loadings"], "marker_id")

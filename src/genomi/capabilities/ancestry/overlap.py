@@ -46,9 +46,8 @@ def _load_panel_or_missing(
 ) -> JsonObject:
     """Load the panel that matches the sample's genome build.
 
-    Returns the panel payload on success, or a ``panel_not_installed``
-    envelope payload that the caller should propagate directly when the
-    matching panel library is missing on disk.
+    Return the panel on success, or an envelope with a repair action
+    when the matching library is missing or internally inconsistent.
     """
 
     normalized_build = _normalize_build(genome_build)
