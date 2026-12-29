@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 from ....retrieval import hybrid as retrieval_hybrid
@@ -63,8 +64,9 @@ def search_entries(
     normalized_type = _validate_entry_type(entry_type) if entry_type else None
     requested_tags = sorted(set(_normalize_tags(tags)))
     normalized_target = _normalize_target(target) if target not in (None, "") else None
-    tokens = _tokens(text or "")
-    filter_tokens = [] if semantic.has_hints else tokens
+    exact = (text or "").strip().lower()
+    entry_id = exact if not semantic.has_hints and re.fullmatch(r"entry_[a-f0-9]{32}", exact) else None
+    filter_tokens = [] if semantic.has_hints or entry_id else _tokens(text or "")
     entries: list[JsonObject] = []
     for selected_scope in selected_scopes:
         path = journal_db_path(selected_scope)
@@ -74,6 +76,8 @@ def search_entries(
             _init_schema(connection)
             current = _current_agi_snapshots(connection, selected_scope)
             for row in _notebook_entry_rows(connection, selected_scope):
+                if entry_id and row["entry_id"] != entry_id:
+                    continue
                 entry = _hydrate_entry(
                     connection,
                     row["entry_id"],

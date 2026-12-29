@@ -202,7 +202,7 @@
     "journal.search_entries": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Search journal entries, including earlier versions, by text and by their recorded fields.",
+      "description": "Search journal entries by text or recorded fields, including earlier versions. Pass a cited entry ID as text to open that entry.",
       "input_schema": {
         "x_genomi_property_groups": [
           "search_ranking"

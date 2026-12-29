@@ -156,7 +156,7 @@ def lookup_variant(
         support_context=support_context,
         unanswered_components=unanswered_components,
         query_scope=query_scope,
-        clinvar_library_installed=clinvar_library_installed and not public_context.get("clinvar_release_gap"),
+        clinvar_library_installed=clinvar_library_installed and bool(public_context.get("clinvar_verified_release")),
     )
     if public_context.get("clinvar_release_gap"):
         variant_env.setdefault("guidance", []).append("stale_clinvar_release:refresh_matches_before_classification")

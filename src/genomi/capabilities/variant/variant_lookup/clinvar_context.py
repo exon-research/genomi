@@ -72,7 +72,7 @@ def select_store(
             fallback = {**fallback, "verified_release": installed, "rsids_indexed": indexed}
         elif require_current:
             return None, None
-    if not fallback and unavailable:
+    if not fallback and (unavailable or installed or digest):
         return None, {"installed": installed, "stored": sorted(stale)}
     return fallback, None
 

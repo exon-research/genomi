@@ -432,7 +432,10 @@ def _build_variant_envelope(
             label = "agi_evidence_db"
         if label not in consulted:
             consulted.append(label)
-    coverage = _env._coverage(consulted_sources=consulted)
+    coverage = _env._coverage(
+        consulted_sources=consulted,
+        unavailable_sources=["clinvar"] if public_context.get("clinvar_release_gap") else [],
+    )
     next_actions = [
         {
             "action": "fetch_rsid_coordinates",
@@ -530,6 +533,12 @@ def _build_variant_envelope(
             answer_readiness=_env.SCOPED_ANSWER_ONLY,
             guidance=guidance,
             next_actions=next_actions,
+        )
+    if public_context.get("clinvar_release_gap"):
+        return _env.not_assessed(
+            operation="variant.resolve", reason="clinvar_index_unavailable",
+            query_scope=query_scope, personal_context=personal_context,
+            coverage=coverage, observations=observations, next_actions=next_actions,
         )
     return _env.empty_consulted_scope(
         operation="variant.resolve",
