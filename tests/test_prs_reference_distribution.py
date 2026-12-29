@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import math
 import unittest
 from pathlib import Path
@@ -7,10 +8,12 @@ from unittest import mock
 
 import numpy as np
 
+from genomi.active_genome_index.active_genome_index import create_active_genome_index
 from genomi.capabilities.prs import reference_distribution
 from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 from genomi.runtime.libraries import reference_genotypes as panel_genotypes
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from tests.support.capabilities import prs_reference
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
@@ -532,6 +535,36 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
                 self.assertEqual(result["evidence_envelope"]["guidance"], [
                     "prs_raw_score_only:do_not_state_percentile_or_risk"
                 ])
+
+    def test_compared_term_must_remain_autosomal_on_the_sample_build(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.world.install_ancestry_panel(genome_build="GRCh37")
+        self.addCleanup(get_liftover.cache_clear)
+        path = chain_file_path("38", "37")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(
+            b"chain 10 chr1 100000 + 0 100 chrX 100000 + 0 100 1\n100\n\n"
+            b"chain 10 chr1 100000 + 100 100000 chr1 100000 + 100 100000 2\n99900\n\n"
+            b"chain 10 chr2 100000 + 0 100000 chr2 100000 + 0 100000 3\n100000\n\n"
+        ))
+        rows = self.world.write_person_vcf("person.vcf").read_text().splitlines()
+        site = next(line for line in rows if line.startswith("1\t100\t"))
+        rows.remove(site)
+        for index, genotype in enumerate(("0/1", "1", "1/1/1")):
+            with self.subTest(genotype=genotype):
+                vcf = self.world.directory / f"mapped-{index}.vcf"
+                moved = "X" + site[1:].rsplit("\t", 1)[0] + "\t" + genotype
+                vcf.write_text("\n".join([*rows, moved]) + "\n")
+                create_active_genome_index(vcf, parallel_workers=1, reuse_existing=False)
+                self._select_approved_agi(vcf, genome_build="GRCh37")
+                result = self._calculate(genome_build="GRCh37", skip_ambiguous_palindromic=False)
+                score = result["score_result"]
+                self.assertAlmostEqual(score["raw_weighted_score"], 1.45 + 0.5 * genotype.count("1"))
+                reference = score["reference_distribution"]
+                self.assertEqual(reference["status"], "outside_diploid_autosomal_scope")
+                self.assertEqual(reference["non_autosomal_term_count"], 1)
+                self.assertNotIn("percentile", reference)
+                self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
 
     def test_incompatible_ancestry_ploidy_blocks_projection_and_adjustment(self):
         self.world.install_ancestry_panel()
