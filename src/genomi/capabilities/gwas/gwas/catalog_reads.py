@@ -33,6 +33,22 @@ def _complete_page(page: dict[str, int], count: int, *, page_size: int, number: 
     return count > 0 and count == min(size, total - number * size)
 
 
+def _page_counts(value: Any) -> dict[str, int] | None:
+    """Normalize v2 JSON and HAL page counters without choosing between contradictory totals."""
+    if not isinstance(value, dict) or catalog_error(value):
+        return None
+    page = {}
+    for field in ("totalElements", "totalPages", "total_elements", "total_pages", "size", "number"):
+        if field not in value:
+            continue
+        count = value[field]
+        key = {"total_elements": "totalElements", "total_pages": "totalPages"}.get(field, field)
+        if type(count) is not int or count < 0 or page.get(key, count) != count:
+            return None
+        page[key] = count
+    return page
+
+
 def _catalog_page(
     url: str,
     collection: str,
@@ -44,7 +60,7 @@ def _catalog_page(
     variant: str | None = None,
     gene: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Read a HAL collection. An explicit zero count may omit the collection."""
+    """Read a v2 JSON or HAL collection. An explicit zero count may omit the collection."""
 
     def failed(reason: str) -> None:
         error = {"url": url, "error": reason}
@@ -70,19 +86,20 @@ def _catalog_page(
         if not isinstance(response, dict) or catalog_error(response):
             failed("invalid_catalog_response")
             return [], {}
-        page = response.get("page", {})
+        page = _page_counts(response.get("page", {}))
         embedded = response.get("_embedded", {})
-        if not isinstance(embedded, dict) or not isinstance(page, dict) or catalog_error(embedded) or catalog_error(page):
-            failed("invalid_catalog_page")
-            return [], {}
-        if any(
-            type(page[key]) is not int or page[key] < 0
-            for key in ("totalElements", "totalPages", "size", "number") if key in page
-        ):
+        if page is None or not isinstance(embedded, dict) or catalog_error(embedded):
             failed("invalid_catalog_page")
             return [], {}
         total = page.get("totalElements")
-        rows = embedded.get(collection, [] if total == 0 and not embedded else None)
+        if "content" in response:
+            # A generic empty content array alone does not identify a catalog result.
+            rows = response["content"]
+            if "_embedded" in response or (not rows and total != 0):
+                failed("inconsistent_catalog_collection")
+                return [], {}
+        else:
+            rows = embedded.get(collection, [] if total == 0 and not embedded else None)
         if not isinstance(rows, list):
             failed("inconsistent_catalog_collection")
             return [], {}
