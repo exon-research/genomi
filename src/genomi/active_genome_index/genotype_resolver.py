@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from ..coordinates import chromosome_aliases
 from ._agi_query import read_region
@@ -706,13 +707,17 @@ def _reference_bases(fasta_path: Path, chrom: str, positions: set[int]) -> dict[
     fai_path = Path(f"{fasta_path}.fai")
     if not fai_path.exists():
         return _reference_bases_sequential(fasta_path, chrom, positions)
-    rows = _read_fai(fai_path)
-    candidates = [rows[name] for name in chromosome_aliases(chrom) if name in rows]
-    if len(candidates) != 1:
-        return {}
-    row = candidates[0]
-    bases = {}
-    with fasta_path.open("rb") as handle:
+    with fasta_path.open("rb") as handle, fai_path.open("r", encoding="utf-8") as index:
+        # During an upgrade the alias may switch between these two opens.
+        # Once both descriptors agree, publication cannot change either file.
+        if not os.path.samestat(os.fstat(handle.fileno()), fasta_path.stat()):
+            return {}
+        rows = _read_fai(index)
+        candidates = [rows[name] for name in chromosome_aliases(chrom) if name in rows]
+        if len(candidates) != 1:
+            return {}
+        row = candidates[0]
+        bases = {}
         for pos in positions:
             if pos < 1 or pos > row.length or row.line_bases <= 0:
                 continue
@@ -725,20 +730,19 @@ def _reference_bases(fasta_path: Path, chrom: str, positions: set[int]) -> dict[
     return bases
 
 
-def _read_fai(fai_path: Path) -> dict[str, FastaIndexRow]:
+def _read_fai(handle: TextIO) -> dict[str, FastaIndexRow]:
     rows: dict[str, FastaIndexRow] = {}
-    with fai_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            name, length, offset, line_bases, line_width = line.rstrip("\n").split("\t")[:5]
-            rows[name] = FastaIndexRow(
-                name=name,
-                length=int(length),
-                offset=int(offset),
-                line_bases=int(line_bases),
-                line_width=int(line_width),
-            )
+    for line in handle:
+        if not line.strip():
+            continue
+        name, length, offset, line_bases, line_width = line.rstrip("\n").split("\t")[:5]
+        rows[name] = FastaIndexRow(
+            name=name,
+            length=int(length),
+            offset=int(offset),
+            line_bases=int(line_bases),
+            line_width=int(line_width),
+        )
     return rows
 
 
