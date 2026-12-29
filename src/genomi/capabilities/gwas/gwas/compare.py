@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import quote
 
+from ....coordinates import is_rsid
+from ....evidence import envelope
 from ....evidence.candidate_evidence import (
     EXACT_TRAIT_MATCH,
     apply_evidence_view,
@@ -76,6 +78,18 @@ def compare_gwas_variant_evidence(
     rsids = _normalize_rsids(variants)
     if not rsids:
         raise ValueError("at least one rsID variant is required")
+    if not all(is_rsid(rsid) for rsid in rsids):
+        reason = "Each candidate must be an rsID such as rs1801133. No variants were queried."
+        return {
+            "status": "invalid_rsid",
+            "coverage_state": "out_of_scope_for_input",
+            "empty_reason": reason,
+            "evidence_envelope": envelope.not_assessed(
+                operation="gwas.compare_variant_associations",
+                reason=reason,
+                query_scope={"phenotype": normalized_phenotype, "variants": rsids},
+            ),
+        }
     association_limit = _bounded_association_limit(association_limit)
 
     fetch = fetch_json or (lambda url: _fetch_json(url, timeout=timeout))

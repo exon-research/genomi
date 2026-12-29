@@ -8,20 +8,7 @@ from .constants import GWAS_CATALOG_SOURCE_URL
 
 
 def _normalize_rsids(variants: Iterable[str]) -> list[str]:
-    seen: set[str] = set()
-    rsids: list[str] = []
-    for variant in variants:
-        value = str(variant).strip()
-        if not value:
-            continue
-        if value.lower().startswith("rs"):
-            value = "rs" + value[2:]
-        key = value.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        rsids.append(value)
-    return rsids
+    return list(dict.fromkeys(str(variant).strip().lower() for variant in variants))
 
 
 def _normalize_genes(genes: Iterable[Any]) -> list[str]:

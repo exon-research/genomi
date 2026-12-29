@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...coordinates import is_rsid
 from ...retrieval import semantic as retrieval_semantic
 from . import catalog, source_context
 
@@ -127,8 +128,8 @@ def retrieve_variant_records(*, rsid: str | None = None) -> JsonObject:
             coverage_state="out_of_scope_for_input",
             empty_reason="rsid is required (e.g. 'rs1801133').",
         )
-    cleaned = rsid.strip()
-    if not cleaned.lower().startswith("rs"):
+    cleaned = rsid.strip().lower()
+    if not is_rsid(cleaned):
         return _empty(
             status="invalid_rsid",
             coverage_state="out_of_scope_for_input",
