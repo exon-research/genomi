@@ -210,14 +210,16 @@ class AncestryCapabilityTests(unittest.TestCase):
 
     def test_complete_sample_cannot_project_onto_collinear_loadings(self) -> None:
         markers = self._install_synthetic_panel(marker_count=8)
-        reference_panels.panel_paths()["pca_loadings"].write_text(
-            "marker_id\tPC1\tPC2\n" + "".join(f"m{i}\t1\t-1\n" for i in range(8)), encoding="utf-8"
-        )
         self._write_indexed_vcf("complete.vcf", markers, usable_count=8)
-        result = call_operation("ancestry.project_pca", {})
-        self.assertEqual(result["status"], "insufficient_component_rank")
-        self.assertEqual(result["sample_qc"]["projection_rank"], 1)
-        self.assertIsNone(result["pca_projection"])
+        for columns, values in (("PC1\tPC2", "1\t-1"), ("PC1", "1")):
+            with self.subTest(columns=columns):
+                reference_panels.panel_paths()["pca_loadings"].write_text(
+                    f"marker_id\t{columns}\n" + "".join(f"m{i}\t{values}\n" for i in range(8)), encoding="utf-8"
+                )
+                result = call_operation("ancestry.project_pca", {})
+                self.assertEqual(result["status"], "insufficient_component_rank")
+                self.assertEqual(result["sample_qc"]["projection_rank"], 1)
+                self.assertIsNone(result["pca_projection"])
 
     def test_lifted_panel_keeps_the_original_score_scale_and_overlap_denominator(self) -> None:
         markers = self._install_synthetic_panel(marker_count=24)
@@ -245,13 +247,14 @@ class AncestryCapabilityTests(unittest.TestCase):
         stats = reference_panels.panel_paths("GRCh37")["panel_stats"]
         original = json.loads(stats.read_text())
         original.pop("dropped_loading_gram", None)
-        stats.write_text(json.dumps(original))
-
-        blocked = call_operation("ancestry.project_pca", {})
-        self.assertEqual(blocked["status"], "reference_scale_unavailable")
-        self.assertIsNone(blocked["pca_projection"])
-        self.assertEqual(blocked["next_actions"][0]["library"], "ancestry-1000g-30x-grch37")
-        self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "completed")
+        for fields in ({}, {"dropped_loading_gram": [[1.0]]}):
+            with self.subTest(fields=fields):
+                stats.write_text(json.dumps({**original, **fields}))
+                blocked = call_operation("ancestry.project_pca", {})
+                self.assertEqual(blocked["status"], "reference_scale_unavailable")
+                self.assertIsNone(blocked["pca_projection"])
+                self.assertEqual(blocked["next_actions"][0]["library"], "ancestry-1000g-30x-grch37")
+                self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "completed")
         self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "cached")
         self.assertEqual(call_operation("ancestry.project_pca", {})["status"], "completed")
 
