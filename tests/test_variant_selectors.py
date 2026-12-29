@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import pytest
+
+from genomi.operations import call_operation
+from genomi.operations.registry.errors import OperationError
+from genomi.runtime import context
+
+
+def resolve(**params):
+    return call_operation("genomi.invoke", {"tool": "variant.resolve", "params": params})
+
+
+@pytest.fixture(scope="module")
+def genome(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("variant-selectors")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("GENOMI_SESSION_ID", "variant-selectors")
+        monkeypatch.chdir(tmp_path)
+        source = tmp_path / "variants.vcf"
+        source.write_text(
+            "##fileformat=VCFv4.2\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "1\t100\trs100;rs101\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        )
+        call_operation("genomi.parse_source", {"source": str(source), "genome_build": "GRCh38"})
+        context.approve_agi_access(reason="Synthetic fixture")
+        yield
+
+
+@pytest.mark.parametrize("params", [
+    {"chrom": "1", "pos": 100, "alt": "T"},
+    {"chrom": "1", "pos": 100, "ref": "A"},
+    {"chrom": "1", "pos": 100, "ref": "A", "alt": "<DEL>"},
+    {"rsid": "rs100", "alt": "T"},
+    {"rsid": "rs100 rs999"},
+    {"query": "chr1:100:A:<DEL>"},
+    {"query": "chr1:100:A:T,<DEL>"},
+    {"query": "chr1:100:A:"},
+    {"query": "chr1:100 A>*"},
+    {"query": "rs100 and chr1:100:A:TG[chr2:100["},
+])
+def test_partial_or_unsupported_selector_is_never_an_unfiltered_locus(genome, params):
+    with pytest.raises(OperationError) as refusal:
+        resolve(**params)
+    assert refusal.value.code == "out_of_scope_for_input"
+    assert refusal.value.details["coverage_state"] == "out_of_scope_for_input"
+
+
+@pytest.mark.parametrize("params", [
+    {"chrom": "1", "pos": 100, "ref": "a", "alt": "t,g"},
+    {"query": "chr1:100:A:T,G"},
+    {"query": "Does 1:100 A>T,G occur?"},
+])
+def test_query_keeps_every_requested_alternate(genome, params):
+    result = resolve(**params)
+    assert [(r["target_type"], r["ref"], r["alt"]) for r in result["resolved_targets"]] == [
+        ("allele", "A", "T"), ("allele", "A", "G"),
+    ]
+    assert [m["alt"] for m in result["sample_context"]["matches"]] == ["G"]
+
+
+@pytest.mark.parametrize("query", ["rs999", "RS100 rs999 rs101", "rs999 chr1:100", "rs999 rs999 rs100"])
+def test_missing_coordinates_belong_to_the_unlocated_identifier(genome, query):
+    result = resolve(query=query)
+    assert [a["params"]["rsid"] for a in result["evidence_envelope"]["next_actions"]
+            if a["action"] == "fetch_rsid_coordinates"] == ["rs999"]
+    assert result["evidence_envelope"]["finding_state"] == ("not_assessed" if query == "rs999" else "evidence_present")
+
+
+def test_locus_and_separate_allele_queries_remain_distinct(genome):
+    assert resolve(query="chr1:100")["sample_context"]["matches"][0]["alt"] == "G"
+    result = resolve(query="chr1:100:A:T, chr2:1,000:C:A.")
+    assert [(t["pos"], t["alt"]) for t in result["resolved_targets"]] == [(100, "T"), (1000, "A")]
