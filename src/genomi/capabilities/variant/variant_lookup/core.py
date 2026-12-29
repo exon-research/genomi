@@ -116,7 +116,6 @@ def lookup_variant(
         all_targets,
         runs=locus_runs,
         genome_build=effective_build,
-        limit=bounded_limit,
         warnings=warnings,
         opened_agi_readers=opened_agi_readers,
         include_phase=bool(marker_alleles),
