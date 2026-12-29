@@ -73,6 +73,30 @@ class AncestryAdjustedPositionTests(unittest.TestCase):
         self.assertGreater(self._position(-100.0, -10.0)["percentile"], 0.0)
         self.assertLess(self._position(100.0, 10.0)["percentile"], 100.0)
 
+    def test_adjustment_preserves_exact_score_and_coordinate_ties(self) -> None:
+        # Thirty of forty samples match this person exactly. Only the ten
+        # remaining samples can contribute anything other than half a rank.
+        for seed in (1, 7, 13):
+            rng = np.random.default_rng(seed)
+            coordinates = rng.normal(size=(40, 2))
+            coordinates[:30] = coordinates[0]
+            scores = rng.integers(-10, 10, size=40)
+            scores[:30] = scores[0]
+            ranks = set()
+            for factor in (1.0, 0.1, 0.01):
+                with self.subTest(seed=seed, factor=factor):
+                    scaled = scores * factor
+                    scaled = np.ldexp(scaled, -np.frexp(np.max(np.abs(scaled)))[1])
+                    position = reference_distribution.ancestry_adjusted_position(
+                        person_score=float(scaled[0]), person_coordinates=coordinates[0],
+                        reference_scores=scaled, reference_coordinates=coordinates,
+                    )
+                    percentile = position["percentile"]
+                    self.assertGreaterEqual(percentile, 100 * 15.5 / 41)
+                    self.assertLessEqual(percentile, 100 * 25.5 / 41)
+                    ranks.add(percentile)
+            self.assertEqual(len(ranks), 1)
+
     def test_reference_scores_without_variation_give_no_position(self) -> None:
         position = reference_distribution.ancestry_adjusted_position(
             person_score=1.0,
