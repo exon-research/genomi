@@ -18,6 +18,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
+from ._origin import identifies_genomi_result
 from ._snapshots import record_genome_snapshot, record_snapshot_copy, snapshot_copies
 from ._transfer_contract import LINK_TEXT_FIELDS as _LINK_TEXT_FIELDS
 from ._transfer_contract import validate_records as _validate
@@ -70,9 +71,12 @@ def read_genome_records(
         raise JournalError("transfer_journal_mismatch", "The carried journal belongs to another genome snapshot.")
 
     def keep(destination: tuple[str, str]) -> JsonObject:
-        prior = _genome_records(replaced[0] / JOURNAL_DB_NAME, replaced[1])[0] if replaced else []
+        baselines: dict[str, str] = {}
+        prior = []
+        if replaced:
+            prior, _ = _genome_records(replaced[0] / JOURNAL_DB_NAME, replaced[1], local_baselines=baselines)
         localize_links(records["entries"], prior)
-        return _merge(records, destination=destination)
+        return _merge(records, destination=destination, local_baselines=baselines)
 
     return keep
 
@@ -85,10 +89,15 @@ def carry_replaced_genome_records(
     Entries keep the snapshot they were written against, so those about records
     the incoming index no longer holds are listed for review.
     """
-    entries, copies = _genome_records(Path(replaced_project_dir) / JOURNAL_DB_NAME, replaced_agi_id)
+    baselines: dict[str, str] = {}
+    entries, copies = _genome_records(
+        Path(replaced_project_dir) / JOURNAL_DB_NAME, replaced_agi_id, local_baselines=baselines,
+    )
     if not entries:
         return {"journal_entries_kept_from_replaced_index": 0}
-    merged = _merge({"entries": entries, "copied_snapshots": copies}, destination=destination)
+    merged = _merge(
+        {"entries": entries, "copied_snapshots": copies}, destination=destination, local_baselines=baselines,
+    )
     return {"journal_entries_kept_from_replaced_index": merged["journal_entries_added"]}
 
 
@@ -97,7 +106,9 @@ def genome_journal_entry_count(project_dir: Path, agi_id: str) -> int:
     return len(_genome_records(Path(project_dir) / JOURNAL_DB_NAME, agi_id)[0])
 
 
-def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[JsonObject]]:
+def _genome_records(
+    path: Path, agi_id: str, *, local_baselines: dict[str, str] | None = None,
+) -> tuple[list[JsonObject], list[JsonObject]]:
     if not path.exists():
         return [], []
     with _connect(path) as connection:
@@ -111,6 +122,15 @@ def _genome_records(path: Path, agi_id: str) -> tuple[list[JsonObject], list[Jso
             """,
             (agi_id,),
         ).fetchall()]
+        if local_baselines is not None:
+            # Comparison digests stay on this computer, outside the portable records.
+            local_baselines.update(connection.execute(
+                """select c.link_id, c.clinvar_digest from journal_link_clinvar c
+                   join journal_evidence_links l using (link_id)
+                   join journal_entries e using (entry_id) join notebooks n using (notebook_id)
+                   where n.scope = 'genome' and n.scope_id = ?""",
+                (agi_id,),
+            ))
         copies = snapshot_copies(connection, agi_id)
     return entries, copies
 
@@ -190,7 +210,9 @@ def _transfer_target(destination: tuple[str, str]) -> JsonObject:
     raise JournalError("approved_active_snapshot_required", "The restored genome snapshot needs approval.")
 
 
-def _merge(records: JsonObject, *, destination: tuple[str, str]) -> JsonObject:
+def _merge(
+    records: JsonObject, *, destination: tuple[str, str], local_baselines: dict[str, str],
+) -> JsonObject:
     """Add the records the approved genome's journal lacks. What it already holds stays as it is.
 
     A link another computer recorded is kept as its pointer: the calls behind it were not completed here.
@@ -269,6 +291,11 @@ def _merge(records: JsonObject, *, destination: tuple[str, str]) -> JsonObject:
                                 "insert into journal_session_link_snapshots(link_id, agi_snapshot_id) values (?, ?)",
                                 (link["link_id"], link["agi_snapshot_id"]),
                             )
+                            if identifies_genomi_result(link) and link["link_id"] in local_baselines:
+                                connection.execute(
+                                    "insert into journal_link_clinvar(link_id, clinvar_digest) values (?, ?)",
+                                    (link["link_id"], local_baselines[link["link_id"]]),
+                                )
             for amendment in entry["amendments"]:
                 if lacks("journal_amendments", amendment_id=amendment["amendment_id"]):
                     connection.execute(
