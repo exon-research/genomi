@@ -17,11 +17,11 @@ from .background_jobs import (
     read_job,
     record_heartbeat,
     require_job_context,
-    write_job,
 )
 from .context.anonymous import inherit_worker_session
 from .external import utc_now
 from .job_context import bound_job_revisions
+from .job_state import update_active_job
 
 JsonObject = dict[str, Any]
 
@@ -55,8 +55,11 @@ def main(argv: list[str] | None = None) -> int:
 
         state = require_job_context(job)
         now = utc_now()
-        job.update({"status": "running", "pid": os.getpid(), "started_at": job.get("started_at") or now, "heartbeat_at": now, "updated_at": now})
-        write_job(job_path, job)
+        job = update_active_job(job_path, {
+            "status": "running", "pid": os.getpid(), "started_at": job.get("started_at") or now, "heartbeat_at": now,
+        })
+        if job.get("status") != "running":
+            return 0 if job.get("status") == "completed" else 1
 
         # Bump the heartbeat on a side thread so liveness stays visible even
         # while call_operation makes no externally observable progress (e.g. a
@@ -72,10 +75,8 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             stop_heartbeat.set()
 
-        job = read_job(job_path=job_path)
-        job.update({"status": "completed", "result": result, "finished_at": utc_now(), "updated_at": utc_now()})
-        write_job(job_path, job)
-        return 0
+        final = update_active_job(job_path, {"status": "completed", "result": result, "finished_at": utc_now()})
+        return 0 if final.get("status") == "completed" else 1
     except OperationError as exc:
         stop_heartbeat.set()
         _write_failure(job_path, exc.to_job_error())
@@ -132,13 +133,7 @@ def _install_termination_handlers(job_path: Path, stop: threading.Event) -> None
 
 
 def _write_failure(job_path: Path, error: JsonObject) -> None:
-    job: JsonObject
-    try:
-        job = read_job(job_path=job_path)
-    except Exception:
-        job = {"job_path": str(job_path)}
-    job.update({"status": "failed", "error": error, "finished_at": utc_now(), "updated_at": utc_now()})
-    write_job(job_path, job)
+    update_active_job(job_path, {"status": "failed", "error": error, "finished_at": utc_now()})
 
 
 if __name__ == "__main__":

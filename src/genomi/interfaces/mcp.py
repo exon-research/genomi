@@ -174,8 +174,8 @@ def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
             target, params = validate_invocation(arguments)
             operation = target.name
         timeout_seconds = background_jobs.background_timeout_seconds()
-        job = background_jobs.start_operation_job(operation, params)
-        job = background_jobs.wait_for_job(str(job["job_id"]), timeout_seconds=timeout_seconds)
+        request = background_jobs.start_operation_job(operation, params)
+        job = background_jobs.wait_for_job(str(request["job_id"]), timeout_seconds=timeout_seconds)
         if job.get("status") == "completed":
             result = job.get("result") or {}
             if not isinstance(result, dict):
@@ -195,7 +195,9 @@ def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
                 failure.details.update(dispatched_tool=operation, skill=target.skill)
             raise failure
         else:
-            presented = background_jobs.public_job_status(job, timeout_seconds=timeout_seconds)
+            presented = background_jobs.public_job_status(
+                {**job, "reused_existing": bool(request.get("reused_existing"))}, timeout_seconds=timeout_seconds,
+            )
             if name == "genomi.invoke" and arguments.get("view") == "compact":
                 presented["check"]["params"]["view"] = "compact"
             defaults = defaults_applied_for_call(operation, params)

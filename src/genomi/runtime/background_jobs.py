@@ -21,27 +21,26 @@ from . import file_digests
 from .context.anonymous import worker_environment
 from .external import utc_now
 from .job_context import operation_context_fingerprint
+from .job_state import (
+    ACTIVE_STATUSES,
+    TERMINAL_STATUSES,
+    fcntl,
+    job_lock,
+    read_record,
+    update_active_job,
+    write_job,
+)
 from .paths import genomi_data_root
 from .private_storage import (
-    atomic_write_private_json,
     ensure_private_directory,
     open_private_binary_append,
-    private_root_for_path,
-    read_private_json,
     refuse_symlink,
 )
-
-try:
-    import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
 
 JsonObject = dict[str, Any]
 JOBS_DIR_NAME = "jobs"
 DEFAULT_BACKGROUND_TIMEOUT_SECONDS = 30.0
 POLL_INTERVAL_SECONDS = 0.25
-ACTIVE_STATUSES = {"queued", "running"}
-TERMINAL_STATUSES = {"completed", "failed"}
 
 # A stale heartbeat can mean a native operation or disk wait blocked the
 # interpreter. Check the worker's inherited log descriptor before failing it.
@@ -76,21 +75,26 @@ def jobs_dir(root: str | Path | None = None) -> Path:
 
 def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     private_root = genomi_data_root()
-    job_root = jobs_dir()
+    job_root = jobs_dir(private_root)
     ensure_private_directory(job_root, private_root=private_root)
     safe_params = dict(params)
     state = operation_context_fingerprint(operation, safe_params)
     digest = _params_digest(operation, safe_params, state)
-    active = find_active_job(operation, digest)
-    if active is not None:
-        active["reused_existing"] = True
-        if active.get("job_path"):
-            try:
-                write_job(active["job_path"], active)
-            except OSError:
-                pass
-        return active
+    with job_lock(job_root / ".claims" / f"{digest}.lock"):
+        active = find_active_job(operation, digest)
+        if active is not None:
+            return {**active, "reused_existing": True}
+        return _launch_job(operation, safe_params, state, digest, job_root, private_root)
 
+
+def _launch_job(
+    operation: str,
+    safe_params: JsonObject,
+    state: JsonObject | None,
+    digest: str,
+    job_root: Path,
+    private_root: Path,
+) -> JsonObject:
     environment = worker_environment()
     if operation == "genomi.install" and safe_params.get("alphagenome_avi_url"):
         # Keep signed query strings out of the persisted job and its replay.
@@ -117,8 +121,6 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
         "job_path": str(job_path),
         "log_path": str(log_path),
     }
-    write_job(job_path, job)
-
     command = [sys.executable, "-m", "genomi.runtime.job_worker", "--job", str(job_path)]
     with file_digests.host_scope() as cache_fd, open_private_binary_append(log_path, private_root=private_root) as log_handle:
         if cache_fd is not None:
@@ -127,6 +129,7 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
         # Kernel cleanup releases it even on SIGKILL, before zombie reaping.
         if fcntl is not None:
             fcntl.flock(log_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        write_job(job_path, job)
         try:
             process = subprocess.Popen(
                 command,
@@ -138,25 +141,17 @@ def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
                 pass_fds=(cache_fd,) if cache_fd is not None else (),
             )
         except Exception as exc:
-            job.update(
-                {
-                    "status": "failed",
-                    "finished_at": utc_now(),
-                    "updated_at": utc_now(),
-                    "error": {"code": "background_job_start_failed", "message": str(exc)},
-                }
+            update_active_job(
+                job_path,
+                {"status": "failed", "finished_at": utc_now(), "error": {"code": "background_job_start_failed", "message": str(exc)}},
+                expected={"status": "queued"},
             )
-            write_job(job_path, job)
             raise
     _reap_detached_process(process)
 
-    current = _read_job_file(job_path)
-    if current.get("status") == "queued":
-        current.update({"status": "running", "pid": process.pid, "started_at": utc_now(), "updated_at": utc_now()})
-        write_job(job_path, current)
-        return current
-    current.setdefault("pid", process.pid)
-    return current
+    return update_active_job(
+        job_path, {"status": "running", "pid": process.pid, "started_at": utc_now()}, expected={"status": "queued"},
+    )
 
 
 _worker_lock = threading.Lock()
@@ -237,20 +232,15 @@ def _file_identity(path: Path | os.DirEntry[str]) -> tuple[int, ...]:
 
 def read_job(*, job_id: str | None = None, job_path: str | Path | None = None) -> JsonObject:
     path = resolve_job_path(job_id=job_id, job_path=job_path)
-    job = _read_job_file(path)
+    job = read_record(path)
     reason = _dead_worker_reason(job, path)
     if reason is not None:
-        # Completion may have been published between the read and the probe.
-        latest = _read_job_file(path)
-        if latest != job:
-            return latest
-        now = utc_now()
-        job.update({"status": "failed", "finished_at": now, "updated_at": now, "error": reason})
-        write_job(path, job)
+        return update_active_job(
+            path, {"status": "failed", "finished_at": utc_now(), "error": reason}, expected=job,
+        )
     return job
 
 
-_job_write_lock = threading.Lock()
 _active_job_path: contextvars.ContextVar[Path | None] = contextvars.ContextVar("genomi_active_job_path", default=None)
 
 
@@ -269,44 +259,14 @@ def report_job_progress(progress: JsonObject) -> None:
     job_path = _active_job_path.get()
     if job_path is None:
         return
-    with _job_write_lock:
-        try:
-            job = _read_job_file(job_path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            return
-        if job.get("status") not in ACTIVE_STATUSES:
-            return
-        now = utc_now()
-        job["progress"] = dict(progress)
-        job["heartbeat_at"] = now
-        job["updated_at"] = now
-        try:
-            write_job(job_path, job)
-        except OSError:
-            pass
+    with contextlib.suppress(OSError, ValueError):
+        update_active_job(job_path, {"progress": dict(progress), "heartbeat_at": utc_now()})
 
 
 def record_heartbeat(job_path: str | Path) -> None:
-    """Bump a running job's heartbeat. Best-effort: never raises.
-
-    Called periodically by the job worker so observers can see liveness and so
-    a stalled/dead worker can be told apart from a slow-but-progressing one.
-    No-op once the job has reached a terminal status.
-    """
-    with _job_write_lock:
-        try:
-            job = _read_job_file(job_path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            return
-        if job.get("status") not in ACTIVE_STATUSES:
-            return
-        now = utc_now()
-        job["heartbeat_at"] = now
-        job["updated_at"] = now
-        try:
-            write_job(job_path, job)
-        except OSError:
-            pass
+    """Record a heartbeat only while a job is active."""
+    with contextlib.suppress(OSError, ValueError):
+        update_active_job(job_path, {"heartbeat_at": utc_now()})
 
 
 def _worker_holds_log(path: Path) -> bool:
@@ -326,11 +286,16 @@ def _worker_holds_log(path: Path) -> bool:
 
 
 def _dead_worker_reason(job: JsonObject, path: Path) -> JsonObject | None:
-    """Why a job that still claims to be active should be considered dead.
-
-    Returns the error payload to record, or None if the worker still looks
-    alive. Only `running` jobs are probed — a `queued` job has no worker yet.
-    """
+    """Check ownership before abandoning an interrupted worker or launch."""
+    if job.get("status") == "queued":
+        if fcntl is not None and job.get("log_path"):
+            abandoned = not _worker_holds_log(path)
+        else:
+            age = _seconds_since(job.get("created_at"))
+            abandoned = age is not None and age > HEARTBEAT_STALE_AFTER_SECONDS
+        if abandoned:
+            return {"code": "background_job_start_failed", "message": "The launcher stopped before the worker started."}
+        return None
     if job.get("status") != "running":
         return None
     if _process_finished(job):
@@ -505,24 +470,6 @@ def resolve_job_path(*, job_id: str | None = None, job_path: str | Path | None =
     if "/" in job_id or "\\" in job_id:
         raise ValueError("job_id must not contain path separators")
     return jobs_dir() / f"{job_id}.json"
-
-
-def write_job(path: str | Path, job: JsonObject) -> None:
-    resolved = Path(path)
-    payload = {**job, "updated_at": job.get("updated_at") or utc_now()}
-    atomic_write_private_json(
-        resolved,
-        payload,
-        private_root=private_root_for_path(resolved, genomi_data_root()),
-        default=str,
-    )
-
-
-def _read_job_file(path: str | Path) -> JsonObject:
-    value = read_private_json(path)
-    if not isinstance(value, dict):
-        raise ValueError("background job file must contain a JSON object")
-    return value
 
 
 def _process_finished(job: JsonObject) -> bool:

@@ -379,7 +379,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
                 "params": {},
                 "params_digest": digest,
                 "status": "queued",
-                "created_at": "2026-05-20T00:00:00+00:00",
+                "created_at": background_jobs.utc_now(),
             },
         )
 
@@ -457,12 +457,12 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
     def test_record_heartbeat_advances_running_job_and_skips_terminal(self) -> None:
         job_path = self._write_running_job("hb-advance", heartbeat_at="2026-05-20T00:00:00+00:00")
         background_jobs.record_heartbeat(job_path)
-        bumped = background_jobs._read_job_file(job_path)
+        bumped = background_jobs.read_job(job_path=job_path)
         self.assertNotEqual(bumped["heartbeat_at"], "2026-05-20T00:00:00+00:00")
 
         background_jobs.write_job(job_path, {**bumped, "status": "completed"})
         background_jobs.record_heartbeat(job_path)
-        after = background_jobs._read_job_file(job_path)
+        after = background_jobs.read_job(job_path=job_path)
         self.assertEqual(after["status"], "completed")
 
     def test_worker_termination_handler_records_failed_status(self) -> None:
@@ -478,7 +478,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             handler(int(job_worker.signal.SIGTERM), None)  # type: ignore[operator]
         exit_mock.assert_called_once_with(1)
 
-        job = background_jobs._read_job_file(job_path)
+        job = background_jobs.read_job(job_path=job_path)
         self.assertEqual(job["status"], "failed")
         self.assertEqual(job["error"]["code"], "background_job_signal")
 
@@ -507,4 +507,4 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
 
         exit_mock.assert_called_once_with(128 + sigterm)
         # Job left untouched — still running, not falsely failed.
-        self.assertEqual(background_jobs._read_job_file(job_path)["status"], "running")
+        self.assertEqual(background_jobs.read_job(job_path=job_path)["status"], "running")

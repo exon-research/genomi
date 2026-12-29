@@ -101,3 +101,25 @@ def test_late_worker_failure_preserves_the_finished_result():
         jobs.report_job_progress({"count": 2})
     job = jobs.read_job(job_path=path)
     assert (job["status"], job["result"]) == ("completed", {"count": 1})
+
+
+def test_expired_queue_without_a_launch_log_is_recoverable():
+    path = jobs.jobs_dir() / "lost.json"
+    jobs.write_job(path, {
+        "job_id": "lost", "status": "queued", "operation": OPERATION,
+        "params_digest": jobs.operation_params_digest(OPERATION, {}), "created_at": "2000-01-01T00:00:00Z",
+    })
+    assert jobs.read_job(job_path=path)["error"]["code"] == "background_job_start_failed"
+    assert jobs.find_active_job(OPERATION, jobs.operation_params_digest(OPERATION, {})) is None
+
+
+def test_fast_worker_finishes_before_parent_records_pid():
+    def fast_worker(command, **kwargs):
+        path = Path(command[command.index("--job") + 1])
+        jobs.write_job(path, {**jobs.read_job(job_path=path), "status": "completed", "result": {"count": 42}})
+        return Mock(pid=os.getpid())
+
+    with patch.object(jobs.subprocess, "Popen", side_effect=fast_worker), patch.object(jobs, "_reap_detached_process"):
+        response = jobs.start_operation_job(OPERATION, {})
+    assert (response["status"], response["result"]) == ("completed", {"count": 42})
+    assert jobs.wait_for_job(response["job_id"], timeout_seconds=0)["result"] == response["result"]
