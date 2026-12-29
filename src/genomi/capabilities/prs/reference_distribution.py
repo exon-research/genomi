@@ -61,6 +61,16 @@ def build_reference_distribution(
         # The coefficient mass of omitted terms is unknown. A panel matched
         # only to imported rows cannot establish coverage of this score.
         return {"status": "incomplete_scoring_file"}
+    non_diploid = sum(
+        term["ploidy"] != 2 and str(term["chrom"]).removeprefix("chr") in panel_genotypes.PANEL_CONTIGS
+        for term in matched
+    )
+    if non_diploid:
+        return {
+            "status": "outside_diploid_autosomal_scope",
+            "coverage_state": "out_of_scope_for_input",
+            "non_diploid_term_count": non_diploid,
+        }
     score_id = str(score_manifest.get("pgs_id") or "")
     score_build = str(score_manifest.get("genome_build") or genome_build)
     # A gVCF explicitly selects these intervals on the basis of a reference

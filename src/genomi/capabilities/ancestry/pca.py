@@ -262,7 +262,7 @@ def _next_actions_for_blocked_projection(sample_qc: JsonObject) -> list[JsonObje
         ]
     if status == "active_genome_index_incomplete":
         return [{"action": "parse_source", "operation": "genomi.parse_source"}]
-    return [{"action": "do_not_interpret", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note")}]
+    return [{"action": "do_not_interpret", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note") or status}]
 
 
 def _ancestry_envelope(operation: str, result: JsonObject) -> JsonObject:

@@ -136,6 +136,8 @@ def collect_sample_genotypes(
     missing_marker_examples: list[JsonObject] = []
     for marker, marker_result in zip(markers, marker_results):
         marker_id = str(marker["marker_id"])
+        if marker_result["status"] == "matched" and marker_result["ploidy"] != 2:
+            marker_result = {**marker_result, "status": "missing", "reason": "unsupported_ploidy"}
         if marker_result.get("status") != "matched":
             missing_marker_ids.append(marker_id)
             reason = _ancestry_missing_reason(str(marker_result.get("reason") or "unusable_marker"))
@@ -177,7 +179,14 @@ def collect_sample_genotypes(
         **policy.assess_overlap(usable_marker_count / panel_marker_count if panel_marker_count else 0.0),
     }
     scores = None
-    if sample_qc["projection_allowed"] and "loadings" in panel_payload:
+    if "unsupported_ploidy" in missing_marker_reasons:
+        sample_qc.pop("note")
+        sample_qc.update(
+            overlap_status="outside_diploid_autosomal_scope",
+            marker_overlap_quality="insufficient",
+            projection_allowed=False,
+        )
+    elif sample_qc["projection_allowed"] and "loadings" in panel_payload:
         scores, rank = projection.fit_components(panel_payload, dosages)
         if scores is None:
             sample_qc.pop("note")
@@ -290,6 +299,8 @@ def _overlap_next_actions(agi_id: str, sample_qc: JsonObject) -> list[JsonObject
         ]
     if status == "active_genome_index_incomplete":
         return [{"action": "parse_source", "operation": "genomi.parse_source"}]
+    if status == "outside_diploid_autosomal_scope":
+        return [{"action": "use_diploid_autosomal_genotypes"}]
     if not sample_qc.get("projection_allowed"):
         return [{"action": "use_higher_overlap_index", "reason": sample_qc.get("projection_blocker") or sample_qc.get("note")}]
     return [{
