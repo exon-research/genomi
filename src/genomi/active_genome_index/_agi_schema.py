@@ -322,6 +322,7 @@ def _insert_metadata(
         **snapshot_identity,
         **({} if streamed else {"vcf_path": str(vcf_path)}),
         "source_format": source_format,
+        **({"source_kind": "derived_variant_callset"} if source_format in {"bam", "cram", "fastq", "genome"} else {}),
         "provider": provider,
         "vcf_size_bytes": stat.st_size,
         "vcf_mtime_ns": stat.st_mtime_ns,

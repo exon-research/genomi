@@ -337,7 +337,11 @@ def source_reimport_reason(connection: sqlite3.Connection, metadata: dict[str, A
     from .source_intake.agi_store import _ARRAY_ROW_VERSION, _BUNDLE_ROW_VERSION
     from .source_intake.arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 
-    formats = {metadata.get("source_format"), metadata.get("agi_source_format")}
+    formats = {metadata.get("agi_source_format")}
+    # The low-level VCF builder also carries the original provider format
+    # for quality rules. Only native imports need the provider's row schema.
+    if metadata.get("source_kind") != "derived_variant_callset":
+        formats.add(metadata.get("source_format"))
     roles = set()
     for member in metadata.get("members") or ():
         if isinstance(member, dict):
@@ -347,11 +351,12 @@ def source_reimport_reason(connection: sqlite3.Connection, metadata: dict[str, A
         for role, fmt in connection.execute("select role,format from agi_members"):
             roles.add(role)
             formats.add(fmt)
-    if metadata.get("source_kind") == "genome_bundle" or "genome" in formats or "genome" in roles:
+    kinds = {metadata.get("source_kind"), metadata.get("agi_source_kind")}
+    if "genome_bundle" in kinds or "genome" in formats or "genome" in roles:
         version = metadata.get("bundle_row_version")
         if type(version) is not int or version != _BUNDLE_ROW_VERSION:
             return "incomplete_bundle_call_evidence"
-    if (metadata.get("source_kind") == "consumer_genotype_array" or "array" in roles
+    if ("consumer_genotype_array" in kinds or "array" in roles
             or formats.intersection(SUPPORTED_CONSUMER_ARRAY_FORMATS)):
         version = metadata.get("array_row_version")
         if not roles and (type(version) is not int or version < 2):
