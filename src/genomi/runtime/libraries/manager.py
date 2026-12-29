@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import source_fetch
-from ..external import file_metadata, read_manifest, utc_now, write_manifest
+from ..external import file_metadata, matching_manifest, read_manifest, utc_now, write_manifest
 from ..paths import genomi_data_root, prs_score_dir
 from ..source_fetch import manifest_path as _manifest_path
 from . import clinvar, reference_files, reference_genotypes, registry
@@ -446,6 +446,10 @@ def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]
             "existing_paths": [str(path) for path in existing],
             "missing_paths": [str(path) for path in missing],
         }
+    if not missing and _is_binary_release(spec) and not _all_executable(required):
+        paths = [str(path) for path in required]
+        return {**base, "installed": False, "status": "invalid_install",
+                "required_paths": paths, "existing_paths": paths, "missing_paths": []}
     if not missing:
         state = "installed"
     elif spec.manual_source_required:
@@ -863,54 +867,56 @@ def _tar_compression(url: str) -> str:
     return "bz2" if url.endswith((".tar.bz2", ".tbz2")) else "gz"
 
 
+def _is_binary_release(spec: LibrarySpec) -> bool:
+    return spec.freshness is Freshness.PINNED_SHA and spec.targets[0] == spec.required_paths[0]
+
+
+def _all_executable(paths: list[Path]) -> bool:
+    return all(path.is_file() and path.stat().st_size and os.access(path, os.X_OK) for path in paths)
+
+
 def _refresh_pinned_sha(
     spec: LibrarySpec, *, force: bool, root: str | Path | None, **overrides: Any
 ) -> dict[str, Any]:
-    """Version+sha256-pinned tarballs. A single named-binary target (aligners) is
-    extracted to that path; a multi-file panel is flat-extracted into its dir."""
+    """Install a pinned executable release or a directory of panel data."""
     url = spec.source.urls[0]
-    required = _required_paths(spec, root)
-    single_file = len(required) == 1 and spec.targets and required[0] == _resolve(spec.targets[0], root)
 
     platform_reason = _platform_skip_reason(spec)
     if platform_reason:
         return {"status": "not_applicable", "library": spec.id, "version": spec.source.version, "reason": platform_reason}
 
-    if single_file:
-        return _refresh_pinned_binary(spec, url, required[0], force=force)
+    if _is_binary_release(spec):
+        return _refresh_pinned_binary(spec, url, _required_paths(spec, root), force=force)
     return _refresh_pinned_panel(spec, url, force=force, root=root, **overrides)
 
 
-def _refresh_pinned_binary(spec: LibrarySpec, url: str, binary: Path, *, force: bool) -> dict[str, Any]:
+def _refresh_pinned_binary(spec: LibrarySpec, url: str, required: list[Path], *, force: bool) -> dict[str, Any]:
+    binary, *companions = required
     install_dir = binary.parent
-    manifest = install_dir / "manifest.json"
-    if binary.is_file() and manifest.exists() and not force:
-        return {"status": "cached", "library": spec.id, "output": str(binary), "version": spec.source.version}
     install_dir.mkdir(parents=True, exist_ok=True)
-    tarball = install_dir / f"{binary.name}-{spec.source.version}.tar.{_tar_compression(url)}.partial"
-    try:
-        source_fetch.download(url, tarball, user_agent=_user_agent(spec))
-        if spec.source.sha256:
-            transforms.verify_sha256(tarball, spec.source.sha256)
-        extracted = transforms.extract_named_binary(tarball, install_dir, binary.name, compression=_tar_compression(url))
-    finally:
-        if tarball.exists():
-            tarball.unlink()
-    if extracted != binary:
-        binary.parent.mkdir(parents=True, exist_ok=True)
-        extracted.replace(binary)
-    write_manifest(
-        manifest,
-        {
-            "library": spec.id,
-            "binary": str(binary),
-            "version": spec.source.version,
-            "source_url": url,
-            "source_sha256": spec.source.sha256,
-            "downloaded_at_utc": utc_now(),
-        },
-    )
-    return {"status": "completed", "library": spec.id, "output": str(binary), "version": spec.source.version}
+    manifest = install_dir / "manifest.json"
+    expected = {
+        "library": spec.id, "binary": str(binary), "version": spec.source.version,
+        "source_url": url, "source_sha256": spec.source.sha256,
+    }
+    receipt = {"library": spec.id, "output": str(binary), "version": spec.source.version}
+    with transforms.file_lock(install_dir / ".install.lock"):
+        if not force and matching_manifest(manifest, expected) and _all_executable(required):
+            return {**receipt, "status": "cached"}
+        with tempfile.TemporaryDirectory(dir=install_dir) as tmp:
+            stage = Path(tmp)
+            tarball = stage / "release.tar"
+            source_fetch.download(url, tarball, user_agent=_user_agent(spec))
+            if spec.source.sha256:
+                transforms.verify_sha256(tarball, spec.source.sha256)
+            transforms.extract_named_binary(
+                tarball, stage, binary.name, compression=_tar_compression(url),
+                companions=tuple(path.name for path in companions),
+            )
+            write_manifest(stage / manifest.name, {**expected, "downloaded_at_utc": utc_now()})
+            for target in [*companions, binary, manifest]:
+                (stage / target.name).replace(target)
+    return {**receipt, "status": "completed"}
 
 
 def _refresh_pinned_panel(

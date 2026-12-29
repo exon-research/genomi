@@ -17,7 +17,7 @@ from ..runtime.external import (
     utc_now,
     write_manifest,
 )
-from ..runtime.paths import bwa_mem2_binary_path, minimap2_binary_path
+from ..runtime.libraries import manager as library_manager
 from .alignment_reference import alignment_header, checked_reference, sample_name
 
 JsonObject = dict[str, Any]
@@ -44,14 +44,10 @@ def resolve_aligner_binary(name: str) -> str | None:
     (e.g. ``brew install minimap2``) can still use the FASTQ pipeline.
     """
 
-    if name == "minimap2":
-        managed = minimap2_binary_path()
-    elif name == "bwa-mem2":
-        managed = bwa_mem2_binary_path()
-    else:
-        return shutil.which(name)
-    if managed.is_file() and managed.stat().st_mode & 0o111:
-        return str(managed)
+    if name in {"minimap2", "bwa-mem2"}:
+        state = library_manager.status(f"{name}-binary")
+        if state["installed"]:
+            return state["required_paths"][0]
     return shutil.which(name)
 
 

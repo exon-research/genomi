@@ -220,27 +220,27 @@ def verify_executable_jar(path: Path) -> None:
         raise ValueError("Invalid executable JAR") from exc
 
 
-def extract_named_binary(tarball: Path, install_dir: Path, binary_name: str, *, compression: str = "bz2") -> Path:
-    """Extract a single named binary from an aligner release tarball.
-
-    The minimap2 / bwa-mem2 release tarballs contain a top-level directory with
-    the binary at its root; this flattens that and writes the binary directly to
-    ``install_dir/binary_name``, returning its path.
-    """
+def extract_named_binary(
+    tarball: Path, install_dir: Path, binary_name: str, *, compression: str = "bz2", companions: tuple[str, ...] = (),
+) -> Path:
+    """Extract an aligner and all executables selected by its launcher."""
     install_dir.mkdir(parents=True, exist_ok=True)
-    extracted: Path | None = None
+    names = {binary_name, *companions}
+    found: set[str] = set()
     with tarfile.open(tarball, f"r:{compression}") as tar:
-        for member in tar.getmembers():
-            if not member.isfile() or Path(member.name).name != binary_name:
+        for member in tar:
+            name = Path(member.name).name
+            if not member.isfile() or name not in names:
                 continue
-            member.name = binary_name  # flatten the leading release dir
+            if name in found or member.size == 0:
+                raise ValueError(f"Invalid binary in the aligner release: {name}")
+            member.name = name
             tar.extract(member, install_dir, filter="data")
-            extracted = install_dir / binary_name
-            break
-    if extracted is None or not extracted.is_file():
-        raise ValueError(f"tarball {tarball} did not contain a {binary_name} binary")
-    extracted.chmod(0o755)
-    return extracted
+            (install_dir / name).chmod(0o755)
+            found.add(name)
+    if missing := names - found:
+        raise ValueError(f"Missing aligner executables: {', '.join(sorted(missing))}")
+    return install_dir / binary_name
 
 
 def extract_flat_tarball(tarball: Path, target_dir: Path, *, compression: str = "gz") -> list[str]:

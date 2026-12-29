@@ -303,7 +303,10 @@ _SPECS: tuple[LibrarySpec, ...] = (
         freshness=Freshness.PINNED_SHA,
         transform=Transform.TAR_EXTRACT,
         targets=(_p("tools", "aligners", "bwa-mem2", "bwa-mem2"),),
-        required_paths=(_p("tools", "aligners", "bwa-mem2", "bwa-mem2"),),
+        required_paths=tuple(
+            _p("tools", "aligners", "bwa-mem2", f"bwa-mem2{suffix}")
+            for suffix in ("", ".avx", ".avx2", ".avx512bw", ".sse41", ".sse42")
+        ),
         platform_linux_x64_only=True,
     ),
     LibrarySpec(
