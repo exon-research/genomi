@@ -160,6 +160,7 @@ class ReferenceWorld:
         like_group: str = "EUR",
         reference_calls: bool = True,
         ancestry_marker_count: int = ANCESTRY_MARKER_COUNT,
+        genotype_overrides: dict[tuple[str, int], str] | None = None,
     ) -> Path:
         """A genome whose ancestry markers follow one group; ``reference_calls=False`` omits 0/0 rows."""
 
@@ -180,6 +181,8 @@ class ReferenceWorld:
             if count == 0 and not reference_calls:
                 continue
             genotype = "1/1" if count == 2 else "0/1" if count == 1 else "0/0"
+            if genotype_overrides:
+                genotype = genotype_overrides.get((chrom, pos), genotype)
             lines.append(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT\t{genotype}")
         vcf = self.directory / name
         vcf.write_text("\n".join(lines) + "\n", encoding="utf-8")

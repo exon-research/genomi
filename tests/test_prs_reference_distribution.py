@@ -490,6 +490,42 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         )
         self.assertEqual(result["next_actions"][0], {"action": "use_genotype_source_with_reference_calls"})
 
+    def test_incompatible_score_ploidy_retains_raw_values_without_ranking(self):
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        for i, gt in enumerate(("1", "1/1/1")):
+            with self.subTest(gt=gt):
+                self._use_person(f"score{i}.vcf", genotype_overrides={("1", 100): gt})
+                result = self._calculate()
+                score = result["score_result"]
+                self.assertEqual(result["status"], "completed")
+                self.assertAlmostEqual(score["raw_weighted_score"], 1.95 + i)
+                self.assertEqual(score["unresolved_contribution_bounds"]["status"], "outside_diploid_autosomal_scope")
+                reference = score["reference_distribution"]
+                self.assertEqual(reference["status"], "outside_diploid_autosomal_scope")
+                self.assertEqual(reference["non_diploid_term_count"], 1)
+                self.assertIsNone(reference.get("percentile"))
+                self.assertEqual(result["evidence_envelope"]["guidance"], [
+                    "prs_raw_score_only:do_not_state_percentile_or_risk"
+                ])
+
+    def test_incompatible_ancestry_ploidy_blocks_projection_and_adjustment(self):
+        self.world.install_ancestry_panel()
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        for i, gt in enumerate(("1", "0/0/1")):
+            with self.subTest(gt=gt):
+                self._use_person(f"ancestry{i}.vcf", genotype_overrides={("3", 1000): gt})
+                for operation in ("ancestry.check_sample_overlap", "ancestry.project_pca", "ancestry.estimate_population_context"):
+                    result = call_operation(operation, {})
+                    self.assertEqual(result["status"], "outside_diploid_autosomal_scope")
+                    self.assertFalse(result["sample_qc"]["projection_allowed"])
+                    self.assertEqual(result["sample_qc"]["missing_marker_reasons"], {"unsupported_ploidy": 1})
+                    self.assertIsNone(result.get("pca_projection"))
+                    self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+                reference = self._calculate()["score_result"]["reference_distribution"]
+                self.assertEqual(reference["status"], "ancestry_placement_unavailable")
+                self.assertEqual(reference["ancestry_placement"]["status"], "outside_diploid_autosomal_scope")
+
     def test_high_overlap_that_loses_a_component_blocks_projection_and_adjustment(self) -> None:
         # Only the final marker distinguishes groups 1 and 2. Omitting it
         # leaves 23/24 markers yet only one independent loading direction.
