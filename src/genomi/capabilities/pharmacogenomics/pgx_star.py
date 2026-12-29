@@ -244,12 +244,13 @@ def _effect_phases(marker: JsonObject) -> list[Phase]:
 
 
 def _called_star_alleles(marker_calls: list[JsonObject]) -> list[JsonObject] | None:
-    samples = {
-        (row["agi_id"], row["sample_index"]) for marker in marker_calls
+    sample_contigs = {
+        (row["agi_id"], row["sample_index"], chromosome_key(row["chrom"] or ""))
+        for marker in marker_calls
         for row in marker["sample_calls"] if row["called"]
     }
     effects = [marker for marker in marker_calls if marker["effect_allele_count"]]
-    if len(samples) != 1 or sum(marker["effect_allele_count"] for marker in effects) > 2:
+    if len(sample_contigs) != 1 or sum(marker["effect_allele_count"] for marker in effects) > 2:
         return None
     if len(effects) == 2 and relative_phase(_effect_phases(effects[0]), _effect_phases(effects[1])) != "trans":
         return None

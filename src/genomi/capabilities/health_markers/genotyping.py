@@ -181,8 +181,8 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
     e2_copies = confident_copies(observations_by_rsid.get(_APOE_E2_RSID))
     call: JsonObject = {
         "system": "apoe_epsilon",
-        "e4_copies": e4_copies,
-        "e2_copies": e2_copies,
+        "e4_copies": None,
+        "e2_copies": None,
         "assumption": "rare_e1_haplotype_absent",
     }
     if e4_copies is None and e2_copies is None:
@@ -207,7 +207,11 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
     ]
     if not diplotypes:
         call["unresolved_reason"] = "genotypes_require_e1_haplotype"
-    elif len(diplotypes) == 1:
+        return call
+    # The individual marker counts imply haplotype copy counts only if
+    # the observed alleles are compatible with the stated assumption.
+    call.update(e4_copies=e4_copies, e2_copies=e2_copies)
+    if len(diplotypes) == 1:
         call["diplotype"] = diplotypes[0]
     else:
         call["possible_diplotypes"] = diplotypes
