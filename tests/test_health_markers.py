@@ -157,6 +157,34 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
     def _calls(self, result: dict[str, object]) -> dict[str, dict[str, object]]:
         return {call["rsid"]: call for call in result["marker_calls"]}
 
+    def test_apoe_checks_linked_copies_before_assuming_e1_is_absent(self) -> None:
+        header = VCF_HEADER.replace(
+            "#CHROM", '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n#CHROM'
+        )
+        for i, (left, right, phase, diplotype) in enumerate([
+            ("1|0", "0|1", "100", "ε2/ε4"),
+            ("1|0", "1|0", "100", None),
+            ("0|1", "0|1", "100", None),
+            ("1|0", "1|0", "200", "ε2/ε4"),
+            ("1|0", "1|0", ".", "ε2/ε4"),
+            ("1|0", "1/0", "100", "ε2/ε4"),
+        ]):
+            with self.subTest(left=left, right=right, phase=phase):
+                result = self._scan(
+                    f"apoe{i}.vcf",
+                    header
+                    + f"19\t44908684\trs429358\tT\tC\t.\tPASS\t.\tGT:DP:GQ:PS\t{left}:40:40:100\n"
+                    + f"19\t44908822\trs7412\tC\tT\t.\tPASS\t.\tGT:DP:GQ:PS\t{right}:40:40:{phase}\n",
+                    genome_build="GRCh38", domain_ids=["alzheimer_disease_apoe"],
+                )
+                call = result["haplotype_calls"][0]
+                self.assertEqual(call.get("diplotype"), diplotype)
+                if diplotype is None:
+                    self.assertEqual(call["unresolved_reason"], "genotypes_require_e1_haplotype")
+                    self.assertEqual(call["effect_allele_phase"], "cis")
+                elif phase == "100" and "|" in right:
+                    self.assertEqual(call["effect_allele_phase"], "trans")
+
     def test_quality_floors_apply_to_the_approved_sample_only_for_this_call(self):
         initial = self._scan(
             "marker.vcf", VCF_HEADER + _variant_row("19", 45411941, "T", "C", "0/1", depth=9, quality=19),
