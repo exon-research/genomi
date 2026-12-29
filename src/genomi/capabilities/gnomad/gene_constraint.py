@@ -8,10 +8,10 @@ sent.
 
 from __future__ import annotations
 
+import http.client
 import json
-import math
 import re
-import urllib.error
+import sys
 from typing import Any
 
 from ...runtime.http_json import post_json
@@ -28,6 +28,15 @@ _GENE_FIELDS = (
     "gene_id canonical_transcript_id mane_select_transcript { ensembl_id } "
     "gnomad_constraint { oe_lof oe_lof_upper oe_lof_percentile pLI oe_mis mis_z flags }"
 )
+# Ratios may exceed one, and the signed Z score can be negative.
+_METRIC_BOUNDS = {
+    "oe_lof_upper": (0, sys.float_info.max),
+    "oe_lof": (0, sys.float_info.max),
+    "oe_mis": (0, sys.float_info.max),
+    "oe_lof_percentile": (0, 100),
+    "pLI": (0, 1),
+    "mis_z": (-sys.float_info.max, sys.float_info.max),
+}
 
 
 class GeneConstraintUnavailableError(RuntimeError):
@@ -69,7 +78,7 @@ def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) ->
     )
     try:
         payload = post_json(library_manager.api_base(LIBRARY), {"query": f"{{ {selections} }}"}, timeout=timeout)
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise GeneConstraintUnavailableError(str(exc)) from exc
     genes = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(genes, dict):
@@ -77,7 +86,7 @@ def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) ->
     aliases = {f"gene_{index}" for index in range(len(gene_ids))}
     failed: set[str] = set()
     errors = payload.get("errors", [])
-    if not isinstance(errors, list) or payload.get("error"):
+    if not isinstance(errors, list) or payload.get("error") or genes.get("error") or genes.get("errors"):
         return genes, aliases
     for error in errors:
         path = error.get("path") if isinstance(error, dict) else None
@@ -90,17 +99,31 @@ def _post_gene_query(gene_ids: list[str], *, genome_build: str, timeout: int) ->
     return genes, failed
 
 
+def _valid_metrics(metrics: JsonObject) -> bool:
+    present = False
+    for key, (low, high) in _METRIC_BOUNDS.items():
+        value = metrics.get(key)
+        if value is None:
+            continue
+        if type(value) not in (float, int) or not low <= value <= high:
+            return False
+        present = True
+    return present
+
+
 def _constraint_record(gene: object, gene_id: str) -> JsonObject:
     unavailable = {"coverage_state": "source_unavailable"}
     empty = {"coverage_state": "in_scope_empty"}
     if gene is None:
         return empty
-    if not isinstance(gene, dict) or gene.get("gene_id") != gene_id or "gnomad_constraint" not in gene:
+    if not isinstance(gene, dict) or gene.get("error") or gene.get("errors"):
+        return unavailable
+    if gene.get("gene_id") != gene_id or "gnomad_constraint" not in gene:
         return unavailable
     metrics = gene["gnomad_constraint"]
     if metrics is None:
         return empty
-    if not isinstance(metrics, dict):
+    if not isinstance(metrics, dict) or metrics.get("error") or metrics.get("errors"):
         return unavailable
     flags = metrics.get("flags")
     if flags is None:
@@ -109,18 +132,19 @@ def _constraint_record(gene: object, gene_id: str) -> JsonObject:
         return unavailable
     if any(flag.startswith("no_exp") for flag in flags):
         return empty
-    fields = ("oe_lof_upper", "oe_lof_percentile", "pLI", "oe_lof", "oe_mis", "mis_z")
-    values = [metrics[field] for field in fields if metrics.get(field) is not None]
-    if not values or any(type(value) not in (float, int) or not math.isfinite(value) for value in values):
+    if not _valid_metrics(metrics):
         return unavailable
     mane_select = gene.get("mane_select_transcript")
     if mane_select is None:
         mane_select = {}
-    if not isinstance(mane_select, dict):
+    if not isinstance(mane_select, dict) or mane_select.get("error") or mane_select.get("errors"):
+        return unavailable
+    transcript = mane_select.get("ensembl_id") or gene.get("canonical_transcript_id")
+    if transcript is not None and not isinstance(transcript, str):
         return unavailable
     record: JsonObject = {
         "coverage_state": "data_returned",
-        "transcript_id": mane_select.get("ensembl_id") or gene.get("canonical_transcript_id"),
+        "transcript_id": transcript,
         "loeuf": _rounded(metrics.get("oe_lof_upper")),
         "loeuf_percentile": metrics.get("oe_lof_percentile"),
         "pli": _rounded(metrics.get("pLI")),

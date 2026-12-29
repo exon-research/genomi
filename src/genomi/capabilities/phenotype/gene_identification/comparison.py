@@ -7,6 +7,7 @@ from typing import Any
 from ....evidence.candidate_evidence import (
     LITERATURE_PLAUSIBILITY,
     SAME_GENE_OR_LOCUS,
+    grouped_candidate_ids,
 )
 from ....evidence.candidate_evidence import (
     source_local_ordering as evidence_source_local_ordering,
@@ -450,6 +451,11 @@ def _evidence_prior_panel(source_prior: str, genes: list[str], result: dict[str,
     answer_supported = _panel_answer_supported(source_prior, ranking, result)
     decision_records = _panel_decision_evidence(source_prior, ranking, matrix, answer_supported=answer_supported)
     ordering = _panel_source_local_ordering(source_prior, ranking, result)
+    # A clean empty read has no exposed matrix. A partial read may contain
+    # unranked candidates whose evidence was unavailable.
+    unmatched = result.get("unmatched_candidates")
+    if unmatched is None:
+        unmatched = grouped_candidate_ids(matrix)["unmatched_candidates"]
     return {
         "status": _panel_status(result, ranking),
         "source_prior": source_prior,
@@ -457,11 +463,7 @@ def _evidence_prior_panel(source_prior: str, genes: list[str], result: dict[str,
         "source_local_ordering": ordering,
         "decision_evidence": decision_records,
         "evidence_records": evidence_records,
-        "unmatched_candidates": [
-            str(row.get("candidate_id"))
-            for row in matrix
-            if isinstance(row, dict) and row.get("rank") is None
-        ],
+        "unmatched_candidates": unmatched,
         "coverage": {
             "records_examined": _record_count(result),
             "candidate_records_found": _candidate_records_found(result),

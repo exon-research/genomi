@@ -54,7 +54,9 @@ def _gene_association_record(
     mapped_genes = _gene_mapped_genes(record)
     named_genes = _gene_record_genes(record)
     genes = _normalize_genes([*reported_genes, *mapped_genes, *named_genes])
-    pvalue = record.get("pvalue") or _association_pvalue(record) or record.get("pValue") or _pvalue_from_parts(record)
+    pvalue = _association_pvalue(record)
+    if pvalue is None and source_origin == "provided_source_record":
+        pvalue = record.get("pvalue") or record.get("pValue") or _pvalue_from_parts(record)
     association_url = _link_href(record, "self") or _link_href(record, "association") or record.get("association_url") or record.get("url")
     association_id = str(record.get("association_id") or record.get("id") or "").strip() or (str(association_url).rstrip("/").split("/")[-1] if association_url else None)
     return {
@@ -228,12 +230,21 @@ def _association_pvalue(association: dict[str, Any]) -> float | str | None:
     """
 
     pvalue = association.get("p_value")
-    if isinstance(pvalue, (int, float)) and pvalue > 0:
-        return pvalue
+    if pvalue is not None and (type(pvalue) not in (int, float) or not 0 <= pvalue <= 1):
+        return None
     mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
-    if mantissa is not None and exponent is not None:
-        return _pvalue_from_parts(association) or f"{mantissa}e{exponent}"
-    return pvalue if isinstance(pvalue, (int, float)) else None
+    if mantissa is None and exponent is None:
+        return pvalue or None
+    if type(mantissa) not in (int, float) or not mantissa > 0 or type(exponent) is not int:
+        return None
+    reported = f"{mantissa}e{exponent}"
+    try:
+        numeric = float(reported)
+    except ValueError:
+        return None
+    if not 0 <= numeric <= 1:
+        return None
+    return pvalue or numeric or reported
 
 
 def _reported_value(value: Any) -> Any:
@@ -242,8 +253,7 @@ def _reported_value(value: Any) -> Any:
 
 
 def _finding_text(rsid: str, disease_trait: str, association: dict[str, Any]) -> str:
-    mantissa, exponent = association.get("pvalue_mantissa"), association.get("pvalue_exponent")
-    pvalue = f"{mantissa}e{exponent}" if mantissa is not None and exponent is not None else _association_pvalue(association)
+    pvalue = str(_association_pvalue(association)).replace("e-0", "e-")
     effect_alleles = ", ".join(str(allele) for allele in association.get("snp_effect_allele") or []) or "not specified"
     trait = disease_trait or "trait not specified"
     # The effect allele raises or lowers the trait; the reported effect says which.

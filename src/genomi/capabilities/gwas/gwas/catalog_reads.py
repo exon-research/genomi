@@ -11,38 +11,26 @@ from urllib.parse import quote
 
 from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH, NEARBY_TRAIT_MATCH
 from ....retrieval.trait_terms import names_same_trait, spelled_out_trait
+from .catalog_rows import catalog_error, usable_catalog_row
 
 # A variant's full association list is read in at most this many requests.
 _FULL_READ_PAGE_LIMIT = 50
 
 
-def _usable_row(row: Any, collection: str) -> bool:
-    if not isinstance(row, dict) or row.get("error") or row.get("errors"):
-        return False
-    if collection == "efo_traits":
-        return all(isinstance(row.get(key), str) and row[key].strip() for key in ("efo_id", "efo_trait"))
-    identifier = row.get("association_id")
-    if type(identifier) not in (int, str) or not str(identifier).strip():
-        return False
-    for key in ("reported_trait", "efo_traits", "mapped_genes", "snp_effect_allele", "locations"):
-        if row.get(key) is not None and not isinstance(row[key], list):
-            return False
-    return any(isinstance(label, str) and label.strip() for label in row.get("reported_trait") or []) or any(
-        isinstance(entry, dict) and isinstance(entry.get("efo_trait"), str) and entry["efo_trait"].strip()
-        for entry in row.get("efo_traits") or []
-    )
-
-
-def _consistent_page(page: dict[str, int], rows: list[Any]) -> bool:
+def _complete_page(page: dict[str, int], count: int, *, page_size: int, number: int) -> bool:
+    """Check the requested slice, including a bounded first page of a larger collection."""
+    size = page.get("size", page_size)
     total = page.get("totalElements")
-    if total is not None and (total < len(rows) or (total > 0 and not rows)):
-        return False
     pages = page.get("totalPages")
-    if pages is None:
-        return True
-    if pages == 0:
-        return not rows
-    return pages == 1 or bool(total)
+    if page.get("number", number) != number or count > size:
+        return False
+    if total is None:
+        return pages is None or (pages == 1 and number == 0) or (pages == 0 and not count)
+    if total == 0:
+        return number == 0 and not count and pages in (None, 0, 1)
+    if not size or (pages is not None and pages != (total + size - 1) // size):
+        return False
+    return count > 0 and count == min(size, total - number * size)
 
 
 def _catalog_page(
@@ -51,6 +39,8 @@ def _catalog_page(
     *,
     fetch: Callable[[str], dict[str, Any]],
     errors: list[dict[str, str]],
+    page_size: int,
+    number: int = 0,
     variant: str | None = None,
     gene: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -72,29 +62,37 @@ def _catalog_page(
         error = str(exc.reason)
     except TimeoutError as exc:
         error = str(exc)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         error = f"parse error: {exc}"
     except (OSError, http.client.HTTPException) as exc:
         error = f"I/O error: {exc}"
     else:
-        if not isinstance(response, dict) or response.get("error") or response.get("errors"):
+        if not isinstance(response, dict) or catalog_error(response):
             failed("invalid_catalog_response")
             return [], {}
         page = response.get("page", {})
         embedded = response.get("_embedded", {})
-        if not isinstance(embedded, dict) or not isinstance(page, dict) or any(
+        if not isinstance(embedded, dict) or not isinstance(page, dict) or catalog_error(embedded) or catalog_error(page):
+            failed("invalid_catalog_page")
+            return [], {}
+        if any(
             type(page[key]) is not int or page[key] < 0
-            for key in ("totalElements", "totalPages") if key in page
+            for key in ("totalElements", "totalPages", "size", "number") if key in page
         ):
             failed("invalid_catalog_page")
             return [], {}
         total = page.get("totalElements")
         rows = embedded.get(collection, [] if total == 0 and not embedded else None)
-        if not isinstance(rows, list) or not _consistent_page(page, rows):
+        if not isinstance(rows, list):
             failed("inconsistent_catalog_collection")
             return [], {}
-        usable = [row for row in rows if _usable_row(row, collection)]
-        if len(usable) != len(rows):
+        if not _complete_page(page, len(rows), page_size=page_size, number=number):
+            failed("inconsistent_catalog_collection")
+            if not rows or page.get("totalPages") == 0 or (total is not None and total < len(rows)):
+                return [], {}
+        usable = [row for row in rows if usable_catalog_row(row, collection, variant=variant, gene=gene)]
+        id_field = "association_id" if collection == "associations" else "efo_id"
+        if len({str(row[id_field]) for row in usable}) != len(rows):
             failed("unreadable_catalog_rows")
         return usable, page
     failed(error)
@@ -121,7 +119,8 @@ def resolve_catalog_traits(
     for query in queries:
         for text in dict.fromkeys(filter(None, (query, spelled_out_trait(query)))):
             rows, _ = _catalog_page(
-                f"{api_base}/efo-traits?efo_trait={quote(text)}&size=10", "efo_traits", fetch=fetch, errors=errors
+                f"{api_base}/efo-traits?efo_trait={quote(text)}&size=10", "efo_traits",
+                fetch=fetch, errors=errors, page_size=10,
             )
             for trait in rows:
                 efo_id = str(trait.get("efo_id") or "").strip()
@@ -165,7 +164,9 @@ def read_gene_trait_associations(
     by_id: dict[str, dict[str, Any]] = {}
     catalog_count = 0
     for url in urls:
-        associations, page = _catalog_page(url, "associations", fetch=fetch, errors=errors, gene=gene)
+        associations, page = _catalog_page(
+            url, "associations", fetch=fetch, errors=errors, gene=gene, page_size=page_size
+        )
         catalog_count += max(page.get("totalElements", 0), len(associations))
         for association in associations:
             by_id.setdefault(str(association["association_id"]), association)
@@ -201,8 +202,10 @@ def read_variant_associations(
     first_url = f"{api_base}/associations?rs_id={quote(rsid)}&sort=p_value&direction=asc&size={page_size}"
     by_id: dict[str, dict[str, Any]] = {}
 
-    def read(url: str) -> dict[str, int]:
-        associations, page = _catalog_page(url, "associations", fetch=fetch, errors=errors, variant=rsid)
+    def read(url: str, number: int = 0) -> dict[str, int]:
+        associations, page = _catalog_page(
+            url, "associations", fetch=fetch, errors=errors, variant=rsid, page_size=page_size, number=number
+        )
         for association in associations:
             by_id.setdefault(str(association["association_id"]), association)
         return page
@@ -214,7 +217,7 @@ def read_variant_associations(
             read(f"{first_url}&efo_id={quote(trait_id)}&show_child_trait=true")
         if not any(matches_phenotype(association) for association in by_id.values()):
             for number in range(1, min(page.get("totalPages", 0), _FULL_READ_PAGE_LIMIT)):
-                read(f"{first_url}&page={number}")
+                read(f"{first_url}&page={number}", number)
             if page.get("totalPages", 0) > _FULL_READ_PAGE_LIMIT:
                 errors.append(
                     {
