@@ -1,9 +1,8 @@
 """The calls Genomi completed in this chat.
 
-Each call that returned evidence is kept as two digests: one of the operation,
-its parameters and the immutable genome revision it read, one of the result. Nothing of the call
-itself is kept. The journal reads this to tell a result Genomi produced in
-this chat from one a host only names.
+Each receipt identifies a query (including any immutable genome revision)
+and its result by digest. A private variant lookup may also identify the
+ClinVar evidence it returned. The record holds only digests.
 """
 
 from __future__ import annotations
@@ -11,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,7 +20,7 @@ from .storage import context_authority_lock, context_path
 # Envelope states of a call that did not look: nothing it returned is a finding.
 _NOT_A_FINDING = frozenset({"not_assessed", "blocked_missing_library", "materialization_incomplete"})
 _MOST_BYTES = 4 * 1_048_576
-_LINE_BYTES = 130
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _sha256(value: object) -> str:
@@ -66,21 +66,35 @@ def returned_evidence(result: object) -> bool:
     return result.get("status") in (None, "completed")
 
 
+def _valid_clinvar_digest(operation: str, agi: AgiCallScope | None, digest: object) -> bool:
+    return (
+        operation == "variant.resolve" and agi is not None
+        and isinstance(digest, str) and _DIGEST.fullmatch(digest) is not None
+    )
+
+
 def record_completed_call(
-    operation: str, params: object, result: object, *, agi: AgiCallScope | None, root: str | Path | None = None
+    operation: str, params: object, result: object, *, agi: AgiCallScope | None,
+    clinvar_digest: str | None = None, root: str | Path | None = None,
 ) -> None:
     """Keep the digests of a call that returned evidence. A call's outcome never depends on this record."""
     try:
         if not returned_evidence(result):
             return
-        line = f"{call_sha256(operation, params, agi)} {_sha256(result)}\n".encode("ascii")
+        receipt = f"{call_sha256(operation, params, agi)} {_sha256(result)}"
+        if _valid_clinvar_digest(operation, agi, clinvar_digest):
+            receipt += f" {clinvar_digest}"
+        line = (receipt + "\n").encode("ascii")
         path = _path(root)
         with context_authority_lock(root):
             with open_private_binary_append(path) as handle:
                 handle.write(line)
             if path.stat().st_size > _MOST_BYTES:
-                # Keep the later half: a chat's recent calls are the ones its notes link.
-                kept = path.read_bytes()[-(_MOST_BYTES // 2 // _LINE_BYTES) * _LINE_BYTES:]
+                # Receipts vary in length. Keep complete lines in the later half.
+                with path.open("rb") as handle:
+                    handle.seek(-(_MOST_BYTES // 2 + 1), os.SEEK_END)
+                    handle.readline()
+                    kept = handle.read() or line
                 later_half = path.with_name(path.name + ".later_half")
                 later_half.unlink(missing_ok=True)
                 with open_private_binary_append(later_half) as handle:
@@ -94,6 +108,7 @@ class CompletedCall(NamedTuple):
     agi: AgiCallScope | None
     input_digest: str
     output_digest: str
+    clinvar_digest: str | None = None
 
 
 def latest_completed_call(
@@ -102,16 +117,19 @@ def latest_completed_call(
     """Use chronological order when the same query has both public and genome results."""
     try:
         approved = approved_call_scope()
-        wanted = {call_sha256(operation, params, scope).encode("ascii"): scope
+        wanted = {call_sha256(operation, params, scope): scope
                   for scope in ((approved, None) if approved else (None,))}
-        lines = _path(root).read_bytes().splitlines()
+        lines = _path(root).read_bytes().decode("ascii", errors="replace").split("\n")
     except (OSError, TypeError, ValueError, RecursionError):
         return None
-    for line in reversed(lines):
-        recorded = line.split()
-        if len(recorded) != 2 or recorded[0] not in wanted:
+    # A partial final line could be missing a ClinVar digest.
+    for line in reversed(lines[:-1]):
+        recorded = line.split(" ")
+        if len(recorded) not in (2, 3) or recorded[0] not in wanted:
             continue
-        query, result = recorded
-        if len(result) == 64 and all(c in b"0123456789abcdef" for c in result):
-            return CompletedCall(wanted[query], query.decode("ascii"), result.decode("ascii"))
+        query, result, *extra = recorded
+        scope = wanted[query]
+        if not _DIGEST.fullmatch(result) or (extra and not _valid_clinvar_digest(operation, scope, extra[0])):
+            continue
+        return CompletedCall(scope, query, result, *extra)
     return None

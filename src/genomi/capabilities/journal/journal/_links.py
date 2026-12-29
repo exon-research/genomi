@@ -79,6 +79,11 @@ def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject
                 "insert into journal_session_link_snapshots(link_id, agi_snapshot_id) values (?, ?)",
                 (link_id, link["read_agi_snapshot_id"]),
             )
+            if link.get("clinvar_digest"):
+                connection.execute(
+                    "insert into journal_link_clinvar(link_id, clinvar_digest) values (?, ?)",
+                    (link_id, link["clinvar_digest"]),
+                )
 
 
 def _link_response(link: JsonObject, *, include_private_evidence: bool) -> JsonObject:
@@ -181,6 +186,7 @@ def _completed_call(operation: str, params: JsonObject) -> JsonObject:
         return _drop_none({
             "input_digest": receipt.input_digest,
             "output_digest": receipt.output_digest,
+            "clinvar_digest": receipt.clinvar_digest,
             "read_agi_id": receipt.agi.agi_id if receipt.agi else None,
             "read_agi_snapshot_id": receipt.agi.agi_snapshot_id if receipt.agi else None,
         })

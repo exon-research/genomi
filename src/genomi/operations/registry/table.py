@@ -266,17 +266,25 @@ def _read_the_genome(operation: Operation, result: object) -> bool:
 
 def _record_evidence(operation: Operation, params: JsonObject, result: object, *, withheld: bool) -> None:
     """A missing or changed private pin must never produce a public receipt."""
-    agi = None
-    if not withheld and _read_the_genome(operation, result):
-        try:
+    try:
+        agi = None
+        if not withheld and _read_the_genome(operation, result):
             agi = approved_call_scope()
             if (agi is None or params.get("agi_id") not in (None, agi.agi_id)
                     or params.get("include_known_active_genome_indexes")):
                 return
             check_snapshot(agi.agi_snapshot_id)
-        except Exception:  # noqa: BLE001 - a receipt must not change the operation's outcome
-            return
-    record_completed_call(operation.name, params, result, agi=agi)
+        clinvar_digest = None
+        if operation.name == "variant.resolve" and agi:
+            try:
+                from ...capabilities.variant.variant_lookup.clinvar_revision import reading_digest
+
+                clinvar_digest = reading_digest(params, result)
+            except Exception:  # noqa: BLE001 - keep the ordinary receipt even if the reading cannot be identified
+                pass
+        record_completed_call(operation.name, params, result, agi=agi, clinvar_digest=clinvar_digest)
+    except Exception:  # noqa: BLE001 - a receipt must not change the operation's outcome
+        return
 
 
 def call_operation(name: str, params: JsonObject | None = None) -> JsonObject:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import re
+import sqlite3
 import time
 
 import pytest
@@ -44,6 +46,69 @@ def returning(monkeypatch, name: str, result: dict) -> None:
 
 
 RS42 = {"operation": "variant.resolve", "params": {"rsid": "rs42"}}
+
+
+@pytest.mark.parametrize("byte_limit", [650, 700])
+def test_trimming_keeps_complete_recent_receipts_of_both_lengths(chat, byte_limit):
+    scope = session_calls.AgiCallScope("fixture", "revision")
+    chat.setattr(session_calls, "approved_call_scope", lambda: scope)
+    # The half-file boundary lands on or inside a line preceding the final two receipts.
+    chat.setattr(session_calls, "_MOST_BYTES", byte_limit)
+    for number in range(4):
+        session_calls.record_completed_call("variant.resolve", {"rsid": f"rs{number}"}, {}, agi=scope)
+    session_calls.record_completed_call(**RS42, result={"rows": ["fixture"]}, agi=scope, clinvar_digest="a" * 64)
+    record = session_calls._path(None)
+    assert re.fullmatch(rb"[a-f0-9]{64} [a-f0-9]{64}\n(?:[a-f0-9]{64} ){2}a{64}\n", record.read_bytes())
+    assert record.stat().st_mode & 0o777 == 0o600
+    assert session_calls.latest_completed_call("variant.resolve", {"rsid": "rs3"}).clinvar_digest is None
+    assert session_calls.latest_completed_call(**RS42).clinvar_digest == "a" * 64
+
+
+def test_a_clinvar_receipt_requires_a_complete_digest_and_private_variant_lookup(chat):
+    scope = session_calls.AgiCallScope("fixture", "revision")
+    chat.setattr(session_calls, "approved_call_scope", lambda: scope)
+    for operation, agi, digest in (
+        ("variant.resolve", None, "a" * 64),
+        ("variant.find_gene_variants", scope, "a" * 64),
+        ("variant.resolve", scope, "a" * 64 + "\nextra"),
+    ):
+        session_calls.record_completed_call(operation, {}, {}, agi=agi, clinvar_digest=digest)
+        receipt = session_calls.latest_completed_call(operation, {})
+        assert receipt.agi == agi and receipt.clinvar_digest is None
+    record = session_calls._path(None)
+    assert re.fullmatch(rb"(?:[a-f0-9]{64} [a-f0-9]{64}\n){3}", record.read_bytes())
+    query = session_calls.call_sha256(**RS42, agi=scope)
+    with record.open("ab") as handle:
+        handle.write(f"{query} {'a' * 64} invalid\n{query} {'b' * 64}".encode("ascii"))
+    assert session_calls.latest_completed_call(**RS42) is None
+
+
+def test_only_the_matched_call_supplies_the_sealed_clinvar_digest(chat):
+    from genomi.capabilities.journal.journal import _store
+
+    parse("fixture.vcf", "Owner")
+    agi = session_calls.approved_call_scope()
+    session_calls.record_completed_call(**RS42, result={}, agi=agi, clinvar_digest="a" * 64)
+    assert refusal(evidence_links=[{**RS42, "clinvar_digest": "b" * 64}]) == "invalid_params"
+    payload = {"clinvar_digest": "b" * 64}
+    links = [{**RS42, "linked_payload": payload}, {"operation": "variant.resolve", "linked_payload": payload}]
+    note = write(evidence_links=links, deduplication_key="review")["entry"]
+    matched, = [link for link in note["evidence_links"] if link.get("input_digest")]
+    assert matched["linked_payload"] == {**payload, "params": RS42["params"]}
+    # A retry with the same result but no optional digest keeps the original record.
+    session_calls.record_completed_call(**RS42, result={}, agi=agi)
+    assert session_calls.latest_completed_call(**RS42).clinvar_digest is None
+    assert write(evidence_links=links, deduplication_key="review")["already_recorded"]
+    with _store._connect(_store.journal_db_path("genome")) as connection:
+        rows = connection.execute("select link_id, clinvar_digest from journal_link_clinvar").fetchall()
+        assert [tuple(row) for row in rows] == [(matched["link_id"], "a" * 64)]
+        for statement in (
+            "update journal_link_clinvar set clinvar_digest = 'changed'",
+            "delete from journal_link_clinvar",
+            "insert or replace into journal_link_clinvar select * from journal_link_clinvar",
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="journal_records_are_append_only"):
+                connection.execute(statement)
 
 
 def test_a_call_backs_notes_about_the_genome_it_read_and_no_other(chat):

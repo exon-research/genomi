@@ -143,7 +143,10 @@ def append_entry(
                 "target": _normalize_target(target),
                 "tags": _normalize_tags(tags),
                 "created_by": _optional_text(created_by) or "host_agent",
-                "evidence_links": normalized_links,
+                # The result digest already identifies the call. Its ClinVar subset is private review metadata.
+                "evidence_links": [
+                    {k: v for k, v in link.items() if k != "clinvar_digest"} for link in normalized_links
+                ],
                 "cited_entry_ids": sorted(cited),
                 "supersedes_entry_id": superseded_entry_id,
             }

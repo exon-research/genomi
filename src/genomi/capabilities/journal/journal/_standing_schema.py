@@ -5,6 +5,7 @@ from __future__ import annotations
 APPEND_ONLY_TABLES = {
     "journal_evidence_links": ("link_id",),
     "journal_link_genomes": ("link_id",),
+    "journal_link_clinvar": ("link_id",),
     "journal_transferred_calls": ("link_id",),
     "journal_session_link_snapshots": ("link_id",),
     "journal_parallel_revisions": ("entry_id",),
@@ -38,6 +39,11 @@ create table if not exists journal_transferred_calls (
 create table if not exists journal_session_link_snapshots (
   link_id text primary key references journal_link_genomes(link_id),
   agi_snapshot_id text not null
+) without rowid;
+
+create table if not exists journal_link_clinvar (
+  link_id text primary key references journal_link_genomes(link_id),
+  clinvar_digest text not null
 ) without rowid;
 
 create table if not exists journal_entry_citations (
