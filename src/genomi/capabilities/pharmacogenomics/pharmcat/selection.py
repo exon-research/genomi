@@ -175,7 +175,7 @@ def publish(stage: Path, folder: Path, base: str, files: list[JsonObject]) -> No
     updates = {index.name: stage / index.name, **outputs}
     backup = stage / ".previous"
     backup.mkdir()
-    with file_lock(folder / f".{base}.genomi-pharmcat.lock", timeout_seconds=30):
+    with file_lock(folder / f".{base}.genomi-pharmcat.lock", timeout_seconds=30, temporary=True):
         for name, path in updates.items():
             dest = folder / name
             if dest.is_symlink() or path.is_symlink() or not path.is_file():

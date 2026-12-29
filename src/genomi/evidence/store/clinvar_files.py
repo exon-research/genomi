@@ -25,7 +25,7 @@ PREVIOUS_MATCHES = "previous_matches"
 
 
 def output_lock(output: Path) -> file_lock:
-    return file_lock(Path(f"{output}.genomi-clinvar.lock"))
+    return file_lock(Path(f"{output}.genomi-clinvar.lock"), temporary=True)
 
 
 def output_paths(output: Path) -> tuple[Path, Path, Path]:

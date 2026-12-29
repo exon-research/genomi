@@ -29,11 +29,12 @@ except ImportError:
 
 
 class file_lock:
-    """Serialize library writers on one persistent inode, released on process exit."""
+    """Serialize writers on the current inode. Only export locks are temporary."""
 
-    def __init__(self, path: Path, *, timeout_seconds: float = 7200) -> None:
+    def __init__(self, path: Path, *, timeout_seconds: float = 7200, temporary: bool = False) -> None:
         self.path = path
         self.timeout_seconds = timeout_seconds
+        self.temporary = temporary
         self.fd: int | None = None
 
     def __enter__(self) -> "file_lock":
@@ -54,13 +55,29 @@ class file_lock:
             time.sleep(min(0.1, remaining))
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        if self.fd is not None:
-            try:
+        if self.fd is None:
+            return
+        fd, self.fd = self.fd, None
+        try:
+            if self.temporary:
+                owner = os.fstat(fd)
                 if fcntl is not None:
-                    fcntl.flock(self.fd, fcntl.LOCK_UN)
-            finally:
-                os.close(self.fd)
-                self.fd = None
+                    self._remove_owned_lock(owner)
+        finally:
+            os.close(fd)
+        if self.temporary and fcntl is None:
+            # Windows denies unlink until all handles have closed.
+            try:
+                self._remove_owned_lock(owner)
+            except PermissionError:
+                pass
+
+    def _remove_owned_lock(self, owner: os.stat_result) -> None:
+        try:
+            if os.path.samestat(owner, self.path.lstat()):
+                self.path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def _try_lock(fd: int) -> bool:
