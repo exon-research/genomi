@@ -1,6 +1,7 @@
 """A .genome delivery must account for its rows and distinguish imputed calls."""
 
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from genomi.active_genome_index.active_genome_index import (
     connect_existing,
 )
 from genomi.active_genome_index.export import export_variants
+from genomi.active_genome_index.primary_reference import PRIMARY, PrimaryReference
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
 from genomi.active_genome_index.revisions import compute_agi_artifact_sha256
 from genomi.active_genome_index.source_intake import parse_source
@@ -271,3 +273,26 @@ def test_real_conflicting_observation_still_prevents_direct_support(tmp_path):
     with pytest.raises(OperationError) as caught:
         _parse(group(calls, {"path": str(_bundle(tmp_path))}))
     assert caught.value.details["reason"] == "sample_fingerprint_mismatch"
+
+
+@pytest.mark.parametrize("bundle_first", [False, True])
+def test_withheld_imputation_inside_direct_reference_coverage(tmp_path, bundle_first, monkeypatch):
+    bundle = _bundle(tmp_path)
+    block = vcf("confident.g.vcf", "1 190 . A . . PASS END=210 GT:DP:GQ:MIN_DP 0/0:40:50:38")
+    if bundle_first:
+        base = _parse(str(bundle))
+        _parse(dict(group(block), base_agi_snapshot_id=base["agi_snapshot_id"]))
+    else:
+        _parse(group(block, {"path": str(bundle)}))
+    bases = b"A" * 240
+    fasta = tmp_path / "test.fa"
+    fasta.write_bytes(b">1\n" + bases + b"\n")
+    monkeypatch.setitem(PRIMARY["GRCh38"], "1", (len(bases), hashlib.md5(bases, usedforsecurity=False).hexdigest()))
+    reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="inspect reference")
+    dose, = reader.dosage_for_variants([
+        dict(variant_index=0, chrom="1", pos=200, effect_allele="G", other_allele="A", effect_weight=1)
+    ], reference=PrimaryReference(fasta, "GRCh38"))
+    assert dose["effect_allele_dosage"] == 0
+    assert reader.verify_integrity(
+        context.active_accessible_agi_record()["agi_member_digests"]
+    )["integrity"] == "verified"

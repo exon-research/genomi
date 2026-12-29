@@ -52,6 +52,8 @@ from .agi_store import (
 from .bundle_files import BundleFiles
 from .detection import SourceDetection, detect_source
 
+UNVERIFIED_GENOME_CALL = "UnverifiedGenomeCall"
+
 
 def parse_genome_bundle_source(
     source: str | Path,
@@ -310,7 +312,7 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
         fmt = "GT:DP:GQ"
         sample = f"{genotype}:{'.' if dp is None else int(dp)}:{'.' if gq is None else int(gq)}"
     if not direct:
-        site_filter = "UnverifiedGenomeCall"
+        site_filter = UNVERIFIED_GENOME_CALL
         fmt += ":OGT"
         sample += ":" + original
     return (
@@ -384,7 +386,7 @@ _BUNDLE_DECLARATIONS = (
     '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">',
     '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">',
     '##FORMAT=<ID=OGT,Number=1,Type=String,Description="Original genotype withheld from direct calls">',
-    '##FILTER=<ID=UnverifiedGenomeCall,Description="Source lacks an unambiguous high confidence observation">',
+    f'##FILTER=<ID={UNVERIFIED_GENOME_CALL},Description="Source lacks an unambiguous high confidence observation">',
 )
 
 

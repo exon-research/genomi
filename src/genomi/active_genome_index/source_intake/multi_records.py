@@ -16,6 +16,7 @@ from ..reference_quality import block_policy, uses_sequencing_blocks
 from ..site_filter_counts import site_filter_counts
 from ..vcf import parse_sample
 from .extension import store_identity
+from .genome_bundle import UNVERIFIED_GENOME_CALL
 from .multi_alignment import iter_depth_tiles
 from .multi_plan import record_role
 from ..text_io import open_genomic_binary
@@ -128,6 +129,26 @@ def _merge_reference_intervals(db, part, span):
         select id from incoming_sites where record_kind='reference_block')""")
 
 
+def _displace_withheld(db):
+    """Keep the original bundle row but give an independent call the projected slot."""
+    db.execute("create temp table displaced(id integer primary key)")
+    for index, condition in (("records_region_idx", "r.pos between s.pos and s.end"),
+                             ("records_span_idx", covering_sql("s.pos"))):
+        db.execute(f"""insert or ignore into displaced
+            select r.rowid from incoming_sites s cross join records r indexed by {index}
+            where not s.withheld and r.chrom in (s.c,'chr'||s.c) and {condition}
+            and r.record_kind='no_call' and r.filter=?
+            and exists (select 1 from agi_members m where m.role='genome' and (
+                (r.offset>=0 and m.is_primary) or (r.offset<0 and m.member=(
+                    select member from agi_supplement where rowid=-r.offset))))""", (UNVERIFIED_GENOME_CALL,))
+    # Supplements already have their unmodified row. A primary bundle only
+    # has the projection, so move it intact outside the incoming phase range.
+    db.execute("""insert into agi_supplement
+        select (select member from agi_members where is_primary),r.* from records r
+        where r.rowid in (select id from displaced) and r.offset>=0""")
+    db.execute("delete from records where rowid in (select id from displaced)")
+    db.execute("drop table displaced")
+
 
 def include_calls(db, part) -> PhaseRange | None:
     """Keep original supplemental rows. Project only independent, compatible calls."""
@@ -155,16 +176,21 @@ def include_calls(db, part) -> PhaseRange | None:
         # Different spellings of the same chromosome must agree.
         db.execute("""create temp table incoming_sites as
             select rowid as id,case when chrom like 'chr%' then substr(chrom,4) else chrom end as c,
-            pos,end,record_kind,observed_alleles,is_variant from agi_supplement where rowid between ? and ?""", span)
+            pos,end,record_kind,observed_alleles,is_variant,
+            (? and record_kind='no_call' and filter=?) as withheld
+            from agi_supplement where rowid between ? and ?""",
+            (part.member.role == "genome", UNVERIFIED_GENOME_CALL, *span))
+        if db.execute("select 1 from agi_members where role='genome' and member!=?", (member,)).fetchone():
+            _displace_withheld(db)
         db.execute("""create temp table anchor_hits as
             select s.id,r.rowid as original,s.c,s.pos,r.record_kind,s.observed_alleles as incoming,r.observed_alleles,
-                   s.is_variant as incoming_variant,r.is_variant as existing_variant,s.record_kind as incoming_kind
+                   s.is_variant as incoming_variant,r.is_variant as existing_variant,s.record_kind as incoming_kind,s.withheld
             from incoming_sites s cross join records r indexed by records_region_idx
             where r.chrom in (s.c,'chr'||s.c) and r.pos=s.pos""")
         db.execute("""insert into agi_masks select distinct c,pos,pos,'conflicting_calls' from anchor_hits
-                      where discordant_calls(incoming,observed_alleles)
+                      where not withheld and (discordant_calls(incoming,observed_alleles)
                          or (record_kind='reference_block' and incoming_variant=1)
-                         or (incoming_kind='reference_block' and existing_variant=1)""")
+                         or (incoming_kind='reference_block' and existing_variant=1))""")
         db.execute("""create temp table excluded(id integer primary key)""")
         db.execute("insert or ignore into excluded select id from anchor_hits")
         db.execute(f"""create temp table interior_hits as
@@ -174,9 +200,14 @@ def include_calls(db, part) -> PhaseRange | None:
         db.execute("""insert into agi_masks select distinct c,pos,pos,'conflicting_calls' from interior_hits
             where is_variant=1 and existing='reference_block'""")
         db.execute("insert or ignore into excluded select id from interior_hits")
+        if part.member.role == "genome":
+            db.execute("""insert or ignore into excluded
+                select s.id from incoming_sites s cross join records r indexed by records_region_idx
+                where s.withheld and s.end>s.pos and r.chrom in (s.c,'chr'||s.c)
+                and r.pos>s.pos and r.pos<=s.end""")
         _merge_reference_intervals(db, part, span)
         db.execute("""insert into agi_masks select distinct s.c,s.pos,s.end,'overlapping_variant'
-            from incoming_sites s where s.record_kind in ('no_call','array_no_call')""")
+            from incoming_sites s where not s.withheld and s.record_kind in ('no_call','array_no_call')""")
         cols = list(_RECORD_COLUMNS)
         cols[cols.index("offset")] = "-rowid"
         db.execute(f"""{_INSERT_RECORDS} select {','.join(cols)} from agi_supplement
@@ -237,16 +268,6 @@ def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
     if base and not base.grouped:
         members.extend(dict(member=m.ordinal, role=m.role, source_format=m.fmt,
                             record_count=m.count, primary=bool(m.primary)) for m in base.members)
-    supplements = parts if base else parts[1:]
-    if supplements:
-        ranges = list(read_phase_ranges(db))
-        for part in supplements:
-            if span := include_calls(db, part):
-                ranges.append(span)
-        if ranges:
-            _upsert_metadata(db, "agi_phase_ranges", ranges)
-    if supplements or (base and any(m.retained_events for m in base.members)):
-        _refresh_calls(db)
     for item in items:
         part = next((p for p in parts if p.member is item), None)
         count = 0
@@ -271,5 +292,16 @@ def write_tracks(db: sqlite3.Connection, items, parts, *, base=None):
             members[-1]["read_comparison"] = item.read_comparison
         if item.shared_depth_member is not None:
             members[-1]["shared_depth_member"] = item.shared_depth_member
+    # Projection uses the recorded role of each contributing member.
+    supplements = parts if base else parts[1:]
+    if supplements:
+        ranges = list(read_phase_ranges(db))
+        for part in supplements:
+            if span := include_calls(db, part):
+                ranges.append(span)
+        if ranges:
+            _upsert_metadata(db, "agi_phase_ranges", ranges)
+    if supplements or (base and any(m.retained_events for m in base.members)):
+        _refresh_calls(db)
     create_indexes(db)
     return members
