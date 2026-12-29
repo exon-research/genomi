@@ -10,8 +10,8 @@ that knows how a downloaded artifact becomes an installed library.
 
 from __future__ import annotations
 
-import contextlib
 import csv
+import errno
 import gzip
 import hashlib
 import os
@@ -22,66 +22,85 @@ import zipfile
 from pathlib import Path
 
 
-class file_lock:
-    """Cross-process exclusive lock via O_EXCL create, used to serialize the
-    multi-GB reference-FASTA download/transform so concurrent runs don't race."""
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 
-    def __init__(self, path: Path, *, timeout_seconds: int = 7200) -> None:
+
+class file_lock:
+    """Serialize library writers on one persistent inode, released on process exit."""
+
+    def __init__(self, path: Path, *, timeout_seconds: float = 7200) -> None:
         self.path = path
         self.timeout_seconds = timeout_seconds
         self.fd: int | None = None
 
     def __enter__(self) -> "file_lock":
-        started = time.monotonic()
+        deadline = time.monotonic() + self.timeout_seconds
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         while True:
+            fd = os.open(self.path, flags, 0o600)
             try:
-                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, str(os.getpid()).encode("ascii"))
-                return self
-            except FileExistsError as exc:
-                if _remove_stale_pid_lock(self.path):
-                    continue
-                if time.monotonic() - started > self.timeout_seconds:
-                    raise TimeoutError(f"timed out waiting for library lock: {self.path}") from exc
-                time.sleep(2)
+                if _try_lock(fd) and _available_for_writer(fd, self.path):
+                    self.fd = fd
+                    return self
+            finally:
+                if self.fd is None:
+                    os.close(fd)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"timed out waiting for library lock: {self.path}")
+            time.sleep(min(0.1, remaining))
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-        with contextlib.suppress(FileNotFoundError):
-            self.path.unlink()
+            try:
+                if fcntl is not None:
+                    fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+                self.fd = None
 
 
-def _remove_stale_pid_lock(path: Path) -> bool:
-    """Remove an advisory lock left by a process that is no longer alive."""
-
+def _try_lock(fd: int) -> bool:
     try:
-        raw_pid = path.read_text(encoding="ascii", errors="ignore").strip()
-    except OSError:
-        return False
-    if not raw_pid.isdigit():
-        return False
-    pid = int(raw_pid)
-    if pid <= 0 or _process_is_alive(pid):
-        return False
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            return False
+        raise
+    return True
+
+
+def _available_for_writer(fd: int, path: Path) -> bool:
+    """An earlier installer can still hold its PID-only lock during an upgrade."""
     try:
-        path.unlink()
+        if not os.path.samestat(os.fstat(fd), path.stat()):
+            return False
     except FileNotFoundError:
-        return True
-    except OSError:
         return False
-    return True
-
-
-def _process_is_alive(pid: int) -> bool:
+    owner = os.read(fd, 32)
+    if not owner:
+        return True
+    if not owner.isdigit() or not 0 < int(owner) < 2**31:
+        return False
+    if os.name == "nt":
+        # A signal-zero probe is not a liveness check on Windows.
+        return False
     try:
-        os.kill(pid, 0)
+        os.kill(int(owner), 0)
     except ProcessLookupError:
-        return False
-    except PermissionError:
+        os.ftruncate(fd, 0)
         return True
-    return True
+    except PermissionError:
+        return False
+    return False
 
 
 def sha256_file(path: Path) -> str:

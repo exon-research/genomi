@@ -280,7 +280,7 @@ class PublicAviSources(GenomiRuntimeTestCase):
         with patch("urllib.request.urlopen", side_effect=AssertionError):
             released = call_operation(MATCH_OP, remove)
             self.assertEqual(released["shared_download"], {"status": "removed", "bytes": size})
-            self.assertEqual(list(output.parent.iterdir()), [sibling])
+            self.assertEqual(set(output.parent.iterdir()), {sibling, output.parent / ".avi.lock"})
             self.assertEqual(sibling.read_bytes(), b"original")
             self.assertFalse(manager.status(registry.AVI_ID)["installed"])
             self.assertEqual(call_operation(MATCH_OP, {})["materialization_state"], "reused_personal_store")
