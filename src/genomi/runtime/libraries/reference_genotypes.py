@@ -45,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "diploid_distinct_alternates"
+GENOTYPE_MODEL = "diploid_distinct_literal_alternates"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -393,13 +393,22 @@ def _match_window(
         if pos not in wanted_positions:
             continue
         alts = fields[4].decode("ascii", errors="replace").upper().split(",")
-        if any(alt.startswith("<") or alt in {"", ".", "*"} for alt in alts):
+        literal = [i for i, alt in enumerate(alts) if re.fullmatch("[ACGTN]+", alt)]
+        if not literal:
             continue
         # Keep unusable literal rows. Silently dropping one can turn a
         # sibling ALT into reference copies in a split multi-allelic site.
         dosages = None
         if len(fields) == 10 and fields[8].split(b":", 1)[0] == b"GT":
             dosages = _alt_dosages(fields[9], sample_count, len(alts))
+        if len(literal) != len(alts):
+            # Decode the original GT indexes before dropping uncalled symbolic alleles.
+            if dosages is not None:
+                if any(dosages[i].any() for i in range(len(alts)) if i not in literal):
+                    dosages = None
+                else:
+                    dosages = dosages[literal]
+            alts = [alts[i] for i in literal]
         records_by_pos.setdefault(pos, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
     rows: list[tuple[int, str, str | None, str | None, bytes | None]] = []
     for request in requests:
