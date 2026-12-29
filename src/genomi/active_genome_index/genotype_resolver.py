@@ -30,7 +30,7 @@ from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .phase_sets import Phase
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
-from .reference_coverage import ReferenceOverlaps, reference_issue
+from .reference_coverage import conflicting_reference_sample, reference_issue
 
 
 @dataclass(frozen=True)
@@ -145,14 +145,11 @@ def resolve_locus_genotype_from_records(
     # A later row can contradict a multi-base call, but it cannot itself
     # supply a genotype or no-call at the requested starting position.
     records = [r for r in span if r["pos"] <= pos <= r["end"]]
-    no_calls = [r for r in records if r["record_kind"] == RECORD_KIND_NO_CALL]
+    no_calls = [r for r in records if r["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL)]
     if no_calls:
         target = [r for r in no_calls if r["pos"] == pos and r["ref"] == ref and alt in r["alts"]]
         return _classify_no_call_record(_best_record(target or no_calls), records=records)
     if event_mask:
-        for row in records:
-            if row["record_kind"] == RECORD_KIND_ARRAY_NO_CALL:
-                return _classify_no_call_record(row, records=records)
         # Only a directly observed copy can survive an event mask. A different
         # alternate or a projected base must never support absence here.
         if event_mask == CONFLICT or not any(
@@ -297,14 +294,11 @@ def resolve_locus_genotype_from_records(
         and int(record.get("pos") or 0) <= int(pos) <= int(record.get("end") or 0)
     ]
     if reference_blocks:
-        if len(reference_blocks) > 1:
-            overlaps = ReferenceOverlaps()
-            for row in sorted(reference_blocks, key=lambda r: r["pos"]):
-                if overlaps.add(row["sample_index"], row["pos"], row["end"], row["ref"], row["genotype"]):
-                    return _conflicting_calls(records, [
-                        AnchorCall(tuple(r["observed_alleles"]), r["ref"], tuple(r["alts"]), None)
-                        for r in reference_blocks if r["sample_index"] == row["sample_index"]
-                    ])
+        if (sample := conflicting_reference_sample(reference_blocks)) is not None:
+            return _conflicting_calls(records, [
+                AnchorCall(tuple(r["observed_alleles"]), r["ref"], tuple(r["alts"]), None)
+                for r in reference_blocks if r["sample_index"] == sample
+            ])
         # A passing block cannot fill a filtered, weak or unknown reference call.
         weak_blocks = [
             row for row in reference_blocks
@@ -727,8 +721,8 @@ def _reference_bases(fasta_path: Path, chrom: str, positions: set[int]) -> dict[
         # Once both descriptors agree, publication cannot change either file.
         if not os.path.samestat(os.fstat(handle.fileno()), fasta_path.stat()):
             return {}
-        rows = _read_fai(index)
-        candidates = [rows[name] for name in chromosome_aliases(chrom) if name in rows]
+        wanted = set(chromosome_aliases(chrom))
+        candidates = [row for row in _read_fai(index) if row.name in wanted]
         if len(candidates) != 1:
             return {}
         row = candidates[0]
@@ -745,25 +739,25 @@ def _reference_bases(fasta_path: Path, chrom: str, positions: set[int]) -> dict[
     return bases
 
 
-def _read_fai(handle: TextIO) -> dict[str, FastaIndexRow]:
-    rows: dict[str, FastaIndexRow] = {}
+def _read_fai(handle: TextIO) -> list[FastaIndexRow]:
+    rows = []
     for line in handle:
         if not line.strip():
             continue
         name, length, offset, line_bases, line_width = line.rstrip("\n").split("\t")[:5]
-        rows[name] = FastaIndexRow(
+        rows.append(FastaIndexRow(
             name=name,
             length=int(length),
             offset=int(offset),
             line_bases=int(line_bases),
             line_width=int(line_width),
-        )
+        ))
     return rows
 
 
 def _reference_bases_sequential(fasta_path: Path, chrom: str, positions: set[int]) -> dict[int, str]:
     wanted = set(chromosome_aliases(chrom))
-    current: str | None = None
+    found = selected = False
     observed = 0
     pending = sorted(positions, reverse=True)
     bases = {}
@@ -773,20 +767,22 @@ def _reference_bases_sequential(fasta_path: Path, chrom: str, positions: set[int
             if not line:
                 continue
             if line.startswith(">"):
-                if current in wanted:
-                    break
-                current = line[1:].split()[0]
+                name = line[1:].split(maxsplit=1)
+                if not name:
+                    return {}
+                selected = name[0] in wanted
+                if selected and found:
+                    return {}
+                found |= selected
                 observed = 0
                 continue
-            if current not in wanted:
+            if not selected or not pending:
                 continue
             while pending and pending[-1] <= observed + len(line):
                 pos = pending.pop()
                 base = line[pos - observed - 1].upper()
                 if base in {"A", "C", "G", "T"}:
                     bases[pos] = base
-            if not pending:
-                break
             observed += len(line)
     return bases
 
