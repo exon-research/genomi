@@ -1,0 +1,65 @@
+"""An unchanged genome can have different evidence in a later chat."""
+
+from __future__ import annotations
+
+import os
+
+from tests import test_evidence_updates as fx
+from tests.test_investigation_workflow import call, invoke
+
+CHANGED = {"chrom": "1", "pos": 1000, "ref": "A", "alt": "G", "genome_build": "GRCh38"}
+STEADY = {"chrom": "1", "pos": 6000, "ref": "G", "alt": "C", "genome_build": "GRCh38"}
+
+
+class JournalRefreshTests(fx.EvidenceUpdateTestCase):
+    def setUp(self):
+        super().setUp()
+        os.environ["GENOMI_SESSION_ID"] = "first"
+        self.install_earlier_release()
+        self.agi = self.parse(fx.GENOME)
+
+    def save(self, allele):
+        result = invoke("variant.resolve", **allele)
+        self.assertEqual(result["public_context"]["clinvar_by_allele"][0]["source_version"], "2026-01-05")
+        observation = call(
+            "journal.append_entry",
+            scope="genome",
+            entry_type="observation",
+            content=f"The January release lists a record at {allele['pos']}.",
+            decision_status="supported",
+            evidence_links=[{"operation": "variant.resolve", "params": allele}],
+        )["entry"]
+        decision = call(
+            "journal.append_entry", scope="genome", entry_type="decision",
+            content=f"Keep the January annotation at {allele['pos']} for our next review.",
+            cited_entry_ids=[observation["entry_id"]],
+        )["entry"]
+        return observation["entry_id"], decision["entry_id"]
+
+    def reopen(self, chat):
+        os.environ["GENOMI_SESSION_ID"] = chat
+        self.assertEqual(call("journal.summarize")["entry_count"], 0)
+        call("active_genome_index.approve_access", approved_by_user=True, agi_id=self.agi["agi_id"])
+
+    def test_review_follows_the_changed_record_and_its_citations_across_chats(self):
+        invoke(fx.RECORD)
+        observation, decision = self.save(CHANGED)
+        self.save(STEADY)
+        self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
+
+        self.install_later_release()
+        self.reopen("second")
+        comparison = invoke(fx.COMPARE)
+        self.assertEqual({r["pos"] for r in comparison["reclassified"]}, {1000, 2000})
+        for chat in ("second", "third"):
+            if chat == "third":
+                self.reopen(chat)
+            summary = call("journal.summarize", scope="genome")
+            self.assertEqual(summary["entry_count"], 4)
+            self.assertEqual(summary["entries_to_review_count"], 2)
+            rows = {r["entry_id"]: r for r in summary["summary"]["entries_to_review"]}
+            self.assertEqual(set(rows), {observation, decision})
+            self.assertEqual(rows[observation]["review_reasons"], ["clinvar_evidence_changed"])
+            self.assertEqual(rows[decision]["review_reasons"], ["cited_entry_clinvar_evidence_changed"])
+            self.assertTrue(rows[observation]["genome_snapshot"]["is_current"])
+            self.assertEqual(rows[observation]["decision_status"], "supported")
