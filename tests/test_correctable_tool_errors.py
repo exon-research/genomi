@@ -201,6 +201,7 @@ class CorrectableToolErrorTests(GenomiRuntimeTestCase):
                 json.dumps(
                     {
                         "job_id": "job-1",
+                        "status": "queued",
                         "operation": operation,
                         "params": params,
                         "params_digest": background_jobs.operation_params_digest(operation, params),

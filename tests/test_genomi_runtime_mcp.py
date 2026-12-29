@@ -470,13 +470,15 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
 
         job_path = self._write_running_job("signal-term")
         registered: dict[int, object] = {}
-        with mock.patch("genomi.runtime.job_worker.signal.signal", side_effect=lambda sig, fn: registered.__setitem__(sig, fn)):
-            job_worker._install_termination_handlers(job_path, threading.Event())
-
-        handler = registered[job_worker.signal.SIGTERM]
-        with mock.patch("genomi.runtime.job_worker.os._exit") as exit_mock:
+        def terminate(*args):
+            handler = registered[job_worker.signal.SIGTERM]
             handler(int(job_worker.signal.SIGTERM), None)  # type: ignore[operator]
-        exit_mock.assert_called_once_with(1)
+
+        with (
+            mock.patch.object(job_worker.signal, "signal", side_effect=lambda sig, fn: registered.__setitem__(sig, fn)),
+            mock.patch.object(job_worker, "call_operation", side_effect=terminate),
+        ):
+            self.assertEqual(job_worker.main(["--job", str(job_path)]), 1)
 
         job = background_jobs.read_job(job_path=job_path)
         self.assertEqual(job["status"], "failed")
@@ -495,7 +497,7 @@ class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
             mock.patch("genomi.runtime.job_worker.signal.signal", side_effect=lambda sig, fn: registered.__setitem__(sig, fn)),
             mock.patch("genomi.runtime.job_worker.os.getpid", return_value=11111),
         ):
-            job_worker._install_termination_handlers(job_path, threading.Event())
+            job_worker._install_termination_handlers({})
 
         handler = registered[job_worker.signal.SIGTERM]
         sigterm = int(job_worker.signal.SIGTERM)

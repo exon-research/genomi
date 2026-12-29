@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,16 +24,11 @@ except ImportError:
 JsonObject = dict[str, Any]
 ACTIVE_STATUSES = {"queued", "running"}
 TERMINAL_STATUSES = {"completed", "failed"}
-_held = threading.local()
 
 
 @contextmanager
 def job_lock(path: Path) -> Iterator[None]:
-    """Lock a stable sidecar. A signal handler may reenter on its own job."""
-    held = getattr(_held, "paths", frozenset())
-    if path in held:
-        yield
-        return
+    """Hold the stable sidecar across a read, condition check and update."""
     with open_private_binary_append(path, private_root=private_root_for_path(path, genomi_data_root())) as handle:
         if fcntl is not None:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -42,11 +36,7 @@ def job_lock(path: Path) -> Iterator[None]:
             import msvcrt
 
             msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        _held.paths = held | {path}
-        try:
-            yield
-        finally:
-            _held.paths = held
+        yield
 
 
 def read_record(path: str | Path) -> JsonObject:

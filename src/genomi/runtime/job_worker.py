@@ -31,6 +31,10 @@ JsonObject = dict[str, Any]
 _TERMINATION_SIGNALS = ("SIGTERM", "SIGINT", "SIGHUP")
 
 
+class _Termination(BaseException):
+    """Unwind the interrupted operation before writing its terminal record."""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one Genomi operation background job.")
     parser.add_argument("--job", required=True, help="Path to a Genomi background job JSON file.")
@@ -42,8 +46,23 @@ def main(argv: list[str] | None = None) -> int:
         os.set_inheritable(args.digest_cache_fd, False)
 
     stop_heartbeat = threading.Event()
-    _install_termination_handlers(job_path, stop_heartbeat)
+    previous: dict[int, Any] = {}
+    try:
+        _install_termination_handlers(previous)
+        return _run_job(job_path, args.digest_cache_fd, stop_heartbeat)
+    except _Termination as exc:
+        stop_heartbeat.set()
+        _write_failure(job_path, {
+            "code": "background_job_signal",
+            "message": f"The background worker received signal {exc} and stopped before completing.",
+        })
+        return 1
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
+
+def _run_job(job_path: Path, digest_cache_fd: int | None, stop_heartbeat: threading.Event) -> int:
     try:
         job = read_job(job_path=job_path)
         operation = str(job.get("operation") or "")
@@ -68,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         heartbeat.start()
 
         try:
-            with file_digests.use_descriptor(args.digest_cache_fd), bound_job_revisions(state), bind_active_job(job_path):
+            with file_digests.use_descriptor(digest_cache_fd), bound_job_revisions(state), bind_active_job(job_path):
                 result = call_operation(operation, params)
             if state is not None:
                 require_job_context(job)
@@ -99,7 +118,7 @@ def _heartbeat_loop(job_path: Path, stop: threading.Event) -> None:
         record_heartbeat(job_path)
 
 
-def _install_termination_handlers(job_path: Path, stop: threading.Event) -> None:
+def _install_termination_handlers(previous: dict[int, Any]) -> None:
     # The handler is inherited across fork(), so an operation's own
     # multiprocessing Pool workers carry it too. When that Pool finishes and
     # tears down its workers — by sending them SIGTERM, even on success — each
@@ -108,20 +127,16 @@ def _install_termination_handlers(job_path: Path, stop: threading.Event) -> None
     # Only the process that installed the handler (the job worker itself) may
     # record failure; a signalled child just dies quietly.
     owner_pid = os.getpid()
+    stopping = False
 
     def _handle(signum: int, _frame: Any) -> None:
+        nonlocal stopping
         if os.getpid() != owner_pid:
             os._exit(128 + signum)
-        else:
-            stop.set()
-            _write_failure(
-                job_path,
-                {
-                    "code": "background_job_signal",
-                    "message": f"The background worker received signal {signum} and stopped before completing.",
-                },
-            )
-            os._exit(1)
+            return
+        if not stopping:
+            stopping = True
+            raise _Termination(signum)
 
     for name in _TERMINATION_SIGNALS:
         sig = getattr(signal, name, None)
@@ -129,7 +144,7 @@ def _install_termination_handlers(job_path: Path, stop: threading.Event) -> None
             continue
         # signal.signal raises in non-main threads / unsupported platforms.
         with contextlib.suppress(ValueError, OSError):
-            signal.signal(sig, _handle)
+            previous[sig] = signal.signal(sig, _handle)
 
 
 def _write_failure(job_path: Path, error: JsonObject) -> None:
