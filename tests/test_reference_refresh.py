@@ -207,6 +207,7 @@ def test_genotype_support_uses_one_reference_pair_during_publication(tmp_path, m
 
     monkeypatch.setenv("GENOMI_HOME", str(tmp_path))
     monkeypatch.setenv("GENOMI_SESSION_ID", "reference-switch")
+    monkeypatch.setenv("GENOMI_MCP_BACKGROUND", "0")
     block = tmp_path / "blocks.g.vcf"
     block.write_text(
         "##fileformat=VCFv4.2\n##reference=GRCh38\n"
@@ -234,7 +235,7 @@ def test_genotype_support_uses_one_reference_pair_during_publication(tmp_path, m
     assert result["status"] == "completed"
     query = {"chrom": "1", "pos": 3, "ref": "G", "alt": "T", "reference_fasta": str(path)}
     operation = "active_genome_index.classify_genotype_support"
-    assert call_operation(operation, query)["support_status"] == "unknown"
+    assert call_operation(operation, query)["site_observation"]["site_status"] == "reference_mismatch"
     # Under the old offsets, the new header and sequence would falsely read A and G.
     sequence = b">chr1 A\nGTCCC\n"
     read_index = genotype_resolver._read_fai
@@ -245,5 +246,6 @@ def test_genotype_support_uses_one_reference_pair_during_publication(tmp_path, m
         return rows
 
     with patch.object(genotype_resolver, "_read_fai", publish_after_index):
-        assert call_operation(operation, query)["support_status"] == "unknown"
-    assert call_operation(operation, query)["support_status"] == "unknown"
+        observed = call_operation(operation, query)
+        assert observed["site_observation"]["site_status"] == "reference_mismatch"
+    assert call_operation(operation, query)["site_observation"]["site_status"] == "reference_mismatch"
