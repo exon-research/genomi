@@ -39,6 +39,46 @@ def assert_conflict(support):
     assert len(site["observed_genotypes"]) >= 2
 
 
+def score(effect, other):
+    return dict(chrom="1", pos=100, effect_allele=effect, other_allele=other,
+                variant_index=0, effect_weight=1)
+
+
+def test_partial_call_blocks_copy_counts_on_split_rows(read_calls):
+    reader = read_calls((100, "A", "C", "0|1:30:80:7"), (100, "A", "G", "1|.:30:80:7"))
+    for alt in "GC":
+        support = reader.resolve_locus_genotype("1", 100, "A", alt)
+        assert support["support_status"] == "no_call"
+        observation = support["sample_observation"]
+        assert observation["genotype"] == "1|."
+        assert observation["alt_allele_count"] is None
+        assert observation["reference_call_supported"] is False
+        assert len(support["matched_records"]) == 2
+        (dose,) = reader.dosage_for_variants([score(alt, "A")])
+        assert (dose["status"], dose["reason"]) == ("missing", "no_call")
+    assert reader.classify_site_calls([("1", 100)])[0]["state"] == "no_call"
+
+
+@pytest.mark.parametrize("extra", [(), ((100, "A", "G", "0|0:30:80:7"),)])
+def test_zero_copies_of_another_split_alt_preserve_the_target(read_calls, extra):
+    reader = read_calls((100, "A", "C", "0|1:30:80:7"), *extra)
+    support = reader.resolve_locus_genotype("1", 100, "A", "C")
+    assert support["support_status"] == "supported"
+    assert support["sample_observation"]["alt_allele_count"] == 1
+    for dose in reader.dosage_for_variants([score("C", "A"), score("A", "C")]):
+        assert dose["status"] == "matched"
+        assert dose["record"]["alt"] == "C"
+        assert dose["effect_allele_dosage"] == 1
+
+
+def test_split_calls_require_a_score_model_covering_both_carried_alleles(read_calls):
+    reader = read_calls((100, "A", "C", "0|1:30:80:7"), (100, "A", "G", "1|0:30:80:7"))
+    pair, ref, outside = reader.dosage_for_variants([score("C", "G"), score("A", ""), score("C", "A")])
+    assert pair["effect_allele_dosage"] == 1
+    assert ref["effect_allele_dosage"] == 0
+    assert (outside["status"], outside["reason"]) == ("missing", "genotype_allele_outside_score_alleles")
+
+
 @pytest.mark.parametrize("rows", [
     [("C", "1/1"), ("G", "0/1")],
     [("C", "0/1"), ("G", "0/1"), ("T", "0/1")],
@@ -53,6 +93,8 @@ def test_conflicts_apply_to_every_target(read_calls, rows):
     assert reader.classify_site_calls([("1", 100)]) == [{"state": "conflicting_calls"}]
     for alt in "CGT":
         assert_conflict(reader.resolve_locus_genotype("1", 100, "A", alt))
+    (dose,) = reader.dosage_for_variants([score("C", "A")])
+    assert (dose["status"], dose.get("reason")) == ("excluded", "conflicting_genotype_calls")
 
 
 @pytest.mark.parametrize("left,right", [

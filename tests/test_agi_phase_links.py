@@ -68,6 +68,13 @@ def test_only_declared_scalar_text_ps_preserves_literal_identifiers(read_calls, 
     ], header=header)
     for pos in (100, 110, 115, 120, 130, 140):
         check(reader, pos, pos in conflicts)
+        (dose,) = reader.dosage_for_variants([
+            dict(chrom="1", pos=pos, variant_index=0, effect_weight=1, effect_allele="C", other_allele="A")
+        ])
+        if pos in conflicts:
+            assert (dose["status"], dose["reason"]) == ("excluded", "conflicting_genotype_calls")
+        else:
+            assert dose["effect_allele_dosage"] == 1
 
 
 @pytest.mark.parametrize("second,conflict", [("block_A", True), ("block_B", False)])
