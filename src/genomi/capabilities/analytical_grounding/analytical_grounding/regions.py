@@ -16,6 +16,7 @@ from .helpers import (
     _overlap_bp,
     _parse_gtf_attributes,
     _same_chrom,
+    _valid_contig,
 )
 
 
@@ -57,7 +58,7 @@ def _track_rows(
                 raise ValueError("Invalid annotation columns.")
             if parts[0] != contig:
                 contig = parts[0]
-                if _clean_chrom(contig) in {"", "."} or " " in contig:
+                if not _valid_contig(contig):
                     raise ValueError("Invalid annotation chromosome.")
                 length = primary_contig_length(_clean_chrom(contig).upper(), assembly)
                 selected = _same_chrom(contig, chrom)
