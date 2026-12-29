@@ -401,6 +401,33 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
         self.assertEqual([row["rsid"] for row in result["marker_evidence"]], ["rs429358"])
         self.assertEqual(result["evidence_envelope"]["observations"]["call_state_counts"]["not_covered"], 3)
 
+    def test_split_health_marker_requires_a_complete_diploid_observation(self):
+        focal = _variant_row("1", 169549811, "C", "T", "0|1")
+        for i, (gt, depth, expected) in enumerate([
+            ("0|0", 40, "genotype_observed"), ("1|.", 40, "no_call"),
+            ("1|0", 40, "unexpected_alleles"), ("1|0", 1, "unexpected_alleles"),
+        ]):
+            sibling = _variant_row("1", 169549811, "C", "G", gt, depth=depth)
+            for order, rows in enumerate((focal + sibling, sibling + focal)):
+                with self.subTest(gt=gt, depth=depth, order=order):
+                    result = self._scan(
+                        f"split{i}-{order}.vcf", VCF_HEADER + rows, genome_build="GRCh38", domain_ids=["venous_thrombosis"],
+                    )
+                    call = self._calls(result)["rs6025"]
+                    self.assertEqual(call["call_state"], expected)
+                    self.assertEqual(call.get("effect_allele_copies"), 1 if expected == "genotype_observed" else None)
+
+    def test_unresolved_supplied_fasta_cannot_fall_back_to_the_marker_definition(self):
+        reference = Path("duplicate.fa")
+        reference.write_text(">11\nA\n>chr11\nA\n")
+        result = self._scan(
+            "block.vcf", VCF_HEADER + _reference_block_row("11", 46739000, 46740000, "A"),
+            genome_build="GRCh38", domain_ids=["venous_thrombosis"], reference_fasta=str(reference.resolve()),
+        )
+        call = self._calls(result)["rs1799963"]
+        self.assertEqual(call["call_state"], "no_call")
+        self.assertIsNone(call.get("effect_allele_copies"))
+
     def test_grch38_heterozygous_factor_v_leiden(self) -> None:
         calls = self._calls(
             self._scan(

@@ -90,6 +90,48 @@ class MedicationMarkerTests(GenomiRuntimeTestCase):
         self.assertIsNone(unrelated["diplotype"]["possible_diplotype"])
         self.assertIsNone(unrelated["diplotype"]["predicted_phenotype"])
 
+    def test_split_marker_uses_one_genotype_with_or_without_the_second_identifier(self):
+        effect = "10\t94780653\trs4244285\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t0|1:40:40\n"
+        for rsid in ("rs4244285", "."):
+            sibling = f"10\t94780653\t{rsid}\tG\tT\t.\tPASS\t.\tGT:DP:GQ\t0|0:40:40\n"
+            for rows in (effect + sibling, sibling + effect):
+                with self.subTest(rsid=rsid, rows=rows):
+                    result = self._review(extra=rows, limit=1)
+                    marker = result["marker_calls"][0]
+                    self.assertEqual(marker["evidence_status"], "observed_effect_allele")
+                    self.assertEqual(marker["effect_allele_count"], 1)
+                    self.assertEqual(len(marker["sample_calls"]), 2 if rsid != "." else 1)
+                    self.assertEqual(result["diplotype"]["possible_diplotype"], "*2/*1")
+        sibling = "10\t94780653\trs4244285\tG\tT\t.\tPASS\t.\tGT:DP:GQ\t0|0:40:40\n"
+        trans = self._review(extra=sibling + effect, third="1|0", limit=1)
+        self.assertEqual(trans["diplotype"]["possible_diplotype"], "*2/*3")
+        cis = self._review(extra=effect + sibling, third="0|1", limit=1)
+        self.assertIsNone(cis["diplotype"]["possible_diplotype"])
+
+    def test_no_call_is_never_a_zero_count_at_a_marker(self):
+        partial = "10\t94780653\t{}\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t1|.:40:40\n"
+        for samples, rsid in [((), "rs4244285"), (("0|1:40:40:PASS",), "rs4244285"), (("0|1:40:40:PASS",), ".")]:
+            with self.subTest(samples=samples, rsid=rsid):
+                result = self._review(*samples, extra=partial.format(rsid), limit=1)
+                marker = result["marker_calls"][0]
+                self.assertEqual(marker["evidence_status"], "no_call")
+                self.assertIsNone(marker["effect_allele_count"])
+                for row in marker["sample_calls"]:
+                    if row.get("issue") == "no_call":
+                        self.assertIsNone(row["effect_allele_count"])
+                self.assertEqual(result["called_star_alleles"], [])
+                self.assertIsNone(result["diplotype"]["possible_diplotype"])
+
+    def test_split_third_allele_cannot_confirm_a_biallelic_marker(self):
+        effect = "10\t94780653\trs4244285\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t0|1:40:40\n"
+        for rsid in ("rs4244285", "."):
+            for metrics in ("40:40", "1:1"):
+                with self.subTest(rsid=rsid, metrics=metrics):
+                    sibling = f"10\t94780653\t{rsid}\tG\tT\t.\tPASS\t.\tGT:DP:GQ\t1|0:{metrics}\n"
+                    result = self._review(extra=effect + sibling, limit=1)
+                    self.assertIsNone(result["marker_calls"][0]["effect_allele_count"])
+                    self.assertIsNone(result["diplotype"]["possible_diplotype"])
+
 
 class PGxStarAlleleTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -198,8 +240,8 @@ class PGxStarAlleleTests(unittest.TestCase):
         with patch("genomi.capabilities.pharmacogenomics.pgx_star.variant_lookup.lookup_variant", side_effect=fake_lookup):
             result = call_star_alleles(gene="cyp2c19")
 
-        self.assertEqual(result["marker_calls"][0]["effect_allele_count"], 0)
-        self.assertEqual(result["marker_calls"][0]["evidence_status"], "not_observed_in_active_genome_index")
+        self.assertIsNone(result["marker_calls"][0]["effect_allele_count"])
+        self.assertEqual(result["marker_calls"][0]["evidence_status"], "no_call")
         self.assertEqual(result["called_star_alleles"], [])
 
     def test_numeric_genotype_without_agi_observation_is_not_called(self) -> None:
@@ -218,8 +260,8 @@ class PGxStarAlleleTests(unittest.TestCase):
         with patch("genomi.capabilities.pharmacogenomics.pgx_star.variant_lookup.lookup_variant", side_effect=fake_lookup):
             result = call_star_alleles(gene="cyp2c19")
 
-        self.assertEqual(result["marker_calls"][0]["effect_allele_count"], 0)
-        self.assertEqual(result["marker_calls"][0]["evidence_status"], "not_observed_in_active_genome_index")
+        self.assertIsNone(result["marker_calls"][0]["effect_allele_count"])
+        self.assertEqual(result["marker_calls"][0]["evidence_status"], "no_call")
         self.assertEqual(result["called_star_alleles"], [])
 
     def test_called_star_alleles_preserve_genotype_support_status(self) -> None:
