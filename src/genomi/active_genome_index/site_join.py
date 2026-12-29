@@ -90,7 +90,7 @@ def join_sites(
     total = unplaced = outside_count = overlapping = hits = 0
     usable_overlap = False
     with reader.site_lookup() as lookup:
-        for total, site in enumerate(sites, 1):
+        for total, site in enumerate(sites.rows((bounds,)), 1):
             if not site.pos:
                 unplaced += 1
                 if overlaps_only:

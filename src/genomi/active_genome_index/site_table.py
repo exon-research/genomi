@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from ..runtime.static_dependencies import infer_genome_build_from_metadata
-from .coordinate_build import check_table_build, require_agi_build
+from .coordinate_build import ContigBounds, check_table_build, require_agi_build, require_matching_contig
+from .indexed_vcf import vcf_position
 from .text_io import open_genomic_binary
 from .vcf import reference_end
+from .vcf_alleles import validate_alleles
 
 _VCF = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
 _MISSING = {"", ".", "NA"}
@@ -24,6 +26,14 @@ class Site(NamedTuple):
     pos: int
     end: int
     alleles: tuple[str, str] | None
+
+
+def vcf_site_end(bounds: ContigBounds, chrom: str, pos: int, ref: str, alt: str, info: str) -> int:
+    validate_alleles(ref, alt)
+    end = reference_end(pos, ref, alt, info)
+    if reason := bounds.span_exclusion(chrom, pos, end, ref):
+        raise ValueError(f"Sites VCF span exceeds contig bounds ({reason}).")
+    return end
 
 
 def _position(value: str, line: int) -> int:
@@ -77,7 +87,20 @@ class Columns:
         build_columns = tuple(i for i, field in enumerate(header) if field.strip().lower() in keys)
         return cls(header, names, {field: header.index(name) for field, name in names.items()}, vcf, build, build_columns)
 
-    def site(self, fields: list[str], line: int) -> Site:
+    def joined_sites(
+        self, rows: Iterable[tuple[int, list[str]]], samples: tuple[ContigBounds, ...],
+        metadata: Iterable[str] = (),
+    ) -> Iterator[Site]:
+        bounds = ContigBounds(metadata, self.build)
+        checked = set()
+        for line, fields in rows:
+            site = self.site(fields, line, bounds=bounds)
+            if site.pos and site.chrom not in checked:
+                require_matching_contig(site.chrom, (bounds, *samples))
+                checked.add(site.chrom)
+            yield site
+
+    def site(self, fields: list[str], line: int, *, bounds: ContigBounds | None = None) -> Site:
         if len(fields) != len(self.header):
             raise ValueError(f"Unexpected column count on site table line {line}.")
         for i in self.build_columns:
@@ -91,16 +114,19 @@ class Columns:
             return Site(fields, chrom, 0, 0, None)
         if not chrom or chrom == "." or not chrom.isprintable() or " " in chrom:
             raise ValueError(f"Invalid site contig on line {line}.")
-        start = _position(pos, line)
         alleles = (fields[index["ref"]], fields[index["alt"]]) if "ref" in index else None
         ref, alt = alleles or ("", "")
-        end = start + max(1, len(ref)) - 1
         if self.vcf:
-            if not ref or ref == "." or not alt:
-                raise ValueError(f"Missing VCF allele field on line {line}.")
-            end = reference_end(start, ref, alt, fields[7])
-        elif "end" in index:
-            end = _position(fields[index["end"]], line)
+            bounds = bounds or ContigBounds((), self.build)
+            start = vcf_position(bounds, chrom, pos)
+            end = vcf_site_end(bounds, chrom, start, ref, alt, fields[7])
+        else:
+            start = _position(pos, line)
+            end = _position(fields[index["end"]], line) if "end" in index else start + max(1, len(ref)) - 1
+            if bounds and bounds.exclusion(chrom, end) == "outside_declared_contig":
+                raise ValueError(f"Site span exceeds declared contig bounds on line {line}.")
+            if ref not in _MISSING and alt not in _MISSING:
+                validate_alleles(ref, alt)
         if end < start + max(1, len(ref)) - 1 or end > _MAX:
             raise ValueError(f"Invalid site span on line {line}.")
         return Site(fields, chrom, start, end, alleles)
@@ -116,7 +142,7 @@ class SiteTable:
         self.digest = hashlib.sha256()
         self.columns: Columns
 
-    def __iter__(self) -> Iterator[Site]:
+    def rows(self, samples: tuple[ContigBounds, ...]) -> Iterator[Site]:
         metadata = []
         if not self.path.is_file():
             raise ValueError("Supply a local site table.")
@@ -140,10 +166,13 @@ class SiteTable:
                 break
             else:
                 raise ValueError("Missing site table header.")
-            for i, raw in lines:
-                self.digest.update(raw)
-                if raw.startswith(b"#"):
-                    raise ValueError(f"Unexpected header on line {i}.")
-                if raw in (b"\n", b"\r\n"):
-                    continue
-                yield self.columns.site(raw.decode("utf-8").rstrip("\r\n").split("\t"), i)
+            yield from self.columns.joined_sites(self._cells(lines), samples, metadata)
+
+    def _cells(self, lines: Iterable[tuple[int, bytes]]) -> Iterator[tuple[int, list[str]]]:
+        for i, raw in lines:
+            self.digest.update(raw)
+            if raw.startswith(b"#"):
+                raise ValueError(f"Unexpected header on line {i}.")
+            if raw in (b"\n", b"\r\n"):
+                continue
+            yield i, raw.decode("utf-8").rstrip("\r\n").split("\t")

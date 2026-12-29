@@ -105,6 +105,16 @@ def test_validate_the_whole_site_before_joining_an_allele(tmp_path, length, ref,
                 list(join(sites))
 
 
+def test_tabular_sites_check_bounds_and_each_allele(tmp_path):
+    sample = write(tmp_path, "sample", ["1 20 . A G . PASS . GT 1/1"], samples=("s",))
+    path = tmp_path / "sites.tsv"
+    path.write_text("##contig=<ID=chr1,length=19>\nchrom\tpos\tref\talt\n1\t20\tA\tG\n")
+    with Callsets({"a": sample}, genome_build="38") as calls:
+        for sites in (path, [{"chrom": "1", "pos": 20, "ref": "A", "alt": "G,?"}]):
+            with pytest.raises(ValueError):
+                next(calls.join_sites(sites))
+
+
 def test_compatible_aliases_and_partial_contig_declarations(tmp_path):
     a = source(tmp_path, "a", "chrM", f",length=16571,md5={M5}")
     b = source(tmp_path, "b", "MT", f',M5="{M5.upper()}"')

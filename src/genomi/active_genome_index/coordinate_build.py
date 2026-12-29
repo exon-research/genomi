@@ -13,6 +13,12 @@ from ..runtime.static_dependencies import (
     primary_contig_length,
 )
 
+_PRIMARY_BY_M5 = {
+    checksum: (chrom, length)
+    for assembly in PRIMARY.values()
+    for chrom, (length, checksum) in assembly.items()
+}
+
 
 class ContigBounds:
     """Resolve inclusive window limits once for a source or retained VCF header."""
@@ -86,16 +92,17 @@ def require_matching_contig(
     for header in headers:
         if key in header._lengths:
             lengths.add(header._lengths[key])
-        checksums.update(header._checksums.get(key, ()))
+        for checksum in header._checksums.get(key, ()):
+            checksums.add(checksum)
+            if known := _PRIMARY_BY_M5.get(checksum):
+                declared = PRIMARY.get(header.genome_build, {}).get(key)
+                if known[0] != key or (declared and declared[1] != checksum):
+                    raise ValueError(f"VCF contig checksum disagrees with the assembly or chromosome for {chrom}.")
+                lengths.add(known[1])
     if len(lengths) > 1 or len(checksums) > 1:
         raise ValueError(f"Conflicting VCF contig lengths or checksums for {chrom}.")
-    if chain_length is not None:
-        # A known M5 identifies the sequence even without an explicit length.
-        for assembly in PRIMARY.values():
-            if (record := assembly.get(key)) and record[1] in checksums:
-                lengths.add(record[0])
-        if lengths - {chain_length}:
-            raise ValueError(f"Conflicting chain and VCF contig lengths for {chrom}.")
+    if chain_length is not None and lengths - {chain_length}:
+        raise ValueError(f"Conflicting chain and VCF contig lengths for {chrom}.")
 
 
 class AgiBuildMismatch(ValueError):
