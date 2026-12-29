@@ -122,7 +122,10 @@ class ApoeEpsilonCallTests(GenomiRuntimeTestCase):
     def test_copy_counts_that_need_the_e1_haplotype_are_unresolved(self) -> None:
         for e4_copies, e2_copies in ((2, 1), (1, 2), (2, 2)):
             with self.subTest(e4_copies=e4_copies, e2_copies=e2_copies):
-                self.assertEqual(self._call(e4_copies, e2_copies)["unresolved_reason"], "genotypes_require_e1_haplotype")
+                call = self._call(e4_copies, e2_copies)
+                self.assertEqual(call["unresolved_reason"], "genotypes_require_e1_haplotype")
+                self.assertIsNone(call["e4_copies"])
+                self.assertIsNone(call["e2_copies"])
 
     def test_low_quality_genotype_does_not_feed_the_diplotype(self) -> None:
         call = genotyping.apoe_epsilon_call(
@@ -182,6 +185,10 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
                 if diplotype is None:
                     self.assertEqual(call["unresolved_reason"], "genotypes_require_e1_haplotype")
                     self.assertEqual(call["effect_allele_phase"], "cis")
+                    self.assertIsNone(call["e4_copies"])
+                    self.assertIsNone(call["e2_copies"])
+                    for marker in result["marker_calls"]:
+                        self.assertEqual(marker["effect_allele_copies"], 1)
                 elif phase == "100" and "|" in right:
                     self.assertEqual(call["effect_allele_phase"], "trans")
 

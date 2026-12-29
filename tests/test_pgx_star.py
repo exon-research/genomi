@@ -13,7 +13,7 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
 class MedicationMarkerTests(GenomiRuntimeTestCase):
-    def _review(self, *samples, third="0/0", extra="", **params):
+    def _review(self, *samples, third="0/0", third_chrom="10", extra="", **params):
         vcf = self.genomi_home.parent / "markers.vcf"
         vcf.write_text(
             "##fileformat=VCFv4.2\n"
@@ -21,7 +21,7 @@ class MedicationMarkerTests(GenomiRuntimeTestCase):
             "10\t94761900\trs12248560\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t0/0:40:40\n"
             + "".join(f"10\t94780653\trs4244285\tG\tA,T\t.\tPASS\t.\tGT:DP:GQ:FT\t{gt}\n" for gt in samples)
             + extra
-            + f"10\t94781859\trs4986893\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t{third}:40:40\n"
+            + f"{third_chrom}\t94781859\trs4986893\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t{third}:40:40\n"
         )
         parsed = call_operation("genomi.parse_source", {"source": str(vcf), "genome_build": "GRCh38"})
         self.assertEqual(parsed["status"], "completed", parsed)
@@ -86,6 +86,9 @@ class MedicationMarkerTests(GenomiRuntimeTestCase):
         cis = self._review("1|0:40:40:PASS", third="1|0")
         self.assertIsNone(cis["diplotype"]["possible_diplotype"])
         self.assertIsNone(cis["diplotype"]["predicted_phenotype"])
+        unrelated = self._review("1|0:40:40:PASS", third="0|1", third_chrom="11")
+        self.assertIsNone(unrelated["diplotype"]["possible_diplotype"])
+        self.assertIsNone(unrelated["diplotype"]["predicted_phenotype"])
 
 
 class PGxStarAlleleTests(unittest.TestCase):
