@@ -70,6 +70,17 @@ class BlockComparisonTests(McpTrajectoryMixin, PolygenicScoreTestBase):
         full.write_text(partial.read_text() + ">1\n" + "A" * lengths["1"] + "\n")
         return partial, full
 
+    def test_duplicate_primary_reference_names_block_both_score_operations(self):
+        _, full = self.prepare()
+        original = full.read_text()
+        alias = ">chr1\n" + "A" * 50000 + "\n"
+        for order, text in (("first", alias + original), ("last", original + alias)):
+            full.write_text(text)
+            for operation in ("prs.check_score_overlap", "prs.calculate_score"):
+                with self.subTest(order=order, operation=operation):
+                    result = self.tool(operation, pgs_id=panel.PGS_ID, reference_fasta=str(full), error=True)
+                    self.assertEqual(result["error"], "invalid_params")
+
     def test_extra_reference_call_outside_the_panel_cannot_clear_missing_panel_sites(self):
         self.prepare(omit_blocks={"1", "2"}, extra_reference=True)
         result = self.tool("prs.calculate_score", pgs_id=panel.PGS_ID)
