@@ -100,6 +100,29 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
         restricted = call("journal.summarize", scope="genome")
         self.assertEqual(restricted["entries_to_review_count"], 0)
 
+    def test_a_stale_receipt_from_this_chat_cannot_supply_new_support(self):
+        invoke(fx.RECORD)
+        invoke("variant.resolve", **CHANGED)
+        self.install_later_release()
+        invoke(fx.COMPARE)
+        refused = call(
+            "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+            content="Keep the old interpretation.", rejected=True,
+            evidence_links=[{"operation": "variant.resolve", "params": CHANGED}],
+        )
+        self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+        self.assertEqual(call("journal.summarize", scope="genome")["entry_count"], 0)
+
+    def test_unrelated_writes_do_not_rerun_saved_lookups(self):
+        from unittest.mock import patch
+        from genomi.capabilities.variant.variant_lookup.clinvar_revision import ClinVarRecheck
+
+        invoke(fx.RECORD)
+        self.save(CHANGED)
+        self.save(STEADY)
+        with patch.object(ClinVarRecheck, "check", side_effect=AssertionError("Unrelated lookup")):
+            call("journal.append_entry", scope="genome", entry_type="plan", content="Consider other references.")
+
     def test_the_receipt_belongs_to_the_reading_before_the_notebook_write(self):
         invoke(fx.RECORD)
         invoke("variant.resolve", **CHANGED)
