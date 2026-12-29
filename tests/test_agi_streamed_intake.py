@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import gzip
+import json
 from pathlib import Path
 import zipfile
 
@@ -62,6 +63,9 @@ def test_bundle_stages_only_the_current_partition_and_cleans_up_on_abort(tmp_pat
     bundle = ActiveGenomeIndexContractFixtureMixin()._write_genome_bundle_dir(tmp_path / "calls.genome")
     source = tmp_path / "calls.genome.zip"
     sample = next(bundle.rglob("data_0.parquet"))
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    manifest["files"]["variants.parquet"]["rows"] *= 2
+    (bundle / "manifest.json").write_text(json.dumps(manifest))
     with zipfile.ZipFile(source, "w") as archive:
         for name in ("manifest.json", "schema.json"):
             archive.write(bundle / name, f"calls.genome/{name}")

@@ -52,13 +52,15 @@ def vcf_build_confirmed(reader: ActiveGenomeIndexReader) -> bool:
     return _infer_genome_build_from_header(reader.header()) == reader.genome_build
 
 
-def _record_build_source(agi_path: Path, snapshot: str, basis: str) -> None:
+def _record_build_source(agi_path: Path, snapshot: str, basis: str, member: str | None) -> None:
     """Record provenance on the newly built work file, before publication."""
     with _active_genome_index_build_lock(agi_path):
         if read_agi_snapshot_identity(agi_path).get("agi_snapshot_id") != snapshot:
             raise ValueError("agi_revision_changed")
         with contextlib.closing(connect_existing(agi_path)) as connection:
             _upsert_metadata(connection, "genome_build_source", basis)
+            if member is not None:
+                _upsert_metadata(connection, "source_member", member)
             connection.commit()
 
 
@@ -98,7 +100,8 @@ def _parse_vcf_active_genome_index(
         if same_input and basis == "assumed" and prior_basis == "explicit":
             # Preserve an earlier confirmation for exactly these bytes.
             effective_build, basis = metadata["genome_build"], "explicit"
-        if (not same_input or metadata.get("genome_build") != effective_build
+        if (not same_input or metadata.get("source_member") != detection.member_name
+                or metadata.get("genome_build") != effective_build
                 or (basis == "explicit" and prior_basis not in ("header", "explicit"))):
             # A confirmation changes the evidence. Never patch a sealed revision.
             cache = None
@@ -183,7 +186,7 @@ def _parse_vcf_active_genome_index(
                 _discard_canonical(canonical_path)
             raise
         if agi_result["status"] != "cached":
-            _record_build_source(agi_path, agi_result["agi_snapshot_id"], basis)
+            _record_build_source(agi_path, agi_result["agi_snapshot_id"], basis, detection.member_name)
         if defer and agi_result["status"] != "variants_ready":
             _discard_canonical(canonical_path)
     if agi_result["status"] == "variants_ready":
@@ -205,6 +208,7 @@ def _parse_vcf_active_genome_index(
         "source": str(source_path),
         "source_format": detection.source_format,
         "source_kind": detection.source_kind,
+        "source_member": detection.member_name,
         "provider": detection.provider,
         "annotation_scope": "active_genome_index",
         "sample_slug": sample_slug_from_source(source_path, source_format=detection.source_format),

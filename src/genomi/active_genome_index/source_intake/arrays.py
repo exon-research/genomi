@@ -39,7 +39,7 @@ from .detection import (
     SourceDetection,
     detect_source,
 )
-from ..text_io import _clean_array_chrom, _effective_array_build, _open_text_source
+from ..text_io import _clean_array_chrom, _open_text_source
 
 
 def _array_record_stats(*, total: int, called: int, no_call: int, rsid_count: int) -> JsonObject:
@@ -186,6 +186,17 @@ _CONSUMER_ARRAY_SPECS: dict[str, _ConsumerArraySpec] = {
 SUPPORTED_CONSUMER_ARRAY_FORMATS = frozenset(_CONSUMER_ARRAY_SPECS)
 
 
+def array_build(requested: str, declared: str | None) -> tuple[str, str]:
+    from ...runtime.liftover import build_spellings
+
+    label = (requested or "auto").strip().lower()
+    if declared not in (None, "GRCh37") or (label != "auto" and label not in build_spellings("GRCh37")):
+        raise ValueError("unsupported_array_genome_build")
+    if declared:
+        return declared, "declared"
+    return "GRCh37", "assumed" if label == "auto" else "explicit"
+
+
 def parse_consumer_array_source(
     source: str | Path,
     *,
@@ -204,7 +215,7 @@ def parse_consumer_array_source(
     if spec is None:
         raise ValueError(f"no consumer-array spec for source_format: {detection.source_format}")
     fmt = detection.source_format
-    effective_build = _effective_array_build(genome_build, detection.reference_build)
+    effective_build, basis = array_build(genome_build, detection.reference_build)
     project_dir = run_project_dir_for_source(source_path, source_format=fmt)
     work_dir = run_work_dir_for_source(source_path, source_format=fmt)
     evidence_dir = run_evidence_dir_for_source(source_path, source_format=fmt)
@@ -255,6 +266,7 @@ def parse_consumer_array_source(
         "provider": detection.provider or fmt,
         "sample_slug": sample_slug_from_source(source_path, source_format=fmt),
         "genome_build": effective_build,
+        "genome_build_source": basis,
         "evidence_db": str(db_path),
         "shared_evidence_db": str(shared_db),
         "project_dir": str(project_dir),

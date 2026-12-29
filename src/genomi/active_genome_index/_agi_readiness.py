@@ -341,6 +341,24 @@ def incomplete_array_rows(metadata: dict[str, Any]) -> bool:
     return array and metadata.get("array_row_version") != _ARRAY_ROW_VERSION
 
 
+def incomplete_bundle_rows(connection: sqlite3.Connection, metadata: dict[str, Any], objects: set) -> bool:
+    from .source_intake.agi_store import _BUNDLE_ROW_VERSION
+
+    version = metadata.get("bundle_row_version")
+    if type(version) is int and version == _BUNDLE_ROW_VERSION:
+        return False
+    if metadata.get("source_kind") == "genome_bundle" or metadata.get("source_format") == "genome":
+        return True
+    if any(
+        isinstance(member, dict) and (member.get("source_format") == "genome" or member.get("role") == "genome")
+        for member in metadata.get("members") or ()
+    ):
+        return True
+    return ("table", "agi_members") in objects and connection.execute(
+        "select 1 from agi_members where role='genome' or format='genome' limit 1"
+    ).fetchone() is not None
+
+
 def _active_genome_index_readiness_from_connection(connection: sqlite3.Connection) -> dict[str, Any]:
     objects = {
         (row["type"], row["name"])
@@ -382,7 +400,9 @@ def _active_genome_index_readiness_from_connection(connection: sqlite3.Connectio
     schema_reason: str | None = None
     repairable = (marker_complete and status == ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED
                   and snapshot_identity_valid and bool(stats) and metadata.get("max_records") is None)
-    if schema_compat != AGI_SCHEMA_TOO_NEW and incomplete_array_rows(metadata):
+    if schema_compat != AGI_SCHEMA_TOO_NEW and (
+        incomplete_array_rows(metadata) or incomplete_bundle_rows(connection, metadata, objects)
+    ):
         schema_compat = AGI_SCHEMA_NEEDS_REPARSE
     elif schema_compat == AGI_SCHEMA_NEEDS_MIGRATION and not repairable:
         schema_compat = AGI_SCHEMA_NEEDS_REPARSE

@@ -32,30 +32,14 @@ _GZIP_MAGIC = b"\x1f\x8b"
 _BZIP2_MAGIC = b"BZh"
 _XZ_MAGIC = b"\xfd7zXZ\x00"
 
-# Member names we never treat as the genomic payload of an archive: provider
-# READMEs, manifests, web exports, and the macOS resource-fork sidecars zip
-# tools love to add. Everything else competes on extension priority then size.
-_ARCHIVE_JUNK_SUFFIXES = frozenset(
-    {".pdf", ".html", ".htm", ".json", ".md", ".xml", ".log", ".png", ".jpg", ".jpeg", ".rtf", ".doc", ".docx"}
+_SIDECAR_SUFFIXES = (
+    ".pdf", ".html", ".htm", ".json", ".md", ".xml", ".log", ".png", ".jpg", ".jpeg", ".rtf", ".doc", ".docx",
+    ".tbi", ".csi", ".bai", ".crai", ".md5", ".sha1", ".sha256", ".sha512",
 )
-_ARCHIVE_JUNK_TOKENS = ("readme", "license", "licence", "manifest", "__macosx", "/._", "checksum", ".ds_store")
-
-# Extension priority when an archive holds several files: a genomic payload wins
-# over an incidental sidecar of the same size. Lower index = preferred.
-_GENOMIC_MEMBER_SUFFIXES = (
-    ".vcf",
-    ".gvcf",
-    ".var",
-    ".mastervar",
-    ".bam",
-    ".cram",
-    ".fastq",
-    ".fq",
-    ".genome",
-    ".tsv",
-    ".txt",
-    ".csv",
-)
+_SIDECAR_NAMES = {
+    "readme", "readme.txt", "license", "license.txt", "licence", "licence.txt", "manifest.txt",
+    "checksums.txt", "samplesheet.csv", ".ds_store",
+}
 
 
 def _read_head(path: Path, size: int = 8) -> bytes:
@@ -94,62 +78,39 @@ def _compression_of(head: bytes) -> str | None:
     return None
 
 
-def _is_archive(path: Path) -> bool:
-    return _looks_like_zip(path) or _looks_like_tar(path)
+def archive_payloads(names: list[str]) -> list[str]:
+    """Exclude known sidecars without collapsing duplicate archive entries."""
+    payloads = []
+    for name in names:
+        path = Path(name.replace("\\", "/").lower())
+        if "__macosx" in path.parts or path.name.startswith("._"):
+            continue
+        if path.name not in _SIDECAR_NAMES and not path.name.endswith(_SIDECAR_SUFFIXES):
+            payloads.append(name)
+    return payloads
 
 
-def _member_is_junk(name: str) -> bool:
-    lowered = name.lower()
-    if any(token in lowered for token in _ARCHIVE_JUNK_TOKENS):
-        return True
-    return any(lowered.endswith(suffix) for suffix in _ARCHIVE_JUNK_SUFFIXES)
+def _select_member(names: list[str]) -> str | None:
+    payloads = archive_payloads(names)
+    if len(payloads) > 1:
+        raise ValueError("ambiguous_genome_archive")
+    return payloads[0] if payloads else None
 
 
-def _member_priority(name: str) -> int:
-    lowered = name.lower()
-    # A member may itself be compressed (e.g. ``genome.txt.gz``); rank on the
-    # name with any trailing compression suffix stripped.
-    for compressed in (".gz", ".bgz", ".bz2", ".xz"):
-        if lowered.endswith(compressed):
-            lowered = lowered[: -len(compressed)]
-            break
-    for index, suffix in enumerate(_GENOMIC_MEMBER_SUFFIXES):
-        if lowered.endswith(suffix):
-            return index
-    return len(_GENOMIC_MEMBER_SUFFIXES)
-
-
-def _select_member(entries: list[tuple[str, int]]) -> str | None:
-    """Pick the genomic payload from ``(name, size)`` archive entries.
-
-    Prefer a recognized genomic extension, then the largest file — a real
-    genotype/variant export dwarfs any incidental sidecar. Junk (READMEs,
-    manifests, macOS forks) is excluded unless nothing else remains.
-    """
-    candidates = [(name, size) for name, size in entries if not _member_is_junk(name)]
-    if not candidates:
-        candidates = entries
-    if not candidates:
-        return None
-    best = min(candidates, key=lambda item: (_member_priority(item[0]), -item[1]))
-    return best[0]
-
-
-def _archive_entries(path: Path) -> list[tuple[str, int]]:
+def archive_member_names(path: Path) -> list[str]:
+    """Names of regular archive members, preserving archive paths."""
     if _looks_like_zip(path):
         with zipfile.ZipFile(path) as archive:
-            return [(info.filename, info.file_size) for info in archive.infolist() if not info.is_dir()]
+            return [info.filename for info in archive.infolist() if not info.is_dir()]
     if _looks_like_tar(path):
         with tarfile.open(path) as archive:
-            return [(member.name, member.size) for member in archive.getmembers() if member.isfile()]
+            return [member.name for member in archive.getmembers() if member.isfile()]
     return []
 
 
 def select_archive_member(path: Path) -> str | None:
-    """Name of the genomic member inside ``path`` if it is an archive, else None."""
-    if not _is_archive(path):
-        return None
-    return _select_member(_archive_entries(path))
+    """Return a unique payload name, or refuse to choose between multiple inputs."""
+    return _select_member(archive_member_names(path))
 
 
 def _wrap_member_compression(stream: BinaryIO, member_name: str) -> BinaryIO:
@@ -173,11 +134,6 @@ def _wrap_member_compression(stream: BinaryIO, member_name: str) -> BinaryIO:
     if lowered.endswith(".xz"):
         return lzma.LZMAFile(buffered)  # type: ignore[return-value]
     return buffered
-
-
-def archive_member_names(path: Path) -> list[str]:
-    """Names of regular genomic archive members, preserving archive paths."""
-    return [name for name, _size in _archive_entries(path)]
 
 
 @contextmanager
@@ -235,7 +191,7 @@ def open_genomic_binary(
             raise ValueError("Supply one file, not a ZIP archive.")
         with zipfile.ZipFile(source_path) as archive:
             member = member_name or _select_member(
-                [(i.filename, i.file_size) for i in archive.infolist() if not i.is_dir()]
+                [i.filename for i in archive.infolist() if not i.is_dir()]
             )
             if member is None:
                 raise ValueError(f"zip archive has no genomic member: {source_path}")
@@ -247,7 +203,7 @@ def open_genomic_binary(
             raise ValueError("Supply one file, not a tar archive.")
         with tarfile.open(source_path) as archive:
             member = member_name or _select_member(
-                [(m.name, m.size) for m in archive.getmembers() if m.isfile()]
+                [m.name for m in archive.getmembers() if m.isfile()]
             )
             if member is None:
                 raise ValueError(f"tar archive has no genomic member: {source_path}")
@@ -274,12 +230,6 @@ def _open_text_source(source_path: Path, *, member_name: str | None = None) -> I
             # Detach so the wrapper's own close does not re-close the stream the
             # binary context manager already owns.
             text.detach()
-
-def _effective_array_build(requested: str, declared: str | None) -> str:
-    normalized = (requested or "auto").strip()
-    if normalized.lower() == "auto":
-        return declared or "GRCh37"
-    return normalized
 
 
 def _clean_array_chrom(value: str) -> str:

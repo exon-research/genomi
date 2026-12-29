@@ -83,7 +83,7 @@ class GenomiRuntimeArrayIntakeTests(ActiveGenomeIndexContractFixtureMixin, Genom
                 self.assertTrue(any(line.startswith("##INFO=<ID=variant_id,") for line in lines))
                 exported_rows = [line.split("\t") for line in lines if not line.startswith("#")]
                 exported_match = next(row for row in exported_rows if row[2] == "rs900000001")
-                self.assertEqual(exported_match[7], "variant_id=chr1:100:A:C")
+                self.assertEqual(exported_match[7], "call_confidence=high;origin=observed;variant_id=chr1:100:A:C")
                 self.assertNotRegex(exported_match[7], r"\s")
             finally:
                 os.chdir(previous)

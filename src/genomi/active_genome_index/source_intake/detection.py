@@ -26,7 +26,7 @@ from pathlib import Path
 
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
 from ..reference_quality import sequencing_header
-from ..text_io import archive_member_names, open_genomic_binary, select_archive_member
+from ..text_io import archive_member_names, archive_payloads, open_genomic_binary
 
 # How much decompressed payload we decode to classify. Comfortably covers a WGS
 # VCF header (contig + INFO/FORMAT lines) plus the first hundreds of records, so
@@ -64,12 +64,35 @@ class _Probe:
 
     head: bytes
     lines: list[str]
+    filenames: tuple[str, ...]
 
 
 def _probe(source_path: Path, member_name: str | None) -> _Probe:
     with open_genomic_binary(source_path, member_name=member_name) as binary:
         head = binary.read(_PROBE_BYTES)
-    return _Probe(head=head, lines=head.decode("utf-8", "replace").splitlines())
+    names = (source_path.name, Path(member_name).name) if member_name else (source_path.name,)
+    return _Probe(head=head, lines=head.decode("utf-8-sig", "replace").splitlines(), filenames=names)
+
+
+def _classify_payload(probe: _Probe) -> SourceDetection | None:
+    if probe.head.startswith(_BAM_MAGIC):
+        return SourceDetection(source_format="bam", source_kind="alignment_reads")
+    if probe.head.startswith(_CRAM_MAGIC):
+        return SourceDetection(source_format="cram", source_kind="alignment_reads")
+    return _classify_vcf(probe) or _classify_fastq(probe) or _classify_consumer_array(probe)
+
+
+def archive_fastq_pair(payloads: list[str]) -> tuple[str, str] | None:
+    """Keep the exact stored path, including any leading ./, for extraction."""
+    if len(payloads) != 2:
+        return None
+    for name in payloads:
+        mate = paired_fastq_r2_name(name)
+        if mate:
+            sibling = name.removesuffix(Path(name).name) + mate
+            if sibling in payloads:
+                return name, sibling
+    return None
 
 
 def detect_source(source: str | Path) -> SourceDetection:
@@ -82,23 +105,24 @@ def detect_source(source: str | Path) -> SourceDetection:
     do not need this function.
     """
     source_path = Path(source)
-    genome_bundle = _detect_genome_bundle(source_path)
+    members = archive_member_names(source_path) if source_path.is_file() else []
+    genome_bundle = _detect_genome_bundle(source_path, members)
     if genome_bundle is not None:
         return genome_bundle
-    member_name = select_archive_member(source_path)
+    payloads = archive_payloads(members)
+    if len(payloads) > 1:
+        pair = archive_fastq_pair(payloads)
+        if not pair or not all(_classify_fastq(_probe(source_path, name)) for name in pair):
+            raise ValueError("ambiguous_genome_archive")
+        return SourceDetection(source_format="fastq", source_kind="paired_reads_input", member_name=pair[0])
+    member_name = payloads[0] if payloads else None
     probe = _probe(source_path, member_name)
-
-    if probe.head.startswith(_BAM_MAGIC):
-        return SourceDetection(source_format="bam", source_kind="alignment_reads", member_name=member_name)
-    if probe.head.startswith(_CRAM_MAGIC):
-        return SourceDetection(source_format="cram", source_kind="alignment_reads", member_name=member_name)
-
-    for classifier in (_classify_vcf, _classify_fastq, _classify_consumer_array):
-        detection = classifier(probe)
-        if detection is not None:
-            if detection.source_format == "fastq" and member_name is not None:
-                member_name = _validated_archive_fastq_r1_member(source_path, member_name)
-            return replace(detection, member_name=member_name)
+    detection = _classify_payload(probe)
+    if detection is not None:
+        if detection.source_format == "fastq" and member_name is not None:
+            missing = "R1" if paired_fastq_r1_name(member_name) else "R2"
+            raise ValueError(f"FASTQ archive must contain the paired {missing} member.")
+        return replace(detection, member_name=member_name)
 
     if _looks_like_complete_genomics(probe.lines):
         raise ValueError(
@@ -125,7 +149,7 @@ def is_genome_bundle_directory(source_path: Path) -> bool:
     )
 
 
-def _detect_genome_bundle(source_path: Path) -> SourceDetection | None:
+def _detect_genome_bundle(source_path: Path, members: list[str]) -> SourceDetection | None:
     if source_path.is_dir():
         manifest_path = source_path / "manifest.json"
         if is_genome_bundle_directory(source_path):
@@ -137,43 +161,36 @@ def _detect_genome_bundle(source_path: Path) -> SourceDetection | None:
             )
         return None
 
-    members = archive_member_names(source_path)
     if not members:
         return None
-    normalized_members = {_normalized_archive_member_name(name): name for name in members}
-    root_manifest = normalized_members.get("manifest.json")
-    if (
-        root_manifest is not None
-        and "schema.json" in normalized_members
-        and any(name.startswith("variants.parquet/") and name.endswith(".parquet") for name in normalized_members)
-    ):
-        manifest_text = _read_archive_text(source_path, root_manifest)
-        return SourceDetection(
-            source_format="genome",
-            source_kind="genome_bundle",
-            reference_build=_genome_bundle_build_from_text(manifest_text),
-            provider="genome.computer",
-        )
-    prefixes = {
-        name[: -len("/manifest.json")]
-        for name in normalized_members
-        if name.endswith("/manifest.json") and name.rsplit("/", 1)[-2].endswith(".genome")
-    }
-    for prefix in sorted(prefixes):
-        if f"{prefix}/schema.json" not in normalized_members:
-            continue
-        if not any(name.startswith(f"{prefix}/variants.parquet/") and name.endswith(".parquet") for name in normalized_members):
-            continue
-        manifest_member = normalized_members.get(f"{prefix}/manifest.json", f"{prefix}/manifest.json")
-        manifest_text = _read_archive_text(source_path, manifest_member)
-        return SourceDetection(
-            source_format="genome",
-            source_kind="genome_bundle",
-            reference_build=_genome_bundle_build_from_text(manifest_text),
-            member_name=prefix,
-            provider="genome.computer",
-        )
-    return None
+    normalized = {_normalized_archive_member_name(name): name for name in members}
+    prefixes = [
+        name.removesuffix("manifest.json") for name in normalized
+        if name == "manifest.json" or name.endswith(".genome/manifest.json")
+    ]
+    bundles = [
+        prefix for prefix in prefixes
+        if prefix + "schema.json" in normalized
+        and any(name.startswith(prefix + "variants.parquet/") and name.endswith(".parquet") for name in normalized)
+    ]
+    if not bundles:
+        return None
+    if len(bundles) != 1 or len(normalized) != len(members):
+        raise ValueError("ambiguous_genome_archive")
+    prefix = bundles[0]
+    for name in archive_payloads(list(normalized)):
+        if not name.startswith(prefix):
+            raise ValueError("ambiguous_genome_archive")
+        if not name.endswith(".parquet") and _classify_payload(_probe(source_path, normalized[name])):
+            raise ValueError("ambiguous_genome_archive")
+    manifest_text = _read_archive_text(source_path, normalized[prefix + "manifest.json"])
+    return SourceDetection(
+        source_format="genome",
+        source_kind="genome_bundle",
+        reference_build=_genome_bundle_build_from_text(manifest_text),
+        member_name=prefix.rstrip("/") or None,
+        provider="genome.computer",
+    )
 
 
 def _normalized_archive_member_name(name: str) -> str:
@@ -295,29 +312,6 @@ def _classify_fastq(probe: _Probe) -> SourceDetection | None:
     return SourceDetection(source_format="fastq", source_kind="paired_reads_input")
 
 
-def _validated_archive_fastq_r1_member(source_path: Path, member_name: str) -> str:
-    members = set(archive_member_names(source_path))
-    r2_basename = paired_fastq_r2_name(member_name)
-    if r2_basename is not None:
-        r2_member = str(Path(member_name).with_name(r2_basename))
-        if r2_member in members:
-            return member_name
-        raise ValueError(
-            f"FASTQ archive must contain an R2 member paired with {member_name}; expected {r2_member}."
-        )
-    r1_basename = paired_fastq_r1_name(member_name)
-    if r1_basename is not None:
-        r1_member = str(Path(member_name).with_name(r1_basename))
-        if r1_member in members:
-            return r1_member
-        raise ValueError(
-            f"FASTQ archive must contain an R1 member paired with {member_name}; expected {r1_member}."
-        )
-    raise ValueError(
-        f"Archive FASTQ member must be an R1/R2 read with a recognized pair suffix: {member_name}."
-    )
-
-
 # ---------------------------------------------------------------------------
 # Consumer genotype arrays (spec-driven, one matcher for all providers)
 # ---------------------------------------------------------------------------
@@ -330,13 +324,12 @@ class _ArraySignature:
     delimiter: str
     header: tuple[str, ...]
     vendor_tokens: tuple[str, ...] = ()
-    forbid_comments: bool = False
     header_in_comments: bool = False
     accept_rs_data_row: bool = False
 
 
 # Order matters: providers that share a column header are disambiguated by a
-# required vendor token in the comment block (or by its absence, for FTDNA).
+# required vendor token before trying the unbranded Family Finder CSV shape.
 _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
     _ArraySignature(
         "23andme", None, "\t", ("rsid", "chromosome", "position", "genotype"),
@@ -358,15 +351,14 @@ _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
         "myheritage", "myheritage", ",", ("RSID", "CHROMOSOME", "POSITION", "RESULT"),
         vendor_tokens=("myheritage",),
     ),
-    # FamilyTreeDNA Family Finder shares MyHeritage's CSV header but ships no
-    # comment block — the absence of comments is its distinguishing signal.
     _ArraySignature(
         "ftdna", "ftdna", ",", ("RSID", "CHROMOSOME", "POSITION", "RESULT"),
-        forbid_comments=True,
     ),
 )
 
-_BUILD37_TOKENS = ("build 37", "build37", "grch37", "reference build 37", "annotation release 104")
+_BUILD_NUMBER = re.compile(r"(?<![a-z0-9])(?:build|assembly|grch|ncbi)\s*[:=_-]?\s*([0-9]+)", re.I)
+_UCSC_BUILD = re.compile(r"\bhg\s*([0-9]+)\b", re.I)
+_FAMILY_FINDER_BUILD = re.compile(r"(?:^|[_-])autosomal[_-]o([0-9]+)(?:[-_.]|$)", re.I)
 
 
 def _split_columns(text: str, delimiter: str) -> list[str]:
@@ -401,28 +393,25 @@ def _scan_array(lines: list[str], delimiter: str) -> tuple[list[str], list[str] 
     return comments, header, first_data
 
 
-def _array_reference_build(comments: list[str]) -> str | None:
-    """Return the build the export declares, or ``None`` when it declares none.
-
-    Consumer arrays are GRCh37 in practice and the intake pipeline still assumes
-    exactly that: ``_effective_array_build`` resolves an undeclared build to
-    GRCh37. What changes here is where the assumption lives. Returned as a
-    detection result, "GRCh37" cannot be told apart from a build that was
-    actually read out of the header — and one array format can never declare
-    one, since FamilyTreeDNA exports are recognised by having no comment block
-    at all. Detection reports what the file says; the fallback stays in the one
-    place that has to pick a build in order to do coordinate work.
-    """
-    joined = "\n".join(comments).lower()
-    if any(token in joined for token in _BUILD37_TOKENS):
-        return "GRCh37"
-    return None
+def _array_reference_build(comments: list[str], filenames: tuple[str, ...]) -> str | None:
+    header = "\n".join(comments)
+    builds = {"GRCh" + number for number in _BUILD_NUMBER.findall(header)}
+    builds.update("GRCh" + number for number in re.findall(r"\bb(3[678])\b", header, re.I))
+    for number in _UCSC_BUILD.findall(header):
+        builds.add({"18": "GRCh36", "19": "GRCh37", "38": "GRCh38"}.get(number, "hg" + number))
+    if re.search(r"\bannotation release 104\b", header, re.I):
+        builds.add("GRCh37")
+    if re.search(r"\b(?:T2T|CHM13)\b", header, re.I):
+        builds.add("T2T")
+    for name in filenames:
+        builds.update("GRCh" + number for number in _FAMILY_FINDER_BUILD.findall(name))
+    if len(builds) > 1:
+        raise ValueError("conflicting_genome_build")
+    return next(iter(builds), None)
 
 
 def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
     comments, header, _first_data = _scan_array(probe.lines, sig.delimiter)
-    if sig.forbid_comments and comments:
-        return None
     if sig.vendor_tokens:
         joined = "\n".join(comments).lower()
         if not any(token in joined for token in sig.vendor_tokens):
@@ -437,10 +426,16 @@ def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
     if not header_ok:
         return None
 
+    family_finder = sig.source_format == "ftdna"
+    declared = _array_reference_build(comments, probe.filenames if family_finder else ())
+    if family_finder and comments and not declared and not any(
+        re.search(r"family\s*tree\s*dna|family finder|ftdna", comment, re.I) for comment in comments
+    ):
+        return None
     return SourceDetection(
         source_format=sig.source_format,
         source_kind="consumer_genotype_array",
-        reference_build=_array_reference_build(comments),
+        reference_build=declared,
         provider=sig.provider,
     )
 

@@ -41,7 +41,8 @@ def _approved_member(item, build):
     run = context.find_agi(key) if key else None
     if (not run or run.get("source_content_sha256") != item.digest or run.get("genome_build") != build
             or run.get("agi_snapshot_id") != selected.get("active_agi_snapshot_id")
-            or run.get("agi_source_format") not in {"vcf", "gvcf"}):
+            or run.get("agi_source_format") not in {"vcf", "gvcf"}
+            or run.get("agi_source_member") != item.detection.member_name):
         return None
     pin = context.require_registered_agi_revision(run)
     reader = open_reader(pin["agi_path"], need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build,

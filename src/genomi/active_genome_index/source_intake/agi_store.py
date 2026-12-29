@@ -41,6 +41,7 @@ JsonObject = dict[str, Any]
 # Invalidate only consumer-array work files on explicit reimport. Earlier
 # parsers could drop empty trailing fields or treat partial pairs as called.
 _ARRAY_ROW_VERSION = 2
+_BUNDLE_ROW_VERSION = 1
 
 
 def _array_record_row(
@@ -119,6 +120,8 @@ def _insert_source_active_genome_index_metadata(
     }
     if detection.source_kind == "consumer_genotype_array":
         values["array_row_version"] = _ARRAY_ROW_VERSION
+    if detection.source_kind == "genome_bundle":
+        values["bundle_row_version"] = _BUNDLE_ROW_VERSION
     connection.executemany(
         "insert into metadata(key, value) values(?, ?)",
         [(key, json.dumps(value, sort_keys=True)) for key, value in values.items()],
@@ -203,6 +206,11 @@ def _cached_array_active_genome_index_if_usable(
             "this Active Genome Index."
         )
     if detection.source_kind == "consumer_genotype_array" and metadata.get("array_row_version") != _ARRAY_ROW_VERSION:
+        return None
+    if detection.source_kind == "genome_bundle" and (
+        metadata.get("bundle_row_version") != _BUNDLE_ROW_VERSION
+        or metadata.get("source_content_sha256") != source_content_sha256(source_path)
+    ):
         return None
     if metadata.get("source") != str(source_path):
         return None

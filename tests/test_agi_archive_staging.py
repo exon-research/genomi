@@ -15,21 +15,22 @@ from genomi.active_genome_index.source_intake.sequencing import (
 from tests.test_multi_alignment import alignments
 
 
-def _pair_archive(tmp_path, compressed):
+def _pair_archive(tmp_path, compressed, directory="data"):
     archive = tmp_path / "paired.zip"
     data = []
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for index in (1, 2):
             record = f"@name/{index}\n{'ACGT' * 100}\n+\n{'I' * 400}\n".encode()
             payload = gzip.compress(record, mtime=123) if compressed else record
-            z.writestr(f"data/pair_{index}.fq" + (".gz" if compressed else ""), payload)
+            z.writestr(f"{directory}/pair_{index}.fq" + (".gz" if compressed else ""), payload)
             data.append(payload)
     return archive, data
 
 
 @pytest.mark.parametrize("compressed", [True, False])
-def test_fastq_staged_compressed_and_readable(tmp_path, compressed):
-    archive, data = _pair_archive(tmp_path, compressed)
+@pytest.mark.parametrize("directory", ["data", "./reads"])
+def test_fastq_staged_compressed_and_readable(tmp_path, compressed, directory):
+    archive, data = _pair_archive(tmp_path, compressed, directory)
     work = tmp_path / "work"
     outputs = _resolve_fastq_pair(archive, detection=detect_source(archive), work_dir=work, force=True)
     assert validate_fastq_pair(*outputs).count == 2

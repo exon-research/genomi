@@ -127,14 +127,14 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         self.assertEqual(gene["screen_state"], "none_observed_some_listed_variants_not_assessed")
 
     def test_only_compatible_array_probes_can_assess_an_snv(self):
-        self._install_clinvar([_target(pos) for pos in (100, 200, 300, 400, 500)])
+        self._install_clinvar([_target(pos) for pos in (100, 200, 300, 400, 500)], build="GRCh37")
         self._parse("array_23andme.txt", ARRAY_HEADER + (
             "rs1\t1\t100\tID\n"
             "rs2\t1\t200\tCC\n"
             "rs3\t1\t300\tCG\n"
             "rs4\t1\t400\tAA\n"
             "rs5\t1\t500\tAG\n"
-        ))
+        ), build="GRCh37")
         screen = call_operation(SCREEN, {})
         gene = _gene(screen, "MUTYH")
         self.assertEqual(gene["assessed_variant_count"], 2)
@@ -152,7 +152,9 @@ class RareVariantAssessmentTests(RareVariantTestCase):
                          "single_copy_gene_inheritance_not_available")
 
     def test_ploidy_and_alt_count_are_independent_of_the_reporting_rule(self):
-        self._install_clinvar([_target(100), _target(200), _target(300, "BRCA1"), _target(400, "BTD")])
+        self._install_clinvar(
+            [_target(100), _target(200), _target(300, "BRCA1"), _target(400, "BTD")], build="GRCh37",
+        )
         for name, content in [
             ("copies.vcf", _vcf(
                 "1 100 . A G . PASS . GT:DP:GQ 1:30:60",
@@ -165,7 +167,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
             )),
         ]:
             with self.subTest(name=name):
-                self._parse(name, content)
+                self._parse(name, content, build="GRCh37")
                 screen = call_operation(SCREEN, {})
                 findings = {f["variant"]["pos"]: f for f in screen["findings"]}
                 self.assertEqual(findings[100]["genotype"]["ploidy"], 1)

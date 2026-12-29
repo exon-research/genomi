@@ -18,8 +18,9 @@ from ..import_space import ImportSpace, check_workspace, input_size
 from ..identity import mint_agi_snapshot_identity, source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, open_reader
 from ..revisions import compute_agi_artifact_sha256, immutable_agi_revision_path
-from .agi_store import _init_source_evidence_db
+from .agi_store import _BUNDLE_ROW_VERSION, _init_source_evidence_db
 from .extension import approved_base
+from .genome_bundle import add_bundle_declarations
 from .multi_alignment import AlignmentDependencyError
 from .multi_parts import partitions, copy_partition, needs_reference
 from .multi_plan import plan, manifest_digest
@@ -94,6 +95,9 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
                                "identity_check": checks, "source_kind": "multi_file",
                                "max_records": None}.items():
                 _upsert_metadata(db, key, value)
+            if any(m.role == "genome" for m in items):
+                add_bundle_declarations(db)
+                _upsert_metadata(db, "bundle_row_version", _BUNDLE_ROW_VERSION)
             if base:
                 _upsert_metadata(db, "agi_parent_snapshot_id", base.snapshot)
             if ref_digest:
@@ -231,6 +235,10 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
         storage = {"agi_snapshot_bytes": path.stat().st_size, "workspace_peak_bytes": space.peak}
         if all(m.path.is_file() for m in items):
             storage["added_file_bytes" if base else "original_file_bytes"] = sum(m.path.stat().st_size for m in items)
+        selected = {m.ordinal: m.detection.member_name for m in items if m.detection.member_name}
+        for member in members:
+            if member["member"] in selected:
+                member["source_member"] = selected[member["member"]]
         return {
             "status": "completed", "workflow_area": "active-genome-index", "storage": storage,
             **({"agi_parent_snapshot_id": snapshot, "inherited_member_count": len(base.members)} if base else {}),

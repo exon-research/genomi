@@ -25,6 +25,8 @@ from .._agi_schema import (
     _build_connection,
     _create_query_indexes,
     _insert_record_batch,
+    _insert_source_header_lines,
+    read_header_from_active_genome_index,
 )
 from ..active_genome_index import _chrom_sort
 from ..import_space import check_workspace
@@ -168,12 +170,16 @@ def _build_genome_bundle_active_genome_index(
             max_records=max_records,
         )
         _insert_genome_bundle_header_lines(connection, manifest=manifest)
+        declared = manifest["files"]["variants.parquet"]["rows"]
+        sample = max_records if max_records is not None and max_records < declared else None
         stats, chromosome_counts = _populate_genome_bundle_records(
             connection,
             bundle,
             work=agi_path.parent,
-            max_records=max_records,
+            max_records=sample,
         )
+        if stats["total_records"] != (declared if sample is None else sample):
+            raise ValueError("genome_bundle_row_count_mismatch")
         check_workspace(connection)
         _create_query_indexes(connection)
         _insert_source_stat_rows(connection, stats)
@@ -212,8 +218,7 @@ def _populate_genome_bundle_records(
             rsid,
             genotype.gt as gt,
             genotype.phased as phased,
-            quality.dp as dp,
-            quality.gq as gq,
+            quality,
             gene.symbol as gene_symbol,
             variant_id
         from read_parquet(?, hive_partitioning=true)
@@ -271,19 +276,42 @@ def _populate_genome_bundle_records(
 
 
 def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[Any, ...]:
-    chrom, pos, ref, alt, rsid, gt, phased, dp, gq, gene_symbol, variant_id = row
+    chrom, pos, ref, alt, rsid, gt, phased, quality, gene_symbol, variant_id = row
+    if quality is None:
+        quality = {}
+    if not isinstance(quality, dict):
+        raise ValueError("invalid_genome_bundle_quality")
+    dp, gq = quality.get("dp"), quality.get("gq")
     chrom = str(chrom or "")
     pos = int(pos)
     ref = normalize_allele(str(ref or "."))
     alt = normalize_alt(str(alt or "."))
-    genotype = _genotype_string(gt, phased=bool(phased))
-    record_kind, observed = vcf_call(ref, alt, genotype)
-    no_call = record_kind == RECORD_KIND_NO_CALL
+    original = _genotype_string(gt, phased=bool(phased))
     info_genes = [str(gene_symbol)] if gene_symbol else []
-    info = format_vcf_info({"variant_id": variant_id}) if variant_id else "."
-    sample = genotype
+    info = format_vcf_info({
+        "variant_id": variant_id,
+        "origin": quality.get("origin"),
+        "call_confidence": quality.get("call_confidence"),
+        "imputation_r2": quality.get("imputation_r2"),
+        "imputation_panel": quality.get("imputation_panel"),
+    })
+    direct = (
+        quality.get("origin") == "observed" and quality.get("call_confidence") == "high"
+        and quality.get("imputation_r2") is None and not quality.get("imputation_panel")
+    )
+    genotype = original
+    if not direct:
+        genotype = "/".join("." for _ in gt) if isinstance(gt, list) and gt else "."
+    record_kind, observed = vcf_call(ref, alt, genotype)
+    site_filter = "." if record_kind == RECORD_KIND_NO_CALL else "PASS"
+    fmt, sample = "GT", genotype
     if dp is not None or gq is not None:
+        fmt = "GT:DP:GQ"
         sample = f"{genotype}:{'.' if dp is None else int(dp)}:{'.' if gq is None else int(gq)}"
+    if not direct:
+        site_filter = "UnverifiedGenomeCall"
+        fmt += ":OGT"
+        sample += ":" + original
     return (
         chrom,
         _chrom_sort(chrom),
@@ -297,9 +325,9 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
         ref,
         alt,
         None,
-        "PASS" if not no_call else ".",
+        site_filter,
         int(record_kind == RECORD_KIND_VARIANT_CALL),
-        "GT:DP:GQ" if dp is not None or gq is not None else "GT",
+        fmt,
         sample,
         genotype,
         None if dp is None else int(dp),
@@ -328,6 +356,11 @@ def _read_manifest(bundle: BundleFiles) -> JsonObject:
     schema_version = str(manifest.get("schema_version") or "")
     if not schema_version.startswith("1."):
         raise ValueError(f"unsupported .genome schema_version: {schema_version or '<missing>'}")
+    files = manifest.get("files")
+    variants = files.get("variants.parquet") if isinstance(files, dict) else None
+    count = variants.get("rows") if isinstance(variants, dict) else None
+    if type(count) is not int or count < 0:
+        raise ValueError("invalid_genome_bundle_row_count")
     return manifest
 
 
@@ -338,6 +371,30 @@ def _effective_genome_build(requested: str, declared: Any, detected: str | None)
     return normalized
 
 
+_BUNDLE_DECLARATIONS = (
+    '##INFO=<ID=variant_id,Number=1,Type=String,Description="Genomi variant identifier">',
+    '##INFO=<ID=origin,Number=1,Type=String,Description="Source call origin">',
+    '##INFO=<ID=call_confidence,Number=1,Type=String,Description="Source call confidence">',
+    '##INFO=<ID=imputation_r2,Number=1,Type=Float,Description="Source imputation R squared">',
+    '##INFO=<ID=imputation_panel,Number=1,Type=String,Description="Source imputation panel">',
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+    '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">',
+    '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">',
+    '##FORMAT=<ID=OGT,Number=1,Type=String,Description="Original genotype withheld from direct calls">',
+    '##FILTER=<ID=UnverifiedGenomeCall,Description="Source lacks an unambiguous high confidence observation">',
+)
+
+
+def add_bundle_declarations(connection: sqlite3.Connection) -> None:
+    header = read_header_from_active_genome_index(connection)
+    existing = {line.partition(",")[0] for line in header.meta}
+    extra = [line for line in _BUNDLE_DECLARATIONS if line.partition(",")[0] not in existing]
+    if extra:
+        header.meta.extend(extra)
+        connection.execute("delete from source_header_lines")
+        _insert_source_header_lines(connection, header)
+
+
 def _insert_genome_bundle_header_lines(connection: sqlite3.Connection, *, manifest: JsonObject) -> None:
     lines = [
         "##fileformat=VCFv4.2",
@@ -345,7 +402,7 @@ def _insert_genome_bundle_header_lines(connection: sqlite3.Connection, *, manife
         "##genomiSourceFormat=genome",
         f"##genomiGenomeSchemaVersion={manifest.get('schema_version') or ''}",
         f"##genomiGenomePipelineVersion={manifest.get('pipeline_version') or ''}",
-        '##INFO=<ID=variant_id,Number=1,Type=String,Description="Genomi variant identifier">',
+        *_BUNDLE_DECLARATIONS,
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE",
     ]
     connection.execute("delete from source_header_lines")
