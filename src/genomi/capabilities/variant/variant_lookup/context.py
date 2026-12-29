@@ -280,11 +280,19 @@ def _unanswered_components(
         components.append(_unanswered_component("sample_context", "unselected", ["active_genome_index", "agi_id"]))
     elif not sample_context.get("matches"):
         components.append(_unanswered_component("sample_context", "no_match_in_selected_active_genome_indexes", []))
-        if all(target.get("target_type") == "rsid" for target in targets):
-            # No coordinates were resolved for the rsID, so the genome was searched
-            # by rsID label alone; a callset that does not label its records with
-            # rsIDs can still carry the variant at its position.
-            components.append(_unanswered_component("rsid_coordinates", "unresolved", ["chrom", "pos"]))
+    if sample_context.get("searched_active_genome_indexes"):
+        located = {
+            label.lower()
+            for row in sample_context.get("matches") or []
+            for label in str(row.get("rsid") or "").split(";")
+        }
+        located.update(
+            row["rsid"] for row in public_context.get("clinvar_by_rsid") or []
+            if row.get("rsid") and row.get("chrom") and row.get("pos")
+        )
+        missing = [t["rsid"] for t in targets if t["target_type"] == "rsid" and t["rsid"] not in located]
+        if missing:
+            components.append({**_unanswered_component("rsid_coordinates", "unresolved", ["chrom", "pos"]), "rsids": missing})
     if sample_context.get("matches") and not support_context.get("genotype_support"):
         components.append(_unanswered_component("technical_support", "sample_signal_without_genotype_support", ["genotype_support"]))
     return components
@@ -427,11 +435,10 @@ def _build_variant_envelope(
         {
             "action": "fetch_rsid_coordinates",
             "operation": "variant.fetch_rsid_coordinates",
-            "params": {"rsid": target["rsid"], "genome_build": query_scope["genome_build"]},
+            "params": {"rsid": rsid, "genome_build": query_scope["genome_build"]},
         }
-        for target in targets
-        if target.get("target_type") == "rsid"
-        and any(component["component"] == "rsid_coordinates" for component in unanswered_components)
+        for component in unanswered_components if component["component"] == "rsid_coordinates"
+        for rsid in component["rsids"]
     ]
     for target in targets:
         for allele in _alleles_to_explain(target, sample_context):

@@ -249,24 +249,29 @@ def _variant_lookup(params: JsonObject) -> JsonObject:
     genome_build = _str(params, "genome_build", "auto")
     if genome_build.lower() == "auto":
         genome_build = _default_genome_build_from_approved_agi(params) or "GRCh38"
-    result = variant_lookup.lookup_variant(
-        query=params.get("query"),
-        rsid=params.get("rsid"),
-        chrom=params.get("chrom"),
-        pos=params.get("pos"),
-        ref=params.get("ref"),
-        alt=params.get("alt"),
-        region=params.get("region"),
-        genome_build=genome_build,
-        db=params.get("db"),
-        shared_db=params.get("shared_db"),
-        agi_id=named_agi,
-        include_active_genome_index=include_active_genome_index,
-        include_known_active_genome_indexes=include_known_active_genome_indexes,
-        include_fail=_bool(params, "include_fail"),
-        limit=_int(params, "limit", 20),
-        clinvar_library_installed=clinvar_library_gap.missing_clinvar_library(genome_build) is None,
-    )
+    try:
+        result = variant_lookup.lookup_variant(
+            query=params.get("query"),
+            rsid=params.get("rsid"),
+            chrom=params.get("chrom"),
+            pos=params.get("pos"),
+            ref=params.get("ref"),
+            alt=params.get("alt"),
+            region=params.get("region"),
+            genome_build=genome_build,
+            db=params.get("db"),
+            shared_db=params.get("shared_db"),
+            agi_id=named_agi,
+            include_active_genome_index=include_active_genome_index,
+            include_known_active_genome_indexes=include_known_active_genome_indexes,
+            include_fail=_bool(params, "include_fail"),
+            limit=_int(params, "limit", 20),
+            clinvar_library_installed=clinvar_library_gap.missing_clinvar_library(genome_build) is None,
+        )
+    except variant_lookup.UnsupportedSelector as exc:
+        raise OperationError(
+            "out_of_scope_for_input", str(exc), details={"coverage_state": "out_of_scope_for_input"},
+        ) from exc
     return _with_clinvar_gap_noted(result, genome_build)
 
 

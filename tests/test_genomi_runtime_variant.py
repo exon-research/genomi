@@ -157,7 +157,7 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
                 vcf.write_text(
                     "##fileformat=VCFv4.2\n"
                     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tNA12878\n"
-                    "1\t700\trsnocall\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t./.:30:99\n",
+                    "1\t700\trs700\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t./.:30:99\n",
                     encoding="utf-8",
                 )
                 index = Path("active-genome-index.sqlite")
@@ -181,7 +181,7 @@ class GenomiRuntimeVariantTests(GenomiRuntimeTestCase):
                 self.assertFalse(qc["has_reference_blocks"])
                 self.assertFalse(qc["absence_claims_allowed_by_default"])
 
-                lookup = call_operation("variant.resolve", {"rsid": "rsnocall", "genome_build": "GRCh37"})
+                lookup = call_operation("variant.resolve", {"rsid": "rs700", "genome_build": "GRCh37"})
                 self.assertEqual(lookup["sample_context"]["count"], 1)
                 match = lookup["sample_context"]["matches"][0]
                 self.assertEqual(match["record_kind"], "no_call")

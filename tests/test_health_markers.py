@@ -488,7 +488,7 @@ class HealthMarkerScanTests(GenomiRuntimeTestCase):
 
         self.assertEqual(result["sample_context"]["matches"], [])
         self.assertIn(
-            {"component": "rsid_coordinates", "state": "unresolved", "missing_inputs": ["chrom", "pos"]},
+            {"component": "rsid_coordinates", "state": "unresolved", "missing_inputs": ["chrom", "pos"], "rsids": ["rs6025"]},
             result["unanswered_answer_components"],
         )
         envelope = result["evidence_envelope"]

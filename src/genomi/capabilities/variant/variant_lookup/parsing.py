@@ -6,24 +6,36 @@ from typing import Any
 
 from ....active_genome_index.observations import normalize_allele
 from ....active_genome_index.vcf import parse_region
+from ....coordinates import is_rsid
 
 JsonObject = dict[str, Any]
 
-RSID_RE = re.compile(r"\brs\d+\b", re.IGNORECASE)
-EXACT_COLON_RE = re.compile(
-    r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9,]+):(?P<ref>[ACGTN]+):(?P<alt>[ACGTN.\-]+)\b",
-    re.IGNORECASE,
-)
-EXACT_ARROW_RE = re.compile(
-    r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9,]+)\s+"
-    r"(?P<ref>[ACGTN]+)\s*(?:>|/)\s*(?P<alt>[ACGTN.\-]+)\b",
-    re.IGNORECASE,
-)
+RSID_RE = re.compile(r"\brs[1-9][0-9]*\b", re.IGNORECASE)
+_COORDINATE = r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9]+(?:,[0-9]{3})*)\b"
+_ALTERNATES = r"(?P<alt>[ACGTN]+\b(?:,\s*[ACGTN]+\b)*)"
+EXACT_COLON_RE = re.compile(_COORDINATE + r":(?P<ref>[ACGTN]+):" + _ALTERNATES, re.IGNORECASE)
+EXACT_ARROW_RE = re.compile(_COORDINATE + r"\s+(?P<ref>[ACGTN]+)\s*(?:>|/)\s*" + _ALTERNATES, re.IGNORECASE)
 REGION_RE = re.compile(
     r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<start>[0-9,]+)-(?P<end>[0-9,]+)\b",
     re.IGNORECASE,
 )
-LOCUS_RE = re.compile(r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9,]+)\b", re.IGNORECASE)
+LOCUS_RE = re.compile(_COORDINATE, re.IGNORECASE)
+_ALLELE_CONTINUATION = re.compile(
+    r"[:/<>\[\]*+-]|,\s*[<*.\[-]|,(?!\s|rs[0-9]|(?:chr)?\w+:)", re.IGNORECASE,
+)
+_INCOMPLETE_SELECTION = re.compile(r"\s*(?:[:<>/\[*-]|[ACGTN]+\s*[:>/])", re.IGNORECASE)
+
+
+class UnsupportedSelector(ValueError):
+    """An explicit selector cannot be represented by the requested lookup."""
+
+
+def _allele_targets(chrom: str, pos: int, ref: str, alt: str, genome_build: str, *, source: str) -> list[JsonObject]:
+    ref = _clean_allele(ref)
+    alternates = [_clean_allele(value) for value in alt.split(",")]
+    if not all(re.fullmatch("[ACGTN]+", base) for base in (ref, *alternates)) or ref in alternates:
+        raise UnsupportedSelector("Supply distinct REF and ALT sequences at the same position.")
+    return [_allele_target(chrom, pos, ref, value, genome_build, source=source) for value in alternates]
 
 
 def _bounded_limit(limit: int) -> int:
@@ -43,17 +55,20 @@ def _resolve_targets(
     warnings: list[str],
 ) -> list[JsonObject]:
     targets: list[JsonObject] = []
-    if rsid:
+    if rsid is not None:
         targets.append({"target_type": "rsid", "rsid": _normalize_rsid(rsid), "resolution_status": "identifier"})
 
     parsed_pos = _int_or_none(pos)
     cleaned_chrom = _clean_chrom(chrom) if chrom else None
-    cleaned_ref = _clean_allele(ref) if ref else None
-    cleaned_alt = _clean_allele(alt) if alt else None
-    if cleaned_chrom and parsed_pos and cleaned_ref and cleaned_alt:
-        targets.append(_allele_target(cleaned_chrom, parsed_pos, cleaned_ref, cleaned_alt, genome_build, source="parameters"))
-    elif cleaned_chrom and parsed_pos:
-        targets.append(_locus_target(cleaned_chrom, parsed_pos, genome_build, source="parameters"))
+    if any(value is not None for value in (chrom, pos, ref, alt)):
+        if not cleaned_chrom or parsed_pos is None or parsed_pos < 1:
+            raise UnsupportedSelector("Supply the chromosome and a positive position together.")
+        if ref is not None or alt is not None:
+            if not ref or not alt:
+                raise UnsupportedSelector("Supply both REF and ALT to select an allele.")
+            targets.extend(_allele_targets(cleaned_chrom, parsed_pos, ref, alt, genome_build, source="parameters"))
+        else:
+            targets.append(_locus_target(cleaned_chrom, parsed_pos, genome_build, source="parameters"))
 
     if region:
         try:
@@ -66,61 +81,38 @@ def _resolve_targets(
     if query:
         for match in RSID_RE.finditer(query):
             targets.append({"target_type": "rsid", "rsid": _normalize_rsid(match.group(0)), "resolution_status": "identifier"})
-        for pattern in (EXACT_COLON_RE, EXACT_ARROW_RE):
-            for match in pattern.finditer(query):
-                targets.append(
-                    _allele_target(
-                        _clean_chrom(match.group("chrom")),
-                        int(match.group("pos").replace(",", "")),
-                        _clean_allele(match.group("ref")),
-                        _clean_allele(match.group("alt")),
-                        genome_build,
-                        source="query_text",
-                    )
-                )
-        for match in REGION_RE.finditer(query):
-            start = int(match.group("start").replace(",", ""))
-            end = int(match.group("end").replace(",", ""))
-            if end >= start:
-                targets.append(
-                    _region_target(
-                        _clean_chrom(match.group("chrom")),
-                        start,
-                        end,
-                        genome_build,
-                        source="query_text",
-                    )
-                )
-        for match in LOCUS_RE.finditer(query):
-            if _overlaps_exact_or_region_match(query, match):
-                continue
-            targets.append(
-                _locus_target(
-                    _clean_chrom(match.group("chrom")),
-                    int(match.group("pos").replace(",", "")),
-                    genome_build,
-                    source="query_text",
-                )
-            )
+        targets.extend(_coordinate_targets(query, genome_build))
 
     targets = _dedupe_targets(targets)
-    valid = [t for t in targets if t["target_type"] != "allele" or t["ref"] != t["alt"]]
-    if len(valid) != len(targets):
-        warnings.append("identical_reference_and_alternate:provide_distinct_alleles")
-        targets = valid
     if not targets:
         warnings.append("no_variant_target_resolved:provide_rsid_allele_locus_or_region")
     return targets
 
 
-def _overlaps_exact_or_region_match(query: str, locus_match: re.Match[str]) -> bool:
-    span = locus_match.span()
-    for pattern in (EXACT_COLON_RE, EXACT_ARROW_RE, REGION_RE):
-        for exact_match in pattern.finditer(query):
-            exact_span = exact_match.span()
-            if span[0] >= exact_span[0] and span[1] <= exact_span[1]:
-                return True
-    return False
+def _coordinate_targets(query: str, genome_build: str) -> list[JsonObject]:
+    targets = []
+    for locus in LOCUS_RE.finditer(query):
+        chrom = _clean_chrom(locus["chrom"])
+        position = int(locus["pos"].replace(",", ""))
+        if position < 1:
+            raise UnsupportedSelector("Use a positive position.")
+        exact = EXACT_COLON_RE.match(query, locus.start()) or EXACT_ARROW_RE.match(query, locus.start())
+        if exact:
+            if _ALLELE_CONTINUATION.match(query, exact.end()):
+                raise UnsupportedSelector("Supply complete REF and ALT sequences for each allele.")
+            targets.extend(_allele_targets(chrom, position, exact["ref"], exact["alt"], genome_build, source="query_text"))
+            continue
+        interval = REGION_RE.match(query, locus.start())
+        if interval:
+            end = int(interval["end"].replace(",", ""))
+            if end < position:
+                raise UnsupportedSelector("The region end must be at or after its start.")
+            targets.append(_region_target(chrom, position, end, genome_build, source="query_text"))
+            continue
+        if _INCOMPLETE_SELECTION.match(query, locus.end()):
+            raise UnsupportedSelector("Supply a complete allele, locus or region.")
+        targets.append(_locus_target(chrom, position, genome_build, source="query_text"))
+    return targets
 
 
 def _inferred_allele_targets(public_context: JsonObject, *, genome_build: str) -> list[JsonObject]:
@@ -257,10 +249,10 @@ def _dedupe_scalar(values: list[str]) -> list[str]:
 def _normalize_rsid(value: str | None) -> str | None:
     if value is None:
         return None
-    match = RSID_RE.search(str(value))
-    if not match:
-        return str(value).strip()
-    return match.group(0).lower()
+    cleaned = str(value).strip().lower()
+    if not is_rsid(cleaned):
+        raise UnsupportedSelector("Supply one rsID or use query for multiple targets.")
+    return cleaned
 
 
 def _clean_chrom(value: Any) -> str:

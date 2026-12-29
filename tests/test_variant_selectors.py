@@ -39,6 +39,11 @@ def genome(tmp_path_factory):
     {"query": "chr1:100:A:T,<DEL>"},
     {"query": "chr1:100:A:"},
     {"query": "chr1:100 A>*"},
+    {"query": "chr1:100 <DEL>"},
+    {"query": "chr1:100:A:T/X"},
+    {"query": "chr1:100 A:<DEL>"},
+    {"query": "chr1:100:A:G,A"},
+    {"chrom": "1", "pos": 100, "ref": "A", "alt": "G,"},
     {"query": "rs100 and chr1:100:A:TG[chr2:100["},
 ])
 def test_partial_or_unsupported_selector_is_never_an_unfiltered_locus(genome, params):
