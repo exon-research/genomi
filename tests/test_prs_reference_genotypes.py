@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import gzip
+import json
 import urllib.error
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pysam
 
 from genomi.capabilities.prs import reference_genotypes as prs_reference_genotypes
 from genomi.capabilities.prs import scoring_files
@@ -79,6 +82,41 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
 
         self.assertEqual(again["status"], "already_installed")
         self.assertEqual(again["reference_genotypes"]["found_variant_count"], 8)
+
+    def test_reference_calls_must_be_diploid_for_each_sample(self):
+        panel = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{panel}.gz", "rt") as handle:
+            lines = handle.read().splitlines()
+        changes = {
+            "100": ["1", "0|1|1"],
+            "200": ["1|1|0", "1"],
+            "300": ["0?1", "0/1"],
+            "400": ["0/-1", "1/1"],
+        }
+        with panel.open("w") as handle:
+            for line in lines:
+                fields = line.split("\t")
+                if not line.startswith("#") and fields[1] in changes:
+                    fields[9:11] = changes[fields[1]]
+                if not line.startswith("#") and fields[1] == "20000":
+                    fields[8] = "DP"
+                handle.write("\t".join(fields) + "\n")
+        pysam.tabix_index(str(panel), preset="vcf", force=True)
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["reference_genotypes"]["found_variant_count"], 3)
+        self.assertEqual(set(self._cached_dosages()["dosages"]), {5, 6, 7})
+
+    def test_unverified_reference_ploidy_requires_a_fresh_import(self):
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        manifest = panel_genotypes.cache_dir(PGS_ID, "GRCh38") / panel_genotypes.MANIFEST_NAME
+        original = json.loads(manifest.read_text())
+        original.pop("genotype_model", None)
+        manifest.write_text(json.dumps(original))
+        status = library_manager.prs_reference_genotypes_status(score_id=PGS_ID, genome_build="GRCh38")
+        self.assertEqual(status["status"], "stale")
+        refreshed = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(refreshed["status"], "completed")
+        self.assertEqual(refreshed["reference_genotypes"]["found_variant_count"], 8)
 
     def test_interrupted_import_reports_source_unavailable_and_resumes_from_stored_windows(self) -> None:
         real_read = tabix_range.read_window_lines
