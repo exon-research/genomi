@@ -11,22 +11,30 @@ from ....coordinates import is_rsid
 JsonObject = dict[str, Any]
 
 RSID_RE = re.compile(r"\brs[1-9][0-9]*\b", re.IGNORECASE)
+# Scan candidates first. Matching only valid tokens would drop a malformed
+# second selector. The words "rsID" and "rsIDs" introduce identifiers in prose.
+_RSID_TOKEN = re.compile(r"\brs(?!ids?\b)[+-]?\w+\b", re.IGNORECASE)
+_COORDINATE_START = re.compile(r"\b(?:chr[\w.]+:|(?:[0-9]{1,2}|X|Y|M|MT):(?=\S))", re.IGNORECASE)
 # A comma belongs to a position only inside a group of three digits.
 # Use the same grammar at both ends of an interval and for single loci.
 _POSITION = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _CHROM = r"\b(?:chr)?(?P<chrom>[1-9][0-9]?|X|Y|M|MT):"
 _COORDINATE = _CHROM + rf"(?P<pos>{_POSITION})\b"
-_ALTERNATES = r"(?P<alt>[ACGTN]+\b(?:,\s*[ACGTN]+\b)*)"
+# After a comma, retain compact lists, capitalized bases and terminal
+# sequences. A lowercase word starting another clause may be prose ("can").
+_MORE_ALT = r"\s*,(?:[ACGTN]+|\s+(?-i:[ACGTN]+)|\s+[ACGTN]+(?!\s+\w))\b"
+_ALTERNATES = rf"(?P<alt>[ACGTN]+\b(?:{_MORE_ALT})*)"
 EXACT_COLON_RE = re.compile(_COORDINATE + r":(?P<ref>[ACGTN]+):" + _ALTERNATES, re.IGNORECASE)
 EXACT_ARROW_RE = re.compile(_COORDINATE + r"\s+(?P<ref>[ACGTN]+)\s*(?:>|/)\s*" + _ALTERNATES, re.IGNORECASE)
 REGION_RE = re.compile(_CHROM + rf"(?P<start>{_POSITION})-(?P<end>{_POSITION})\b", re.IGNORECASE)
 _REGION_PARAMETER = re.compile(rf"[^\s,:]+:{_POSITION}(?:-{_POSITION})?")
 LOCUS_RE = re.compile(_COORDINATE, re.IGNORECASE)
-_NUMERIC_CONTINUATION = re.compile(r"\s*,(?=,|[0-9]|\s*[0-9]+:)\s*")
-_ALLELE_CONTINUATION = re.compile(
-    r"[:/<>\[\]*+-]|,\s*[<*.\[-]|,(?!\s|rs[0-9]|(?:chr)?\w+:)", re.IGNORECASE,
+_COMMA = re.compile(r"\s*,(?P<space>\s*)")
+_UNSUPPORTED_TOKEN = re.compile(r"$|[,\.]|[0-9]+:|[A-Z]+\b(?=\s*(?:$|[,?!.]))")
+_INCOMPLETE_SELECTION = re.compile(
+    r"\s*(?:[:<>/\[\]*+Δ-]|(?:REF|ALT)\s*[=:]|[ACGTN]+\s*[:>/]|(?-i:[ACGTN]+\s+[ACGTN]+\b))",
+    re.IGNORECASE,
 )
-_INCOMPLETE_SELECTION = re.compile(r"\s*(?:[:<>/\[*-]|[ACGTN]+\s*[:>/])", re.IGNORECASE)
 
 
 _BREAKEND = r"(?P<bracket>[\[\]])[^\s,\[\]:]+:[1-9][0-9]*(?P=bracket)"
@@ -98,7 +106,7 @@ def _resolve_targets(
             targets.append(_region_target(_clean_chrom(reg_chrom), start, end, genome_build, source="parameters"))
 
     if query:
-        for match in RSID_RE.finditer(query):
+        for match in _RSID_TOKEN.finditer(query):
             targets.append({"target_type": "rsid", "rsid": _normalize_rsid(match.group(0)), "resolution_status": "identifier"})
         targets.extend(_coordinate_targets(query, genome_build))
 
@@ -108,26 +116,36 @@ def _resolve_targets(
     return targets
 
 
+def _check_selector_end(query: str, end: int) -> None:
+    if _INCOMPLETE_SELECTION.match(query, end):
+        raise UnsupportedSelector("Supply a complete allele, locus or region.")
+    comma = _COMMA.match(query, end)
+    if not comma or LOCUS_RE.match(query, comma.end()) or RSID_RE.match(query, comma.end()):
+        return
+    # A comma may introduce a prose clause, but a broken list or an
+    # additional allele selector cannot be treated as punctuation.
+    if not comma["space"] or _UNSUPPORTED_TOKEN.match(query, comma.end()) or _INCOMPLETE_SELECTION.match(query, comma.end()):
+        raise UnsupportedSelector("Supply complete positions, rsIDs or ALT sequences after a comma.")
+
+
 def _coordinate_targets(query: str, genome_build: str) -> list[JsonObject]:
     targets = []
-    for locus in LOCUS_RE.finditer(query):
+    cursor = 0
+    while token := _COORDINATE_START.search(query, cursor):
+        locus = LOCUS_RE.match(query, token.start())
+        if not locus:
+            raise UnsupportedSelector("Supply a complete chromosome and position.")
         chrom = _clean_chrom(locus["chrom"])
         position = int(locus["pos"].replace(",", ""))
         if position < 1:
             raise UnsupportedSelector("Use a positive position.")
         exact = EXACT_COLON_RE.match(query, locus.start()) or EXACT_ARROW_RE.match(query, locus.start())
+        interval = REGION_RE.match(query, locus.start())
+        cursor = (exact or interval or locus).end()
+        _check_selector_end(query, cursor)
         if exact:
-            if _ALLELE_CONTINUATION.match(query, exact.end()):
-                raise UnsupportedSelector("Supply complete REF and ALT sequences for each allele.")
             targets.extend(_allele_targets(chrom, position, exact["ref"], exact["alt"], genome_build, source="query_text"))
             continue
-        interval = REGION_RE.match(query, locus.start())
-        stop = (interval or locus).end()
-        comma = _NUMERIC_CONTINUATION.match(query, stop)
-        if comma and not LOCUS_RE.match(query, comma.end()):
-            raise UnsupportedSelector("Use complete coordinates or group digits by thousands.")
-        if _INCOMPLETE_SELECTION.match(query, stop):
-            raise UnsupportedSelector("Supply a complete allele, locus or region.")
         if interval:
             end = int(interval["end"].replace(",", ""))
             if end < position:
