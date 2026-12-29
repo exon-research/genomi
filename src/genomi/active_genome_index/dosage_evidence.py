@@ -16,8 +16,9 @@ def sample_record(record: JsonObject) -> JsonObject:
             "sample_index", "reference_base", "reference_base_source",
         ) if record.get(key) not in (None, "", [])
     }
-    if supporting := record.get("additional_reference_records"):
-        evidence["additional_reference_records"] = [sample_record(r) for r in supporting]
+    for key in ("additional_reference_records", "additional_call_records"):
+        if supporting := record.get(key):
+            evidence[key] = [sample_record(r) for r in supporting]
     if ft := (record.get("sample") or {}).get("FT"):
         evidence["sample_filter"] = ft
     if record.get("offset") is not None:

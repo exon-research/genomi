@@ -12,6 +12,7 @@ from weakref import WeakSet
 from .active_genome_index.allele_sweep import sweep
 from .active_genome_index.base_calls import Fetch, base_rows, field_names
 from .active_genome_index.call_stream import CallDecoder, decode_calls, query_site
+from .active_genome_index.coordinate_build import ContigBounds
 from .active_genome_index.interval_mask import IntervalMask, read_mask
 from .active_genome_index.site_table import Columns, Site, SiteTable, check_site_build
 from .active_genome_index.tabix_calls import TabixCalls, query_calls
@@ -35,6 +36,7 @@ def _mapped_sites(
     rows: SiteRows,
     mapping: dict[str, str] | None,
     build: str,
+    samples: tuple[ContigBounds, ...],
 ) -> Iterator[tuple[tuple[str, ...], Site]]:
     lines = _site_rows(rows, mapping, allow_empty=True)
     header = next(lines, None)
@@ -42,15 +44,15 @@ def _mapped_sites(
         return
     columns = Columns.parse(tuple(header), mapping, build)
     check_site_build([], build, columns.names)
-    for line, cells in enumerate(lines, 2):
-        yield columns.header, columns.site(cells, line)
+    for site in columns.joined_sites(enumerate(lines, 2), samples):
+        yield columns.header, site
 
 
 def _file_sites(
-    path: Path, mapping: dict[str, str] | None, build: str
+    path: Path, mapping: dict[str, str] | None, build: str, samples: tuple[ContigBounds, ...],
 ) -> Iterator[tuple[tuple[str, ...], Site]]:
     table = SiteTable(path.expanduser(), build, mapping)
-    with closing(iter(table)) as stream:
+    with closing(table.rows(samples)) as stream:
         for site in stream:
             yield table.columns.header, site
 
@@ -300,14 +302,7 @@ class Callsets:
                 _check_empty_scan(readers)
             stop = 2**31 - 1
         else:
-            request = {
-                "chrom": chrom,
-                "pos": start,
-                "end": 2**31 - 1 if end is None else end,
-            }
-            _, region = next(_mapped_sites([request], None, self.genome_build))
-            if not region.pos:
-                raise ValueError("Supply a chromosome and positive position.")
+            region = query_site(chrom, start, 2**31 - 1 if end is None else end, None, None, self.genome_build)
             contigs = [chromosome_key(region.chrom)]
             start, stop = region.pos, region.end
         for name in contigs:
@@ -444,11 +439,12 @@ class Callsets:
             raise ValueError("Map chrom, pos and optional end, ref and alt.")
         if not isinstance(overlaps_only, bool):
             raise ValueError("overlaps_only must be boolean.")
+        samples = tuple(reader.bounds for reader in dict.fromkeys(readers.values()))
         if isinstance(sites, (str, os.PathLike)):
-            source = self._tracked(_file_sites(Path(sites), mapping, self.genome_build))
+            source = self._tracked(_file_sites(Path(sites), mapping, self.genome_build, samples))
         else:
             # The caller owns the input iterable.
-            source = nullcontext(_mapped_sites(sites, mapping, self.genome_build))
+            source = nullcontext(_mapped_sites(sites, mapping, self.genome_build, samples))
         with source as items:
             for number, (header, site) in enumerate(items, 1):
                 if readers is not self._open():

@@ -6,13 +6,14 @@ from typing import Any
 
 from ..coordinates import chromosome_aliases, chromosome_key
 from .agi_bounds import evidence_exclusion, read_agi_bounds
+from .anchor_calls import AnchorCall, reconcile_calls
 from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
 from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds
 from .dosage_evidence import excluded, matched, missing
 from .dosage_records import fetch_panel_records, span_anchors
 from .event_masks import CONFLICT, EventMasks
-from .filtering import is_passing_call, is_passing_filter
+from .filtering import call_sort_key, is_passing_call, is_passing_filter
 from .observations import called_indices
 from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps
 from .reference_quality import BlockPolicy, block_policy
@@ -162,7 +163,7 @@ def _batch(
         if not candidate_records:
             results[i] = missing(variant, "no_record_at_locus")
             continue
-        results[i] = _resolve_dosage(candidate_records, variant, bases)
+        results[i] = _resolve_dosage(candidate_records, variant, bases, sources=sources)
 
     return [item for item in results if item is not None]
 
@@ -180,16 +181,24 @@ def _identity(record: JsonObject, variant: JsonObject) -> tuple[str, list[str]]:
     return ref, sorted(ref if i == 0 else alts[i - 1] for i in indices)
 
 
-def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytearray | None) -> JsonObject:
+def _resolve_dosage(
+    records: list[JsonObject], variant: JsonObject, bases: bytearray | None, *, sources: PhaseSources,
+) -> JsonObject:
     """Use concordant calls only. A span is never a second point genotype."""
+    for record in records:
+        if record["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
+            return missing(variant, "no_call", record=record)
+    if len(records) > 1 and any(r["record_kind"] == RECORD_KIND_VARIANT_CALL for r in records) and all(
+        r["pos"] == int(variant["pos"]) and r["sample_index"] == records[0]["sample_index"]
+        and not is_array_genotype_record(r) for r in records
+    ):
+        return _anchor_dosage(records, variant, bases, sources)
     match = None
     gap = None
     reference = ""
     observed = None
     for record in records:
         kind = record["record_kind"]
-        if kind in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
-            return missing(variant, "no_call", record=record)
         if record["pos"] != int(variant["pos"]) and kind != RECORD_KIND_REFERENCE_BLOCK:
             return missing(variant, "overlapping_variant", record=record)
         resolved = _dosage_from_record(record, variant, bases)
@@ -218,6 +227,33 @@ def _resolve_dosage(records: list[JsonObject], variant: JsonObject, bases: bytea
             return gap
         return excluded(variant, "conflicting_genotype_calls")
     return match or gap or missing(variant, "alleles_not_observed_at_locus")
+
+
+def _anchor_dosage(
+    records: list[JsonObject], variant: JsonObject, bases: bytearray | None, sources: PhaseSources,
+) -> JsonObject:
+    """Reconcile split GTs before applying the score's allowed allele set."""
+    effect = str(variant["effect_allele"]).upper()
+    other = str(variant.get("other_allele") or "").upper()
+    calls = []
+    for row in records:
+        checked = _sequence_alleles(row, variant, bases, effect, other)
+        if isinstance(checked, dict):
+            return checked
+        _, ref, alts, alleles = checked
+        calls.append(AnchorCall(
+            tuple(alleles), ref, tuple(alts), sources.links(row, row["sample"] or {}),
+        ))
+    genotype = reconcile_calls(calls)
+    if genotype is None:
+        return excluded(variant, "conflicting_genotype_calls")
+    declared = {a for call in calls for a in (call.ref, *call.alts) if a}
+    selected = min(records, key=lambda r: (
+        r["record_kind"] != RECORD_KIND_VARIANT_CALL,
+        effect not in r["alts"], other not in r["alts"], call_sort_key(r),
+    ))
+    evidence = {**selected, "additional_call_records": [r for r in records if r is not selected]}
+    return _called_dosage(variant, evidence, genotype, declared, effect, other)
 
 
 def dosage_for_variant(
@@ -345,14 +381,11 @@ def _interior_base(
 def _dosage_from_record(
     record: JsonObject, variant: JsonObject, bases: bytearray | None = None,
 ) -> JsonObject:
-    genotype = str(record.get("genotype") or "")
+    effect = str(variant["effect_allele"]).upper()
+    other = str(variant.get("other_allele") or "").upper()
     if is_array_genotype_record(record):
-        if record.get("record_kind") == RECORD_KIND_ARRAY_NO_CALL:
-            return missing(variant, "no_call", record=record)
         if not is_passing_filter(record.get("filter")):
             return excluded(variant, "filter_fail", record=record)
-        effect = str(variant["effect_allele"]).upper()
-        other = str(variant.get("other_allele") or "").upper()
         allowed = [effect, other] if other else None
         array_dosage = count_array_allele(record, target_allele=effect, allowed_alleles=allowed)
         if array_dosage["status"] != "matched":
@@ -373,14 +406,32 @@ def _dosage_from_record(
             record=record,
             match_type="consumer_array_letter_count",
         )
+    checked = _sequence_alleles(record, variant, bases, effect, other)
+    if isinstance(checked, dict):
+        return checked
+    record, ref, alts, alleles = checked
+    if record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and ref in {effect, other}:
+        return matched(
+            variant,
+            effect_allele_dosage=float(len(alleles) if effect == ref else 0),
+            ploidy=len(alleles),
+            record=record,
+            match_type="reference_haploid_inferred" if len(alleles) == 1 else "reference_homozygous_inferred",
+        )
+    return _called_dosage(variant, record, alleles, {ref, *alts}, effect, other)
+
+
+def _sequence_alleles(
+    record: JsonObject, variant: JsonObject, bases: bytearray | None, effect: str, other: str,
+) -> tuple[JsonObject, str, list[str], list[str]] | JsonObject:
+    """Check each retained GT before assessing the combined score allele model."""
+    genotype = str(record.get("genotype") or "")
     if not is_passing_filter(record.get("filter")):
         return excluded(variant, "filter_fail", record=record)
     if not is_passing_call(record["filter"], record["sample"]):
         return excluded(variant, "genotype_filter_fail", record=record)
     if not genotype or "." in genotype:
         return missing(variant, "missing_genotype", record=record)
-    effect = str(variant["effect_allele"]).upper()
-    other = str(variant.get("other_allele") or "").upper()
     record_is_reference_block = record.get("record_kind") == RECORD_KIND_REFERENCE_BLOCK
     if not record_is_reference_block and record["depth"] == 0:
         return missing(variant, "zero_depth_variant_call", record=record)
@@ -421,29 +472,26 @@ def _dosage_from_record(
         return missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
     indices = called_indices(genotype, alts)
-    if not indices:
+    if not indices or (record_is_reference_block and any(indices)):
         return missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
-    if record_is_reference_block and not any(indices):
+    if record_is_reference_block:
         if issue := _block_issue(record):
             return missing(variant, issue, record=record)
-        if ref in {effect, other}:
-            return matched(
-                variant,
-                effect_allele_dosage=float(len(indices) if effect == ref else 0),
-                ploidy=len(indices),
-                record=record,
-                match_type="reference_haploid_inferred" if len(indices) == 1 else "reference_homozygous_inferred",
-            )
-    effect_in_record = effect in {ref, *alts}
-    other_in_record = other and other in {ref, *alts}
+    return record, ref, alts, allele_bases
+
+
+def _called_dosage(
+    variant: JsonObject, record: JsonObject, allele_bases: list[str] | tuple[str, ...],
+    declared: set[str], effect: str, other: str,
+) -> JsonObject:
     if other:
-        if not other_in_record:
+        if other not in declared:
             return missing(variant, "other_allele_not_in_record", record=record)
         score_alleles = {effect, other}
         if any(allele not in score_alleles for allele in allele_bases):
             return missing(variant, "genotype_allele_outside_score_alleles", record=record)
-    if not effect_in_record:
+    if effect not in declared:
         return missing(variant, "effect_allele_not_in_record", record=record)
     dosage = float(sum(1 for allele in allele_bases if allele == effect))
     return matched(
@@ -451,5 +499,5 @@ def _dosage_from_record(
         effect_allele_dosage=dosage,
         ploidy=len(allele_bases),
         record=record,
-        match_type="direct_allele_count",
+        match_type="reconciled_allele_count" if "additional_call_records" in record else "direct_allele_count",
     )

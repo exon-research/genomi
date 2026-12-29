@@ -13,6 +13,7 @@ from .allele_sweep import Key, Matches, Record, allele_row
 from .coordinate_build import require_matching_contig
 from .indexed_vcf import IndexedVCF
 from .site_join import literal_alleles, observed_alleles
+from .site_table import vcf_site_end
 from .tabix_calls import TabixCalls, observation
 from .vcf_alleles import validate_alleles
 
@@ -50,9 +51,7 @@ def _annotations(rows) -> dict[Key, list[Record]]:
     result = defaultdict(list)
     for pos, reader, raw in rows:
         chrom, _, identifier, ref, alt, qual, flt, info = raw.split("\t")
-        validate_alleles(ref, alt)
-        if reader.bounds.span_exclusion(chrom, pos, pos, ref):
-            raise ValueError("Sites VCF reference span exceeds the contig.")
+        vcf_site_end(reader.bounds, chrom, pos, ref, alt, info)
         for index, key, _ in literal_alleles(
             pos, ref.upper(), alt.split(","), trim=False
         ):

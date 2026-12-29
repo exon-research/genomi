@@ -513,6 +513,8 @@ class ActiveGenomeIndexReader:
     ) -> list[dict[str, Any]]:
         """Return per-variant dosages from retained observations.
 
+        Reconciled calls retain the other contributing rows in
+        additional_call_records, alongside the selected row's original GT.
         For an interior reference call, additional_reference_records on the
         returned record identifies any other retained blocks needed to cover
         the supplied REF. A retained block can combine adjacent raw rows.

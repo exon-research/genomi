@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pysam
@@ -150,7 +151,9 @@ def test_changed_pair_blocks_buffered_hits(files, which):
             "catalogue": annotation,
             "csi": Path(str(annotation) + ".csi"),
         }[which]
-        path.touch()
+        before = path.stat()
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        assert path.stat().st_mtime_ns > before.st_mtime_ns
         with pytest.raises(ValueError, match="changed"):
             next(hits)
 
