@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from ._agi_readiness import _active_genome_index_readiness_from_connection, incomplete_array_rows
+from ._agi_readiness import _active_genome_index_readiness_from_connection, incomplete_array_rows, incomplete_bundle_rows
 from ._agi_schema import (
     GROUP_TABLES, MIGRATABLE_SCHEMA_VERSIONS, SCHEMA_VERSION, _upsert_metadata, connect_existing_readonly,
 )
@@ -45,6 +45,8 @@ def _plan(agi, state, target_version):
         raise MigrationBlocked("incomplete_agi_build")
     if meta.get("max_records") is not None:
         raise MigrationBlocked("sampled_agi_build", reimport=True)
+    if incomplete_bundle_rows(meta):
+        raise MigrationBlocked("incomplete_bundle_call_evidence", reimport=True)
     if incomplete_array_rows(meta):
         raise MigrationBlocked("incomplete_array_no_call_evidence", reimport=True)
     tables = {name for kind, name in state["objects"] if kind == "table" and not name.startswith("sqlite_")}

@@ -18,8 +18,9 @@ from ..import_space import ImportSpace, check_workspace, input_size
 from ..identity import mint_agi_snapshot_identity, source_content_sha256
 from ..reader import ActiveGenomeIndexNeed, open_reader
 from ..revisions import compute_agi_artifact_sha256, immutable_agi_revision_path
-from .agi_store import _init_source_evidence_db
+from .agi_store import _BUNDLE_ROW_VERSION, _init_source_evidence_db
 from .extension import approved_base
+from .genome_bundle import add_bundle_declarations
 from .multi_alignment import AlignmentDependencyError
 from .multi_parts import partitions, copy_partition, needs_reference
 from .multi_plan import plan, manifest_digest
@@ -94,6 +95,9 @@ def _compose(target, parts, items, checks, build, digest, manifest, *, managed, 
                                "identity_check": checks, "source_kind": "multi_file",
                                "max_records": None}.items():
                 _upsert_metadata(db, key, value)
+            if any(m.role == "genome" for m in items):
+                add_bundle_declarations(db)
+                _upsert_metadata(db, "bundle_row_version", _BUNDLE_ROW_VERSION)
             if base:
                 _upsert_metadata(db, "agi_parent_snapshot_id", base.snapshot)
             if ref_digest:

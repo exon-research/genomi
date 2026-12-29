@@ -6,7 +6,11 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from genomi.active_genome_index.active_genome_index import active_genome_index_readiness, active_genome_index_summary, connect_existing
+from genomi.active_genome_index.active_genome_index import (
+    active_genome_index_readiness,
+    active_genome_index_summary,
+    connect_existing,
+)
 from genomi.active_genome_index.export import export_variants
 from genomi.active_genome_index.reader import ActiveGenomeIndexNeed
 from genomi.active_genome_index.revisions import compute_agi_artifact_sha256
@@ -115,9 +119,12 @@ def _check_evidence():
             assert support["support_status"] == "supported"
             assert dose["effect_allele_dosage"] == 2
         else:
-            assert support["support_status"] in {"weak", "unknown"}
+            assert support["sample_observation"]["observed"] is False
+            assert support["sample_observation"]["alt_allele_count"] is None
+            assert support["support_status"] == "no_call"
             assert support["accepted_report_evidence_classes"] == []
-            assert dose["status"] == "excluded"
+            assert row["sample"]["OGT"] == "1/1"
+            assert (dose["status"], dose["reason"]) == ("missing", "no_call")
             assert dose["record"]["filter"] == row["filter"]
 
 
@@ -133,6 +140,16 @@ def test_provenance_and_filters_survive_reuse_export_and_restore(tmp_path, monke
     assert {int(line.split("\t")[1]) for line in exported.read_text().splitlines() if not line.startswith("#")} == (
         {1, 100} if grouped else {100}
     )
+    all_calls = tmp_path / "observations.vcf"
+    export_variants(run["agi_path"], all_calls, pass_only=False, variants_only=False)
+    lines = all_calls.read_text().splitlines()
+    assert any(line.startswith("##FORMAT=<ID=OGT,") for line in lines)
+    assert any(line.startswith("##INFO=<ID=imputation_r2,") for line in lines)
+    imputed, = [line.split("\t") for line in lines if not line.startswith("#") and line.split("\t")[1] == "200"]
+    assert imputed[6] == "UnverifiedGenomeCall"
+    assert dict(zip(imputed[8].split(":"), imputed[9].split(":"), strict=True)) == {
+        "GT": "./.", "DP": "40", "GQ": "50", "OGT": "1/1",
+    }
     saved = _export(run)
     bundle.rename(tmp_path / "offline")
     monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "replacement"))
@@ -140,17 +157,22 @@ def test_provenance_and_filters_survive_reuse_export_and_restore(tmp_path, monke
     _check_evidence()
 
 
-def test_original_reimport_replaces_an_unverified_pin_without_editing_it(tmp_path):
-    bundle = _bundle(tmp_path)
-    result = parse_source(bundle)
+@pytest.mark.parametrize("grouped", [False, True])
+def test_original_reimport_replaces_an_unverified_pin_without_editing_it(tmp_path, grouped):
+    source = _source(_bundle(tmp_path), grouped)
+    result = parse_source(source)
     work = Path(result["outputs"]["agi_path"])
     with connect_existing(work) as db:
         db.execute("delete from metadata where key='bundle_row_version'")
-    old = context.set_active_agi_from_source(bundle, status="parsed", operation_result=result, grant_access=True)
+    old = context.set_active_agi_from_source(
+        result["source"], status="parsed", operation_result=result, grant_access=True, user_nickname="Original owner",
+    )
     work.unlink()
     path = Path(old["agi_path"])
     assert active_genome_index_readiness(path)["status"] == "needs_reparse"
-    run = _parse(str(bundle))
+    blocked = call_operation("active_genome_index.migrate", {"agi_snapshot_id": old["agi_snapshot_id"]})
+    assert blocked["reason"] == "incomplete_bundle_call_evidence"
+    run = _parse(source)
     assert run["agi_snapshot_id"] != old["agi_snapshot_id"]
     assert compute_agi_artifact_sha256(path) == old["agi_artifact_sha256"]
     _check_evidence()
