@@ -108,8 +108,8 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
         self.assertEqual(self.tool("genomi.describe_context")["active_response_profile"]["source"], "default")
 
     def test_reported_cancer_variant_requires_sample_support(self):
-        self._install_clinvar()
-        self._parse("genome_fixture.txt", ARRAY_HEADER + "i2\t13\t32340400\t--\n")
+        self._install_clinvar(build="GRCh37")
+        self._parse("genome_fixture.txt", ARRAY_HEADER + "i2\t13\t32340400\t--\n", build="GRCh37")
         result = self.tool("active_genome_index.classify_genotype_support", chrom="13", pos=32340400, ref="C", alt="T")
         self.assertEqual(result["support_status"], "no_call")
 
@@ -181,7 +181,10 @@ class PersonalResearchTests(McpTrajectoryMixin, RareVariantTestCase):
                 self.assertEqual(scan["evidence_envelope"]["answer_readiness"], "cannot_answer_yet")
 
     def test_duplicate_array_probes_require_resolution(self):
-        self._parse("genome_fixture.txt", ARRAY_HEADER + "rs429358\t19\t44908684\tCC\nrs429358\t19\t44908684\tTT\n")
+        self._parse(
+            "genome_fixture.txt", ARRAY_HEADER + "rs429358\t19\t45411941\tCC\nrs429358\t19\t45411941\tTT\n",
+            build="GRCh37",
+        )
         review = self.tool("health_markers.review_genome")
         call = next(row for row in review["marker_calls"] if row["rsid"] == "rs429358")
         self.assertEqual(call["conflicting_genotypes"], ["C/C", "T/T"])
