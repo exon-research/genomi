@@ -11,6 +11,7 @@ from .observations import is_non_ref_placeholder
 from .record_kinds import RECORD_KIND_NO_CALL, RECORD_KIND_REFERENCE_BLOCK
 from .record_queries import MAX_RECORDS, record_group
 from .site_table import Site, SiteTable
+from .vcf_alleles import validate_alleles
 
 if TYPE_CHECKING:
     from .reader import ActiveGenomeIndexReader
@@ -113,6 +114,8 @@ def join_sites(
                 usable_overlap |= entry["coverage_state"] == "data_returned"
                 if site.alleles is not None:
                     for row in entry["records"]:
+                        if row["alts"]:
+                            validate_alleles(row["ref"] or "", ",".join(row["alts"]))
                         row["allele_links"] = allele_links(site, row, in_scope=reason is None)
             writer.write({
                 "site_number": total,
