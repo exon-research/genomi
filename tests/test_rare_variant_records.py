@@ -30,6 +30,57 @@ def _record(
 
 
 class RareVariantRecordTests(RareVariantTestCase):
+    def test_sample_identifiers_agree_in_triage_screen_and_clinvar(self):
+        labels = {
+            100: ("local_42", None),
+            101: ("local_42;rs123", "rs123"),
+            102: ("rs123;rs456", None),
+            103: ("rs123;rs123", "rs123"),
+            104: ("rs0", None),
+            105: ("rs123", "rs123"),
+        }
+        self._parse("labels.vcf", _vcf(*(
+            f"1 {pos} {label} A G . PASS . GT:DP:GQ 0/1:30:90" for pos, (label, _) in labels.items()
+        )))
+        self._install_clinvar([_record(pos, pos, "BRCA1", "missense_variant") for pos in labels])
+        matches = call_operation("clinvar.query_matches", {"genes": ["BRCA1"]})["match_records"]
+        for rows in [
+            [match["sample_call"] for match in matches],
+            [row["variant"] for row in call_operation(TRIAGE, {})["candidates"]],
+            [row["variant"] for row in call_operation(SCREEN, {})["findings"]],
+        ]:
+            self.assertEqual({row["pos"] for row in rows}, set(labels))
+            for row in rows:
+                label, rsid = labels[row["pos"]]
+                self.assertEqual(row.get("rsid"), rsid)
+                self.assertEqual(row.get("sample_record_id"), label if label != rsid else None)
+
+    def test_each_triage_list_can_expand_with_the_same_criteria(self):
+        self._parse("matches.vcf", _vcf(*(
+            f"1 {pos} . A G . PASS . GT:DP:GQ 0/1:30:90" for pos in range(100, 129)
+        )))
+        self._install_clinvar([
+            _record(pos, pos, "BRCA1", "missense_variant", extra=";AF_EXAC=0.06" if pos >= 103 else "")
+            for pos in range(100, 129)
+        ])
+        key = "pathogenic_assertions_above_frequency_threshold"
+        result = call_operation(TRIAGE, {"limit": 2, "min_depth": 28, "max_population_frequency": 0.02})
+        envelope = result["evidence_envelope"]
+        self.assertEqual([r["variant"]["pos"] for r in result[key]], [103, 104])
+        self.assertEqual(envelope["observations"][key + "_count"], 26)
+        self.assertEqual(envelope["observations"]["listed_" + key + "_count"], 2)
+        self.assertEqual(envelope["observations"][key + "_beyond_limit"], 24)
+        actions = {a["action"]: a for a in envelope["next_actions"]}
+        self.assertEqual(actions["list_remaining_candidates"]["params"]["limit"], 3)
+        action = actions["list_remaining_" + key]
+        self.assertEqual(action["params"]["min_depth"], 28)
+        self.assertEqual(action["params"]["max_population_frequency"], 0.02)
+        expanded = call_operation("genomi.invoke", {"tool": action["operation"], "params": action["params"]})
+        self.assertEqual([row["variant"]["pos"] for row in expanded[key]], list(range(103, 129)))
+        self.assertEqual(expanded[key][-1]["genotype"]["call_confidence"], "confident")
+        self.assertEqual(expanded["evidence_envelope"]["observations"][key + "_beyond_limit"], 0)
+        self.assertEqual(expanded[key], call_operation(TRIAGE, {**action["params"], "limit": 1000})[key])
+
     def test_triage_uses_one_eligible_record_including_its_conflict_details(self):
         self._parse("sample.vcf", _vcf(
             "1 100 . A G . PASS . GT:DP:GQ 0/1:25:80",
