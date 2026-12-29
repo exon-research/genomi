@@ -74,6 +74,25 @@ def _probe(source_path: Path, member_name: str | None) -> _Probe:
     return _Probe(head=head, lines=head.decode("utf-8-sig", "replace").splitlines(), filenames=names)
 
 
+def _classify_payload(probe: _Probe) -> SourceDetection | None:
+    if probe.head.startswith(_BAM_MAGIC):
+        return SourceDetection(source_format="bam", source_kind="alignment_reads")
+    if probe.head.startswith(_CRAM_MAGIC):
+        return SourceDetection(source_format="cram", source_kind="alignment_reads")
+    return _classify_vcf(probe) or _classify_fastq(probe) or _classify_consumer_array(probe)
+
+
+def _archive_pair(source_path: Path, payloads: list[str]) -> SourceDetection:
+    if len(payloads) == 2:
+        for name in payloads:
+            mate = paired_fastq_r2_name(name)
+            if not mate or str(Path(name).with_name(mate)) not in payloads:
+                continue
+            if all(_classify_fastq(_probe(source_path, read)) for read in payloads):
+                return SourceDetection(source_format="fastq", source_kind="paired_reads_input", member_name=name)
+    raise ValueError("ambiguous_genome_archive")
+
+
 def detect_source(source: str | Path) -> SourceDetection:
     """Detect the genome source format from its content.
 
@@ -90,28 +109,15 @@ def detect_source(source: str | Path) -> SourceDetection:
         return genome_bundle
     payloads = archive_payloads(members)
     if len(payloads) > 1:
-        if len(payloads) == 2:
-            for name in payloads:
-                mate = paired_fastq_r2_name(name)
-                if mate and str(Path(name).with_name(mate)) in payloads:
-                    if all(_classify_fastq(_probe(source_path, read)) for read in payloads):
-                        return SourceDetection(source_format="fastq", source_kind="paired_reads_input", member_name=name)
-        raise ValueError("ambiguous_genome_archive")
+        return _archive_pair(source_path, payloads)
     member_name = payloads[0] if payloads else None
     probe = _probe(source_path, member_name)
-
-    if probe.head.startswith(_BAM_MAGIC):
-        return SourceDetection(source_format="bam", source_kind="alignment_reads", member_name=member_name)
-    if probe.head.startswith(_CRAM_MAGIC):
-        return SourceDetection(source_format="cram", source_kind="alignment_reads", member_name=member_name)
-
-    for classifier in (_classify_vcf, _classify_fastq, _classify_consumer_array):
-        detection = classifier(probe)
-        if detection is not None:
-            if detection.source_format == "fastq" and member_name is not None:
-                missing = "R1" if paired_fastq_r1_name(member_name) else "R2"
-                raise ValueError(f"FASTQ archive must contain the paired {missing} member.")
-            return replace(detection, member_name=member_name)
+    detection = _classify_payload(probe)
+    if detection is not None:
+        if detection.source_format == "fastq" and member_name is not None:
+            missing = "R1" if paired_fastq_r1_name(member_name) else "R2"
+            raise ValueError(f"FASTQ archive must contain the paired {missing} member.")
+        return replace(detection, member_name=member_name)
 
     if _looks_like_complete_genomics(probe.lines):
         raise ValueError(
@@ -164,13 +170,13 @@ def _detect_genome_bundle(source_path: Path, members: list[str]) -> SourceDetect
     ]
     if not bundles:
         return None
-    if len(bundles) != 1:
+    if len(bundles) != 1 or len(normalized) != len(members):
         raise ValueError("ambiguous_genome_archive")
     prefix = bundles[0]
     for name in archive_payloads(list(normalized)):
-        if not name.startswith(prefix) or re.search(
-            r"\.(?:g?vcf|bam|cram|fastq|fq|csv|txt|tsv)(?:\.(?:gz|bgz|xz|bz2))?$", name, re.I,
-        ):
+        if not name.startswith(prefix):
+            raise ValueError("ambiguous_genome_archive")
+        if not name.endswith(".parquet") and _classify_payload(_probe(source_path, normalized[name])):
             raise ValueError("ambiguous_genome_archive")
     manifest_text = _read_archive_text(source_path, normalized[prefix + "manifest.json"])
     return SourceDetection(

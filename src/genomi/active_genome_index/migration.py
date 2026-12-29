@@ -45,7 +45,7 @@ def _plan(agi, state, target_version):
         raise MigrationBlocked("incomplete_agi_build")
     if meta.get("max_records") is not None:
         raise MigrationBlocked("sampled_agi_build", reimport=True)
-    if incomplete_bundle_rows(meta):
+    if incomplete_bundle_rows(agi, meta, state["objects"]):
         raise MigrationBlocked("incomplete_bundle_call_evidence", reimport=True)
     if incomplete_array_rows(meta):
         raise MigrationBlocked("incomplete_array_no_call_evidence", reimport=True)
