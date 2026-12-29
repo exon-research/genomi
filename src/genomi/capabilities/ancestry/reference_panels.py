@@ -234,11 +234,29 @@ def has_loading_scale(manifest: JsonObject, stats: JsonObject) -> bool:
     if not isinstance(gram, list) or not gram:
         return False
     size = int(manifest.get("component_count") or stats.get("component_count") or len(gram))
-    return len(gram) == size and all(
+    if len(gram) != size or not all(
         isinstance(row, list) and len(row) == size
         and all(isinstance(value, (int, float)) and math.isfinite(value) for value in row)
         for row in gram
-    )
+    ):
+        return False
+    import numpy as np
+
+    # A matrix of loading inner products is symmetric positive semidefinite.
+    # A small lift can have exact zero eigenvalues, so allow roundoff on
+    # the scale of the largest entry and the dimension of the eigensystem.
+    matrix = np.asarray(gram, dtype=float)
+    scale = float(np.max(np.abs(matrix)))
+    if not scale:
+        return True
+    matrix /= scale
+    tolerance = 16 * size * np.finfo(float).eps
+    if np.max(np.abs(matrix - matrix.T)) > tolerance:
+        return False
+    try:
+        return bool(np.linalg.eigvalsh((matrix + matrix.T) / 2)[0] >= -tolerance)
+    except np.linalg.LinAlgError:
+        return False
 
 
 def component_values(row: JsonObject) -> list[float]:
