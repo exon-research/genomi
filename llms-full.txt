@@ -166,7 +166,10 @@ test -f "$GENOMI_HOME/genomi/pyproject.toml" && echo installed || echo not-insta
   with code 1 and keeps the full JSON report. Review the runtime and
   dependency steps, host links, library results, public index refresh,
   migration jobs and journal sealing. Resolve the reported failures and
-  rerun the same command. Skip the first-time bootstrap below.
+  rerun the same command. A targeted install can report a skipped PGS
+  index with `reason="optional_library_not_selected"` when that metadata
+  is absent. The requested install can still complete. Skip the first-time
+  bootstrap below.
 - **Not installed** → **first-time install**: follow the steps below to
   bootstrap from source with `scripts/install_for_agents.py`.
 
