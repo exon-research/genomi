@@ -502,6 +502,7 @@ def _ancestry_placement_summary(placement: JsonObject) -> JsonObject:
         "status": placement.get("status"),
         "reference_panel": panel.get("panel_id"),
         "library": panel.get("library"),
+        **({"install_command": sample_qc["install_command"]} if sample_qc.get("install_command") else {}),
         "usable_marker_fraction": sample_qc.get("overlap_fraction"),
         "marker_overlap_quality": sample_qc.get("marker_overlap_quality"),
     }

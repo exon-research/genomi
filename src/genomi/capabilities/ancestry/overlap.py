@@ -19,7 +19,7 @@ def check_sample_overlap(
     panel_root: str | Path | None = None,
 ) -> JsonObject:
     panel_or_missing = _load_panel_or_missing(genome_build, panel_root)
-    if isinstance(panel_or_missing, dict) and panel_or_missing.get("status") == "panel_not_installed":
+    if "status" in panel_or_missing:
         return panel_or_missing
     panel = panel_or_missing
     genotype_context = collect_sample_genotypes(
@@ -54,19 +54,21 @@ def _load_panel_or_missing(
     normalized_build = _normalize_build(genome_build)
     try:
         return reference_panels.load_panel(normalized_build, panel_root)
-    except FileNotFoundError:
-        return _panel_not_installed_payload(
-            genome_build=normalized_build,
-        )
+    except (FileNotFoundError, reference_panels.PanelIntegrityError):
+        invalid = reference_panels.manifest_path(normalized_build, panel_root).exists()
+        return _panel_unavailable_payload(genome_build=normalized_build, invalid=invalid)
 
 
-def _panel_not_installed_payload(*, genome_build: str) -> JsonObject:
+def _panel_unavailable_payload(*, genome_build: str, invalid: bool) -> JsonObject:
     from ...runtime.libraries import manager
 
     library = source_context.panel_library_for_build(genome_build)
-    status = manager.status(library)
+    status = "invalid_reference_panel" if invalid else "panel_not_installed"
+    command = manager.install_command([library])
+    if invalid:
+        command += " --force"
     panel_id = source_context.panel_id_for_build(genome_build)
-    note = (
+    note = "ancestry_panel_integrity_check_failed" if invalid else (
         f"No ancestry panel is installed for the sample's {genome_build} build. "
         f"Install {library} to enable reference-panel projection for this sample."
     )
@@ -76,16 +78,16 @@ def _panel_not_installed_payload(*, genome_build: str) -> JsonObject:
         "usable_marker_count": 0,
         "missing_marker_count": 0,
         "overlap_fraction": 0.0,
-        "overlap_status": "panel_not_installed",
+        "overlap_status": status,
         "projection_allowed": False,
         "marker_overlap_quality": "unavailable",
         "required_library": library,
         "required_panel_id": panel_id,
-        "install_command": status["install_command"],
+        "install_command": command,
         "note": note,
     }
     result = {
-        "status": "panel_not_installed",
+        "status": status,
         "personal_context": {"uses_personal_dna": True},
         "reference_panel": {
             "panel_id": panel_id,
@@ -105,7 +107,7 @@ def _panel_not_installed_payload(*, genome_build: str) -> JsonObject:
             {
                 "action": "install_library",
                 "library": library,
-                "install_command": status["install_command"],
+                "install_command": command,
                 "reason": note,
             }
         ],

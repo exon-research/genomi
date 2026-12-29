@@ -21,9 +21,9 @@ def project_sample_pca(
     nearest_reference_count: int = 10,
 ) -> JsonObject:
     panel_or_missing = overlap._load_panel_or_missing(genome_build, panel_root)
-    if isinstance(panel_or_missing, dict) and panel_or_missing.get("status") == "panel_not_installed":
+    if "status" in panel_or_missing:
         result = {
-            "status": "panel_not_installed",
+            "status": panel_or_missing["status"],
             "personal_context": {"uses_personal_dna": True},
             "reference_panel": panel_or_missing["reference_panel"],
             "sample_qc": panel_or_missing["sample_qc"],
@@ -115,9 +115,9 @@ def place_sample_among_reference(
     """
 
     panel_or_missing = overlap._load_panel_or_missing(genome_build, panel_root)
-    if isinstance(panel_or_missing, dict) and panel_or_missing.get("status") == "panel_not_installed":
+    if "status" in panel_or_missing:
         return {
-            "status": "panel_not_installed",
+            "status": panel_or_missing["status"],
             "reference_panel": panel_or_missing["reference_panel"],
             "sample_qc": panel_or_missing["sample_qc"],
         }

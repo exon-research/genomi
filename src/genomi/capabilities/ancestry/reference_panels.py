@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import math
-from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +11,7 @@ from ...runtime.paths import ancestry_reference_panel_dir
 from . import policy, source_context
 
 JsonObject = dict[str, Any]
+AUTOSOMES = frozenset(str(number) for number in range(1, 23))
 PANEL_ID = source_context.PANEL_ID
 PANEL_LIBRARY = source_context.PANEL_LIBRARY
 PANEL_TITLE = source_context.PANEL_TITLE
@@ -144,28 +145,20 @@ def require_panel_installed(
 def load_panel(
     genome_build: str = "GRCh38", root: str | Path | None = None
 ) -> JsonObject:
-    require_panel_installed(genome_build, root)
-    paths = panel_paths(genome_build, root)
-    manifest = _read_json(paths["manifest"])
-    stats = _read_json(paths["panel_stats"])
-    markers = _read_marker_rows(paths["markers"])
-    loadings = _read_loading_rows(paths["pca_loadings"])
-    samples = _read_tsv(paths["samples"])
-    reference_scores = _read_reference_score_rows(paths["reference_scores"])
-    marker_ids = [str(marker["marker_id"]) for marker in markers]
-    missing_loading_ids = [marker_id for marker_id in marker_ids if marker_id not in loadings]
-    if missing_loading_ids:
-        raise ValueError(f"panel loadings missing marker IDs: {missing_loading_ids[:3]}")
+    tables = read_panel_tables(genome_build, root)
+    for marker in tables.markers.values():
+        marker["mean"] = float(marker["mean"])
+        marker["scale"] = float(marker["scale"])
     return {
-        "manifest": manifest,
-        "stats": stats,
-        "markers": markers,
-        "marker_ids": marker_ids,
-        "loadings": [loadings[marker_id] for marker_id in marker_ids],
-        "samples": samples,
-        "reference_scores": reference_scores,
-        "component_names": _component_names(reference_scores, loadings),
-        "paths": {key: str(value) for key, value in paths.items()},
+        "manifest": tables.manifest,
+        "stats": tables.stats,
+        "markers": list(tables.markers.values()),
+        "marker_ids": list(tables.markers),
+        "loadings": [tables.loadings[key] for key in tables.markers],
+        "samples": list(tables.samples.values()),
+        "reference_scores": [tables.scores[key] for key in tables.samples],
+        "component_names": tables.components,
+        "paths": {key: str(value) for key, value in panel_paths(genome_build, root).items()},
     }
 
 
@@ -192,38 +185,101 @@ def _read_json(path: Path) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
-def _read_tsv(path: Path) -> list[JsonObject]:
+@dataclass
+class PanelTables:
+    manifest: JsonObject
+    stats: JsonObject
+    markers: dict[str, JsonObject]
+    loadings: dict[str, list[float]]
+    samples: dict[str, JsonObject]
+    scores: dict[str, JsonObject]
+    components: list[str]
+
+
+class PanelIntegrityError(ValueError):
+    """The installed tables cannot be joined into a consistent PCA panel."""
+
+
+def _table(path: Path, key: str) -> tuple[list[str], dict[str, JsonObject]]:
+    rows: dict[str, JsonObject] = {}
     with path.open("r", encoding="utf-8", newline="") as handle:
-        return [dict(row) for row in csv.DictReader(handle, delimiter="\t")]
+        reader = csv.DictReader(handle, delimiter="\t")
+        columns = reader.fieldnames or []
+        if key not in columns or len(set(columns)) != len(columns):
+            raise ValueError(f"missing key or repeated column in {path.name}")
+        for row in reader:
+            if None in row or None in row.values() or row[key].strip() in {"", "."}:
+                raise ValueError(f"invalid row in {path.name}")
+            if row[key] in rows:
+                raise ValueError(f"duplicate {key.replace('_id', ' ID')} in {path.name}: {row[key]}")
+            rows[row[key]] = row
+    return columns, rows
 
 
-class DuplicateMarkerError(ValueError):
-    """A marker ID cannot be used to join this panel's tables uniquely."""
+def _components(columns: list[str]) -> list[str]:
+    names = {name for name in columns if name.startswith("PC")}
+    ordered = [f"PC{i + 1}" for i in range(len(names))]
+    if not names or names != set(ordered):
+        raise ValueError("invalid ancestry panel component names")
+    return ordered
 
 
-def unique_marker_rows(rows: Iterable[JsonObject], path: Path) -> Iterator[JsonObject]:
-    seen: set[str] = set()
-    for row in rows:
-        marker_id = row["marker_id"]
-        if marker_id in seen:
-            raise DuplicateMarkerError(f"duplicate marker ID in {path.name}: {marker_id}")
-        seen.add(marker_id)
-        yield row
+def _values(row: JsonObject, components: list[str]) -> list[float]:
+    values = [float(row[name]) for name in components]
+    if not all(map(math.isfinite, values)):
+        raise ValueError("nonfinite ancestry panel component")
+    return values
 
 
-def marker_table_rows(path: Path) -> Iterator[JsonObject]:
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        yield from unique_marker_rows(csv.DictReader(handle, delimiter="\t"), path)
+def read_panel_tables(genome_build: str, root: str | Path | None = None) -> PanelTables:
+    """Validate the same labelled joins before projection, lifting and cache reuse."""
+    require_panel_installed(genome_build, root)
+    try:
+        return _read_panel_tables(policy.normalize_build(genome_build), root)
+    except (ValueError, KeyError, TypeError, OverflowError, csv.Error) as exc:
+        raise PanelIntegrityError(str(exc)) from exc
 
 
-def _read_marker_rows(path: Path) -> list[JsonObject]:
-    markers = []
-    for marker in marker_table_rows(path):
+def _read_panel_tables(genome_build: str, root: str | Path | None) -> PanelTables:
+    paths = panel_paths(genome_build, root)
+    manifest = _read_json(paths["manifest"])
+    stats = _read_json(paths["panel_stats"])
+    _, markers = _table(paths["markers"], "marker_id")
+    for marker in markers.values():
         marker["pos"] = int(marker["pos"])
-        marker["mean"] = float(marker["mean"])
-        marker["scale"] = float(marker["scale"])
-        markers.append(marker)
-    return markers
+        if marker["chrom"].removeprefix("chr") not in AUTOSOMES or marker["pos"] < 1:
+            raise ValueError("invalid autosomal panel position")
+        if not math.isfinite(float(marker["mean"])) or not 0 < float(marker["scale"]) < math.inf:
+            raise ValueError("invalid ancestry marker mean or scale")
+    columns, weights = _table(paths["pca_loadings"], "marker_id")
+    components = _components(columns)
+    missing = markers.keys() - weights.keys()
+    if missing:
+        raise ValueError(f"panel loadings missing marker IDs: {sorted(missing)[:3]}")
+    if weights.keys() != markers.keys():
+        raise ValueError("panel loadings include unknown marker IDs")
+    _, samples = _table(paths["samples"], "sample_id")
+    columns, scores = _table(paths["reference_scores"], "sample_id")
+    if not samples or samples.keys() != scores.keys() or _components(columns) != components:
+        raise ValueError("inconsistent ancestry sample IDs or score components")
+    for key, row in scores.items():
+        if any(row.get(label) != samples[key].get(label) for label in ("population", "superpopulation")):
+            raise ValueError("inconsistent reference population labels")
+        row["scores"] = _values(row, components)
+    for counts in (manifest, stats):
+        if counts.get("genome_build", genome_build) != genome_build:
+            raise ValueError("ancestry panel build mismatch")
+        for key, expected in (
+            ("marker_count", len(markers)), ("lifted_marker_count", len(markers)),
+            ("sample_count", len(samples)), ("component_count", len(components)),
+        ):
+            if counts.get(key, expected) != expected:
+                raise ValueError(f"ancestry panel {key} does not match the tables")
+    dropped = manifest.get("dropped_marker_count", 0)
+    if not isinstance(dropped, int) or dropped < 0 or stats.get("dropped_marker_count", 0) != dropped:
+        raise ValueError("inconsistent ancestry panel dropped marker count")
+    loadings = {key: _values(row, components) for key, row in weights.items()}
+    return PanelTables(manifest, stats, markers, loadings, samples, scores, components)
 
 
 def has_loading_scale(manifest: JsonObject, stats: JsonObject) -> bool:
@@ -257,34 +313,3 @@ def has_loading_scale(manifest: JsonObject, stats: JsonObject) -> bool:
         return bool(np.linalg.eigvalsh((matrix + matrix.T) / 2)[0] >= -tolerance)
     except np.linalg.LinAlgError:
         return False
-
-
-def component_values(row: JsonObject) -> list[float]:
-    return [float(value) for key, value in row.items() if key.startswith("PC")]
-
-
-def _read_loading_rows(path: Path) -> dict[str, list[float]]:
-    output: dict[str, list[float]] = {}
-    for row in marker_table_rows(path):
-        marker_id = row["marker_id"]
-        output[marker_id] = component_values(row)
-    return output
-
-
-def _read_reference_score_rows(path: Path) -> list[JsonObject]:
-    rows = _read_tsv(path)
-    output = []
-    for row in rows:
-        payload = dict(row)
-        payload["scores"] = component_values(row)
-        output.append(payload)
-    return output
-
-
-def _component_names(reference_scores: list[JsonObject], loadings: dict[str, list[float]]) -> list[str]:
-    if reference_scores:
-        return [key for key in reference_scores[0] if key.startswith("PC")]
-    if loadings:
-        first = next(iter(loadings.values()))
-        return [f"PC{index + 1}" for index in range(len(first))]
-    return []
