@@ -61,6 +61,27 @@ class RegionFeatures(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(filtered["coverage"]["below_threshold_feature_count"], 1)
         self.assertEqual(filtered["classification"]["dominant_feature_class"], "unclassified")
 
+    def test_display_limit_and_minimum_overlap_are_independent(self):
+        self.gtf.write_text(gtf_row() + gtf_row("exon"))
+        self.bed.write_text("chr1\t199\t205\tE3\n")
+        result = self.query(
+            "1:200-205", gencode_gtf=str(self.gtf), encode_ccre_bed=str(self.bed), limit=1, min_overlap_bp=2,
+        )
+        self.assertEqual(result["coverage"]["below_threshold_feature_count"], 2)
+        self.assertEqual([r["overlap_bp"] for r in result["features"]], [6])
+        self.assertEqual(result["classification"]["dominant_feature_class"], "candidate_cis_regulatory_element")
+        self.assertEqual(result["classification"]["distance_to_nearest_TSS"], 0)
+
+    def test_invalid_intervals_and_empty_partial_search_have_no_evidence(self):
+        self.gtf.write_text("not readable as GTF\n")
+        self.bed.write_text("chr1\t105\t106\tE1\n")
+        result = self.query(gencode_gtf=str(self.gtf), encode_ccre_bed=str(self.bed))
+        self.assertEqual(result["coverage_state"], "source_unavailable")
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+        outside = self.query("1:248956423", encode_ccre_bed=str(self.bed))
+        self.assertEqual(outside["coverage_state"], "out_of_scope_for_input")
+        self.assertEqual(outside["evidence_envelope"]["finding_state"], "not_assessed")
+
     def test_unreadable_or_invalid_tracks_cannot_support_a_clean_search(self):
         for field, text in [
             ("gencode_gtf", "not a GTF\n"),
@@ -68,9 +89,13 @@ class RegionFeatures(McpTrajectoryMixin, GenomiRuntimeTestCase):
             ("gencode_gtf", gtf_row() + "damaged row\n"),
             ("gencode_gtf", gtf_row().replace("100\t200", "200\t100")),
             ("gencode_gtf", "##assembly=GRCh37\n" + gtf_row()),
+            ("gencode_gtf", "##description: annotation of the human genome (GRCh37)\n" + gtf_row()),
+            ("gencode_gtf", gtf_row().replace("100\t200", "100\t248956423")),
             ("encode_ccre_bed", ""),
             ("encode_ccre_bed", "chr1\t-1\t8\n"),
             ("encode_ccre_bed", "chr1\t1a\t2\n"),
+            ("encode_ccre_bed", ".\t1\t2\n"),
+            ("encode_ccre_bed", "chr1\t1\t1\n"),
             ("encode_ccre_bed", "track db=hg19\nchr1\t100\t110\n"),
         ]:
             with self.subTest(text=text):
