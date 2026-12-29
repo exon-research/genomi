@@ -213,6 +213,14 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
             with self.subTest(text=text):
                 self.assertIn(self.panel(text, error=True)["error"], {"needs_input", "out_of_scope_for_input"})
 
+    def test_malformed_sample_alt_cannot_supply_an_exact_link(self):
+        sample = vcf(self.genomi_home / "bad.vcf", "1 100 . A G,? . PASS . GT 0/1")
+        self.tool("genomi.parse_source", source=sample["path"], genome_build="GRCh38", auto_reference_fasta=False)
+        _, rows = self.panel("chrom\tpos\n1\t100\n")
+        self.assertEqual(rows[0]["records"][0]["alts"], ["G", "?"])
+        result = self.panel("chrom\tpos\tref\talt\n1\t100\tA\tG\n", error=True)
+        self.assertEqual(result["error"], "needs_input")
+
     def test_reject_malformed_event_spans_for_both_sides_of_the_join(self):
         for info in ("END=115;END=100", "END=100,101", "END=oops", "END=95", "SVLEN=-abc"):
             with self.subTest(info=info):
