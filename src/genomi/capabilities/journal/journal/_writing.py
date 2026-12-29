@@ -22,7 +22,7 @@ from ._links import (
     _normalize_link,
 )
 from ._origin import identifies_genomi_result
-from ._snapshots import record_genome_snapshot
+from ._snapshots import clinvar_reviewer, record_genome_snapshot
 from ._standing import (
     changes_from_superseded,
     cited_entry_terms,
@@ -238,12 +238,17 @@ def append_entry(
             changes = changes_from_superseded(
                 connection, entry_id, superseded_entry_id, current_agi_snapshots=current
             )
-        if (normalized_status == "supported" and current.clinvar_review
-                and any(link.get("clinvar_digest") for link in normalized_links) and current.clinvar_review(entry_id)):
-            raise JournalError(
-                "supported_claim_without_genomi_evidence_or_citation",
-                "Repeat the lookup against the current ClinVar library before relying on it.",
+        if normalized_status == "supported" and any(link.get("clinvar_digest") for link in normalized_links):
+            # Under a limited approval only the new entry may be checked here.
+            # _insert_link verified each receipt against the current read targets.
+            review = current.clinvar_review or clinvar_reviewer(
+                connection, _approved_genome(), selected_scope, notebook["scope_id"],
             )
+            if review(entry_id):
+                raise JournalError(
+                    "supported_claim_without_genomi_evidence_or_citation",
+                    "Repeat the lookup against the current ClinVar library before relying on it.",
+                )
         if key:
             record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
         entry = _hydrate_entry(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cache
 import sqlite3
 
@@ -108,13 +108,12 @@ class JournalSnapshots:
         return bool(row and row[0] not in CLAIM_LIKE_ENTRY_TYPES and not row[1])
 
 
-def with_clinvar_review(
+def clinvar_reviewer(
     connection: sqlite3.Connection,
-    snapshots: JournalSnapshots,
     genome: JsonObject,
     scope: str,
     scope_id: str,
-) -> JournalSnapshots:
+) -> Callable[[str], str | None]:
     """Recheck only the entries read or cited, once per operation, with the same local release."""
     from ...variant.variant_lookup.clinvar_revision import ClinVarRecheck
     from ._values import _json_loads
@@ -138,7 +137,7 @@ def with_clinvar_review(
             reason = result or reason
         return reason
 
-    return replace(snapshots, clinvar_review=review)
+    return review
 
 
 def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> JournalSnapshots:

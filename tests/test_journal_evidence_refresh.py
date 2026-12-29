@@ -143,6 +143,33 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
         self.assertEqual(updated["entry"]["version"], 2)
         self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
 
+    def test_a_restricted_lookup_must_still_be_current_when_attached_as_support(self):
+        from genomi.runtime.libraries import manager
+
+        def add_rsid(source, timestamp):
+            release = source.read_text(encoding="utf-8").replace("ALLELEID=9501000;", "RS=900001000;ALLELEID=9501000;")
+            self.install_clinvar_release(release, retrieved_at=timestamp)
+
+        add_rsid(fx.EARLIER_RELEASE, fx.EARLIER_RETRIEVED_AT)
+        invoke(fx.RECORD)
+        self.save(STEADY)
+        query = {"rsid": "rs900001000"}
+        call("active_genome_index.approve_access", approved_by_user=True, agi_id=self.agi["agi_id"],
+             read_targets={"rsids": [query["rsid"]]})
+        first = invoke("variant.resolve", **query)
+        self.assertEqual(first["sample_context"]["count"], 1)
+        self.assertEqual(first["public_context"]["clinvar_by_rsid"][0]["clinvar_id"], "9001000")
+        add_rsid(fx.LATER_RELEASE, fx.LATER_RETRIEVED_AT)
+        manager.materialize_clinvar_index("GRCh38")
+        params = dict(scope="genome", entry_type="decision", decision_status="supported",
+                      content="Review the selected record.",
+                      evidence_links=[{"operation": "variant.resolve", "params": query}])
+        refused = call("journal.append_entry", **params, rejected=True)
+        self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+        self.assertEqual(call("journal.summarize", scope="genome")["entry_count"], 2)
+        invoke("variant.resolve", **query)
+        self.assertEqual(call("journal.append_entry", **params)["entry"]["decision_status"], "supported")
+
     def test_restricted_approval_cannot_turn_hidden_lookups_into_new_support(self):
         invoke(fx.RECORD)
         observation, decision = self.save(CHANGED)
