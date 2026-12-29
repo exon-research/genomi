@@ -216,3 +216,58 @@ def test_manifest_coordinates_cannot_be_relabelled_on_import_or_reuse(tmp_path, 
             _parse(source, genome_build="GRCh37", force=force)
         assert (caught.value.details.get("reason") or str(caught.value)) == "genome_build_mismatch"
     assert context.active_agi_record()["agi_snapshot_id"] == selected["agi_snapshot_id"]
+
+
+def _check_overlaps():
+    reader = open_agi(need=ActiveGenomeIndexNeed.REFERENCE, action="verify independent observations")
+    active = context.active_accessible_agi_record()
+    assert reader.verify_integrity(active["agi_member_digests"])["integrity"] == "verified"
+    sites = [200, 300, 400]
+    doses = reader.dosage_for_variants([
+        dict(variant_index=i, chrom="1", pos=pos, effect_allele="G", other_allele="A", effect_weight=1)
+        for i, pos in enumerate(sites)
+    ])
+    for pos, dose, count in zip(sites, doses, [2, None, 1], strict=True):
+        support = call_operation("active_genome_index.classify_genotype_support", {
+            "chrom": "1", "pos": pos, "ref": "A", "alt": "G",
+        })
+        if count is None:
+            assert support["support_status"] == "no_call"
+            assert (dose["status"], dose["reason"]) == ("missing", "no_call")
+            continue
+        assert support["support_status"] == "supported"
+        assert support["sample_observation"]["alt_allele_count"] == count
+        assert (dose["status"], dose["effect_allele_dosage"]) == ("matched", count)
+        evidence = reader.multi_evidence("1", pos, pos)["supplemental_calls"]
+        withheld, = [r for r in evidence if r["filter"] == "UnverifiedGenomeCall"]
+        assert withheld["genotype"] == "./."
+        assert "origin=imputed" in withheld["info"]
+
+
+@pytest.mark.parametrize("base_kind", [None, "vcf", "bundle", "group"])
+def test_withheld_imputation_does_not_mask_direct_evidence_on_append_or_restore(tmp_path, monkeypatch, base_kind):
+    bundle = _bundle(tmp_path)
+    calls = vcf("observed.vcf", "1 200 rs200 A G . PASS . GT:DP:GQ 1/1:40:50",
+                "1 400 rs400 A G . PASS . GT:DP:GQ 0/1:40:50")
+    member = {"path": str(bundle)}
+    if base_kind is None:
+        run = _parse(group(calls, member))
+    else:
+        source = {"vcf": calls["path"], "bundle": str(bundle), "group": _source(bundle, True)}[base_kind]
+        base = _parse(source)
+        run = _parse(dict(group(member if base_kind == "vcf" else calls), base_agi_snapshot_id=base["agi_snapshot_id"]))
+        assert compute_agi_artifact_sha256(Path(base["agi_path"])) == base["agi_artifact_sha256"]
+    _check_overlaps()
+    saved = _export(run)
+    bundle.rename(tmp_path / "offline")
+    Path(calls["path"]).unlink()
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "replacement"))
+    _restore(saved)
+    _check_overlaps()
+
+
+def test_real_conflicting_observation_still_prevents_direct_support(tmp_path):
+    calls = vcf("observed.vcf", "1 100 rs100 A G . PASS . GT:DP:GQ 0/1:40:50")
+    with pytest.raises(OperationError) as caught:
+        _parse(group(calls, {"path": str(_bundle(tmp_path))}))
+    assert caught.value.details["reason"] == "sample_fingerprint_mismatch"
