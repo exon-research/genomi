@@ -123,3 +123,44 @@ def test_fast_worker_finishes_before_parent_records_pid():
         response = jobs.start_operation_job(OPERATION, {})
     assert (response["status"], response["result"]) == ("completed", {"count": 42})
     assert jobs.wait_for_job(response["job_id"], timeout_seconds=0)["result"] == response["result"]
+
+
+@pytest.mark.skipif(jobs.fcntl is None, reason="Needs POSIX process signals and file locking")
+def test_worker_stops_when_signalled_as_it_takes_the_job_lock():
+    import subprocess
+    import sys
+    import textwrap
+
+    from genomi.runtime.job_state import read_record
+
+    path = jobs.jobs_dir() / "signalled.json"
+    jobs.write_job(path, {
+        "job_id": "signalled", "operation": OPERATION, "params": {}, "status": "queued",
+        "params_digest": jobs.operation_params_digest(OPERATION, {}), "created_at": jobs.utc_now(),
+    })
+    program = textwrap.dedent("""
+        import fcntl
+        import signal
+        import sys
+        from unittest.mock import patch
+        from genomi.runtime import job_worker
+
+        original = fcntl.flock
+        signalled = False
+
+        def interrupt(handle, flags):
+            global signalled
+            original(handle, flags)
+            if not signalled and flags == fcntl.LOCK_EX:
+                signalled = True
+                signal.alarm(5)
+                signal.raise_signal(signal.SIGTERM)
+
+        with patch.object(fcntl, "flock", interrupt):
+            sys.exit(job_worker.main(["--job", sys.argv[1]]))
+    """)
+    child = subprocess.run([sys.executable, "-c", program, str(path)], timeout=60)
+    assert child.returncode == 1
+    stored = read_record(path)
+    assert stored["status"] == "failed"
+    assert stored["error"]["code"] == "background_job_signal"
