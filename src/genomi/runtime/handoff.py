@@ -12,8 +12,8 @@ STAGE_CONTRACTS: dict[str, dict[str, str]] = {
     },
     "research": {
         "name": "LLM-guided research based on user intent",
-        "section": "Continue from evidence",
-        "anchor": "#continue-from-evidence",
+        "section": "Continuing an investigation",
+        "anchor": "#continuing-an-investigation",
     },
     "complete": {
         "name": "Workflow complete",
