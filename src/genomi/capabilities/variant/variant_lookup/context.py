@@ -147,7 +147,6 @@ def _support_context(
     *,
     runs: list[tuple[JsonObject, str]],
     genome_build: str,
-    limit: int,
     warnings: list[str],
     opened_agi_readers: dict[str, ActiveGenomeIndexReader] | None = None,
     include_phase: bool = False,
@@ -193,8 +192,10 @@ def _support_context(
                     row["retained_assessment"] = assessment
                 genotype_support.append(row)
     return {
+        # The record limit applies within each lookup. Each allele and
+        # approved genome has a single support decision of its own.
         "genotype_support": _dedupe_records(
-            genotype_support[:limit],
+            genotype_support,
             ("agi_id", "chrom", "pos", "ref", "alt", "genome_build", "support_status"),
         ),
     }
