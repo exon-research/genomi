@@ -47,7 +47,9 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
         self.assertEqual(by_name["genomi.install"].tool_definition()["inputSchema"].get("required", []), [])
 
     def test_install_persists_response_profile_without_context_disclosure(self) -> None:
-        result = call_operation("genomi.install", {"response_profile": "expert"})
+        with mock.patch("genomi.operations.registry.handlers_admin._refresh_public_retrieval_indexes",
+                        return_value=([{"status": "completed"}], [])):
+            result = call_operation("genomi.install", {"response_profile": "expert"})
 
         self.assertEqual(result["status"], "completed")
         self.assertEqual(result["install"]["status"], "completed")
@@ -56,6 +58,52 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
         # The operation always attempts the runtime pull; here the runtime is
         # not a git checkout (base test default), so it reports "unmanaged".
         self.assertEqual(result["runtime_update"]["status"], "unmanaged")
+
+    def test_overall_status_tracks_required_steps_independently(self) -> None:
+        from genomi.operations.registry import handlers_admin as admin
+
+        refreshed = ([{"status": "completed"}], [])
+        unavailable = [{"status": "source_unavailable"}]
+        complete = {"status": "completed"}
+        for runtime, links, indexes, expected in [
+            (complete, complete, refreshed, "completed"),
+            ({"status": "unmanaged"}, {"status": "skipped", "reason": "skill_assets_unavailable"}, refreshed, "completed"),
+            ({"status": "skipped", "reason": "disabled"}, complete, refreshed, "completed"),
+            ({"status": "skipped", "reason": "uncommitted_changes"}, complete, refreshed, "partial"),
+            ({**complete, "dependency_sync": {"status": "skipped"}}, complete, refreshed, "completed"),
+            ({**complete, "dependency_sync": {"status": "action_required"}}, complete, refreshed, "partial"),
+            (complete, {"status": "partial"}, refreshed, "partial"),
+            (complete, complete, ([], unavailable), "partial"),
+            (complete, complete, (refreshed[0], unavailable), "partial"),
+            (complete, complete, ([], []), "partial"),
+        ]:
+            with (
+                self.subTest(runtime=runtime, links=links, indexes=indexes),
+                mock.patch.object(admin, "_runtime_update_step", return_value=runtime),
+                mock.patch.object(admin, "_reconcile_host_skill_links_step", return_value=links),
+                mock.patch.object(admin, "_refresh_public_retrieval_indexes", return_value=indexes),
+            ):
+                result = call_operation("genomi.install", {"libraries": "gnomad"})
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(result["install"]["status"], "completed")
+                self.assertEqual(result["reindex"]["errors"], indexes[1])
+
+    def test_command_reports_partial_install_to_the_calling_shell(self) -> None:
+        import io
+        import json
+
+        from genomi.interfaces.cli import main
+
+        with (
+            mock.patch("genomi.operations.registry.handlers_admin._refresh_public_retrieval_indexes",
+                       return_value=([], [{"status": "source_unavailable"}])),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            code = main(["install", "--libraries", "gnomad"])
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["status"], "partial")
+        self.assertEqual(payload["reindex"]["status"], "not_refreshed")
 
     def test_library_inventory_points_to_genomi_install_command(self) -> None:
         result = call_operation("genomi.install", {})
@@ -132,6 +180,22 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
 
 
 class InstallLibraryStepTests(unittest.TestCase):
+    def test_unavailable_and_incomplete_multifile_libraries_are_partial(self) -> None:
+        from genomi.operations.registry import handlers_admin as admin
+
+        for item, status in [
+            ({"status": "source_unavailable"}, "partial"),
+            ({"status": "invalid_install"}, "partial"),
+            ({"status": "skipped", "reason": "online source"}, "completed"),
+            ({"status": "not_applicable"}, "completed"),
+            ({"status": "up_to_date", "files": [
+                {"status": "up_to_date"}, {"status": "cached", "source_status": {"reachable": False}},
+            ]}, "partial"),
+        ]:
+            with self.subTest(item=item), mock.patch.object(admin.library_manager, "refresh", return_value=item):
+                result = admin._install_libraries_step(["fixture"], {})
+                self.assertEqual(result["status"], status)
+
     def test_library_failures_do_not_prevent_later_libraries(self) -> None:
         from genomi.operations.registry import handlers_admin
 
@@ -279,7 +343,8 @@ class GenomiRuntimeDependencySyncTests(GenomiRuntimeTestCase):
                 "genomi.install", {}
             )
 
-        self.assertEqual(result["status"], "completed")  # install did not abort
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["install"]["status"], "completed")
         sync = result["runtime_update"]["dependency_sync"]
         self.assertEqual(sync["status"], "action_required")
         self.assertIn("pip install -e", sync["hint"])
