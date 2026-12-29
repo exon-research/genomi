@@ -95,9 +95,9 @@ class PanelBuildRootTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             # The second marker also has a lower-scored alignment to chrX.
             path.write_bytes(gzip.compress(
-                b"chain 10 chr19 60000000 + 44908000 44909000 chr19 60000000 + 45411257 45412257 1\n1000\n\n"
-                b"chain 5 chr19 60000000 + 44908821 44908822 chrX 60000000 + 1 2 2\n1\n\n"
-                b"chain 10 chr11 140000000 + 66560623 66560624 chr11 140000000 - 1 2 3\n1\n\n"
+                b"chain 10 chr19 58617616 + 44908000 44909000 chr19 59128983 + 45411257 45412257 1\n1000\n\n"
+                b"chain 5 chr19 58617616 + 44908821 44908822 chrX 155270560 + 1 2 2\n1\n\n"
+                b"chain 10 chr11 135086622 + 66560623 66560624 chr11 135006516 - 1 2 3\n1\n\n"
             ))
             result = panel_build.build_grch37_panel_from_grch38(root=root)
             self.assertEqual(result["dropped_reasons"], {"unmapped": 1, "strand_flipped": 1})
@@ -200,6 +200,14 @@ class PanelBuildTests(unittest.TestCase):
             self.assertEqual(summary["marker_count"], 1)
             self.assertEqual(summary["dropped_marker_count"], 2)
             self.assertEqual(summary["dropped_reasons"], {"target_marker_collision": 2})
+
+    def test_a_retained_marker_requires_a_loading_before_publishing_the_panel(self) -> None:
+        path = self.grch38_dir / "pca_loadings.tsv"
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        path.write_text("".join(lines[:-1]), encoding="utf-8")
+        with self.assertRaisesRegex(panel_build.PanelBuildError, "loadings missing marker IDs"):
+            panel_build.build_grch37_panel_from_grch38(root=self.root)
+        self.assertFalse(reference_panels.panel_installed("GRCh37", root=self.root))
 
     def test_duplicate_source_ids_rejected_before_writing_a_derivative(self) -> None:
         for table in ("markers.tsv", "pca_loadings.tsv"):

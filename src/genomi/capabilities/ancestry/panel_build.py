@@ -215,6 +215,9 @@ def _write_pca_loadings(
         reader = csv.DictReader(handle, delimiter="\t")
         rows = list(reference_panels.unique_marker_rows(reader, source))
         fieldnames = reader.fieldnames or ["marker_id"]
+    missing = marker_id_remap.keys() - {row["marker_id"] for row in rows}
+    if missing:
+        raise PanelBuildError(f"panel loadings missing marker IDs: {sorted(missing)[:3]}")
     with target.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, delimiter="\t", fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
