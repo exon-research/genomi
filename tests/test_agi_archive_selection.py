@@ -82,7 +82,10 @@ def test_unique_member_is_named_on_import_and_reuse(tmp_path):
         assert context.active_agi_record()["agi_source_member"] == member
 
 
-@pytest.mark.parametrize("second", ["B.genome", "B.vcf", "A.genome/secondary.dat", "A.genome/README.txt", "B.log", "./A.genome/manifest.json"])
+@pytest.mark.parametrize("second", [
+    "B.genome", "B.vcf", "A.genome/secondary.dat", "A.genome/README.txt", "B.log", "./A.genome/manifest.json",
+    "A.genome/subjects.parquet", "A.genome/__MACOSX/hidden.parquet", "A.genome/variants.parquet/extra.parquet",
+])
 def test_dedicated_bundle_cannot_hide_competing_calls(tmp_path, second):
     path = tmp_path / "bundle.zip"
     with zipfile.ZipFile(path, "w") as archive:

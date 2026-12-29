@@ -84,13 +84,19 @@ def _sidecar_name(name: str) -> bool:
             or path.name in _SIDECAR_NAMES or path.name.endswith(_SIDECAR_SUFFIXES))
 
 
+def _sidecar_head(stream: BinaryIO, limit: int) -> bytes:
+    head = stream.read(4)
+    # Real Parquet partitions do not need a full text preview.
+    return head if head == b"PAR1" else head + stream.read(limit - len(head))
+
+
 def _sidecar_heads(path: Path, names: set[str], limit: int) -> Iterator[tuple[str, bytes]]:
     """Inspect candidate sidecars in one pass even for compressed tar archives."""
     if _looks_like_zip(path):
         with zipfile.ZipFile(path) as archive:
             for name in names:
                 with archive.open(name) as raw, _wrap_member_compression(raw, name) as stream:
-                    yield name, stream.read(limit)
+                    yield name, _sidecar_head(stream, limit)
         return
     with tarfile.open(path) as archive:
         for member in archive:
@@ -99,15 +105,17 @@ def _sidecar_heads(path: Path, names: set[str], limit: int) -> Iterator[tuple[st
                 if raw is None:
                     raise ValueError("unreadable_archive_member")
                 with raw, _wrap_member_compression(raw, member.name) as stream:
-                    yield member.name, stream.read(limit)
+                    yield member.name, _sidecar_head(stream, limit)
 
 
-def archive_payloads(path: Path, names: list[str]) -> list[str]:
+def archive_payloads(path: Path, names: list[str], *, bundle_members: set[str] | None = None) -> list[str]:
     """A sidecar name is a hint. An actual genomic payload always counts."""
     if len(names) != len(set(names)):
         # A lookup by name could otherwise read only the last duplicate.
         raise ValueError("ambiguous_genome_archive")
     sidecars = {name for name in names if _sidecar_name(name)}
+    if bundle_members:
+        sidecars.update(bundle_members)
     if not sidecars:
         return names
     from .source_intake.detection import _PROBE_BYTES, _classify_payload, _content_probe

@@ -186,12 +186,11 @@ def _detect_genome_bundle(source_path: Path, members: list[str]) -> SourceDetect
     if len(bundles) != 1 or len(normalized) != len(members):
         raise ValueError("ambiguous_genome_archive")
     prefix = bundles[0]
-    for raw in archive_payloads(source_path, members):
-        name = _normalized_archive_member_name(raw)
-        if not name.startswith(prefix):
-            raise ValueError("ambiguous_genome_archive")
-        if not name.endswith(".parquet") and _classify_payload(_probe(source_path, normalized[name])):
-            raise ValueError("ambiguous_genome_archive")
+    # A competing callset is ambiguous even if it shares the bundle
+    # directory or has a Parquet suffix. Probe all candidates together.
+    expected = {raw for name, raw in normalized.items() if name.startswith(prefix)}
+    if archive_payloads(source_path, members, bundle_members=expected):
+        raise ValueError("ambiguous_genome_archive")
     manifest_text = _read_archive_text(source_path, normalized[prefix + "manifest.json"])
     return SourceDetection(
         source_format="genome",
