@@ -204,3 +204,15 @@ def test_only_direct_bundle_observations_reach_screening_and_triage(tmp_path, gr
     assert (coverage["assessed_variant_count"], coverage["not_assessed_variant_count"]) == (1, 5)
     triage = call_operation("rare_variants.triage_candidates", {})
     assert [row["variant"]["pos"] for row in triage["candidates"]] == [100]
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_manifest_coordinates_cannot_be_relabelled_on_import_or_reuse(tmp_path, grouped):
+    source = _source(_bundle(tmp_path), grouped)
+    selected = _parse(source, genome_build="hg38")
+    assert selected["genome_build"] == "GRCh38"
+    for force in (False, True):
+        with pytest.raises(OperationError) as caught:
+            _parse(source, genome_build="GRCh37", force=force)
+        assert (caught.value.details.get("reason") or str(caught.value)) == "genome_build_mismatch"
+    assert context.active_agi_record()["agi_snapshot_id"] == selected["agi_snapshot_id"]
