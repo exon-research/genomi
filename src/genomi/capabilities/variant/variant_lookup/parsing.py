@@ -11,15 +11,18 @@ from ....coordinates import is_rsid
 JsonObject = dict[str, Any]
 
 RSID_RE = re.compile(r"\brs[1-9][0-9]*\b", re.IGNORECASE)
-_COORDINATE = r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<pos>[0-9]+(?:,[0-9]{3})*)\b"
+# A comma belongs to a position only inside a group of three digits.
+# Use the same grammar at both ends of an interval and for single loci.
+_POSITION = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
+_CHROM = r"\b(?:chr)?(?P<chrom>[1-9][0-9]?|X|Y|M|MT):"
+_COORDINATE = _CHROM + rf"(?P<pos>{_POSITION})\b"
 _ALTERNATES = r"(?P<alt>[ACGTN]+\b(?:,\s*[ACGTN]+\b)*)"
 EXACT_COLON_RE = re.compile(_COORDINATE + r":(?P<ref>[ACGTN]+):" + _ALTERNATES, re.IGNORECASE)
 EXACT_ARROW_RE = re.compile(_COORDINATE + r"\s+(?P<ref>[ACGTN]+)\s*(?:>|/)\s*" + _ALTERNATES, re.IGNORECASE)
-REGION_RE = re.compile(
-    r"\b(?:chr)?(?P<chrom>[0-9]{1,2}|X|Y|M|MT):(?P<start>[0-9,]+)-(?P<end>[0-9,]+)\b",
-    re.IGNORECASE,
-)
+REGION_RE = re.compile(_CHROM + rf"(?P<start>{_POSITION})-(?P<end>{_POSITION})\b", re.IGNORECASE)
+_REGION_PARAMETER = re.compile(rf"[^\s,:]+:{_POSITION}(?:-{_POSITION})?")
 LOCUS_RE = re.compile(_COORDINATE, re.IGNORECASE)
+_NUMERIC_CONTINUATION = re.compile(r"\s*,(?=,|[0-9]|\s*[0-9]+:)\s*")
 _ALLELE_CONTINUATION = re.compile(
     r"[:/<>\[\]*+-]|,\s*[<*.\[-]|,(?!\s|rs[0-9]|(?:chr)?\w+:)", re.IGNORECASE,
 )
@@ -81,10 +84,15 @@ def _resolve_targets(
         else:
             targets.append(_locus_target(cleaned_chrom, parsed_pos, genome_build, source="parameters"))
 
-    if region:
+    if region is not None:
+        region = region.strip()
         try:
+            if not _REGION_PARAMETER.fullmatch(region):
+                raise ValueError("Invalid region syntax")
             reg_chrom, start, end = parse_region(region)
-        except ValueError:
+        except ValueError as exc:
+            if targets or query or ":" in region:
+                raise UnsupportedSelector("Supply a complete region with ordered coordinates.") from exc
             warnings.append("invalid_region_input:target_not_resolved")
         else:
             targets.append(_region_target(_clean_chrom(reg_chrom), start, end, genome_build, source="parameters"))
@@ -114,14 +122,18 @@ def _coordinate_targets(query: str, genome_build: str) -> list[JsonObject]:
             targets.extend(_allele_targets(chrom, position, exact["ref"], exact["alt"], genome_build, source="query_text"))
             continue
         interval = REGION_RE.match(query, locus.start())
+        stop = (interval or locus).end()
+        comma = _NUMERIC_CONTINUATION.match(query, stop)
+        if comma and not LOCUS_RE.match(query, comma.end()):
+            raise UnsupportedSelector("Use complete coordinates or group digits by thousands.")
+        if _INCOMPLETE_SELECTION.match(query, stop):
+            raise UnsupportedSelector("Supply a complete allele, locus or region.")
         if interval:
             end = int(interval["end"].replace(",", ""))
             if end < position:
                 raise UnsupportedSelector("The region end must be at or after its start.")
             targets.append(_region_target(chrom, position, end, genome_build, source="query_text"))
             continue
-        if _INCOMPLETE_SELECTION.match(query, locus.end()):
-            raise UnsupportedSelector("Supply a complete allele, locus or region.")
         targets.append(_locus_target(chrom, position, genome_build, source="query_text"))
     return targets
 
@@ -291,7 +303,7 @@ def _clean_allele(value: Any) -> str:
 
 
 def _int_or_none(value: Any) -> int | None:
-    if value is None or value == "":
+    if value is None or not re.fullmatch(_POSITION, str(value).strip()):
         return None
     try:
         return int(str(value).replace(",", ""))
