@@ -185,6 +185,7 @@ class InstallLibraryStepTests(unittest.TestCase):
 
         for item, status in [
             ({"status": "source_unavailable"}, "partial"),
+            ({"status": "completed", "files": {"markers": "/fixture/markers.tsv"}}, "completed"),
             ({"status": "invalid_install"}, "partial"),
             ({"status": "skipped", "reason": "online source"}, "completed"),
             ({"status": "not_applicable"}, "completed"),

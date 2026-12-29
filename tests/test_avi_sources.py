@@ -230,6 +230,28 @@ class PublicAviSources(GenomiRuntimeTestCase):
         self.assertEqual(job["params"], {"libraries": registry.AVI_ID})
         self.assertEqual(proc.call_args.kwargs["env"]["GENOMI_ALPHAGENOME_AVI_URL"], url)
 
+    def test_background_install_can_be_polled_and_reused_without_storing_the_source_url(self):
+        from genomi.runtime import background_jobs
+
+        params = {"alphagenome_avi_url": "https://example.org/v?sig=first"}
+        with patch("subprocess.Popen") as proc, patch.object(background_jobs, "_reap_detached_process"):
+            proc.return_value.pid = os.getpid()
+            job = background_jobs.start_operation_job("genomi.install", params)
+            polled = background_jobs.wait_for_job(job["job_id"], timeout_seconds=0)
+            retry = background_jobs.start_operation_job("genomi.install", params)
+            other = background_jobs.start_operation_job(
+                "genomi.install", {"alphagenome_avi_url": "https://example.org/v?sig=other"}
+            )
+
+        self.assertEqual(polled["status"], "running")
+        self.assertEqual(polled["params"], {"libraries": registry.AVI_ID})
+        self.assertTrue(retry["reused_existing"])
+        self.assertEqual(job["job_id"], retry["job_id"])
+        self.assertNotEqual(job["job_id"], other["job_id"])
+        self.assertEqual(proc.call_count, 2)
+        self.assertNotIn(params["alphagenome_avi_url"], Path(job["job_path"]).read_text())
+        self.assertEqual(job["params_digest"], background_jobs.operation_params_digest("genomi.install", params))
+
     def prepare_personal_vcf(self):
         from tests.test_personal_effect_predictions import _SAMPLE_VCF
 
