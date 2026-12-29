@@ -419,7 +419,23 @@ def test_a_nested_pointer_alone_cannot_authorize_carried_wording(device):
     assert malformed.value.code == "invalid_transfer_journal"
 
 
-def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_computer(device):
+@pytest.mark.parametrize("baseline", ["sample_only", "matched", "empty"])
+def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_computer(device, baseline):
+    import gzip
+
+    from genomi.runtime.libraries import manager
+
+    def install(rsid, significance):
+        source = Path(manager.status("clinvar-grch38")["required_paths"][0])
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(source, "wt") as out:
+            out.write(
+                "##fileformat=VCFv4.2\n##reference=GRCh38\n##fileDate=20260201\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                f"1\t23\t9001\tA\tG\t.\t.\tRS={rsid};CLNSIG={significance}\n"
+            )
+        manager.materialize_clinvar_index("GRCh38")
+
     original = _parse()
     desktop = _invoke("prepare_transfer")["recipient"]
     device("laptop")
@@ -432,6 +448,11 @@ def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_c
         return _write("observation", content, decision_status="supported",
                       evidence_links=[{"operation": "variant.resolve", "params": params}])
 
+    if baseline != "sample_only":
+        install(42 if baseline == "matched" else 43, "Uncertain_significance")
+        reading = call_operation("variant.resolve", {"rsid": "rs42"})["public_context"]
+        assert reading.get("clinvar_verified_release")
+        assert bool(reading["clinvar_by_rsid"]) == (baseline == "matched")
     local = record("First review.")
     first = Path("first.agi.age")
     sent = _export(original, laptop, first)
@@ -455,6 +476,14 @@ def test_returning_a_journal_distinguishes_local_calls_from_calls_on_the_other_c
     with pytest.raises(OperationError) as refused:
         _write("decision", "Use the later record.", decision_status="supported", cited_entry_ids=[other["entry_id"]])
     assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"
+    if baseline != "sample_only":
+        install(42, "Benign")
+        reviewed = {entry["entry_id"]: entry for entry in _genome_entries()}
+        assert reviewed[home["entry_id"]]["review_reasons"] == ["clinvar_evidence_changed"]
+        assert reviewed[other["entry_id"]]["review_reasons"] == ["supported_on_evidence_not_recorded_on_this_computer"]
+        with pytest.raises(OperationError) as refused:
+            _write("decision", "Use the old reading.", decision_status="supported", cited_entry_ids=[home["entry_id"]])
+        assert refused.value.code == "supported_claim_without_genomi_evidence_or_citation"
 
 
 @pytest.mark.parametrize("corrected", [True, False])
