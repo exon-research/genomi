@@ -1,0 +1,104 @@
+"""Exercise the managed reference as a reader sees it before and after publication."""
+
+import gzip
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import pysam
+
+from genomi.runtime.libraries import manager
+
+
+@pytest.fixture(params=["reference-grch37", "reference-grch38"])
+def reference(request, tmp_path):
+    lib = request.param
+    state = SimpleNamespace(fasta=b">chr1\nAAA\n", etag="v1", downloads=0)
+
+    def download(url, path, **kwargs):
+        state.downloads += 1
+        path.write_bytes(gzip.compress(state.fasta))
+        return {"etag": state.etag}
+
+    def refresh(force=False):
+        return manager.refresh(lib, root=tmp_path, force=force)
+
+    state.path = tmp_path / manager.get(lib).targets[0]
+    state.index = Path(f"{state.path}.fai")
+    state.manifest = manager._manifest_path(state.path)
+    state.refresh = refresh
+    state.status = lambda: manager.status(lib, root=tmp_path)
+    with (
+        patch.object(manager.source_fetch, "head_validators", lambda *a, **kw: {"etag": state.etag}),
+        patch.object(manager.source_fetch, "download", download),
+    ):
+        refresh()
+        yield state
+
+
+def assert_current(ref, bases, etag):
+    assert ref.status()["installed"]
+    assert manager.read_manifest(ref.manifest)["etag"] == etag
+    assert ref.path.read_text().splitlines()[1] == bases
+    with pysam.FastaFile(str(ref.path)) as reader:
+        assert reader.fetch("chr1") == bases
+        assert reader.lengths == [len(bases)]
+
+
+def test_refresh_pins_one_generation_per_reader(reference):
+    old_path = reference.status()["required_paths"][0]
+    assert reference.refresh()["status"] == "up_to_date"
+    assert reference.downloads == 1
+    reference.fasta, reference.etag = b">chr1\nCCCCCC\n", "v2"
+    assert reference.refresh()["status"] == "downloaded"
+    assert_current(reference, "CCCCCC", "v2")
+    with pysam.FastaFile(old_path) as reader:
+        assert reader.fetch("chr1") == "AAA"
+    assert reference.refresh()["status"] == "up_to_date"
+    assert reference.downloads == 2
+
+
+def test_failed_index_preserves_all_files_then_normal_retry_updates(reference):
+    reference.fasta, reference.etag = b">chr1\nCCCCCC\n", "v2"
+    with patch.object(manager.transforms, "write_fasta_index", side_effect=OSError), pytest.raises(OSError):
+        reference.refresh(force=True)
+    assert_current(reference, "AAA", "v1")
+    reference.refresh()
+    assert_current(reference, "CCCCCC", "v2")
+
+
+def test_manifest_failure_keeps_the_prior_reference_available(reference):
+    reference.fasta, reference.etag = b">chr1\nCCCCCC\n", "v2"
+    with patch.object(manager, "write_manifest", side_effect=OSError), pytest.raises(OSError):
+        reference.refresh(force=True)
+    assert_current(reference, "AAA", "v1")
+
+
+def test_invalid_reference_is_not_published(reference):
+    reference.fasta, reference.etag = b"not a FASTA\n", "v2"
+    with pytest.raises(ValueError):
+        reference.refresh(force=True)
+    assert_current(reference, "AAA", "v1")
+
+
+def test_modified_reference_or_index_needs_repair(reference):
+    reference.path.write_bytes(b">chr1\nCCCCCC\n")
+    assert reference.status()["installed"] is False
+    reference.refresh()
+    assert_current(reference, "AAA", "v1")
+    reference.index.write_text("chr1\t2\t6\t2\t3\n")
+    assert reference.status()["installed"] is False
+    reference.refresh()
+    assert_current(reference, "AAA", "v1")
+
+
+def test_two_refreshes_download_one_changed_release(reference):
+    reference.fasta, reference.etag = b">chr1\nCCCCCC\n", "v2"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(reference.refresh) for _ in range(2)]
+        outcomes = [job.result()["status"] for job in futures]
+    assert outcomes.count("downloaded") == 1
+    assert reference.downloads == 2
+    assert_current(reference, "CCCCCC", "v2")
