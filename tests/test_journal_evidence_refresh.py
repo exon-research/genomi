@@ -319,3 +319,14 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
             content="Use the old lookup.", cited_entry_ids=[prior["entry_id"]], rejected=True,
         )
         self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+
+    def test_accepted_assembly_aliases_carry_the_same_evidence_across_releases(self):
+        invoke(fx.RECORD)
+        aliases = ("hg38", "grch38", "GRCH38", "GRCh38", "auto")
+        ids = [self.save({**CHANGED, "genome_build": build})[0] for build in aliases]
+        self.install_later_release()
+        self.reopen("other-spelling")
+        invoke(fx.COMPARE)
+        entries = call("journal.search_entries", scope="genome", evidence_operation="variant.resolve")["entries"]
+        self.assertEqual({e["entry_id"] for e in entries}, set(ids))
+        self.assertTrue(all(e.get("review_reasons") == ["clinvar_evidence_changed"] for e in entries))
