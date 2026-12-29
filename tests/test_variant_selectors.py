@@ -142,7 +142,7 @@ def test_invalid_coordinates_cannot_widen_or_drop_a_target(genome, params):
 
 @pytest.mark.parametrize("query", [
     "1:100:A:T ,G", "1:100:A:T , G", "1:100 A>T ,G", "1:100 A / T , G",
-    "1:100:A:t, g", "Do I have 1:100:A:T, G or both?",
+    "1:100:A:t, g", "Do I have 1:100:A:T, G or both?", "Does 1:100:A:t, g occur?",
 ])
 def test_alternate_separator_whitespace_does_not_drop_an_allele(genome, query):
     result = resolve(query=query)
@@ -156,6 +156,8 @@ def test_alternate_separator_whitespace_does_not_drop_an_allele(genome, query):
     "1:100:A:T ,", "1:100-103 ALT=T", "1:100, ALT=T", "1:100:A:T ,G/X",
     "rs101 rsBAD", "rs101, rs0", "rs101 rs012", "rs101 RS123bogus", "rs101 rs１２３",
     "1:100,rsBAD", "rs101 chr1:bad", "rs101 chr0:100", "1:100:A:G,chr1:bad",
+    "rs101 ALT=T", "rs101:A:T", "rs101,,rs100", "rs101,", "1:100:A:t, x", "1:100:A:T, del",
+    "1:100.5", "1:100-103.5", "1:100, 00", "1:100:A:T, X or G?",
 ])
 def test_malformed_query_selectors_cannot_be_silently_ignored(genome, query):
     with pytest.raises(OperationError) as refusal:
@@ -166,6 +168,9 @@ def test_malformed_query_selectors_cannot_be_silently_ignored(genome, query):
 @pytest.mark.parametrize(("query", "types"), [
     ("Do the rsIDs rs100 and RS101 match?", ["rsid", "rsid"]),
     ("What does the rsID rs101 mean?", ["rsid"]),
+    ("Chromosome: 1:100, what is recorded?", ["locus"]),
+    ("rs101: what about 1:100?", ["rsid", "locus"]),
+    ("Do rs101/rs100 agree?", ["rsid", "rsid"]),
     ("Is 1:100 a variant?", ["locus"]),
     ("At 1:100, is there a G allele?", ["locus"]),
     ("Check 1:100-103, then rs101.", ["rsid", "region"]),
