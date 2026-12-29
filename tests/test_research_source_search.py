@@ -185,3 +185,68 @@ def test_a_reply_cut_short_on_the_wire_is_an_unavailable_source() -> None:
     with mock.patch("genomi.runtime.http_json.time.sleep"):
         assert fetch_json_with_trace("https://example.org", "x", raw_calls=calls, timeout=1, urlopen=cut_short) is None
     assert calls[0]["attempts"] == 2 and "IncompleteRead" in calls[0]["error"]
+
+
+@pytest.mark.parametrize("search", [
+    {"ERROR": "Invalid query", "count": "0", "idlist": []},
+    {"errorlist": {"fieldsnotfound": ["fixture"]}, "count": "0", "idlist": []},
+    {"idlist": []},
+    {"count": "-1", "idlist": []},
+    {"count": "1", "idlist": []},
+    {"count": "0", "idlist": ["123"]},
+    {"count": "1", "idlist": ["not-a-pmid"]},
+])
+def test_pubmed_failed_search_is_not_an_empty_result(search) -> None:
+    with _answers({"esearchresult": search}, {"result": {"123": {"title": "Unexpected record"}}}) as fetch:
+        result = call_operation(OPERATION, {"source": "pubmed", "query": "fixture"})
+
+    assert fetch.call_count == 1
+    assert result["coverage_state"] == "source_unavailable"
+    assert result["evidence_envelope"]["finding_state"] == "not_assessed"
+
+
+@pytest.mark.parametrize("summary", [
+    {"error": "service unavailable", "result": {"123": {"title": "Fixture"}}},
+    {"result": {"123": {"uid": "123", "error": "cannot retrieve document"}}},
+    {"result": {"123": {"uid": "123"}}},
+    {"result": {"123": {"uid": "789", "title": "Another record"}}},
+    {"result": {"123": {}}},
+    {"result": {}},
+])
+def test_pubmed_failed_summary_is_not_counted_as_evidence(summary) -> None:
+    search = {"esearchresult": {"count": "1", "idlist": ["123"]}}
+    with _answers(search, summary):
+        result = call_operation(OPERATION, {"source": "pubmed", "query": "fixture"})
+
+    assert result["coverage_state"] == "source_unavailable"
+    assert result["evidence_envelope"]["finding_state"] == "not_assessed"
+    assert not result.get("records")
+
+
+def test_pubmed_partial_summary_keeps_only_readable_matches_and_reports_the_gap() -> None:
+    search = {"esearchresult": {"count": "47", "idlist": ["123", "456", "789"]}}
+    summaries = {"result": {
+        "123": {"title": "Readable"},
+        "456": {"uid": "456", "error": "temporarily unavailable"},
+    }}
+    with _answers(search, summaries):
+        result = call_operation(OPERATION, {"source": "pubmed", "query": "fixture", "limit": 3})
+
+    assert result["matching_record_count"] == 47
+    assert [row["record_id"] for row in result["records"]] == ["PMID:123"]
+    envelope = result["evidence_envelope"]
+    assert envelope["finding_state"] == "evidence_present"
+    assert envelope["coverage"]["unavailable_sources"] == ["pubmed"]
+    assert envelope["observations"]["unread_records"] == 2
+
+
+@pytest.mark.parametrize(("source", "payload"), [
+    ("clinicaltrials_gov", {"error": "service unavailable", "studies": [], "totalCount": 0}),
+    ("clinicaltrials_gov", {"studies": []}),
+    ("openfda_drug_label", {"error": {"message": "service unavailable"}, "results": [], "meta": {"results": {"total": 0}}}),
+    ("openfda_drug_label", {"results": [], "meta": {"results": {"total": "unknown"}}}),
+])
+def test_an_invalid_page_does_not_establish_zero_matches(source, payload) -> None:
+    with _answers(payload):
+        result = call_operation(OPERATION, {"source": source, "query": "fixture"})
+    assert result["coverage_state"] == "source_unavailable"
