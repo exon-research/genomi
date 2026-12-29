@@ -14,7 +14,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...active_genome_index.genotype_resolver import LocusResolver
 from ...active_genome_index.reference_coverage import reference_issue
 from ...active_genome_index.observations import called_indices, format_observed_genotype
-from ...active_genome_index.phase_sets import Phase, diploid_orientations
+from ...active_genome_index.phase_sets import relative_phase
 
 JsonObject = dict[str, Any]
 
@@ -167,20 +167,6 @@ def _passes_quality_floor(source_record: JsonObject) -> bool:
     )
 
 
-def _effect_allele_phase(left: list[Phase], right: list[Phase]) -> str | None:
-    if not left or not right:
-        return None
-    # Duplicate rows at one marker describe the same effect copy in every phase set.
-    constraints = [(0, i, 0) for i in range(1, len(left))]
-    constraints.extend((len(left), len(left) + i, 0) for i in range(1, len(right)))
-    groups, flips = diploid_orientations([*left, *right], slot_constraints=constraints)
-    if -1 in flips:
-        return "conflicting"
-    if groups[0] != groups[-1]:
-        return None
-    return "cis" if flips[0] == flips[-1] else "trans"
-
-
 def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject:
     """Derive the APOE ε diplotype from rs429358 and rs7412 genotypes.
 
@@ -203,7 +189,7 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
         call["unresolved_reason"] = "defining_markers_not_genotyped"
         return call
     if e4_copies == e2_copies == 1:
-        phase = _effect_allele_phase(
+        phase = relative_phase(
             observations_by_rsid[_APOE_E4_RSID].get("effect_first_phases", []),
             observations_by_rsid[_APOE_E2_RSID].get("effect_first_phases", []),
         )

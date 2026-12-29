@@ -150,6 +150,7 @@ def _support_context(
     limit: int,
     warnings: list[str],
     opened_agi_readers: dict[str, ActiveGenomeIndexReader] | None = None,
+    include_phase: bool = False,
 ) -> JsonObject:
     genotype_support: list[JsonObject] = []
     if not runs:
@@ -177,6 +178,7 @@ def _support_context(
                     support = resolver.resolve_locus_genotype(
                         str(target["chrom"]), int(target["pos"]), str(target["ref"]), str(target["alt"]),
                         min_depth=DEPTH.value(), min_genotype_quality=GQ.value(),
+                        include_phase=include_phase,
                     )
                 except Exception:
                     warnings.append("active_genome_index_genotype_support_failed:support_context_incomplete")

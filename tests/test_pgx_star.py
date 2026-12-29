@@ -13,13 +13,14 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
 class MedicationMarkerTests(GenomiRuntimeTestCase):
-    def _review(self, *samples, third="0/0", **params):
+    def _review(self, *samples, third="0/0", extra="", **params):
         vcf = self.genomi_home.parent / "markers.vcf"
         vcf.write_text(
             "##fileformat=VCFv4.2\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
             "10\t94761900\trs12248560\tC\tT\t.\tPASS\t.\tGT:DP:GQ\t0/0:40:40\n"
             + "".join(f"10\t94780653\trs4244285\tG\tA,T\t.\tPASS\t.\tGT:DP:GQ:FT\t{gt}\n" for gt in samples)
+            + extra
             + f"10\t94781859\trs4986893\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t{third}:40:40\n"
         )
         parsed = call_operation("genomi.parse_source", {"source": str(vcf), "genome_build": "GRCh38"})
@@ -73,6 +74,18 @@ class MedicationMarkerTests(GenomiRuntimeTestCase):
                 result = self._review(f"{gt}:40:40:PASS", third="0/1")
                 self.assertIsNone(result["diplotype"]["possible_diplotype"])
                 self.assertIsNone(result["diplotype"]["predicted_phenotype"])
+
+    def test_reconciles_phase_and_conflicting_rows_without_an_identifier(self):
+        contradictory = self._review(
+            "0/1:40:40:PASS", extra="10\t94780653\t.\tG\tA\t.\tPASS\t.\tGT:DP:GQ\t1/1:40:40\n"
+        )
+        self.assertEqual(contradictory["marker_calls"][0]["evidence_status"], "conflicting_genotypes")
+        self.assertIsNone(contradictory["diplotype"]["possible_diplotype"])
+        phased = self._review("1|0:40:40:PASS", third="0|1")
+        self.assertEqual(phased["diplotype"]["possible_diplotype"], "*2/*3")
+        cis = self._review("1|0:40:40:PASS", third="1|0")
+        self.assertIsNone(cis["diplotype"]["possible_diplotype"])
+        self.assertIsNone(cis["diplotype"]["predicted_phenotype"])
 
 
 class PGxStarAlleleTests(unittest.TestCase):
