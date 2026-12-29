@@ -6,11 +6,45 @@ from typing import Any
 
 from ..runtime.parameters.observations import BLOCK_DEPTH
 from .filtering import is_passing_call
+from .observations import called_indices
 from .reference_quality import SEQUENCING_MIN_DP
 from .record_kinds import is_reference_block_record
 
 LIMITED_REFERENCE = "limited_reference_block_depth"
 LIMITED_MINIMUM = 8
+
+
+class ReferenceOverlaps:
+    """Compare retained REF text and ploidy over overlapping calls per sample."""
+
+    def __init__(self):
+        self._ploidies: dict[int, dict[int, int]] = {}
+        self._literals: dict[int, dict[tuple[int, str], int]] = {}
+
+    def add(self, sample: int, pos: int, end: int, ref: str, genotype: str) -> int | None:
+        """Return the last conflicting base for this row in start order."""
+        ploidies = self._ploidies.setdefault(sample, {})
+        ploidy = len(called_indices(genotype, []))
+        conflict = 0
+        for copies, through in ploidies.items():
+            if copies != ploidy and through >= pos:
+                conflict = max(conflict, min(through, end))
+        ploidies[ploidy] = max(ploidies.get(ploidy, 0), end)
+        # END extends coverage and ploidy, never the literal reference sequence.
+        active = self._literals.setdefault(sample, {})
+        ref = ref.upper()
+        for key, through in list(active.items()):
+            left, other_ref = key
+            offset = pos - left
+            if through < pos or offset >= len(other_ref):
+                del active[key]
+                continue
+            shared = other_ref[offset:offset + len(ref)]
+            if not ref.startswith(shared):
+                conflict = max(conflict, min(through, end))
+        key = pos, ref
+        active[key] = max(active.get(key, 0), end)
+        return conflict or None
 
 
 def reference_issue(
@@ -57,7 +91,8 @@ def reference_segments(
     segments = []
     gaps = [(left, right) for left, right, _ in masks]
     issues = {reason for _, _, reason in masks}
-    for row in records:
+    overlaps = ReferenceOverlaps()
+    for row in sorted(records, key=lambda row: row["pos"]):
         span = max(start, int(row["pos"])), min(end, int(row["end"]))
         if span[0] > span[1]:
             continue
@@ -69,6 +104,10 @@ def reference_segments(
             issues.add(issue)
         if issue is None:
             segments.append(span)
+            conflict = overlaps.add(row["sample_index"], row["pos"], row["end"], row["ref"], row["genotype"])
+            if conflict is not None:
+                gaps.append((span[0], min(span[1], conflict)))
+                issues.add("conflicting_calls")
         else:
             gaps.append(span)
     return _subtract_gaps(_merge_segments(segments), _merge_segments(gaps)), issues

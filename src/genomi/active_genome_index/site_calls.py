@@ -23,7 +23,7 @@ from .event_masks import EventMasks
 from .observations import normalize_allele
 from .intervals import covering_sql, panel_span_join
 from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
-from .reference_coverage import LIMITED_REFERENCE, reference_issue
+from .reference_coverage import LIMITED_REFERENCE, ReferenceOverlaps, reference_issue
 from .vcf import parse_sample
 from .record_kinds import (
     RECORD_KIND_ARRAY_CALL,
@@ -58,7 +58,7 @@ CALLSET_SCOPES = (SCOPE_ARRAY_POSITIONS, SCOPE_VARIANT_SITES_ONLY, SCOPE_VARIANT
 
 _STATE_RANK = {SITE_CALLED: 0, SITE_LOW_QUALITY_CALL: 1, SITE_NO_CALL: -1}
 _COLUMNS = """
-    r.pos, r.end, r.ref as anchor_ref,
+    r.pos, r.end, r.ref as anchor_ref, r.sample_index,
     r.offset, r.record_kind, r.alt, r.filter, r.genotype, r.depth, r.genotype_quality, r.observed_alleles,
     case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.format end as format,
     case when instr(r.format, 'FT') or instr(r.format, 'MIN_DP') or (:blocks and r.genotype_quality = 0) then r.sample end as sample
@@ -123,6 +123,7 @@ def classify_site_calls(
 
     calls: dict[tuple[int, int], sqlite3.Row] = {}
     duplicates: dict[tuple[int, int], list[AnchorCall]] = {}
+    overlapping_blocks: dict[tuple[int, int], list[sqlite3.Row]] = {}
     conflicts: set[int] = set()
     excluded: dict[int, str] = {}
     best: dict[int, JsonObject] = {}
@@ -148,7 +149,7 @@ def classify_site_calls(
             sources = PhaseSources.read(connection)
             for query in (
                 f"""
-                select s.site_index, 0 as interior, r.sample_index,
+                select s.site_index, 0 as interior,
                     case when instr(r.format, 'PS') then r.format end as phase_format,
                     case when instr(r.format, 'PS') then r.sample end as phase_sample,
                     {_COLUMNS}
@@ -175,6 +176,11 @@ def classify_site_calls(
                     if not row["interior"] and row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
                         candidate["anchor_ref"] = row["anchor_ref"]
                     state = candidate["state"]
+                    if row["interior"] and row["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and state == SITE_CALLED:
+                        key = site_index, row["sample_index"]
+                        previous = calls.setdefault(key, row)
+                        if previous is not row and previous["record_kind"] == RECORD_KIND_REFERENCE_BLOCK:
+                            overlapping_blocks.setdefault(key, [previous]).append(row)
                     # Passing GTs can contradict each other even if one lacks
                     # DP or GQ. A weak row never upgrades the site's quality.
                     if (not row["interior"] and row["observed_alleles"]
@@ -197,6 +203,12 @@ def classify_site_calls(
     for (index, _sample), group in duplicates.items():
         if calls_conflict(group):
             conflicts.add(index)
+    for (index, sample), rows in overlapping_blocks.items():
+        overlaps = ReferenceOverlaps()
+        for row in sorted(rows, key=lambda r: r["pos"]):
+            if overlaps.add(sample, row["pos"], row["end"], row["anchor_ref"], row["genotype"]):
+                conflicts.add(index)
+                break
     # Only positions with a multi-base anchor or a covering variant
     # require the full raw GTs. Never upgrade a weak or absent anchor.
     if spanning_variants or spans:
@@ -335,6 +347,7 @@ def classify_reference_intervals(
             rows = connection.execute(query, dict(aliases, start=start, end=end, blocks=blocks.enabled))
         through = start - 1
         gap = overlap = False
+        references = ReferenceOverlaps()
         worst = {"state": SITE_CALLED, "record_kind": RECORD_KIND_REFERENCE_BLOCK}
         for row in rows:
             if reason := bounds.span_exclusion(chrom, row["pos"], row["end"], row["anchor_ref"]):
@@ -350,11 +363,14 @@ def classify_reference_intervals(
             if row["record_kind"] != RECORD_KIND_REFERENCE_BLOCK:
                 overlap = True
                 continue
+            if references.add(row["sample_index"], row["pos"], row["end"], row["anchor_ref"], row["genotype"]):
+                worst = {"state": SITE_CONFLICT}
+                break
             gap |= row["pos"] > through + 1
             through = max(through, row["end"])
             if _priority(call) < _priority(worst):
                 worst = call
-        if worst["state"] not in (SITE_NO_CALL, SITE_OUT_OF_SCOPE):
+        if worst["state"] not in (SITE_NO_CALL, SITE_OUT_OF_SCOPE, SITE_CONFLICT):
             reason = masks.reason(chrom, start, end)
             if reason or overlap:
                 worst = {"state": reason or SITE_OVERLAP}

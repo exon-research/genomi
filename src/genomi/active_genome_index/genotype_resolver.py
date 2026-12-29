@@ -28,7 +28,7 @@ from .overlap_calls import (
 from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
-from .reference_coverage import reference_issue
+from .reference_coverage import ReferenceOverlaps, reference_issue
 
 
 @dataclass(frozen=True)
@@ -281,12 +281,22 @@ def resolve_locus_genotype_from_records(
         and int(record.get("pos") or 0) <= int(pos) <= int(record.get("end") or 0)
     ]
     if reference_blocks:
+        if len(reference_blocks) > 1:
+            overlaps = ReferenceOverlaps()
+            for row in sorted(reference_blocks, key=lambda r: r["pos"]):
+                if overlaps.add(row["sample_index"], row["pos"], row["end"], row["ref"], row["genotype"]):
+                    return _conflicting_calls(records, [
+                        AnchorCall(tuple(r["observed_alleles"]), r["ref"], tuple(r["alts"]), None)
+                        for r in reference_blocks if r["sample_index"] == row["sample_index"]
+                    ])
         # A passing block cannot fill a filtered, weak or unknown reference call.
         weak_blocks = [
             row for row in reference_blocks
             if reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality)
         ]
-        record = _best_record(weak_blocks or reference_blocks)
+        candidates = weak_blocks or reference_blocks
+        anchored = [r for r in candidates if r["pos"] == pos and len(r["ref"]) == 1]
+        record = _best_record(anchored or candidates)
         return _classify_reference_record(
             record,
             target_chrom=chrom,
@@ -612,7 +622,23 @@ def _classify_reference_record(
     records: list[dict[str, Any]],
 ) -> dict[str, Any]:
     genotype = str(record.get("genotype") or "")
-    reference_base = _reference_base_for_locus(record, target_chrom, target_pos, reference_fasta)
+    anchored = record["pos"] == target_pos and len(record["ref"]) == 1
+    reference_base = record["ref"] if anchored else None
+    if reference_fasta is not None:
+        blocks = [r for r in records if is_reference_block_record(r) and r["sample_index"] == record["sample_index"]]
+        positions = {target_pos, *(r["pos"] for r in blocks)}
+        bases = _reference_bases(Path(reference_fasta), target_chrom, positions)
+        for block in blocks:
+            base = bases.get(block["pos"])
+            if base is not None and base != block["ref"][0]:
+                return _reference_mismatch(block, records)
+            offset = target_pos - block["pos"]
+            if offset < len(block["ref"]) and target_pos in bases and bases[target_pos] != block["ref"][offset]:
+                return _reference_mismatch(block, records)
+        if len(bases) != len(positions):
+            reference_base = None
+        elif not anchored:
+            reference_base = bases[target_pos]
     if reference_base is None:
         return _support_payload(
             "unknown",
@@ -647,7 +673,7 @@ def _classify_reference_record(
         limitation=issue,
     )
     site_observation["reference_base"] = reference_base
-    site_observation["reference_base_source"] = "reference_fasta" if reference_fasta is not None else "record_ref"
+    site_observation["reference_base_source"] = "record_ref" if anchored else "reference_fasta"
     if issue in {"missing_depth", "missing_genotype_quality"}:
         return _support_payload(
             "unknown", "genotype_support_unknown", issue,
@@ -675,40 +701,28 @@ def _classify_reference_record(
     )
 
 
-def _reference_base_for_locus(
-    record: dict[str, Any],
-    target_chrom: str,
-    target_pos: int,
-    reference_fasta: str | Path | None,
-) -> str | None:
-    if int(record.get("pos") or 0) == int(target_pos) and len(str(record.get("ref") or "")) == 1:
-        return str(record["ref"]).upper()
-    if reference_fasta is None:
-        return None
-    return fetch_reference_base(reference_fasta, str(record.get("chrom") or target_chrom), target_pos)
-
-
-def fetch_reference_base(reference_fasta: str | Path, chrom: str, pos: int) -> str | None:
-    fasta_path = Path(reference_fasta)
+def _reference_bases(fasta_path: Path, chrom: str, positions: set[int]) -> dict[int, str]:
+    """Read the target and all covering anchors from the same FASTA sequence."""
     fai_path = Path(f"{fasta_path}.fai")
-    if fai_path.exists():
-        return _fetch_reference_base_with_fai(fasta_path, fai_path, chrom, pos)
-    return _fetch_reference_base_sequential(fasta_path, chrom, pos)
-
-
-def _fetch_reference_base_with_fai(fasta_path: Path, fai_path: Path, chrom: str, pos: int) -> str | None:
+    if not fai_path.exists():
+        return _reference_bases_sequential(fasta_path, chrom, positions)
     rows = _read_fai(fai_path)
-    for candidate in chromosome_aliases(chrom):
-        row = rows.get(candidate)
-        if row is None or pos < 1 or pos > row.length:
-            continue
-        zero_based = pos - 1
-        byte_offset = row.offset + (zero_based // row.line_bases) * row.line_width + (zero_based % row.line_bases)
-        with fasta_path.open("rb") as handle:
+    candidates = [rows[name] for name in chromosome_aliases(chrom) if name in rows]
+    if len(candidates) != 1:
+        return {}
+    row = candidates[0]
+    bases = {}
+    with fasta_path.open("rb") as handle:
+        for pos in positions:
+            if pos < 1 or pos > row.length or row.line_bases <= 0:
+                continue
+            line, column = divmod(pos - 1, row.line_bases)
+            byte_offset = row.offset + line * row.line_width + column
             handle.seek(byte_offset)
             base = handle.read(1).decode("ascii", errors="ignore").upper()
-        return base if base in {"A", "C", "G", "T", "N"} else None
-    return None
+            if base in {"A", "C", "G", "T"}:
+                bases[pos] = base
+    return bases
 
 
 def _read_fai(fai_path: Path) -> dict[str, FastaIndexRow]:
@@ -728,30 +742,34 @@ def _read_fai(fai_path: Path) -> dict[str, FastaIndexRow]:
     return rows
 
 
-def _fetch_reference_base_sequential(fasta_path: Path, chrom: str, pos: int) -> str | None:
+def _reference_bases_sequential(fasta_path: Path, chrom: str, positions: set[int]) -> dict[int, str]:
     wanted = set(chromosome_aliases(chrom))
     current: str | None = None
     observed = 0
+    pending = sorted(positions, reverse=True)
+    bases = {}
     with fasta_path.open("r", encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
             if not line:
                 continue
             if line.startswith(">"):
+                if current in wanted:
+                    break
                 current = line[1:].split()[0]
                 observed = 0
                 continue
             if current not in wanted:
                 continue
-            if observed + len(line) < pos:
-                observed += len(line)
-                continue
-            index = pos - observed - 1
-            if 0 <= index < len(line):
-                base = line[index].upper()
-                return base if base in {"A", "C", "G", "T", "N"} else None
+            while pending and pending[-1] <= observed + len(line):
+                pos = pending.pop()
+                base = line[pos - observed - 1].upper()
+                if base in {"A", "C", "G", "T"}:
+                    bases[pos] = base
+            if not pending:
+                break
             observed += len(line)
-    return None
+    return bases
 
 
 def _support_payload(
