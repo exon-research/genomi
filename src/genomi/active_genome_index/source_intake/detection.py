@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from itertools import takewhile
 from pathlib import Path
@@ -27,7 +28,7 @@ from pathlib import Path
 from ...runtime.static_dependencies import infer_genome_build_from_metadata
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
 from ..reference_quality import sequencing_header
-from ..text_io import archive_member_names, archive_payloads, open_genomic_binary
+from ..text_io import _open_text_source, archive_member_names, archive_payloads, open_genomic_binary
 
 # How much decompressed payload we decode to classify. Comfortably covers a WGS
 # VCF header (contig + INFO/FORMAT lines) plus the first hundreds of records, so
@@ -123,6 +124,15 @@ def detect_source(source: str | Path) -> SourceDetection:
     probe = _probe(source_path, member_name)
     detection = _classify_payload(probe)
     if detection is not None:
+        if (detection.source_kind == "consumer_genotype_array" and len(probe.head) == _PROBE_BYTES
+                and all(not line or line.startswith("#") for line in probe.lines)):
+            # A commented column header may identify the vendor before the
+            # remaining comments establish the assembly. Stream to the data.
+            with _open_text_source(source_path, member_name=member_name) as stream:
+                lines = (line.removeprefix("\ufeff") for line in stream)
+                comments = takewhile(lambda line: not line.strip() or line.startswith("#"), lines)
+                names = probe.filenames if detection.source_format == "ftdna" else ()
+                detection = replace(detection, reference_build=_array_reference_build(comments, names))
         if detection.source_format == "fastq" and member_name is not None:
             missing = "R1" if paired_fastq_r1_name(member_name) else "R2"
             raise ValueError(f"FASTQ archive must contain the paired {missing} member.")
@@ -205,7 +215,9 @@ def _normalized_archive_member_name(name: str) -> str:
 def _read_archive_text(source_path: Path, member_name: str) -> str:
     try:
         with open_genomic_binary(source_path, member_name=member_name) as handle:
-            return handle.read(_PROBE_BYTES).decode("utf-8", "replace")
+            # An archived manifest is one JSON document. Truncating it
+            # could discard its assembly before grouped cache selection.
+            return handle.read().decode("utf-8", "replace")
     except OSError:
         return ""
 
@@ -362,10 +374,11 @@ _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
 )
 
 _ASSEMBLY_FIELD = re.compile(
-    r"(?:(?:^|(?<![a-z0-9])(?:human|genome|reference)[ _-]+)(?:assembly(?:[ _-]+build)?|build)"
-    r"(?![a-z])\s*(?:is\b|[:=_-])?|^(?:reference(?:info)?|coordinates|genome)\s*[:=])\s*",
+    r"(?:(?:^|(?<![a-z0-9])(?:human|genome|reference|ncbi|based on|uses|using)[ _-]+)(?:assembly(?:[ _-]+build)?|build)"
+    r"(?![a-z])\s*(?:is\b|[:=_-])?|^(?:reference(?:info|[ _-]+genome)?|coordinates|genome)\s*[:=])\s*",
     re.I,
 )
+_BUILD_ALIAS = re.compile(r"(?<![a-z0-9])(grch|ncbi|hg)[ :=_-]*([0-9]{2})(?![a-z0-9])", re.I)
 _BUILD_NUMBER = re.compile(r"(?:(?:grch|ncbi|v)\s*)?([0-9]+)(?![a-z0-9])", re.I)
 _BUILD_ALTERNATIVE = re.compile(r"\s*(?:or|and|/|,)\s*v?([0-9]{2})\b", re.I)
 _FAMILY_FINDER_BUILD = re.compile(r"(?:^|[_-])autosomal[_-]o([0-9]+)(?:[-_.]|$)", re.I)
@@ -412,16 +425,19 @@ def _named_build(label: str) -> str | None:
         raise ValueError("unsupported_array_genome_build") from exc
 
 
-def _array_reference_build(comments: list[str], filenames: tuple[str, ...]) -> str | None:
+def _array_reference_build(comments: Iterable[str], filenames: tuple[str, ...]) -> str | None:
     builds = set()
     for comment in comments:
-        text = comment.lstrip("# ").strip()
+        text = _BUILD_ALIAS.sub(
+            lambda match: ("hg" if match[1].lower() == "hg" else "GRCh") + match[2],
+            comment.lstrip("# ").strip(),
+        )
         if re.search(r"\b(?:T2T|CHM13)\b", text, re.I):
             raise ValueError("unsupported_array_genome_build")
         if name := _named_build(text):
             builds.add(name)
         for field in _ASSEMBLY_FIELD.finditer(text):
-            value = text[field.end():].lstrip("\"'")
+            value = text[field.end():].lstrip(" \t\"'")
             if number := _BUILD_NUMBER.match(value):
                 builds.add("GRCh" + number[1])
                 if other := _BUILD_ALTERNATIVE.match(value, number.end()):
@@ -452,7 +468,8 @@ def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
         return None
 
     family_finder = sig.source_format == "ftdna"
-    declared = _array_reference_build(comments, probe.filenames if family_finder else ())
+    partial_header = header is None and len(probe.head) == _PROBE_BYTES
+    declared = None if partial_header else _array_reference_build(comments, probe.filenames if family_finder else ())
     if family_finder and comments and not declared and not any(
         re.search(r"family\s*tree\s*dna|family finder|ftdna", comment, re.I) for comment in comments
     ):

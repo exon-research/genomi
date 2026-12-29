@@ -155,10 +155,14 @@ def test_annotation_version_without_an_assembly_remains_undeclared(tmp_path):
     path.write_text("# dbSNP build 151. Annotation Release 104.\n" + _EXPORTS["23andme"])
     assert _parse(path)["genome_build_source"] == "assumed"
 
+
 def test_late_coordinate_declaration_cannot_be_skipped_by_a_bounded_preview(tmp_path):
     path = tmp_path / "sample.txt"
     path.write_text("# 23andMe\n# rsid\tchromosome\tposition\tgenotype\n"
                     + "# " + "x" * 270_000 + "\n# Genome build: 38\nrs123\t1\t100\tAG\n")
-    with pytest.raises(OperationError, match="unsupported_array_genome_build|incomplete_array_header"):
+    with pytest.raises(OperationError, match="unsupported_array_genome_build"):
         _parse(path)
     assert not context.load_registry().get("agis")
+
+    path.write_text(path.read_text().replace("build: 38", "build: 37"))
+    assert _parse(path)["genome_build_source"] == "declared"
