@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -111,12 +113,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
     # a coherent view immediately after install.
     reindex_result: JsonObject | None = None
     if install_result.get("status") in {"completed", "partial"}:
-        refreshed, errors = _refresh_public_retrieval_indexes()
-        reindex_result = {
-            "status": "completed" if refreshed and not errors else ("partial" if refreshed else "not_refreshed"),
-            "refreshed_indexes": refreshed,
-            "errors": errors,
-        }
+        reindex_result = _reindex_after_install(selected)
 
     registry_result = runtime_context.reconcile_current_agi_registry()
     migration = _migrate_stale_genomes()
@@ -137,7 +134,7 @@ def _genomi_install(params: JsonObject) -> JsonObject:
         and (sync is None or sync["status"] in {"completed", "skipped"})
         and links_ready
         and install_result["status"] == "completed"
-        and reindex_result is not None and reindex_result["status"] == "completed"
+        and reindex_result is not None and reindex_result["status"] in {"completed", "skipped"}
         and journal_sealing["status"] == "completed"
         and registry_result["status"] == "completed"
         and not migration["skipped"]
@@ -223,6 +220,32 @@ def _library_refresh_result_is_partial(result: JsonObject) -> bool:
     )
 
 
+def _reindex_after_install(selected: list[str]) -> JsonObject:
+    results, errors = _refresh_public_retrieval_indexes()
+    refreshed = [row for row in results if row.get("status") == "completed"]
+    errors = [*errors, *(row for row in results if row.get("status") != "completed")]
+    # The only public index uses optional PGS metadata. A scoped install
+    # cannot rebuild it on a machine that has never installed that library.
+    if not refreshed and len(errors) == 1:
+        error = errors[0]
+        missing = error.get("missing_library") or {}
+        if (
+            error.get("status") == "requires_library_install"
+            and missing.get("status") == "not_installed"
+            and missing.get("library") == "pgs-catalog-score-metadata"
+            and missing["library"] not in selected
+        ):
+            return {
+                "status": "skipped", "reason": "optional_library_not_selected",
+                "library": missing["library"], "refreshed_indexes": [], "errors": [],
+            }
+    return {
+        "status": "completed" if refreshed and not errors else ("partial" if refreshed else "not_refreshed"),
+        "refreshed_indexes": refreshed,
+        "errors": errors,
+    }
+
+
 def _refresh_public_retrieval_indexes() -> tuple[list[JsonObject], list[JsonObject]]:
     """Rebuild every public metadata retrieval index. Returns (refreshed, errors).
 
@@ -247,6 +270,11 @@ def _refresh_public_retrieval_indexes() -> tuple[list[JsonObject], list[JsonObje
             "source": "pgs_scores",
             "status": "source_unavailable",
             "source_status": {"source": exc.source, "error": exc.message},
+        })
+    except (OSError, ValueError, csv.Error, sqlite3.Error) as exc:
+        errors.append({
+            "source": "pgs_scores", "status": "index_build_failed", "error": str(exc),
+            "action": "check_score_metadata_and_local_storage_then_retry",
         })
     return refreshed, errors
 

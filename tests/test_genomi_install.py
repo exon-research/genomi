@@ -87,7 +87,8 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
                 result = call_operation("genomi.install", {"libraries": "gnomad"})
                 self.assertEqual(result["status"], expected)
                 self.assertEqual(result["install"]["status"], "completed")
-                self.assertEqual(result["reindex"]["errors"], indexes[1])
+                failures = [row for row in indexes[0] if row["status"] != "completed"]
+                self.assertEqual(result["reindex"]["errors"], indexes[1] + failures)
 
     def test_only_absent_unrequested_score_metadata_can_skip_reindexing(self) -> None:
         unrelated = call_operation("genomi.install", {"libraries": "gnomad"})
