@@ -7,6 +7,7 @@ from typing import Any
 from ....active_genome_index.observations import normalize_allele
 from ....active_genome_index.vcf import parse_region
 from ....coordinates import is_rsid
+from ....runtime.liftover import build_spellings
 
 JsonObject = dict[str, Any]
 
@@ -338,5 +339,5 @@ def _int_or_none(value: Any) -> int | None:
 def _effective_genome_build(genome_build: str | None) -> str:
     value = str(genome_build or "").strip()
     if value and value.lower() != "auto":
-        return value
+        return build_spellings(value)[0]
     return "GRCh38"
