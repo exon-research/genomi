@@ -112,32 +112,34 @@ class TransformTests(unittest.TestCase):
 
 
 class LibraryFileLockTests(unittest.TestCase):
-    def test_file_lock_recovers_stale_pid_lock(self) -> None:
+    def test_recovery_keeps_one_lock_for_all_contenders(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             lock = Path(temp) / "reference.fa.lock"
-            stale_pid = 999_999_999
-            lock.write_text(str(stale_pid), encoding="ascii")
+            lock.write_text("999999999", encoding="ascii")
+            before = lock.stat()
 
-            with transforms.file_lock(lock):
-                self.assertEqual(lock.read_text(encoding="ascii"), str(os.getpid()))
+            with transforms.file_lock(lock, timeout_seconds=0):
+                with self.assertRaises(TimeoutError), transforms.file_lock(lock, timeout_seconds=0):
+                    self.fail("Concurrent writer entered while the first still held the library")
+            with transforms.file_lock(lock, timeout_seconds=0):
+                self.assertTrue(os.path.samestat(before, lock.stat()))
 
-            self.assertFalse(lock.exists())
-
-    def test_stale_lock_helper_keeps_live_pid_lock(self) -> None:
+    def test_interruption_immediately_after_creation_allows_a_retry(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             lock = Path(temp) / "reference.fa.lock"
-            lock.write_text(str(os.getpid()), encoding="ascii")
+            lock.touch()
+            with transforms.file_lock(lock, timeout_seconds=0):
+                self.assertTrue(lock.is_file())
 
-            self.assertFalse(transforms._remove_stale_pid_lock(lock))
-            self.assertTrue(lock.exists())
-
-    def test_stale_lock_helper_keeps_unparseable_lock(self) -> None:
+    def test_live_legacy_lock_or_unknown_file_is_left_intact(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             lock = Path(temp) / "reference.fa.lock"
-            lock.write_text("not-a-pid", encoding="ascii")
-
-            self.assertFalse(transforms._remove_stale_pid_lock(lock))
-            self.assertTrue(lock.exists())
+            for contents in (str(os.getpid()), "not-a-pid"):
+                with self.subTest(contents=contents):
+                    lock.write_text(contents, encoding="ascii")
+                    with self.assertRaises(TimeoutError), transforms.file_lock(lock, timeout_seconds=0):
+                        self.fail("A live or unrecognized lock was replaced")
+                    self.assertEqual(lock.read_text(encoding="ascii"), contents)
 
 
 if __name__ == "__main__":
