@@ -76,6 +76,7 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
             (complete, complete, ([], unavailable), "partial"),
             (complete, complete, (refreshed[0], unavailable), "partial"),
             (complete, complete, ([], []), "partial"),
+            (complete, complete, ([{"source": "pgs_scores", "status": "failed"}], []), "partial"),
         ]:
             with (
                 self.subTest(runtime=runtime, links=links, indexes=indexes),
@@ -87,6 +88,29 @@ class GenomiInstallTests(GenomiRuntimeTestCase):
                 self.assertEqual(result["status"], expected)
                 self.assertEqual(result["install"]["status"], "completed")
                 self.assertEqual(result["reindex"]["errors"], indexes[1])
+
+    def test_only_absent_unrequested_score_metadata_can_skip_reindexing(self) -> None:
+        unrelated = call_operation("genomi.install", {"libraries": "gnomad"})
+        self.assertEqual(unrelated["status"], "completed")
+        self.assertEqual(unrelated["reindex"]["status"], "skipped")
+        self.assertEqual(unrelated["reindex"]["reason"], "optional_library_not_selected")
+        self.assertEqual(unrelated["reindex"]["errors"], [])
+
+        requested = call_operation("genomi.install", {"libraries": "pgs-catalog-score-metadata"})
+        self.assertEqual(requested["status"], "partial")
+        self.assertEqual(requested["reindex"]["status"], "not_refreshed")
+        repair = requested["reindex"]["errors"][0]["ask_user"]["install_command"]
+        self.assertIn("pgs-catalog-score-metadata", repair)
+
+    def test_an_installed_index_with_a_write_failure_stays_partial(self) -> None:
+        import sqlite3
+
+        with mock.patch("genomi.capabilities.prs.pgs_catalog.refresh_score_search_index",
+                        side_effect=sqlite3.OperationalError("index could not be written")):
+            result = call_operation("genomi.install", {"libraries": "gnomad"})
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["reindex"]["status"], "not_refreshed")
+        self.assertEqual(result["reindex"]["errors"][0]["source"], "pgs_scores")
 
     def test_command_reports_partial_install_to_the_calling_shell(self) -> None:
         import io
