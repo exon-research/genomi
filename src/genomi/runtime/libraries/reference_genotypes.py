@@ -15,6 +15,7 @@ import shlex
 import sqlite3
 import time
 import urllib.error
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
 from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
-from ..sqlite_support import connect_sqlite
+from ..sqlite_support import connect_readonly_sqlite, connect_sqlite
 from . import registry, tabix_range
 from .spec import Kind
 
@@ -207,13 +208,12 @@ def materialize(
         score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
     )
     existing = _read_manifest(directory)
-    if directory.is_dir() and (
-        existing.get("variants_digest") != variants_digest or existing.get("genotype_model") != GENOTYPE_MODEL
-    ):
+    state = _cache_state(directory, existing, variants_digest)
+    if state == "installed":
+        return existing
+    if directory.is_dir() and state != "incomplete":
         _remove_cache(directory)
         existing = {}
-    if existing.get("complete") and _cache_state(directory, existing, variants_digest) == "installed":
-        return existing
     directory.mkdir(parents=True, exist_ok=True)
     base_manifest: JsonObject = {
         "library": CACHE_LIBRARY,
@@ -357,6 +357,8 @@ def _sample_ids(source: str, *, user_agent: str) -> list[str]:
 
 
 def _store_or_check_samples(connection: sqlite3.Connection, sample_ids: list[str], source: str) -> None:
+    if not sample_ids or not _unique_samples(sample_ids):
+        raise tabix_range.TabixRangeError("panel VCF requires a unique ID for every sample")
     stored = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
     if not stored:
         connection.executemany(
@@ -510,12 +512,57 @@ def _store(connection: sqlite3.Connection, rows: list[tuple[int, str, str | None
     )
 
 
+def _unique_samples(ids: list[str]) -> bool:
+    return len(set(ids)) == len(ids) and all(isinstance(value, str) and value.strip() not in {"", "."} for value in ids)
+
+
+def _valid_cache_rows(connection: sqlite3.Connection, manifest: JsonObject) -> bool:
+    """Validate every stored dosage before using or resuming a per-score panel."""
+    requested = manifest.get("requested_variant_count")
+    if not isinstance(requested, int) or not 0 <= requested <= VARIANT_LIMIT:
+        return False
+    samples = []
+    for index, sample_id in connection.execute("select sample_index, sample_id from samples order by sample_index"):
+        if index != len(samples):
+            return False
+        samples.append(sample_id)
+    if not _unique_samples(samples):
+        return False
+    counts: Counter[str] = Counter()
+    for index, state, blob in connection.execute("select variant_index, state, dosages from variants"):
+        if not 0 <= index < requested:
+            return False
+        if state == STATE_FOUND:
+            if not samples or not isinstance(blob, bytes) or len(blob) != len(samples):
+                return False
+            # Removing all diploid dosages must leave no missing codes or other bytes.
+            if blob.translate(None, b"\x00\x01\x02"):
+                return False
+        elif state not in {STATE_NOT_IN_PANEL, STATE_OUTSIDE_PANEL_SCOPE} or blob is not None:
+            return False
+        counts[state] += 1
+    if not manifest.get("complete"):
+        return True
+    return (
+        counts.total() == requested and len(samples) == manifest.get("sample_count")
+        and counts[STATE_FOUND] == manifest.get("found_variant_count")
+        and counts[STATE_NOT_IN_PANEL] == manifest.get("not_in_panel_variant_count")
+        and counts[STATE_OUTSIDE_PANEL_SCOPE] == manifest.get("outside_panel_scope_variant_count")
+    )
+
+
 def _cache_state(directory: Path, manifest_payload: JsonObject, variants_digest: str | None) -> str:
     if not manifest_payload or not (directory / GENOTYPES_DB_NAME).exists():
         return "not_installed"
     if manifest_payload.get("genotype_model") != GENOTYPE_MODEL:
         return "stale"
     if variants_digest is not None and manifest_payload.get("variants_digest") != variants_digest:
+        return "stale"
+    try:
+        with connect_readonly_sqlite(directory / GENOTYPES_DB_NAME) as connection:
+            if not _valid_cache_rows(connection, manifest_payload):
+                return "stale"
+    except sqlite3.DatabaseError:
         return "stale"
     if not manifest_payload.get("complete"):
         return "incomplete"
