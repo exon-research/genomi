@@ -81,6 +81,44 @@ def test_split_calls_require_a_score_model_covering_both_carried_alleles(read_ca
     assert (outside["status"], outside["reason"]) == ("missing", "genotype_allele_outside_score_alleles")
 
 
+@pytest.mark.parametrize("gt,ploidy", [("0|0", 2), ("0/0", 2), ("0", 1)])
+def test_split_reference_calls_count_only_declared_effects_without_other_allele(read_calls, gt, ploidy):
+    reader = read_calls(*[(100, "A", alt, f"{gt}:30:80:7") for alt in "CG"])
+    omitted = score("C", "")
+    del omitted["other_allele"]
+    c, g, unknown, paired, outside, mismatch = reader.dosage_for_variants([
+        omitted, dict(score("G", ""), reference_allele="A"), score("T", ""),
+        score("C", "A"), score("C", "G"), dict(omitted, reference_allele="T"),
+    ])
+    for alt, dose in zip("CG", [c, g], strict=True):
+        point = reader.resolve_locus_genotype("1", 100, "A", alt)
+        assert point["sample_observation"]["alt_allele_count"] == 0
+        assert dose["status"] == "matched"
+        assert dose["effect_allele_dosage"] == dose["contribution"] == 0
+        assert dose["ploidy"] == ploidy
+        assert dose["record"]["alt"] == alt
+        assert dose["record"]["genotype"] == gt
+    assert (unknown["status"], unknown["reason"]) == ("missing", "effect_allele_not_in_record")
+    assert paired["effect_allele_dosage"] == 0
+    assert paired["match_type"].startswith("reference_")
+    assert outside["status"] == "missing"
+    assert mismatch["reason"] == "reference_mismatch"
+
+
+@pytest.mark.parametrize("ref,sample,reason", [
+    ("A", "0|.:30:80:7", "no_call"),
+    ("A", "0|0:0:80:7", "zero_depth_reference_block"),
+    ("A", "0|0:30:0:7", "unconfirmed_reference_block"),
+    ("A", "0:30:80:7", "conflicting_genotype_calls"),
+    ("T", "0|0:30:80:7", "conflicting_genotype_calls"),
+])
+def test_split_reference_calls_cannot_override_an_unusable_sibling(read_calls, ref, sample, reason):
+    reader = read_calls((100, "A", "C", "0|0:30:80:7"), (100, ref, "G", sample))
+    dose, = reader.dosage_for_variants([score("C", "")])
+    assert dose["reason"] == reason
+    assert "effect_allele_dosage" not in dose
+
+
 @pytest.mark.parametrize("rows", [
     [("C", "1/1"), ("G", "0/1")],
     [("C", "0/1"), ("G", "0/1"), ("T", "0/1")],
