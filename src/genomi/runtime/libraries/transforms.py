@@ -120,62 +120,20 @@ def read_header_value(path: Path, key: str) -> str | None:
 
 
 def gunzip_faidx(gz_path: Path, fasta_out: Path, fai_out: Path) -> None:
-    """Decompress a ``.fa.gz`` to ``fasta_out`` and build its ``.fai`` index.
-
-    Used for the reference FASTA libraries. Writes through a temp file so a
-    crash never leaves a half-written FASTA in place.
-    """
+    """Expand and index a reference in its unpublished staging directory."""
     fasta_out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = fasta_out.with_name(fasta_out.name + ".gunzip.tmp")
-    try:
-        with gzip.open(gz_path, "rb") as source, tmp.open("wb") as target:
-            shutil.copyfileobj(source, target)
-        tmp.replace(fasta_out)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    with gzip.open(gz_path, "rb") as source, fasta_out.open("wb") as target:
+        shutil.copyfileobj(source, target)
     write_fasta_index(fasta_out, fai_out)
 
 
 def write_fasta_index(fasta: Path, output: Path) -> None:
-    rows: list[str] = []
-    current_name: str | None = None
-    current_length = 0
-    current_offset = 0
-    line_bases = 0
-    line_width = 0
+    import pysam
 
-    def flush() -> None:
-        nonlocal current_name, current_length, current_offset, line_bases, line_width
-        if current_name is None:
-            return
-        rows.append(f"{current_name}\t{current_length}\t{current_offset}\t{line_bases}\t{line_width}\n")
-
-    with fasta.open("rb") as handle:
-        while True:
-            offset = handle.tell()
-            line = handle.readline()
-            if not line:
-                break
-            if line.startswith(b">"):
-                flush()
-                current_name = line[1:].split(None, 1)[0].decode("ascii", errors="replace")
-                current_length = 0
-                current_offset = handle.tell()
-                line_bases = 0
-                line_width = 0
-                continue
-            bases = line.rstrip(b"\r\n")
-            if current_name is None or not bases:
-                continue
-            if line_bases == 0:
-                line_bases = len(bases)
-                line_width = len(line)
-            current_length += len(bases)
-            if current_offset == 0:
-                current_offset = offset
-        flush()
-    output.write_text("".join(rows), encoding="utf-8")
+    try:
+        pysam.faidx("--fai-idx", str(output), str(fasta))
+    except pysam.SamtoolsError as exc:
+        raise ValueError("Unable to index the reference FASTA.") from exc
 
 
 def xlsx_to_tsv(source: Path, output: Path) -> None:

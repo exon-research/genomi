@@ -33,7 +33,8 @@ from typing import Any
 from .. import source_fetch
 from ..external import file_metadata, read_manifest, utc_now, write_manifest
 from ..paths import genomi_data_root, prs_score_dir
-from . import clinvar, reference_genotypes, registry
+from ..source_fetch import manifest_path as _manifest_path
+from . import clinvar, reference_files, reference_genotypes, registry
 from .spec import Freshness, Kind, LibrarySpec, Transform
 from . import transforms
 
@@ -169,10 +170,6 @@ def _install_command_for_spec(spec: LibrarySpec) -> str:
     if spec.id == "alphagenome-avi-grch38":
         return f"{command} --alphagenome-avi-source official"
     return command
-
-
-def _manifest_path(target: Path) -> Path:
-    return target.with_name(target.name + ".genomi-manifest.json")
 
 
 def parameterized_library_id(template_id: str, key: str) -> str:
@@ -422,6 +419,14 @@ def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]
             "missing_paths": [],
         }
     required = _required_paths(spec, root)
+    if spec.transform is Transform.GUNZIP_FAIDX:
+        pair = reference_files.installed_pair(required[0])
+        if pair is not None:
+            required = list(pair)
+        elif all(path.exists() for path in required):
+            paths = [str(path) for path in required]
+            return {**base, "installed": False, "status": "invalid_install",
+                    "required_paths": paths, "existing_paths": paths, "missing_paths": []}
     existing = [path for path in required if path.exists()]
     missing = [path for path in required if not path.exists()]
     if spec.id == registry.AVI_ID and not missing:
@@ -702,54 +707,43 @@ def _aggregate(spec: LibrarySpec, files: list[dict[str, Any]]) -> dict[str, Any]
 
 
 def _refresh_gunzip_faidx(spec: LibrarySpec, *, force: bool, root: str | Path | None) -> dict[str, Any]:
-    """Reference FASTA: download .fa.gz, gunzip, build .fai. The multi-GB transfer
-    is serialized with a file lock and skipped via a cheap HEAD when unchanged."""
+    """Recheck the installed generation and its validators under the writer lock."""
     url = spec.source.urls[0]
     fasta = _resolve(spec.targets[0], root)
     fai = Path(f"{fasta}.fai")
     fasta.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path = _manifest_path(fasta)
     expected = {"library": spec.id, "source_url": url, "output": str(fasta)}
-    manifest = read_manifest(manifest_path)
-    manifest_ok = manifest is not None and all(manifest.get(k) == v for k, v in expected.items())
-    cached = fasta.exists() and fai.exists() and manifest_ok
+    result = {"library": spec.id, "output": str(fasta), "fai": str(fai)}
+    with transforms.file_lock(fasta.with_name(fasta.name + ".lock")):
+        if not force and reference_files.installed_pair(fasta) is not None:
+            manifest = read_manifest(_manifest_path(fasta))
+            if isinstance(manifest, dict) and all(manifest.get(k) == v for k, v in expected.items()):
+                current = source_fetch.remote_is_current(url, source_fetch.recorded_validators(manifest))
+                if current is not False:
+                    return {**result, "status": "up_to_date" if current else "cached", "file": file_metadata(fasta)}
 
-    if cached and not force:
-        current = source_fetch.remote_is_current(url, source_fetch.recorded_validators(manifest))
-        if current is not False:
-            return {
-                "status": "up_to_date" if current is True else "cached",
-                "library": spec.id,
-                "output": str(fasta),
-                "fai": str(fai),
-                "file": file_metadata(fasta),
-            }
-        # current is False: upstream changed -> re-download below.
-
-    lock_path = fasta.with_name(fasta.name + ".lock")
-    with transforms.file_lock(lock_path):
-        manifest = read_manifest(manifest_path)
-        manifest_ok = manifest is not None and all(manifest.get(k) == v for k, v in expected.items())
-        if not force and fasta.exists() and fai.exists() and manifest_ok:
-            return {
-                "status": "cached",
-                "library": spec.id,
-                "output": str(fasta),
-                "fai": str(fai),
-                "file": file_metadata(fasta),
-            }
-        compressed = fasta.with_name(fasta.name + ".download.gz.tmp")
+        releases = fasta.with_name(f".{fasta.name}.releases")
+        releases.mkdir(exist_ok=True)
+        staged = Path(tempfile.mkdtemp(prefix="release-", dir=releases))
+        output = staged / fasta.name
         try:
+            compressed = staged / "download.gz"
+            index = staged / fai.name
             validators = source_fetch.download(url, compressed, user_agent=_user_agent(spec))
-            transforms.gunzip_faidx(compressed, fasta, fai)
-        finally:
-            if compressed.exists():
-                compressed.unlink()
-    write_manifest(
-        manifest_path,
-        {**expected, **validators, "status": "completed", "downloaded_at_utc": utc_now(), "fai": str(fai), "file": file_metadata(fasta)},
-    )
-    return {"status": "downloaded", "library": spec.id, "output": str(fasta), "fai": str(fai), "file": file_metadata(fasta)}
+            transforms.gunzip_faidx(compressed, output, index)
+            compressed.unlink()
+            metadata = {**file_metadata(output), "path": str(fasta)}
+            write_manifest(_manifest_path(output), {
+                **expected, **validators, "status": "completed", "downloaded_at_utc": utc_now(),
+                "fai": str(fai), "file": metadata, "index_sha256": transforms.sha256_file(index),
+                "generation": staged.name,
+            })
+            reference_files.publish(fasta, staged)
+        except BaseException:
+            if fasta.resolve() != output.resolve():
+                shutil.rmtree(staged, ignore_errors=True)
+            raise
+        return {**result, "status": "downloaded", "file": metadata}
 
 
 def _refresh_xlsx_tsv(spec: LibrarySpec, *, force: bool, root: str | Path | None) -> dict[str, Any]:

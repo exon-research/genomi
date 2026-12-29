@@ -102,3 +102,81 @@ def test_two_refreshes_download_one_changed_release(reference):
     assert outcomes.count("downloaded") == 1
     assert reference.downloads == 2
     assert_current(reference, "CCCCCC", "v2")
+
+
+def test_interrupted_switch_preserves_the_prior_release(reference, monkeypatch):
+    original_replace = Path.replace
+
+    def fail_switch(path, target):
+        if Path(target).name.endswith(".current"):
+            raise InterruptedError
+        return original_replace(path, target)
+
+    reference.fasta, reference.etag = b">chr1\nGGGGGGG\n", "v3"
+    with monkeypatch.context() as ctx, pytest.raises(InterruptedError):
+        ctx.setattr(Path, "replace", fail_switch)
+        reference.refresh()
+    assert_current(reference, "AAA", "v1")
+    reference.refresh()
+    assert_current(reference, "GGGGGGG", "v3")
+
+
+def test_replace_ordinary_files_without_touching_other_assets(tmp_path):
+    lib = "reference-grch38"
+    path = tmp_path / manager.get(lib).targets[0]
+    path.parent.mkdir(parents=True)
+    neighbor = path.parent / "other.fa"
+    neighbor.write_bytes(b"other")
+    path.write_bytes(b">chr1\nAAA\n")
+    index = Path(f"{path}.fai")
+    index.write_text("chr1\t3\t6\t3\t4\n")
+    manager.write_manifest(manager._manifest_path(path), {
+        "source_url": manager.get(lib).source.urls[0], "library": lib, "output": str(path),
+        "file": manager.file_metadata(path), "etag": "v1", "fai": str(index),
+    })
+    assert manager.status(lib, root=tmp_path)["installed"]
+    index.write_text("chr1\t2\t6\t2\t3\n")
+    assert manager.status(lib, root=tmp_path)["status"] == "invalid_install"
+
+    def download(url, out, **kwargs):
+        out.write_bytes(gzip.compress(b">chr1\nTTTT\n"))
+        return {"etag": "v2"}
+
+    with patch.object(manager.source_fetch, "download", download):
+        manager.refresh(lib, root=tmp_path)
+    assert manager.status(lib, root=tmp_path)["installed"]
+    assert neighbor.read_bytes() == b"other"
+    with pysam.FastaFile(str(path)) as reader:
+        assert reader.fetch("chr1") == "TTTT"
+
+
+@pytest.mark.parametrize("failed_name", ["hg38.fa", "hg38.fa.fai", "hg38.fa.genomi-manifest.json", ".hg38.fa.current"])
+def test_partial_upgrade_keeps_the_installed_pair(tmp_path, failed_name, monkeypatch):
+    library = "reference-grch38"
+    fasta = tmp_path / manager.get(library).targets[0]
+    fasta.parent.mkdir(parents=True)
+    fasta.write_bytes(b">chr1\nAAA\n")
+    index = Path(f"{fasta}.fai")
+    index.write_text("chr1\t3\t6\t3\t4\n")
+    replace = Path.replace
+
+    def fail_once(path, target):
+        if Path(target).name == failed_name and (failed_name != ".hg38.fa.current" or Path(target).is_symlink()):
+            raise InterruptedError
+        return replace(path, target)
+
+    def download(url, out, **kwargs):
+        out.write_bytes(gzip.compress(b">chr1\nTTTT\n"))
+        return {"etag": "v2"}
+
+    monkeypatch.setattr(manager.source_fetch, "download", download)
+    with monkeypatch.context() as ctx, pytest.raises(InterruptedError):
+        ctx.setattr(Path, "replace", fail_once)
+        manager.refresh(library, root=tmp_path)
+    installed = manager.status(library, root=tmp_path)
+    assert installed["installed"]
+    with pysam.FastaFile(installed["required_paths"][0]) as reader:
+        assert reader.fetch("chr1") == "AAA"
+    manager.refresh(library, root=tmp_path)
+    with pysam.FastaFile(str(fasta)) as reader:
+        assert reader.fetch("chr1") == "TTTT"

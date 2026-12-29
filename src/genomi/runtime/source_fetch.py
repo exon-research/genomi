@@ -26,6 +26,10 @@ _HEAD_TIMEOUT_SECONDS = 30
 _VALIDATOR_KEYS = ("etag", "last_modified")
 
 
+def manifest_path(target: Path) -> Path:
+    return target.with_name(target.name + ".genomi-manifest.json")
+
+
 def recorded_validators(manifest: dict[str, Any] | None) -> dict[str, str]:
     """The conditional-request validators stored in a library manifest."""
     if not manifest:
