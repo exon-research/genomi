@@ -98,7 +98,7 @@ def overlap_params(agi_id: str, genome_build: str) -> JsonObject:
 
 def overlap_thresholds() -> JsonObject:
     return {
-        "graded_by": "fraction of loaded panel covered by usable sample dosages",
+        "graded_by": "fraction of the original PCA panel covered by usable sample dosages",
         **_overlap_settings(),
         "absolute_marker_floor": None,
     }
@@ -118,9 +118,9 @@ def assess_overlap(fraction: float) -> JsonObject:
         quality = "low"
     pct = f"{100 * fraction:g}%"
     if not allowed:
-        note = f"Projection covers only {pct} of the loaded panel. Withhold reference-similarity interpretation."
+        note = f"Projection covers only {pct} of the original PCA panel. Withhold reference-similarity interpretation."
     else:
-        note = f"Projection covers {pct} of the loaded panel with {quality} marker-overlap quality."
+        note = f"Projection covers {pct} of the original PCA panel with {quality} marker-overlap quality."
         if quality == "low":
             note += " Use reference-neighbor context only."
     return {

@@ -251,7 +251,7 @@ def _interpretation(result: JsonObject) -> JsonObject:
 
 def _next_actions_for_blocked_projection(sample_qc: JsonObject) -> list[JsonObject]:
     status = str(sample_qc.get("overlap_status") or "")
-    if status == "panel_not_installed":
+    if status in {"panel_not_installed", "reference_scale_unavailable"}:
         return [
             {
                 "action": "install_library",
