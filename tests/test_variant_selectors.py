@@ -138,3 +138,41 @@ def test_invalid_coordinates_cannot_widen_or_drop_a_target(genome, params):
     with pytest.raises(OperationError) as refusal:
         resolve(**params)
     assert refusal.value.code == "out_of_scope_for_input"
+
+
+@pytest.mark.parametrize("query", [
+    "1:100:A:T ,G", "1:100:A:T , G", "1:100 A>T ,G", "1:100 A / T , G",
+    "1:100:A:t, g", "Do I have 1:100:A:T, G or both?",
+])
+def test_alternate_separator_whitespace_does_not_drop_an_allele(genome, query):
+    result = resolve(query=query)
+    assert [target["alt"] for target in result["resolved_targets"]] == ["T", "G"]
+    assert [m["alt"] for m in result["sample_context"]["matches"]] == ["G"]
+
+
+@pytest.mark.parametrize("query", [
+    "1:100 ALT=T", "1:100 REF=A ALT=T", "1:100 alt = T", "1:100 A T", "1:100 +T", "1:100 ΔT",
+    "1:100:A:T / G", "1:100:A:T, X", "1:100:A:T, DEL", "1:100:A:T , <DEL>", "1:100:A:T,,G",
+    "1:100:A:T ,", "1:100-103 ALT=T", "1:100, ALT=T", "1:100:A:T ,G/X",
+    "rs101 rsBAD", "rs101, rs0", "rs101 rs012", "rs101 RS123bogus", "rs101 rs１２３",
+    "1:100,rsBAD", "rs101 chr1:bad", "rs101 chr0:100", "1:100:A:G,chr1:bad",
+])
+def test_malformed_query_selectors_cannot_be_silently_ignored(genome, query):
+    with pytest.raises(OperationError) as refusal:
+        resolve(query=query)
+    assert refusal.value.code == "out_of_scope_for_input"
+
+
+@pytest.mark.parametrize(("query", "types"), [
+    ("Do the rsIDs rs100 and RS101 match?", ["rsid", "rsid"]),
+    ("What does the rsID rs101 mean?", ["rsid"]),
+    ("Is 1:100 a variant?", ["locus"]),
+    ("At 1:100, is there a G allele?", ["locus"]),
+    ("Check 1:100-103, then rs101.", ["rsid", "region"]),
+    ("At 1:100:A:G, can you show the evidence?", ["allele"]),
+    ("At 1:100:A:G, a variant of interest, what was observed?", ["allele"]),
+    ("1:100:A:T, rs999 and 1:100 A / G", ["rsid", "allele", "allele"]),
+])
+def test_query_text_distinguishes_selectors_from_surrounding_prose(genome, query, types):
+    result = resolve(query=query)
+    assert [target["target_type"] for target in result["resolved_targets"]] == types
