@@ -39,6 +39,8 @@ def _parse(path):
 @pytest.mark.parametrize("first,second", [
     ("A.vcf", "B.vcf"), ("B.vcf", "A.vcf"), ("A.vcf", "B.dat"),
     ("A.vcf", "manifest/B.vcf"), ("sample_R1.fq", "sample_R2.fq"),
+    ("A.vcf", "README.txt"), ("A.vcf", "SampleSheet.csv"), ("A.vcf", "B.log"), ("A.vcf", "B.vcf.md5"),
+    ("A.vcf", "__MACOSX/calls"), ("A.vcf", "._B.vcf"),
 ])
 def test_competing_calls_cannot_register_an_index(tmp_path, first, second):
     path = tmp_path / "calls.zip"
@@ -80,7 +82,7 @@ def test_unique_member_is_named_on_import_and_reuse(tmp_path):
         assert context.active_agi_record()["agi_source_member"] == member
 
 
-@pytest.mark.parametrize("second", ["B.genome", "B.vcf", "A.genome/secondary.dat", "./A.genome/manifest.json"])
+@pytest.mark.parametrize("second", ["B.genome", "B.vcf", "A.genome/secondary.dat", "A.genome/README.txt", "B.log", "./A.genome/manifest.json"])
 def test_dedicated_bundle_cannot_hide_competing_calls(tmp_path, second):
     path = tmp_path / "bundle.zip"
     with zipfile.ZipFile(path, "w") as archive:
@@ -109,3 +111,46 @@ def test_group_receipt_identifies_the_archive_member_on_reuse(tmp_path):
         assert result["steps"][0]["result"]["status"] == status
         archived, = [row for row in result["members"] if row["role"] == "small_calls"]
         assert archived["source_member"] == member
+
+
+@pytest.mark.parametrize("second,payload", [
+    ("B.vcf.md5", gzip.compress(_vcf("B"))),
+    ("B.bai", gzip.compress(b"BAM\x01more")),
+    ("SampleSheet.csv", b"RSID,CHROMOSOME,POSITION,RESULT\nrs100,1,100,AA\n"),
+    ("meta.json", b"@fragment\nACGT\n+\nFFFF\n"),
+])
+def test_content_inside_typed_tar_sidecars_still_counts(tmp_path, second, payload):
+    path = tmp_path / "delivery.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        for name, contents in (("./A.vcf", _vcf("A")), ("./" + second, payload)):
+            info = tarfile.TarInfo(name)
+            info.size = len(contents)
+            archive.addfile(info, BytesIO(contents))
+    with pytest.raises(ValueError, match="ambiguous_genome_archive"):
+        detect_source(path)
+    with pytest.raises(ValueError, match="ambiguous_genome_archive"):
+        select_archive_member(path)
+    with pytest.raises(ValueError, match="ambiguous_genome_archive"), open_genomic_binary(path):
+        pass
+
+
+def test_single_payload_uses_content_when_misnamed_alongside_real_sidecars(tmp_path):
+    path = tmp_path / "delivery.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("README.txt", gzip.compress(_vcf("B")))
+        archive.writestr("SampleSheet.csv", "sample,read_index\nB,43\n")
+        archive.writestr("bundle.json", '{"long":"' + "x" * 200_000 + '"}')
+        archive.writestr("index.tbi", gzip.compress(b"TBI\x01more"))
+    assert detect_source(path).member_name == select_archive_member(path) == "README.txt"
+    assert _parse(path)["source_member"] == "README.txt"
+
+
+def test_duplicate_sidecar_path_cannot_hide_genomic_payload(tmp_path):
+    path = tmp_path / "delivery.tar"
+    with tarfile.open(path, "w") as archive:
+        for name, contents in (("A.vcf", _vcf("A")), ("B.log", _vcf("B")), ("B.log", b"report")):
+            info = tarfile.TarInfo(name)
+            info.size = len(contents)
+            archive.addfile(info, BytesIO(contents))
+    with pytest.raises(ValueError, match="ambiguous_genome_archive"):
+        detect_source(path)
