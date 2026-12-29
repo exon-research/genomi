@@ -43,6 +43,8 @@ _HIT = _variant_association("rs123", "height", 1e-9, "rs123-T", "GENEX", "GCST12
     _page(_UNRELATED, totalElements=8, totalPages=2, size=4),
     _page(_UNRELATED, _UNRELATED, totalElements=2, totalPages=1),
     _page(_UNRELATED, number=1, totalPages=1),
+    _page({**_UNRELATED, "loci": 5}),
+    _page({**_UNRELATED, "study": {"publicationInfo": {"error": "missing"}}}),
 ])
 def test_gene_panel_distinguishes_unread_from_empty_and_ranked_candidates(failed) -> None:
     result = _call({"GENEX": failed, "GENEY": _page(_GENE_HIT), "GENEZ": _page()}, genes=True)
@@ -76,6 +78,9 @@ def test_full_first_page_is_valid_for_a_bounded_gene_query() -> None:
     {"snp_allele": [], "snp_effect_allele": []},
     {"mapped_genes": [{"error": "not available"}]},
     {"efo_traits": [{"errors": ["timeout"]}]},
+    {"snp_allele": [{"rs_id": "rs123", "effect_allele": {"error": "timeout"}}]},
+    {"beta": {"error": "timeout"}},
+    {"_links": {"self": {"href": {"error": "timeout"}}}},
     {"reported_trait": [{"nested": "height"}]},
     {"p_value": -0.05}, {"p_value": 1.1}, {"p_value": True}, {"p_value": float("nan")},
     {"p_value": float("inf")}, {"p_value": "unreadable"},
@@ -97,6 +102,7 @@ def test_invalid_variant_record_cannot_outrank_a_readable_association(fields) ->
     {"_embedded": {"associations": [], "error": "timeout"}},
     {"_embedded": {"associations": [], "errors": [{"message": "failure"}]}},
     _page(error="timeout", totalElements=0),
+    {"status": 503, "_embedded": {"associations": []}},
     _page(totalPages=1, number=True),
     _page(totalElements=0, size="invalid"),
     _page({**_HIT, "snp_allele": [{"rs_id": "rs999"}], "snp_effect_allele": ["rs999-T"]}),
@@ -132,6 +138,13 @@ def test_upper_pvalue_bound_with_only_structured_snp_identity_is_readable() -> N
     result = _call({"rs123": _page(row)})
     assert result["errors"] == []
     assert result["top_association"]["pvalue"] == 1
+
+
+def test_primary_numeric_pvalue_is_the_one_used_in_the_finding_and_ranking() -> None:
+    row = {**_HIT, "p_value": 1.25e-9}
+    result = _call({"rs123": _page(row)})
+    assert result["top_association"]["pvalue"] == 1.25e-9
+    assert "p-value 1.25e-9" in result["top_association"]["finding"]
 
 
 def test_nested_trait_error_does_not_turn_an_empty_fallback_into_an_unmatched_gene() -> None:
