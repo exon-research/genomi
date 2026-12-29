@@ -145,6 +145,19 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         doses = self._cached_dosages()["dosages"]
         np.testing.assert_array_equal(doses[1], [0, 1, 2] * (len(self.world.samples) // 3))
 
+    def test_duplicate_panel_sample_labels_block_import(self) -> None:
+        path = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{path}.gz", "rt") as handle:
+            text = handle.read()
+        path.write_text(text.replace(self.world.sample_ids[1], self.world.sample_ids[0]))
+        pysam.tabix_index(str(path), preset="vcf", force=True)
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertIn("sample", result["source_status"]["error"])
+        self.assertEqual(result["progress"]["stored_variant_count"], 1)
+        self.world.write_reference_panel_files()
+        self.assertEqual(call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})["status"], "completed")
+
     def test_unverified_reference_ploidy_requires_a_fresh_import(self):
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         manifest = panel_genotypes.cache_dir(PGS_ID, "GRCh38") / panel_genotypes.MANIFEST_NAME

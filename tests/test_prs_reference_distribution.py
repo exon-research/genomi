@@ -14,6 +14,7 @@ from genomi.interfaces.presentation import present_result
 from genomi.operations import call_operation
 from genomi.runtime.libraries import reference_genotypes as panel_genotypes
 from genomi.runtime.liftover import chain_file_path, get_liftover
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.capabilities import prs_reference
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
@@ -454,6 +455,42 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(reference["reference_sample_count"], 0)
         self.assertEqual(reference["reference_panel"]["sample_count"], 120)
         self.assertEqual(result["evidence_envelope"]["guidance"], ["prs_raw_score_only:do_not_state_percentile_or_risk"])
+
+    def test_damaged_reference_cache_requires_reimport_before_comparison(self) -> None:
+        baseline = self._ready()["score_result"]
+        directory = panel_genotypes.cache_dir(PGS_ID, "GRCh38")
+        database = directory / panel_genotypes.GENOTYPES_DB_NAME
+        saved = database.read_bytes()
+        dosage = "update variants set dosages=? where variant_index=0"
+        for name, query, params in (
+            ("missing code", dosage, (bytes([255]) + bytes(119),)),
+            ("out of range", dosage, (bytes(119) + b"\x03",)),
+            ("short", dosage, (bytes(119),)),
+            ("long", dosage, (bytes(121),)),
+            ("null", dosage, (None,)),
+            ("missing variant", "delete from variants where variant_index=0", ()),
+            ("missing sample", "delete from samples where sample_index=0", ()),
+            ("duplicate sample", "update samples set sample_id=? where sample_index=0", (self.world.sample_ids[1],)),
+        ):
+            with self.subTest(name=name):
+                database.write_bytes(saved)
+                with connect_sqlite(database) as db:
+                    db.execute(query, params)
+                result = self._calculate()
+                score = result["score_result"]
+                self.assertEqual(score["raw_weighted_score"], baseline["raw_weighted_score"])
+                reference = score["reference_distribution"]
+                self.assertEqual(reference["status"], "requires_reference_genotypes")
+                self.assertEqual(reference["missing_library"]["status"], "stale")
+                self.assertNotIn("percentile", reference)
+                with self.assertRaises(ValueError):
+                    panel_genotypes.load_dosages(score_id=PGS_ID, genome_build="GRCh38", variant_indexes=[0])
+                action = result["next_actions"][0]
+                self.assertEqual(action["operation"], "prs.import_reference_genotypes")
+                self.assertEqual(call_operation(action["operation"], action["params"])["status"], "completed")
+                repaired = self._calculate()["score_result"]["reference_distribution"]
+                self.assertEqual(repaired["percentile"], baseline["reference_distribution"]["percentile"])
+                self.assertEqual(repaired["nearest_reference_group"], baseline["reference_distribution"]["nearest_reference_group"])
 
     def test_missing_reference_genotypes_ask_before_any_percentile(self) -> None:
         self.world.install_ancestry_panel()
