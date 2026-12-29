@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import zipfile
 
 import duckdb
 import pytest
@@ -296,3 +297,20 @@ def test_withheld_imputation_inside_direct_reference_coverage(tmp_path, bundle_f
     assert reader.verify_integrity(
         context.active_accessible_agi_record()["agi_member_digests"]
     )["integrity"] == "verified"
+
+
+def test_archive_manifest_build_beyond_probe_limit_cannot_be_overridden_in_group(tmp_path):
+    bundle = _bundle(tmp_path)
+    manifest = bundle / "manifest.json"
+    manifest.write_text(json.dumps({"notes": "x" * 270_000, **json.loads(manifest.read_text())}))
+    archive = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(archive, "w") as packed:
+        for path in bundle.rglob("*"):
+            if path.is_file():
+                packed.write(path, arcname=path.relative_to(tmp_path))
+    older = vcf("calls.vcf", "1 909 rs909 A G . PASS . GT:DP:GQ 1/1:40:50", build="GRCh37")
+    with pytest.raises(OperationError) as mismatch:
+        _parse(group(older, {"path": str(archive)}), genome_build="GRCh37")
+    assert mismatch.value.details["reason"] == "genome_build_mismatch"
+    assert not context.load_registry().get("agis")
+    assert _parse(_source(archive, True))["genome_build"] == "GRCh38"
