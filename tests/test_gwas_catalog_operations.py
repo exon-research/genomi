@@ -157,3 +157,52 @@ def test_nested_trait_error_does_not_turn_an_empty_fallback_into_an_unmatched_ge
         result = call_operation("gwas.compare_gene_associations", {"genes": ["GENEX"], "phenotype": "height"})
     assert result["coverage_state"] == "source_unavailable"
     assert result["unmatched_candidates"] == []
+
+
+def test_catalog_json_pages_follow_counts_and_keep_the_reported_pvalue() -> None:
+    requests = []
+
+    def fetch(url, **kwargs):
+        requests.append(url)
+        if "/efo-traits?" in url:
+            return {"content": [], "page": {"size": 10, "total_elements": 0, "total_pages": 0, "number": 0}}
+        number = int(parse_qs(urlsplit(url).query).get("page", ["0"])[0])
+        row = {**_HIT, "p_value": 3.02e-18, "pvalue_mantissa": 3, "pvalue_exponent": -18}
+        if not number:
+            row = {**_HIT, "association_id": 11, "reported_trait": ["weight"], "efo_traits": []}
+        return {"content": [row], "page": {"size": 1, "total_elements": 2, "total_pages": 2, "number": number}}
+
+    with patch.object(compare, "_fetch_json", side_effect=fetch):
+        result = call_operation("gwas.compare_variant_associations", {"phenotype": "height", "variants": ["rs123"]})
+    assert result["errors"] == []
+    assert result["top_association"]["pvalue"] == 3.02e-18
+    assert any("page=1" in url for url in requests)
+
+
+def test_catalog_json_trait_search_and_gene_results() -> None:
+    def fetch(url, **kwargs):
+        if "/efo-traits?" in url:
+            rows = [{"efo_id": "EFO_0004340", "efo_trait": "height"}]
+        else:
+            assert "efo_id=EFO_0004340" in url
+            rows = [_GENE_HIT]
+        return {"content": rows, "page": {"size": 10, "total_elements": 1, "total_pages": 1, "number": 0}}
+
+    with patch.object(compare, "_fetch_json", side_effect=fetch):
+        result = call_operation("gwas.compare_gene_associations", {"genes": ["GENEY"], "phenotype": "height"})
+    assert result["source_result"]["errors"] == []
+    assert result["top_observed_candidate"] == "GENEY"
+
+
+@pytest.mark.parametrize("reply", [
+    {"content": [], "page": {"total_elements": 1}},
+    {"content": [], "page": {"total_elements": False}},
+    {"content": [], "page": {"total_elements": 0, "totalElements": 2}},
+    {"content": [_HIT], "_embedded": {"associations": []}, "page": {"total_elements": 0}},
+    {"content": None, "page": {"total_elements": 0}},
+    {"content": []},
+])
+def test_inconsistent_catalog_json_pages_cannot_establish_absence(reply) -> None:
+    result = _call({"rs123": reply})
+    assert result["coverage_state"] == "source_unavailable"
+    assert result["unmatched_candidates"] == []
