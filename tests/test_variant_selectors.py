@@ -32,7 +32,8 @@ def genome(tmp_path_factory):
 @pytest.mark.parametrize("params", [
     {"chrom": "1", "pos": 100, "alt": "T"},
     {"chrom": "1", "pos": 100, "ref": "A"},
-    {"chrom": "1", "pos": 100, "ref": "A", "alt": "<DEL>"},
+    {"chrom": "1", "pos": 100, "ref": "A", "alt": "<DEL"},
+    {"chrom": "1", "pos": 100, "ref": "A", "alt": "G[chr2:123]"},
     {"rsid": "rs100", "alt": "T"},
     {"rsid": "rs100 rs999"},
     {"query": "chr1:100:A:<DEL>"},
@@ -78,3 +79,11 @@ def test_locus_and_separate_allele_queries_remain_distinct(genome):
     assert resolve(query="chr1:100")["sample_context"]["matches"][0]["alt"] == "G"
     result = resolve(query="chr1:100:A:T, chr2:1,000:C:A.")
     assert [(t["pos"], t["alt"]) for t in result["resolved_targets"]] == [(100, "T"), (1000, "A")]
+
+
+@pytest.mark.parametrize("alternate", ["<DEL>", "<Custom>", "A[chrUn:1[", "]chr2:73]G", "*"])
+def test_explicit_vcf_alternates_keep_their_exact_identity(genome, alternate):
+    result = resolve(chrom="1", pos=100, ref="A", alt=alternate)
+    target, = result["resolved_targets"]
+    assert (target["target_type"], target["ref"], target["alt"]) == ("allele", "A", alternate)
+    assert result["sample_context"]["matches"] == []
