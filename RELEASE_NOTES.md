@@ -5,6 +5,14 @@
   code 1. See [storage and recovery](docs/agi-storage.md) for older array
   and bundle imports that require the original data.
 
+- [Journal review](skills/journal/SKILL.md#checking-saved-clinvar-evidence)
+  now tracks additions to verified empty ClinVar lookups. Older personal
+  lookups without a saved comparison remain in history. Repeat them under
+  current approval before using them as sole support for a new decision.
+- Older PRS reference caches can require an approved reimport with
+  `prs.import_reference_genotypes`. Unresolved marker copy counts remain
+  unknown. Treat a missing count as unavailable, never as zero.
+
 - GenomiLab and the decode dashboard are dissolved into Genomi's own tools.
   The host agent owns the conversation, planning, subagents and the written
   answer; Genomi supplies evidence and the record. `genomilab.*`, `decode.*`,

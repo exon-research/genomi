@@ -77,6 +77,13 @@ genomi install --libraries ancestry-1000g-30x-grch38
 genomi install --libraries ancestry-1000g-30x-grch38,liftover-chains,ancestry-1000g-30x-grch37
 ```
 
+`invalid_reference_panel` means the installed files failed validation.
+After approval use the returned repair command with `--force`.
+`reference_scale_unavailable` means a lifted panel lacks the original PCA
+scale. With the GRCh38 panel and chains installed, request approval to
+rebuild it locally with `genomi install --libraries ancestry-1000g-30x-grch37`.
+Retry the overlap and projection checks after repair.
+
 Do not treat a missing panel as evidence about the sample.
 
 ## Interpretation Rules

@@ -92,22 +92,42 @@ entries under `entries_to_review` and counts them in
 
 ## Checking saved ClinVar evidence
 
-With full approval for the same genome, the Journal rechecks local ClinVar
-records returned by linked `variant.resolve` calls. It compares the records
-behind the lookup, so a new release date alone does not trigger review.
+With full approval for the same genome, the Journal rechecks the ClinVar
+rows returned by a linked `variant.resolve` within its original limit.
+A verified empty result from a complete index can flag a later addition.
+A new release date alone does not trigger review.
 
-- `clinvar_evidence_changed` means that the records or their annotations differ.
-  Repeat the lookup and read both releases before revising a conclusion.
-- `clinvar_evidence_unverified` means the current library, index or records
-  could not confirm the saved evidence. Leave the question open.
-- A `cited_entry_` prefix identifies a dependency. Follow `cited_entries` to
-  the observation, then use `journal.search_entries` to recover the lookup.
+- `clinvar_evidence_changed` means a record was added, lost or changed.
+  A change can leave the specific conclusion intact. Review the evidence
+  before deciding whether to revise it.
+- `clinvar_evidence_unverified` means the saved reading could not be checked.
+  This includes older personal lookups without a comparison digest and
+  empty lookups against incomplete indexes. Keep the note as history.
+  It cannot by itself support a new `supported` decision.
 
-The check covers the rows returned within the original query limit. It
-requires a saved comparison digest. Earlier links without one, transferred
-calls, custom database paths, empty results and other sources need separate
-review. To preserve the full comparison, record a finding snapshot before
-a library refresh. See [Evidence Updates](../evidence-updates/SKILL.md).
+If no ClinVar source was consulted, the sample call can still document
+the observed genotype. It gives no evidence of absence from ClinVar.
+An unavailable release, a transferred link or an unreplayable custom
+database needs separate verification.
+
+### Following a review flag under the current approval
+
+1. Read `summary.entries_to_review` from `journal.summarize`. A
+   `cited_entry_` prefix identifies a dependency. Follow `cited_entries`
+   through each level with `journal.search_entries` in the same scope,
+   passing the exact entry ID as `text`.
+2. Find the observation's `variant.resolve` link in `evidence_links`.
+   Check the genome, build and target in the visible `linked_payload.params`.
+   Repeat the lookup only within current access. Leave hidden links alone.
+3. If a finding snapshot was recorded before the refresh, compare its
+   `finding_snapshot_id` with `evidence_updates.compare_finding_snapshot`.
+   Check both releases and the sample revision. Page through changes for
+   the same `clinvar_id` and exact allele on that build. Review `from` and
+   `to` where present, limited to `compared_fields`.
+
+Snapshots cover carried matches. A missing baseline, an untracked field
+or no matching change cannot establish that every queried record is stable.
+See [Evidence Updates](../evidence-updates/SKILL.md) for recording a baseline.
 
 ## Evidence links
 

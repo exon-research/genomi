@@ -215,11 +215,13 @@ snapshots in the current session. It does not authorize opening unrelated
 original files. Old pins remain available. A blocked migration reports its
 reason and whether the original evidence must be imported again.
 
-If migration reports `unverified_array_genome_build` or
-`incomplete_bundle_call_evidence`, obtain approval to import the original
-array or bundle again. This also applies when it was one member of a group.
-Retained calls alone cannot recover missing build or imputation evidence.
-Verify the new snapshot ID and receipt before using the results.
+If migration reports `unverified_array_genome_build`,
+`incomplete_array_no_call_evidence` or `incomplete_bundle_call_evidence`,
+obtain approval to import the original array or bundle again. This includes
+grouped imports and arrays predating `array_row_version` 3, even if the
+snapshot says GRCh37. Retained calls alone cannot recover missing build,
+no-call or imputation evidence. If the parent is affected, rebuild it before
+appending new files. Verify the new snapshot ID and receipt before use.
 
 An installed reference and its index are published together. A saved
 snapshot can still point to a previous reference, so keep those files

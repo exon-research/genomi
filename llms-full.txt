@@ -1281,6 +1281,7 @@ Use `journal.append_entry` with `scope` `genome` for self-reports, findings
 and investigations. The host delegates. Use `created_by` per agent and
 `cited_entry_ids` for summaries. After renewed approval check
 `journal.summarize` for `entries_to_review`. Filter by `target` or `tags`.
+[Trace a review flag](skills/journal/SKILL.md#checking-saved-clinvar-evidence).
 
 - `in_progress` — poll `genomi.check_background_job` with the job ID
   until `operation_result` or failure.
@@ -4806,6 +4807,13 @@ genomi install --libraries ancestry-1000g-30x-grch38
 genomi install --libraries ancestry-1000g-30x-grch38,liftover-chains,ancestry-1000g-30x-grch37
 ```
 
+`invalid_reference_panel` means the installed files failed validation.
+After approval use the returned repair command with `--force`.
+`reference_scale_unavailable` means a lifted panel lacks the original PCA
+scale. With the GRCh38 panel and chains installed, request approval to
+rebuild it locally with `genomi install --libraries ancestry-1000g-30x-grch37`.
+Retry the overlap and projection checks after repair.
+
 Do not treat a missing panel as evidence about the sample.
 
 ## Interpretation Rules
@@ -5089,18 +5097,24 @@ depends on. Report these with the number, not after it:
   1000 Genomes superpopulation, as a second reading. A large gap between it
   and the adjusted percentile means the placement is unstable.
 
-Other `status` values return the raw score with no percentile:
-`requires_reference_genotypes` and `requires_library_install` are missing
-libraries. `not_comparable_genotype_source_omits_reference_calls` indicates
+Exact ties count half in both percentile calculations.
+
+If the comparison is unavailable, keep any raw score separate.
+`requires_reference_genotypes` can indicate a missing cache or older
+dosages whose ploidy or allele counts cannot be verified. With approval,
+repeat `prs.import_reference_genotypes` for the same score and build, then
+retry. For `requires_library_install`, check the named panel and its repair
+instructions. `not_comparable_genotype_source_omits_reference_calls` indicates
 missing records and no matched reference genotypes.
 `outside_diploid_autosomal_scope` means a term falls outside the diploid
-autosomal comparison. Keep the raw score separate from population placement.
+autosomal comparison.
 `not_comparable_incomplete_sample_genotypes` means the comparison panel
 has weighted terms with unresolved sample genotypes. Check these before
 ranking. A reference genotype at a different site cannot clear this gap.
 `outside_reference_retrieval_limit`
-means the score has too many variants for per-score retrieval,
-`ancestry_placement_unavailable` means too few ancestry markers, and
+means the score has too many variants for per-score retrieval.
+For `ancestry_placement_unavailable`, check marker overlap, panel integrity
+and the [projection scale](../ancestry/SKILL.md#library-handling).
 `no_compared_variants` or `insufficient_compared_variants` mean the reference
 panel holds too few of the matched variants.
 
@@ -5460,6 +5474,10 @@ A comparison needs one sample and a complete parse. An untracked source,
 missing library, unavailable release date or inconsistent record identity
 leaves the comparison unassessed. Use the envelope for the specific gap.
 A changed sample revision can also affect matches.
+
+For a [Journal review flag](../journal/SKILL.md#checking-saved-clinvar-evidence),
+recover the original lookup and use the baseline for that observation.
+The latest snapshot may refer to a different release.
 
 ## Reading the evidence
 
@@ -6056,22 +6074,42 @@ entries under `entries_to_review` and counts them in
 
 ## Checking saved ClinVar evidence
 
-With full approval for the same genome, the Journal rechecks local ClinVar
-records returned by linked `variant.resolve` calls. It compares the records
-behind the lookup, so a new release date alone does not trigger review.
+With full approval for the same genome, the Journal rechecks the ClinVar
+rows returned by a linked `variant.resolve` within its original limit.
+A verified empty result from a complete index can flag a later addition.
+A new release date alone does not trigger review.
 
-- `clinvar_evidence_changed` means that the records or their annotations differ.
-  Repeat the lookup and read both releases before revising a conclusion.
-- `clinvar_evidence_unverified` means the current library, index or records
-  could not confirm the saved evidence. Leave the question open.
-- A `cited_entry_` prefix identifies a dependency. Follow `cited_entries` to
-  the observation, then use `journal.search_entries` to recover the lookup.
+- `clinvar_evidence_changed` means a record was added, lost or changed.
+  A change can leave the specific conclusion intact. Review the evidence
+  before deciding whether to revise it.
+- `clinvar_evidence_unverified` means the saved reading could not be checked.
+  This includes older personal lookups without a comparison digest and
+  empty lookups against incomplete indexes. Keep the note as history.
+  It cannot by itself support a new `supported` decision.
 
-The check covers the rows returned within the original query limit. It
-requires a saved comparison digest. Earlier links without one, transferred
-calls, custom database paths, empty results and other sources need separate
-review. To preserve the full comparison, record a finding snapshot before
-a library refresh. See [Evidence Updates](../evidence-updates/SKILL.md).
+If no ClinVar source was consulted, the sample call can still document
+the observed genotype. It gives no evidence of absence from ClinVar.
+An unavailable release, a transferred link or an unreplayable custom
+database needs separate verification.
+
+### Following a review flag under the current approval
+
+1. Read `summary.entries_to_review` from `journal.summarize`. A
+   `cited_entry_` prefix identifies a dependency. Follow `cited_entries`
+   through each level with `journal.search_entries` in the same scope,
+   passing the exact entry ID as `text`.
+2. Find the observation's `variant.resolve` link in `evidence_links`.
+   Check the genome, build and target in the visible `linked_payload.params`.
+   Repeat the lookup only within current access. Leave hidden links alone.
+3. If a finding snapshot was recorded before the refresh, compare its
+   `finding_snapshot_id` with `evidence_updates.compare_finding_snapshot`.
+   Check both releases and the sample revision. Page through changes for
+   the same `clinvar_id` and exact allele on that build. Review `from` and
+   `to` where present, limited to `compared_fields`.
+
+Snapshots cover carried matches. A missing baseline, an untracked field
+or no matching change cannot establish that every queried record is stable.
+See [Evidence Updates](../evidence-updates/SKILL.md) for recording a baseline.
 
 ## Evidence links
 

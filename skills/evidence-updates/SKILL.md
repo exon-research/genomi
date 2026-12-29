@@ -43,6 +43,10 @@ missing library, unavailable release date or inconsistent record identity
 leaves the comparison unassessed. Use the envelope for the specific gap.
 A changed sample revision can also affect matches.
 
+For a [Journal review flag](../journal/SKILL.md#checking-saved-clinvar-evidence),
+recover the original lookup and use the baseline for that observation.
+The latest snapshot may refer to a different release.
+
 ## Reading the evidence
 
 - `no_earlier_snapshot` means a baseline is needed. For

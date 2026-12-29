@@ -178,18 +178,24 @@ depends on. Report these with the number, not after it:
   1000 Genomes superpopulation, as a second reading. A large gap between it
   and the adjusted percentile means the placement is unstable.
 
-Other `status` values return the raw score with no percentile:
-`requires_reference_genotypes` and `requires_library_install` are missing
-libraries. `not_comparable_genotype_source_omits_reference_calls` indicates
+Exact ties count half in both percentile calculations.
+
+If the comparison is unavailable, keep any raw score separate.
+`requires_reference_genotypes` can indicate a missing cache or older
+dosages whose ploidy or allele counts cannot be verified. With approval,
+repeat `prs.import_reference_genotypes` for the same score and build, then
+retry. For `requires_library_install`, check the named panel and its repair
+instructions. `not_comparable_genotype_source_omits_reference_calls` indicates
 missing records and no matched reference genotypes.
 `outside_diploid_autosomal_scope` means a term falls outside the diploid
-autosomal comparison. Keep the raw score separate from population placement.
+autosomal comparison.
 `not_comparable_incomplete_sample_genotypes` means the comparison panel
 has weighted terms with unresolved sample genotypes. Check these before
 ranking. A reference genotype at a different site cannot clear this gap.
 `outside_reference_retrieval_limit`
-means the score has too many variants for per-score retrieval,
-`ancestry_placement_unavailable` means too few ancestry markers, and
+means the score has too many variants for per-score retrieval.
+For `ancestry_placement_unavailable`, check marker overlap, panel integrity
+and the [projection scale](../ancestry/SKILL.md#library-handling).
 `no_compared_variants` or `insufficient_compared_variants` mean the reference
 panel holds too few of the matched variants.
 

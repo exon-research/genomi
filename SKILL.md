@@ -84,6 +84,7 @@ Use `journal.append_entry` with `scope` `genome` for self-reports, findings
 and investigations. The host delegates. Use `created_by` per agent and
 `cited_entry_ids` for summaries. After renewed approval check
 `journal.summarize` for `entries_to_review`. Filter by `target` or `tags`.
+[Trace a review flag](skills/journal/SKILL.md#checking-saved-clinvar-evidence).
 
 - `in_progress` — poll `genomi.check_background_job` with the job ID
   until `operation_result` or failure.

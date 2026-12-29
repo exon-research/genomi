@@ -33,7 +33,10 @@ without asking Genomi to choose the interpretation.
 - `region.retrieve_features`: retrieve interval overlaps from
   supplied or installed GENCODE GTF and/or ENCODE cCRE BED files for
   GRCh37/GRCh38. Supply `assembly`; without it the tool reports unsupported
-  assembly instead of guessing a genome build.
+  assembly instead of guessing a genome build. When multiple transcription
+  start sites are equally close, the result shows one representative.
+  Ties use the lower coordinate, then feature ID, then gene symbol.
+  This ordering conveys no biological priority.
 
 ## Boundaries
 
