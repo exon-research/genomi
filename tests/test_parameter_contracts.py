@@ -90,18 +90,18 @@ def test_reference_coverage_filters_before_the_display_limit(tmp_path):
 
 
 def test_feature_overlap_is_inclusive_for_bed_and_gtf(tmp_path):
-    from genomi.capabilities.analytical_grounding.analytical_grounding.regions import (
-        _read_encode_ccre_bed, _read_gencode_gtf,
-    )
-
     bed, gtf = tmp_path / "test.bed", tmp_path / "test.gtf"
     bed.write_text("chr1\t99\t104\tfeature\n")
     gtf.write_text('chr1\ttest\tgene\t100\t104\t.\t+\t.\tgene_id "feature"; gene_name "example";\n')
-    for floor, expected in [(3, 1), (4, 0)]:
-        with scoped("region.retrieve_features", min_overlap_bp=floor):
-            features, starts = _read_gencode_gtf(gtf, "1", 102, 106)
-            assert len(starts) == 1
-            assert len(features) == len(_read_encode_ccre_bed(bed, "1", 102, 106)) == expected
+    params = {"assembly": "GRCh38", "region": "1:102-106", "gencode_gtf": str(gtf), "encode_ccre_bed": str(bed)}
+    matches = call_operation("region.retrieve_features", dict(params, min_overlap_bp=3))
+    assert [f["overlap_bp"] for f in matches["features"]] == [3, 3]
+    assert matches["classification"]["dominant_feature_class"] == "gene"
+    filtered = call_operation("region.retrieve_features", dict(params, min_overlap_bp=4))
+    assert filtered["features"] == []
+    assert filtered["coverage"]["below_threshold_feature_count"] == 2
+    assert filtered["classification"]["dominant_feature_class"] == "unclassified"
+    assert filtered["classification"]["nearest_tss_position"] == matches["classification"]["nearest_tss_position"] == 100
 
 
 def test_search_fusion_records_effect_of_rank_constant():

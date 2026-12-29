@@ -31,7 +31,6 @@ from .helpers import (
     _cell_marker_source_label,
     _clean_chrom,
     _clean_text,
-    _dominant_feature_class,
     _feature_order_key,
     _feature_priority,
     _first_present,
