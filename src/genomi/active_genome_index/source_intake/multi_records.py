@@ -12,11 +12,11 @@ from ..agi_phase import PhaseRange, read_phase_ranges
 from ..depth_storage import store_depth
 from ..filtering import is_passing_call
 from ..intervals import covering_sql
+from ..record_kinds import UNVERIFIED_GENOME_CALL
 from ..reference_quality import block_policy, uses_sequencing_blocks
 from ..site_filter_counts import site_filter_counts
 from ..vcf import parse_sample
 from .extension import store_identity
-from .genome_bundle import UNVERIFIED_GENOME_CALL
 from .multi_alignment import iter_depth_tiles
 from .multi_plan import record_role
 from ..text_io import open_genomic_binary

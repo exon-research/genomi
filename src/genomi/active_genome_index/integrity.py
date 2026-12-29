@@ -9,8 +9,8 @@ from .agi_info import InfoReader
 from .agi_phase import read_phase_ranges
 from .depth_storage import _unpack
 from .evidence_counts import retained_counts_valid
+from .record_kinds import UNVERIFIED_GENOME_CALL
 from .source_intake.extension import _unpack_fingerprint
-from .source_intake.genome_bundle import UNVERIFIED_GENOME_CALL
 from .track_validation import validate_contigs, validate_tracks
 
 

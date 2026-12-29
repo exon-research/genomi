@@ -36,6 +36,7 @@ from ..record_kinds import (
     RECORD_KIND_NO_CALL,
     RECORD_KIND_REFERENCE_BLOCK,
     RECORD_KIND_VARIANT_CALL,
+    UNVERIFIED_GENOME_CALL,
 )
 from ..revisions import require_mutable_agi_build_path
 from ..site_filter_counts import site_filter_bucket, site_filter_counts
@@ -51,8 +52,6 @@ from .agi_store import (
 )
 from .bundle_files import BundleFiles
 from .detection import SourceDetection, detect_source
-
-UNVERIFIED_GENOME_CALL = "UnverifiedGenomeCall"
 
 
 def parse_genome_bundle_source(
