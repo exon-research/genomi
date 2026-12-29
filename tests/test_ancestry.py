@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import tempfile
 import unittest
@@ -13,10 +15,11 @@ from genomi.active_genome_index.active_genome_index import (
     default_agi_path,
 )
 from genomi.capabilities.ancestry import policy as ancestry_policy
-from genomi.capabilities.ancestry import reference_panels
+from genomi.capabilities.ancestry import panel_build, reference_panels
 from genomi.capabilities.ancestry import source_context as ancestry_source_context
 from genomi.operations import OperationError, call_operation, list_operations
 from genomi.runtime import context as runtime_context
+from genomi.runtime.liftover import chain_file_path, get_liftover
 from tests.support.capabilities.ancestry_panel import write_synthetic_panel
 
 
@@ -168,6 +171,89 @@ class AncestryCapabilityTests(unittest.TestCase):
         self.assertAlmostEqual(full["pca_projection"]["component_scores"]["PC1"], reference_pc1, places=6)
         self.assertAlmostEqual(half["pca_projection"]["component_scores"]["PC1"], reference_pc1, places=6)
         self.assertIn("EUR", [group["label"] for group in half["nearest_reference_groups"][:2]])
+
+    def _lift_first_markers(self, count: int) -> None:
+        self.addCleanup(get_liftover.cache_clear)
+        path = chain_file_path("38", "37")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        length = 1000 * count
+        path.write_bytes(gzip.compress(
+            f"chain 10 chr1 30000 + 0 {length} chr1 30000 + 0 {length} 1\n{length}\n\n".encode()
+        ))
+        built = panel_build.build_grch37_panel_from_grch38()
+        self.assertEqual(built["marker_count"], count)
+
+    def test_all_retained_markers_still_require_independent_components(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=24)
+        self._lift_first_markers(1)
+        self._write_indexed_vcf("lifted.vcf", markers, usable_count=1, genome_build="GRCh37")
+        for operation in ("ancestry.project_pca", "ancestry.estimate_population_context"):
+            result = call_operation(operation, {})
+            self.assertEqual(result["status"], "insufficient_component_rank")
+            self.assertIsNone(result["pca_projection"])
+            self.assertEqual(result["nearest_reference_groups"], [])
+            self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+        qc = call_operation("ancestry.check_sample_overlap", {})["sample_qc"]
+        self.assertEqual(qc["projection_rank"], 1)
+        self.assertEqual(qc["marker_overlap_quality"], "insufficient")
+        self.assertFalse(qc["projection_allowed"])
+        self.assertAlmostEqual(qc["overlap_fraction"], 1 / 24)
+
+    def test_two_independent_rows_cannot_restore_overlap_lost_in_liftover(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=24)
+        self._lift_first_markers(2)
+        self._write_indexed_vcf("lifted.vcf", markers, usable_count=2, genome_build="GRCh37")
+        result = call_operation("ancestry.project_pca", {})
+        self.assertEqual(result["status"], "insufficient_overlap")
+        self.assertAlmostEqual(result["sample_qc"]["overlap_fraction"], 2 / 24)
+        self.assertIsNone(result["pca_projection"])
+
+    def test_complete_sample_cannot_project_onto_collinear_loadings(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=8)
+        reference_panels.panel_paths()["pca_loadings"].write_text(
+            "marker_id\tPC1\tPC2\n" + "".join(f"m{i}\t1\t-1\n" for i in range(8)), encoding="utf-8"
+        )
+        self._write_indexed_vcf("complete.vcf", markers, usable_count=8)
+        result = call_operation("ancestry.project_pca", {})
+        self.assertEqual(result["status"], "insufficient_component_rank")
+        self.assertEqual(result["sample_qc"]["projection_rank"], 1)
+        self.assertIsNone(result["pca_projection"])
+
+    def test_lifted_panel_keeps_the_original_score_scale_and_overlap_denominator(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=24)
+        self._lift_first_markers(12)
+        for usable in (12, 10):
+            with self.subTest(usable=usable):
+                self._write_indexed_vcf(f"source{usable}.vcf", markers, usable_count=usable)
+                source = call_operation("ancestry.project_pca", {})
+                self._write_indexed_vcf(f"lifted{usable}.vcf", markers, usable_count=usable, genome_build="GRCh37")
+                lifted = call_operation("ancestry.project_pca", {})
+                self.assertEqual(lifted["status"], "completed")
+                for component, score in source["pca_projection"]["component_scores"].items():
+                    self.assertAlmostEqual(lifted["pca_projection"]["component_scores"][component], score)
+                qc = lifted["sample_qc"]
+                self.assertAlmostEqual(qc["overlap_fraction"], usable / 24)
+                self.assertEqual(qc["panel_marker_count"], 24)
+                self.assertEqual(qc["missing_marker_count"], 24 - usable)
+                self.assertEqual(qc["missing_marker_reasons"]["liftover_dropped"], 12)
+                self.assertEqual(qc["marker_overlap_quality"], source["sample_qc"]["marker_overlap_quality"])
+
+    def test_lifted_panel_without_original_scale_requires_a_local_rebuild(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=24)
+        self._lift_first_markers(12)
+        self._write_indexed_vcf("lifted.vcf", markers, usable_count=12, genome_build="GRCh37")
+        stats = reference_panels.panel_paths("GRCh37")["panel_stats"]
+        original = json.loads(stats.read_text())
+        original.pop("dropped_loading_gram", None)
+        stats.write_text(json.dumps(original))
+
+        blocked = call_operation("ancestry.project_pca", {})
+        self.assertEqual(blocked["status"], "reference_scale_unavailable")
+        self.assertIsNone(blocked["pca_projection"])
+        self.assertEqual(blocked["next_actions"][0]["library"], "ancestry-1000g-30x-grch37")
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "completed")
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "cached")
+        self.assertEqual(call_operation("ancestry.project_pca", {})["status"], "completed")
 
     def test_overlap_action_projects_the_requested_profile_with_the_same_policy(self) -> None:
         markers = self._install_synthetic_panel(marker_count=20)
@@ -482,7 +568,9 @@ class AncestryCapabilityTests(unittest.TestCase):
         )
         return markers
 
-    def _write_indexed_vcf(self, name: str, markers: list[dict[str, object]], *, usable_count: int) -> Path:
+    def _write_indexed_vcf(
+        self, name: str, markers: list[dict[str, object]], *, usable_count: int, genome_build: str = "GRCh38"
+    ) -> Path:
         vcf = Path(self._home_tmp.name) / name
         lines = [
             "##fileformat=VCFv4.2",
@@ -512,7 +600,7 @@ class AncestryCapabilityTests(unittest.TestCase):
             vcf,
             status="parsed",
             agi_path=default_agi_path(vcf),
-            genome_build="GRCh38",
+            genome_build=genome_build,
         )
         runtime_context.approve_agi_access(reason="test approved Active Genome Index access")
         return vcf
