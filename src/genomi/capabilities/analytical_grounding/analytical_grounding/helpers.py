@@ -139,8 +139,12 @@ def _region_query(*, chrom: str | None, start: int | str | None, end: int | str 
     return _validated_region(chrom, parsed_start, parsed_end)
 
 
+def _valid_contig(chrom: str) -> bool:
+    return _clean_chrom(chrom) not in {"", "."} and not re.search(r"[:\s]", chrom)
+
+
 def _validated_region(chrom: str, start: int, end: int) -> dict[str, Any]:
-    if not _clean_chrom(chrom) or re.search(r"[:\s]", chrom.strip()):
+    if not _valid_contig(chrom.strip()):
         return {"error": "A chromosome name is required."}
     if start < 1 or end < 1 or end < start:
         return {"error": "start and end must be 1-based coordinates with end >= start."}
@@ -171,14 +175,15 @@ def _feature_priority(value: Any) -> int:
 
 def _nearest_tss(tss_records: list[dict[str, Any]], start: int, end: int) -> dict[str, Any]:
     best: dict[str, Any] = {}
-    best_distance: int | None = None
+    best_key: tuple[int, int, str, str] | None = None
     for record in tss_records:
         tss = _safe_int(record.get("tss"))
         if tss is None:
             continue
         distance = 0 if start <= tss <= end else min(abs(start - tss), abs(end - tss))
-        if best_distance is None or distance < best_distance:
-            best_distance = distance
+        key = distance, tss, _clean_text(record.get("feature_id")), _clean_text(record.get("gene_symbol"))
+        if best_key is None or key < best_key:
+            best_key = key
             best = {**record, "distance_bp": distance}
     return best
 

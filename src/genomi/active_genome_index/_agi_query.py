@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..coordinates import chromosome_aliases
+from ..coordinates import chromosome_aliases, is_rsid
 from ._agi_readiness import ensure_active_genome_index_complete
 from ._agi_schema import connect_existing_readonly
 from .agi_bounds import evidence_exclusion, read_agi_bounds
@@ -36,6 +36,13 @@ def query_rsid_filtered(
         return read_anchors(connection, [rsid], limit=limit, pass_only=pass_only)[0]
 
 
+def _id_spellings(label: str) -> tuple[str, ...]:
+    """Use the rsID index with every prefix case, keeping local IDs case-sensitive."""
+    if is_rsid(label.lower()):
+        return tuple(prefix + label[2:] for prefix in ("rs", "Rs", "rS", "RS"))
+    return (label,)
+
+
 def read_anchors(
     connection: sqlite3.Connection,
     targets: Sequence[str | tuple[str, int]],
@@ -48,7 +55,8 @@ def read_anchors(
         return [[] for _ in targets]
     suffix = f" and {passing_call_sql(connection)}" if pass_only else ""
     suffix += " order by chrom_sort, pos, offset, sample_index limit ?"
-    identifiers = {key: [key] for key in targets if isinstance(key, str)}
+    spellings = {key: _id_spellings(key) for key in targets if isinstance(key, str)}
+    identifiers = {label: [label] for labels in spellings.values() for label in labels}
     if identifiers:
         # Read the small partial index once per batch. Preserve the source ID
         # column on returned rows and apply each limit after combining matches.
@@ -62,7 +70,7 @@ def read_anchors(
     output = []
     for target in targets:
         if isinstance(target, str):
-            labels = identifiers[target]
+            labels = list(dict.fromkeys(value for label in spellings[target] for value in identifiers[label]))
             where = f"rsid in ({','.join('?' for _ in labels)})"
             params = (*labels, limit)
         else:

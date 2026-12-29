@@ -128,3 +128,23 @@ def test_wrapped_fields_survive_packing_and_source_removal(tmp_path, case, fmt, 
     assert agi.query_anchors(["alt62", "rs4", ("1", 2099)]) == uncompressed.query_anchors(
         ["alt62", "rs4", ("1", 2099)]
     )
+
+
+def test_rsid_case_variants_and_compound_ids_preserve_source_labels_and_limits(tmp_path):
+    source = tmp_path / "labels.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "1\t23\tRS42\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        "1\t24\tlocal;Rs42;rS43\tT\tC\t.\tPASS\t.\tGT\t0/1\n"
+        "1\t25\trs42\tG\tT\t.\tPASS\t.\tGT\t0/1\n"
+    )
+    reader = _build(source, "vcf")
+    matches = reader.query_anchors(["rs42", "RS42", "rs43", "LOCAL", "local"], limit=2)
+    raw = "local;Rs42;rS43"
+    assert [[record["rsid"] for record in rows] for rows in matches] == [
+        ["RS42", raw], ["RS42", raw], [raw], [], [raw],
+    ]
+    result = call_operation("variant.resolve", {"query": "rs42 RS43"})
+    assert [row["pos"] for row in result["sample_context"]["matches"]] == [23, 24, 25]
+    assert all(a["action"] != "fetch_rsid_coordinates" for a in result["evidence_envelope"]["next_actions"])
