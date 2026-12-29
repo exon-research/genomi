@@ -7,6 +7,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from ....coordinates import chromosome_key
 from .constants import SUPPORTED_REGION_ASSEMBLIES
 
 
@@ -151,13 +152,6 @@ def _normalize_assembly(value: str | None) -> str:
     return SUPPORTED_REGION_ASSEMBLIES.get(cleaned, "")
 
 
-def _dominant_feature_class(features: list[dict[str, Any]]) -> str:
-    if not features:
-        return "intergenic"
-    best = max(features, key=lambda item: (int(item.get("overlap_bp") or 0), _feature_priority(item.get("feature_type"))))
-    return _clean_text(best.get("feature_type")) or "annotated_feature"
-
-
 def _feature_order_key(feature: dict[str, Any]) -> tuple[Any, ...]:
     return (-int(feature.get("overlap_bp") or 0), _feature_priority(feature.get("feature_type")), _clean_text(feature.get("source")), _clean_text(feature.get("feature_id")))
 
@@ -205,7 +199,7 @@ def _parse_gtf_attributes(attrs: str) -> dict[str, str]:
 
 
 def _same_chrom(left: str, right: str) -> bool:
-    return _clean_chrom(left).lower() == _clean_chrom(right).lower()
+    return chromosome_key(_clean_chrom(left).upper()) == chromosome_key(_clean_chrom(right).upper())
 
 
 def _clean_chrom(value: Any) -> str:

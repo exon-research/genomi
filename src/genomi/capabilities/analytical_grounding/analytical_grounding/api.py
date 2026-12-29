@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import urllib.error
+import zlib
 from pathlib import Path
 from typing import Any
 
 from ....runtime.http_json import fetch_json as _fetch_json
 from ....runtime.http_text import fetch_bytes as _fetch_bytes
 from ....runtime.http_text import fetch_text as _fetch_text
+from ....runtime.static_dependencies import outside_primary_contig
 from ....retrieval import semantic as retrieval_semantic
 from .. import entity_relationships
 from .cell_markers import _retrieve_hpa_cell_type_markers, _retrieve_table_cell_type_markers
@@ -23,7 +25,6 @@ from .constants import (
 from .helpers import (
     _clean_text,
     _feature_order_key,
-    _dominant_feature_class,
     _looks_like_pathway_identifier,
     _nearest_tss,
     _normalize_assembly,
@@ -308,6 +309,13 @@ def retrieve_region_feature_annotation(
             query=query,
             empty_reason="assembly must be GRCh37 or GRCh38.",
         )
+    if outside_primary_contig(parsed["chrom"].upper(), parsed["end"], assembly_label):
+        return _region_empty(
+            status="invalid_interval",
+            coverage_state="out_of_scope_for_input",
+            query=query,
+            empty_reason="outside_assembly_contig",
+        )
     if not gencode_gtf and not encode_ccre_bed:
         if not explicit_gencode and not explicit_encode:
             interval = query.get("region") or f"{query.get('chrom')}:{query.get('start')}-{query.get('end')}"
@@ -347,25 +355,36 @@ def retrieve_region_feature_annotation(
     consulted: list[str] = []
     unavailable: list[dict[str, str]] = []
 
-    if gencode_gtf:
+    below_threshold = 0
+    for label, path, read in (
+        ("GENCODE GTF", gencode_gtf, _read_gencode_gtf),
+        ("ENCODE cCRE BED", encode_ccre_bed, _read_encode_ccre_bed),
+    ):
+        if not path:
+            continue
         try:
-            gencode_records, tss_records = _read_gencode_gtf(Path(gencode_gtf), region_chrom, region_start, region_end)
-            features.extend(gencode_records)
-            tss_candidates.extend(tss_records)
-            consulted.append("GENCODE GTF")
-        except OSError as exc:
-            unavailable.append({"source": "GENCODE GTF", "error": str(exc)})
-    if encode_ccre_bed:
-        try:
-            features.extend(_read_encode_ccre_bed(Path(encode_ccre_bed), region_chrom, region_start, region_end))
-            consulted.append("ENCODE cCRE BED")
-        except OSError as exc:
-            unavailable.append({"source": "ENCODE cCRE BED", "error": str(exc)})
+            track = read(Path(path), region_chrom, region_start, region_end, assembly_label)
+        except (EOFError, ValueError, zlib.error):
+            unavailable.append({"source": label, "error": "invalid_annotation_track"})
+            continue
+        except OSError:
+            unavailable.append({"source": label, "error": "unreadable_annotation_track"})
+            continue
+        consulted.append(label)
+        features.extend(track.features)
+        tss_candidates.extend(track.tss_records)
+        below_threshold += track.below_threshold
 
+    features.sort(key=_feature_order_key)
+    dominant = "unclassified"
+    if features:
+        dominant = features[0]["feature_type"]
+    elif tss_candidates and not below_threshold:
+        dominant = "intergenic"
     matched_feature_count = len(features)
-    features = sorted(features, key=_feature_order_key)[:return_limit]
+    features = features[:return_limit]
     nearest_tss = _nearest_tss(tss_candidates, region_start, region_end)
-    if not features and not nearest_tss and unavailable:
+    if not consulted or (not features and not nearest_tss and unavailable):
         return _region_empty(
             status="source_unavailable",
             coverage_state="source_unavailable",
@@ -388,7 +407,7 @@ def retrieve_region_feature_annotation(
         "capability": _region_capability_contract(),
         "features": features,
         "classification": {
-            "dominant_feature_class": _dominant_feature_class(features),
+            "dominant_feature_class": dominant,
             "distance_to_nearest_TSS": nearest_tss.get("distance_bp") if nearest_tss else None,
             "nearest_tss_gene": nearest_tss.get("gene_symbol") if nearest_tss else "",
             "nearest_tss_feature_id": nearest_tss.get("feature_id") if nearest_tss else "",
@@ -396,6 +415,8 @@ def retrieve_region_feature_annotation(
         },
         "coverage": {
             "returned_feature_count": len(features),
+            "gene_annotations_available": bool(tss_candidates),
+            **({"below_threshold_feature_count": below_threshold} if below_threshold else {}),
             **_limit_coverage(
                 "matched_feature_count", returned=len(features), matched=matched_feature_count, limit=return_limit
             ),
@@ -410,7 +431,7 @@ def retrieve_region_feature_annotation(
         ),
     }
     if not features and not nearest_tss:
-        response["empty_reason"] = "Declared annotation files were searched for this interval, but no overlapping feature or GENCODE TSS record was found."
+        response["empty_reason"] = "below_minimum_overlap" if below_threshold else "no_overlapping_features"
     return response
 
 
