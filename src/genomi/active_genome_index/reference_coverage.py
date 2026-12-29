@@ -47,6 +47,16 @@ class ReferenceOverlaps:
         return conflict or None
 
 
+def conflicting_reference_sample(blocks: list[dict[str, Any]]) -> int | None:
+    """Find contradictory anchors or ploidy before resolving any interior sequence."""
+    if len(blocks) > 1:
+        overlaps = ReferenceOverlaps()
+        for row in sorted(blocks, key=lambda r: r["pos"]):
+            if overlaps.add(row["sample_index"], row["pos"], row["end"], row["ref"], row["genotype"]):
+                return row["sample_index"]
+    return None
+
+
 def reference_issue(
     record: dict[str, Any], *, min_depth: int | None, min_genotype_quality: int | None
 ) -> str | None:

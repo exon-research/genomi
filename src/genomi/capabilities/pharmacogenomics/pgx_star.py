@@ -5,6 +5,7 @@ from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
+from ...active_genome_index.anchor_calls import AnchorCall, reconcile_calls
 from ...active_genome_index.array_genotypes import is_array_genotype_record
 from ...active_genome_index.filtering import is_passing_call
 from ...active_genome_index.observations import observed_alleles_from_record
@@ -132,7 +133,7 @@ def _marker_without_sample_context(marker: JsonObject) -> JsonObject:
     return {
         **marker,
         "evidence_status": "no_active_genome_index_selected",
-        "effect_allele_count": 0,
+        "effect_allele_count": None,
         "sample_calls": [],
         "lookup_summary": {
             "sample_match_count": 0,
@@ -185,7 +186,7 @@ def _sample_marker_call(match: JsonObject, marker: JsonObject) -> JsonObject:
         "called": issue is None,
         **({"issue": issue} if issue else {}),
         "observed_alleles": alleles,
-        "effect_allele_count": alleles.count(marker["effect_allele"]),
+        "effect_allele_count": alleles.count(marker["effect_allele"]) if alleles else None,
         "genotype": match.get("genotype"),
         "chrom": match.get("chrom"),
         "pos": match.get("pos"),
@@ -209,34 +210,57 @@ def _resolve_marker(
         for warning in lookup.get("warnings") or []
     ):
         return "incomplete_marker_evidence", None
-    genotypes = {
-        (row["agi_id"], row["sample_index"], chromosome_key(row["chrom"] or ""), row["pos"],
-         tuple(sorted(row["observed_alleles"])))
-        for row in calls if row["observed_alleles"]
+    origins = {
+        (row["agi_id"], row["sample_index"], chromosome_key(row["chrom"] or ""), row["pos"])
+        for row in calls
     }
-    if not genotypes:
-        return "not_observed_in_active_genome_index", 0
-    if len(genotypes) != 1:
+    if not origins:
+        return "not_observed_in_active_genome_index", None
+    if len(origins) != 1:
         return "conflicting_genotypes", None
-    eligible = next((row for row in calls if row["called"]), None)
-    if not eligible:
-        return next(row["issue"] for row in calls if row["observed_alleles"]), None
-    for row in support:
-        if row.get("alt") != marker["effect_allele"]:
-            continue
-        site = row["site_observation"]
-        if sorted(site.get("allele_bases") or []) != sorted(eligible["observed_alleles"]):
+    effect, ref = marker["effect_allele"], marker["reference_allele"]
+    targets = [row for row in support if row.get("alt") == effect and row.get("ref") == ref]
+    if any(row.get("issue") == "no_call" for row in calls) or any(row["support_status"] == "no_call" for row in targets):
+        return "no_call", None
+    if any(row["site_observation"].get("site_status") == "conflicting_genotypes" for row in targets):
+        return "conflicting_genotypes", None
+    if not any(row["called"] for row in calls):
+        return calls[0]["issue"], None
+    if targets:
+        if len(targets) != 1:
             return "conflicting_genotypes", None
-        if site.get("record_type") != "consumer_array" and row["support_status"] not in {"supported", "not_observed"}:
+        target = targets[0]
+        site = target["site_observation"]
+        source = site.get("source_record") or {}
+        origin = (target["agi_id"], source.get("sample_index"), chromosome_key(target["chrom"]), target["pos"])
+        bases = tuple(site.get("allele_bases") or ())
+        if (origin not in origins or len(bases) != 2 or set(bases) - {ref, effect}
+                or set(site.get("unconfirmed_alternate_alleles", ())) - {ref, effect}):
+            return "conflicting_genotypes", None
+        if site.get("record_type") != "consumer_array" and target["support_status"] not in {"supported", "not_observed"}:
             return "unresolved_genotype", None
-    count = eligible["effect_allele_count"]
+        # A split row constrains only the ALT copies it actually lists.
+        # The reader has already checked linked phases over the whole locus.
+        observations = [
+            AnchorCall(tuple(observed_alleles_from_record(row)), row["ref"], tuple(row["alts"]), None)
+            for row in lookup["sample_context"]["matches"]
+        ]
+        if reconcile_calls([AnchorCall(bases, None, (), None), *observations]) is None:
+            return "conflicting_genotypes", None
+    else:
+        # Named-record access may not authorize a whole-locus query.
+        genotypes = {tuple(sorted(row["observed_alleles"])) for row in calls}
+        if len(genotypes) != 1:
+            return "conflicting_genotypes", None
+        bases = genotypes.pop()
+    count = bases.count(effect)
     return ("observed_effect_allele" if count else "observed_reference_or_other_allele"), count
 
 
 def _effect_phases(marker: JsonObject) -> list[Phase]:
     phases = []
     for row in marker["genotype_support"]:
-        if row.get("alt") == marker["effect_allele"]:
+        if row.get("alt") == marker["effect_allele"] and row.get("ref") == marker["reference_allele"]:
             site = row["site_observation"]
             for phase in site.get("allele_phases", []):
                 phases.append(phase if site["allele_bases"][0] == marker["effect_allele"] else phase[::-1])

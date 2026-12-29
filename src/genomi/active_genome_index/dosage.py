@@ -16,6 +16,7 @@ from .event_masks import CONFLICT, EventMasks
 from .filtering import call_sort_key, is_passing_call, is_passing_filter
 from .observations import called_indices
 from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps
+from .reference_coverage import conflicting_reference_sample
 from .reference_quality import BlockPolicy, block_policy
 from .primary_reference import PrimaryReference
 from .vcf import alt_is_reference_only
@@ -188,6 +189,10 @@ def _resolve_dosage(
     for record in records:
         if record["record_kind"] in (RECORD_KIND_NO_CALL, RECORD_KIND_ARRAY_NO_CALL):
             return missing(variant, "no_call", record=record)
+    if len(records) > 1:
+        blocks = [r for r in records if r["record_kind"] == RECORD_KIND_REFERENCE_BLOCK]
+        if conflicting_reference_sample(blocks) is not None:
+            return excluded(variant, "conflicting_genotype_calls")
     if len(records) > 1 and any(r["record_kind"] == RECORD_KIND_VARIANT_CALL for r in records) and all(
         r["pos"] == int(variant["pos"]) and r["sample_index"] == records[0]["sample_index"]
         and not is_array_genotype_record(r) for r in records
