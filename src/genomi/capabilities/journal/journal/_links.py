@@ -40,7 +40,8 @@ def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject
     if link.get("read_agi_snapshot_id"):
         from ....runtime.context.session_calls import approved_call_scope
 
-        if (link["read_agi_id"], link["read_agi_snapshot_id"]) != approved_call_scope():
+        scope = (link["read_agi_id"], link["read_agi_snapshot_id"], link.get("read_targets_digest"))
+        if scope != approved_call_scope():
             raise JournalError(
                 "active_genome_index_snapshot_changed",
                 "The approved genome revision changed while recording this result.",
@@ -187,6 +188,7 @@ def _completed_call(operation: str, params: JsonObject) -> JsonObject:
             "input_digest": receipt.input_digest,
             "output_digest": receipt.output_digest,
             "clinvar_digest": receipt.clinvar_digest,
+            "read_targets_digest": receipt.agi.read_targets_digest if receipt.agi else None,
             "read_agi_id": receipt.agi.agi_id if receipt.agi else None,
             "read_agi_snapshot_id": receipt.agi.agi_snapshot_id if receipt.agi else None,
         })

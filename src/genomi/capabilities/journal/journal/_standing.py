@@ -126,16 +126,18 @@ def _entry_operations(
     connection: sqlite3.Connection, entry_id: str, *, genomi: bool, require_revision: bool = False,
 ) -> set[str]:
     """Retain historical attribution. A new claim needs a verifiable revision for private results."""
+    from ._links import _include_private_evidence
+
     eligible = """
         and not exists (
             select 1 from journal_link_genomes g left join journal_session_link_snapshots s using (link_id)
-            where g.link_id = l.link_id and s.agi_snapshot_id is null
+            where g.link_id = l.link_id and (s.agi_snapshot_id is null or ?)
         )""" if require_revision else ""
     return {
         row["operation"]
         for row in connection.execute(
             "select distinct operation, input_digest, output_digest from journal_evidence_links l where entry_id = ?" + eligible,
-            (entry_id,),
+            (entry_id, not _include_private_evidence()) if require_revision else (entry_id,),
         )
         if identifies_genomi_result(dict(row)) is genomi
     }

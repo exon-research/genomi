@@ -143,7 +143,7 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
         # A newly checked target inside the current approval is still linkable.
         allowed = {"rsid": "rs900006000"}
         lookup = invoke("variant.resolve", **allowed)
-        self.assertTrue(lookup["evidence_envelope"]["personal_context"]["uses_personal_dna"])
+        self.assertEqual(lookup["sample_context"]["count"], 1)
         entry = call(
             "journal.append_entry", scope="genome", entry_type="observation", decision_status="supported",
             content="Record for the approved target.",

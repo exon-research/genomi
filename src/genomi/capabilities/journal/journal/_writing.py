@@ -143,9 +143,9 @@ def append_entry(
                 "target": _normalize_target(target),
                 "tags": _normalize_tags(tags),
                 "created_by": _optional_text(created_by) or "host_agent",
-                # The result digest already identifies the call. Its ClinVar subset is private review metadata.
+                # The input and result digests already bind scope and content. Keep old request keys stable.
                 "evidence_links": [
-                    {k: v for k, v in link.items() if k != "clinvar_digest"} for link in normalized_links
+                    {k: v for k, v in link.items() if k not in ("clinvar_digest", "read_targets_digest")} for link in normalized_links
                 ],
                 "cited_entry_ids": sorted(cited),
                 "supersedes_entry_id": superseded_entry_id,

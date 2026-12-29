@@ -6053,6 +6053,11 @@ a library refresh. See [Evidence Updates](../evidence-updates/SKILL.md).
 
 ## Evidence links
 
+Private results belong to the access granted when the lookup ran. If access
+changes, run the lookup again within the current approval before linking it.
+A restricted session cannot use hidden private links in earlier notes to
+support a new decision.
+
 Link a Genomi result by naming the call that produced it: the `operation`
 and the `params` it was called with in this chat.
 

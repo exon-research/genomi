@@ -32,22 +32,28 @@ def _sha256(value: object) -> str:
 class AgiCallScope(NamedTuple):
     agi_id: str
     agi_snapshot_id: str
+    read_targets_digest: str | None = None
 
 
 def approved_call_scope() -> AgiCallScope | None:
     """A private result belongs to one immutable revision of an approved genome."""
-    from .agi_access import active_accessible_agi_record
+    from .agi_access import active_accessible_agi_record, session_read_targets
 
     approved = active_accessible_agi_record()
     if not approved or not approved.get("agi_id") or not approved.get("agi_snapshot_id"):
         return None
-    return AgiCallScope(str(approved["agi_id"]), str(approved["agi_snapshot_id"]))
+    targets = session_read_targets()
+    return AgiCallScope(
+        str(approved["agi_id"]), str(approved["agi_snapshot_id"]), _sha256(targets) if targets else None
+    )
 
 
 def call_sha256(operation: str, params: object, agi: AgiCallScope | None = None) -> str:
     """A parameter given as null is not given. Public receipts have no genome fields."""
     given = {key: value for key, value in params.items() if value is not None} if isinstance(params, dict) else {}
-    return _sha256({"operation": operation, "params": given, **(agi._asdict() if agi else {})})
+    # A private lookup under a different set of approved targets is a different read.
+    scope = {k: v for k, v in agi._asdict().items() if v is not None} if agi else {}
+    return _sha256({"operation": operation, "params": given, **scope})
 
 
 def _path(root: str | Path | None) -> Path:
