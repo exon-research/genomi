@@ -14,6 +14,7 @@ from ...active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ...active_genome_index.genotype_resolver import LocusResolver
 from ...active_genome_index.reference_coverage import reference_issue
 from ...active_genome_index.observations import called_indices, format_observed_genotype
+from ...active_genome_index.phase_sets import Phase, diploid_orientations
 
 JsonObject = dict[str, Any]
 
@@ -59,6 +60,7 @@ def observe_marker(
         reference_fasta=reference_fasta,
         min_depth=DEPTH.value(),
         min_genotype_quality=GQ.value(),
+        include_phase=record.get("rsid") in {_APOE_E4_RSID, _APOE_E2_RSID},
     )
     site = support["site_observation"]
     source_record = site.get("source_record") or {}
@@ -86,7 +88,8 @@ def observe_marker(
 
     observation: JsonObject = {
         "call_source": call_source,
-        "observed_genotype": format_observed_genotype(str(source_record.get("genotype") or ""), allele_bases),
+        "observed_genotype": site.get("observed_genotype")
+        or format_observed_genotype(str(source_record.get("genotype") or ""), allele_bases),
     }
     # Only a block's first base is encoded in REF. For an interior site
     # compare the reader's resolved base, never the start of the block.
@@ -103,6 +106,10 @@ def observe_marker(
     confident = call_source == "consumer_array" or _passes_quality_floor(source_record)
     observation["call_state"] = GENOTYPE_OBSERVED if confident else LOW_QUALITY_GENOTYPE
     observation["effect_allele_copies"] = allele_bases.count(effect_allele)
+    if confident and site.get("allele_phases"):
+        observation["effect_first_phases"] = [
+            phase if allele_bases[0] == effect_allele else phase[::-1] for phase in site["allele_phases"]
+        ]
     if call_source != "consumer_array":
         # Include the supporting measurements for both passing and weak calls.
         observation["call_quality"] = {
@@ -160,8 +167,22 @@ def _passes_quality_floor(source_record: JsonObject) -> bool:
     )
 
 
+def _effect_allele_phase(left: list[Phase], right: list[Phase]) -> str | None:
+    if not left or not right:
+        return None
+    # Duplicate rows at one marker describe the same effect copy in every phase set.
+    constraints = [(0, i, 0) for i in range(1, len(left))]
+    constraints.extend((len(left), len(left) + i, 0) for i in range(1, len(right)))
+    groups, flips = diploid_orientations([*left, *right], slot_constraints=constraints)
+    if -1 in flips:
+        return "conflicting"
+    if groups[0] != groups[-1]:
+        return None
+    return "cis" if flips[0] == flips[-1] else "trans"
+
+
 def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject:
-    """Derive the APOE ε diplotype from unphased rs429358 and rs7412 genotypes.
+    """Derive the APOE ε diplotype from rs429358 and rs7412 genotypes.
 
     ε4 copies equal the C count at rs429358 and ε2 copies the T count at
     rs7412, assuming the very rare ε1 haplotype (both effect alleles on one
@@ -181,6 +202,17 @@ def apoe_epsilon_call(observations_by_rsid: dict[str, JsonObject]) -> JsonObject
     if e4_copies is None and e2_copies is None:
         call["unresolved_reason"] = "defining_markers_not_genotyped"
         return call
+    if e4_copies == e2_copies == 1:
+        phase = _effect_allele_phase(
+            observations_by_rsid[_APOE_E4_RSID].get("effect_first_phases", []),
+            observations_by_rsid[_APOE_E2_RSID].get("effect_first_phases", []),
+        )
+        if phase:
+            call["effect_allele_phase"] = phase
+        if phase == "cis":
+            return {**call, "unresolved_reason": "genotypes_require_e1_haplotype"}
+        if phase == "conflicting":
+            return {**call, "unresolved_reason": "conflicting_phase"}
     diplotypes = [
         "/".join(["ε2"] * e2 + ["ε3"] * (2 - e2 - e4) + ["ε4"] * e4)
         for e4 in range(3)

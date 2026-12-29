@@ -27,6 +27,7 @@ from .overlap_calls import (
 )
 from .filtering import call_sort_key, is_passing_call
 from .observations import called_indices, format_observed_genotype, normalize_allele
+from .phase_sets import Phase
 from .record_kinds import RECORD_KIND_ARRAY_NO_CALL, RECORD_KIND_NO_CALL, is_reference_block_record
 from .reference_coverage import reference_issue
 
@@ -64,6 +65,7 @@ class LocusResolver:
         min_depth: int = 10,
         min_genotype_quality: int = 20,
         include_allele_depths: bool = False,
+        include_phase: bool = False,
         sample_index: int | None = None,
     ) -> dict[str, Any]:
         end = pos + len(ref) - 1
@@ -88,6 +90,19 @@ class LocusResolver:
             depths = allele_depth_evidence(anchors, ref=ref, alt=alt)
             if depths:
                 support["allele_depths"] = depths
+        if include_phase:
+            site = support["site_observation"]
+            bases = site.get("allele_bases") or []
+            if len(bases) == 2 and bases[0] != bases[1]:
+                sample = int((site.get("source_record") or {}).get("sample_index") or 0)
+                phases: list[Phase] = []
+                for row, call in _anchor_calls(records, pos, sources=self._sources).get(sample, []):
+                    if not call.phase or sorted(call.bases) != sorted(bases):
+                        continue
+                    if reference_issue(row, min_depth=min_depth, min_genotype_quality=min_genotype_quality) is None:
+                        phases.append(call.phase if bases[0] == call.bases[0] else call.phase[::-1])
+                if phases:
+                    site["allele_phases"] = list(dict.fromkeys(phases))
         return support
 
 
