@@ -13,6 +13,7 @@ from genomi.evidence.store.clinvar_compaction import bind_installed_clinvar
 from genomi.operations import call_operation
 from genomi.runtime import context
 from genomi.runtime.libraries import manager
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.test_multi_intake import vcf
 
 ALLELE = {"chrom": "chr1", "pos": 23, "ref": "a", "alt": "g"}
@@ -25,6 +26,14 @@ FIRST = (
     "CLNREVSTAT=criteria_provided,_conflicting_interpretations;CLNDN=One|Two;GENEINFO=ONE:1|TWO:2\n"
 )
 SECOND = "1\t23\t9002\tA\tT\t.\t.\tRS=43;CLNSIG=Uncertain_significance\n"
+IDS = "MedGen:C000001,MONDO:MONDO:123|MedGen:C000003"
+IDENTIFIED = FIRST.rstrip() + f";CLNDISDB={IDS};CLNHGVS=NC_000001.10:g.23A>G;UNRELATED=extra\n"
+LOOKUPS = (
+    (ALLELE, "clinvar_by_allele"),
+    (RSID, "clinvar_by_rsid"),
+    ({"chrom": "1", "pos": 23}, "clinvar_by_locus"),
+    ({"region": "1:23-23"}, "clinvar_by_locus"),
+)
 
 
 def release(rows, date="20260101"):
@@ -56,6 +65,56 @@ def agi(tmp_path, monkeypatch):
     approved = context.active_agi_record()
     replace_import(approved, FIRST + SECOND)
     return approved
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("MedGen:C000001", "MedGen:C000002"),
+    ("One|Two", "Two|One"),  # Same labels and identifiers, different pairing.
+    ("ONE:1", "ONE:9"),
+    ("NC_000001.10", "NC_000001.11"),
+])
+def test_recheck_tracks_individual_source_identities(agi, old, new):
+    replace_import(agi, IDENTIFIED)
+    readings = [(params, call_operation("variant.resolve", params)) for params, _ in LOOKUPS]
+    replace_import(agi, IDENTIFIED.replace(old, new))
+    recheck = ClinVarRecheck(agi)
+    assert [recheck.check(p, reading_digest(p, result)) for p, result in readings] == [CHANGED] * len(readings)
+
+
+def test_condition_groups_survive_public_index_projection_and_reordering(agi):
+    replace_import(agi, IDENTIFIED)
+    saved = []
+    for params, section in LOOKUPS:
+        result = call_operation("variant.resolve", params)
+        row, = result["public_context"][section]
+        assert row["condition_identifiers"] == IDS
+        assert row.keys().isdisjoint({"raw_info_json", "source_path", "info"})
+        saved.append((params, reading_digest(params, result)))
+    reordered = (IDENTIFIED.replace("One|Two", "Two|One")
+                 .replace(IDS, "MedGen:C000003|MONDO:123,MedGen:C000001")
+                 .replace("ONE:1|TWO:2", "TWO:2|one:001")
+                 .replace("UNRELATED=extra", "UNRELATED=metadata"))
+    replace_import(agi, reordered)
+    manager.materialize_clinvar_index("GRCh37")
+    recheck = ClinVarRecheck(agi)
+    assert all(recheck.check(*item) is None for item in saved)
+
+
+def test_sparse_reference_still_returns_its_available_assertions(agi):
+    with connect_sqlite(agi["evidence_db"]) as db:
+        db.execute("alter table clinvar_variants drop column raw_info_json")
+    for params, section in LOOKUPS:
+        result = call_operation("variant.resolve", params)
+        assert result["public_context"][section][0]["clinvar_id"] == "9001"
+
+
+def test_unreadable_info_cannot_establish_a_changed_condition(agi):
+    replace_import(agi, IDENTIFIED)
+    digest = reading_digest(ALLELE, call_operation("variant.resolve", ALLELE))
+    assert digest
+    with connect_sqlite(agi["evidence_db"]) as db:
+        db.execute("update clinvar_variants set raw_info_json = '{'")
+    assert ClinVarRecheck(agi).check(ALLELE, digest) == UNVERIFIED
 
 
 def test_recheck_reuses_original_build_targets_and_result_limit(agi):

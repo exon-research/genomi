@@ -10,9 +10,12 @@ import zlib
 from functools import cached_property
 
 from ....coordinates import chromosome_key
-from ....evidence.store.helpers import _gene_symbols, canonical_significance
+from ....evidence.genes import reported_genes
+from ....evidence.store.helpers import canonical_significance
 from ....runtime.liftover import normalize_build
+from ...clinvar.matched_records import _identifier
 from ...evidence_updates.clinvar_changes import _review
+from ...evidence_updates.conditions import _groups, _labels
 from . import clinvar_context
 from .parsing import _bounded_limit, _clean_allele, _resolve_targets
 from .runs import _selected_evidence_dbs
@@ -29,19 +32,33 @@ def _repeatable(params: dict) -> bool:
     )
 
 
+def _term(value: str) -> str:
+    return value.strip().replace("_", " ").casefold()
+
+
 def _terms(value: str | None) -> tuple[str, ...]:
-    return tuple(sorted(part.strip().replace("_", " ").casefold() for part in (value or "").split("|") if part.strip()))
+    return tuple(sorted(_term(part) for part in (value or "").split("|") if part.strip()))
+
+
+def _conditions(row: dict) -> tuple:
+    labels = [_term(label) for label in _labels(row)]
+    groups = [tuple(sorted(_identifier(value) for value in group)) for group in _groups(row)]
+    # Pair concepts only when the source aligned them, preserving empty slots.
+    if len(labels) == len(groups):
+        return tuple(sorted(zip(labels, groups, strict=True))), ()
+    return tuple((label, ()) for label in sorted(labels)), tuple(sorted(groups))
 
 
 def _facts(row: dict) -> tuple:
     # Keep each assertion with its allele and identifiers. Release labels, store
-    # names, import times and how the allele was displayed do not classify it.
+    # names and import times are independent of the reported evidence.
+    genes = {(gene.normalized_symbol, gene.normalized_id) for gene in reported_genes(row.get("gene_info"))}
     return (
         normalize_build(row["genome_build"]), chromosome_key(row["chrom"]), int(row["pos"]),
         _clean_allele(row["ref"]), _clean_allele(row["alt"]), str(row.get("rsid") or "").lower(),
         str(row.get("clinvar_id") or ""), str(row.get("allele_id") or ""),
         _terms(canonical_significance(row.get("clinical_significance"))), _terms(_review(row)),
-        _terms(row.get("conditions")), tuple(sorted(_gene_symbols(row.get("gene_info") or ""))),
+        _conditions(row), tuple(sorted(genes)), str(row.get("hgvs") or "").strip(),
     )
 
 

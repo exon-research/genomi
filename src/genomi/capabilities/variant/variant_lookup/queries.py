@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,7 @@ from ....active_genome_index.active_genome_index import ActiveGenomeIndexReader
 from ....active_genome_index.record_kinds import RECORD_KIND_REFERENCE_BLOCK
 from ....evidence.gnomad_dataset import compatible_frequency_sql, register_frequency_check
 from ....evidence.store import clinvar_binding, clinvar_index
+from ....evidence.store.helpers import _string_value
 from ....runtime.liftover import build_spellings
 from ....runtime.sqlite_support import connect_readonly_sqlite
 from .parsing import _target_key
@@ -105,6 +107,26 @@ def _enrich_active_genome_index_records(
     return output
 
 
+def _clinvar_record(row: sqlite3.Row) -> JsonObject:
+    # Read the same row's INFO even when multiple assertions share an allele.
+    # Only these fields are public, including on sparse imported references.
+    fields = (
+        "rsid", "chrom", "pos", "ref", "alt", "genome_build", "clinvar_id", "allele_id",
+        "clinical_significance", "review_status", "conditions", "gene_info", "hgvs", "source_version", "imported_at",
+    )
+    columns = row.keys()
+    record = {key: row[key] for key in fields if key in columns}
+    if "raw_info_json" in columns:
+        info = json.loads(row["raw_info_json"] or "{}")
+        if not isinstance(info, dict):
+            raise ValueError("Invalid ClinVar INFO")
+        identifiers = info.get("CLNDISDB")
+        if isinstance(identifiers, list):
+            identifiers = ",".join(str(value) for value in identifiers)
+        record["condition_identifiers"] = _string_value(identifiers)
+    return record
+
+
 def _query_clinvar_rsid(
     path: Path,
     label: str,
@@ -115,9 +137,7 @@ def _query_clinvar_rsid(
     warnings: list[str],
 ) -> list[JsonObject]:
     sql = """
-        select cr.rsid, cv.chrom, cv.pos, cv.ref, cv.alt, cv.genome_build, cv.clinvar_id, cv.allele_id,
-               cv.clinical_significance, cv.review_status, cv.conditions, cv.gene_info,
-               cv.hgvs, cv.source_version, cv.imported_at
+        select cr.rsid, cv.*
         from clinvar_variant_rsids as cr
         join clinvar_variants as cv
           on cv.rowid = cr.variant_rowid
@@ -131,9 +151,7 @@ def _query_clinvar_rsid(
 
 def _query_clinvar_allele(path: Path, label: str, target: JsonObject, *, limit: int, warnings: list[str]) -> list[JsonObject]:
     sql = """
-        select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
-               clinical_significance, review_status, conditions, gene_info,
-               hgvs, source_version, imported_at
+        select *
         from clinvar_variants
         where chrom = ? and pos = ? and ref = ? and alt = ? and genome_build = ?
         order by imported_at desc
@@ -159,9 +177,7 @@ def _query_clinvar_locus(
     warnings: list[str],
 ) -> list[JsonObject]:
     sql = """
-        select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
-               clinical_significance, review_status, conditions, gene_info,
-               hgvs, source_version, imported_at
+        select *
         from clinvar_variants
         where chrom = ? and pos = ? and genome_build = ?
         order by imported_at desc
@@ -182,9 +198,7 @@ def _query_clinvar_region(
     warnings: list[str],
 ) -> list[JsonObject]:
     sql = """
-        select chrom, pos, ref, alt, genome_build, clinvar_id, allele_id,
-               clinical_significance, review_status, conditions, gene_info,
-               hgvs, source_version, imported_at
+        select *
         from clinvar_variants
         where chrom = ? and pos between ? and ? and genome_build = ?
         order by pos, imported_at desc
@@ -254,8 +268,8 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
     try:
         with _connect_readonly(path) as connection:
             table_match = re.search(r"\bfrom\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql)
-            if table_match:
-                table = table_match.group(1)
+            table = table_match.group(1) if table_match else ""
+            if table:
                 if table.startswith("clinvar_") and label == "clinvar_index":
                     clinvar_index.install_index_views(connection, "main", clinvar_index.index_metadata(connection, "main"))
                 elif table.startswith("clinvar_") and (binding := clinvar_binding.binding_for(connection)):
@@ -267,7 +281,8 @@ def _query_public_rows(path: Path, label: str, sql: str, params: list[Any], *, w
                     clinvar_binding.prepare_import(connection, "main")
                 if table == "population_frequencies":
                     register_frequency_check(connection)
-            rows = [dict(row) for row in connection.execute(sql, params)]
+            project = _clinvar_record if table.startswith("clinvar_") else dict
+            rows = [project(row) for row in connection.execute(sql, params)]
     except (sqlite3.Error, FileNotFoundError, ValueError):
         warnings.append("evidence_store_query_failed:public_context_incomplete")
         return []
