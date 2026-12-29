@@ -229,6 +229,8 @@ class AncestryCapabilityTests(unittest.TestCase):
             ("manifest", lambda text: json.dumps({**json.loads(text), "component_count": 1})),
             ("markers", lambda text: "\n".join(text.splitlines()[:3])),
             ("markers", lambda text: text.replace("m0\t1\t", "m0\tX\t")),
+            ("markers", lambda text: text.replace("\tref\t", "\twrong\t")),
+            ("markers", lambda text: text.replace("m1\t1\t2000", "m1\tchr1\t1000")),
             ("pca_loadings", lambda text: text + "unknown\t1\t2\n"),
             ("pca_loadings", lambda text: "\n".join(row.rsplit("\t", 1)[0] for row in text.splitlines())),
             ("pca_loadings", lambda text: text.replace("PC2", "PC3")),
@@ -237,6 +239,7 @@ class AncestryCapabilityTests(unittest.TestCase):
             ("reference_scores", lambda text: text.replace("EUR1", "OTHER")),
             ("reference_scores", lambda text: text.replace("EUR1", "EUR2")),
             ("reference_scores", lambda text: text.replace("PC2", "PC3")),
+            ("reference_scores", lambda text: text.replace("EUR1\tCEU", "EUR1\tOTHER")),
         )):
             with self.subTest(table=table, case=index):
                 original = paths[table].read_text()

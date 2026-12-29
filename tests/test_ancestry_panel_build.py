@@ -209,6 +209,14 @@ class PanelBuildTests(unittest.TestCase):
             panel_build.build_grch37_panel_from_grch38(root=self.root)
         self.assertFalse(reference_panels.panel_installed("GRCh37", root=self.root))
 
+    def test_derived_panel_cannot_hide_truncated_source_tables(self) -> None:
+        for table in ("markers.tsv", "pca_loadings.tsv"):
+            path = self.grch38_dir / table
+            path.write_text("\n".join(path.read_text().splitlines()[:-1]) + "\n")
+        with self.assertRaisesRegex(panel_build.PanelBuildError, "marker_count"):
+            panel_build.build_grch37_panel_from_grch38(root=self.root)
+        self.assertFalse(reference_panels.panel_installed("GRCh37", root=self.root))
+
     def test_duplicate_source_ids_rejected_before_writing_a_derivative(self) -> None:
         for table in ("markers.tsv", "pca_loadings.tsv"):
             with self.subTest(table=table):
