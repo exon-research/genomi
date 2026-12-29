@@ -44,7 +44,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "diploid_gt"
+GENOTYPE_MODEL = "diploid_distinct_alternates"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -377,12 +377,12 @@ def _match_window(
     import numpy as np
 
     wanted_positions = {int(request.pos) for request in requests if request.pos is not None}
-    records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray]]] = {}
+    records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray | None]]] = {}
     for line in lines:
         if not line or line.startswith(b"#"):
             continue
         fields = line.split(b"\t", 9)
-        if len(fields) < 10 or fields[8].split(b":", 1)[0] != b"GT":
+        if len(fields) < 5:
             continue
         try:
             pos = int(fields[1])
@@ -390,12 +390,14 @@ def _match_window(
             continue
         if pos not in wanted_positions:
             continue
-        alts = [alt for alt in fields[4].decode("ascii", errors="replace").upper().split(",")]
+        alts = fields[4].decode("ascii", errors="replace").upper().split(",")
         if any(alt.startswith("<") or alt in {"", ".", "*"} for alt in alts):
             continue
-        dosages = _alt_dosages(fields[9], sample_count, len(alts))
-        if dosages is None:
-            continue
+        # Keep unusable literal rows. Silently dropping one can turn a
+        # sibling ALT into reference copies in a split multi-allelic site.
+        dosages = None
+        if len(fields) == 10 and fields[8].split(b":", 1)[0] == b"GT":
+            dosages = _alt_dosages(fields[9], sample_count, len(alts))
         records_by_pos.setdefault(pos, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
     rows: list[tuple[int, str, str | None, str | None, bytes | None]] = []
     for request in requests:
@@ -410,7 +412,7 @@ def _match_window(
 
 def _effect_dosage(
     request: VariantRequest,
-    records: list[tuple[str, list[str], np.ndarray]],
+    records: list[tuple[str, list[str], np.ndarray | None]],
 ) -> tuple[str, str, np.ndarray] | None:
     """Per-sample dosage of the score's effect allele, matched on the forward strand like the personal genome."""
 
@@ -418,21 +420,29 @@ def _effect_dosage(
 
     effect = request.effect_allele.upper()
     other = (request.other_allele or "").upper()
-    for ref, alts, dosages in records:
-        for alt_index, alt in enumerate(alts):
-            if alt == effect and (not other or other == ref):
-                row = dosages[alt_index]
-                return (ref, alt, row) if not np.any(row == MISSING_DOSAGE) else None
-    same_ref = [record for record in records if record[0] == effect]
-    if not same_ref or (other and not any(other in alts for _, alts, _ in same_ref)):
+    references = {
+        ref for ref, alts, _ in records
+        if (effect in alts and (not other or other == ref)) or (ref == effect and (not other or other in alts))
+    }
+    if len(references) != 1:
         return None
-    alt_total = np.zeros(same_ref[0][2].shape[1], dtype=np.int16)
-    for _, _, dosages in same_ref:
-        if np.any(dosages == MISSING_DOSAGE):
+    ref = references.pop()
+    by_alt: dict[str, np.ndarray] = {}
+    for record_ref, alts, dosages in records:
+        if record_ref != ref:
+            continue
+        if dosages is None or np.any(dosages == MISSING_DOSAGE) or ref in alts or len(set(alts)) != len(alts):
             return None
-        alt_total += dosages.sum(axis=0, dtype=np.int16)
-    row = np.clip(2 - alt_total, 0, 2)
-    return effect, other or same_ref[0][1][0], row
+        for alt, counts in zip(alts, dosages, strict=True):
+            if alt in by_alt and not np.array_equal(by_alt[alt], counts):
+                return None
+            by_alt[alt] = counts
+    total = np.sum(list(by_alt.values()), axis=0, dtype=np.int64)
+    if np.any(total > 2):
+        return None
+    if effect == ref:
+        return ref, other or min(by_alt), 2 - total
+    return ref, effect, by_alt[effect]
 
 
 def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.ndarray | None:
