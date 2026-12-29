@@ -73,18 +73,34 @@ def jobs_dir(root: str | Path | None = None) -> Path:
     return genomi_data_root(root) / JOBS_DIR_NAME
 
 
+def _job_inputs(operation: str, params: JsonObject) -> tuple[JsonObject, str | None]:
+    inputs = dict(params)
+    if operation != "genomi.install" or not inputs.get("alphagenome_avi_url"):
+        return inputs, None
+    if inputs.get("alphagenome_avi") or inputs.get("alphagenome_avi_source"):
+        raise ValueError("Choose one AVI path, URL or named source")
+    url = inputs.pop("alphagenome_avi_url")
+    inputs.setdefault("libraries", "alphagenome-avi-grch38")
+    return inputs, hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
 def start_operation_job(operation: str, params: JsonObject) -> JsonObject:
     private_root = genomi_data_root()
     job_root = jobs_dir(private_root)
     ensure_private_directory(job_root, private_root=private_root)
-    safe_params = dict(params)
+    safe_params, source_id = _job_inputs(operation, params)
     state = operation_context_fingerprint(operation, safe_params)
-    digest = _params_digest(operation, safe_params, state)
+    digest = _params_digest(operation, safe_params, state, source_id)
     with job_lock(job_root / ".claims" / f"{digest}.lock"):
         active = find_active_job(operation, digest)
         if active is not None:
             return {**active, "reused_existing": True}
-        return _launch_job(operation, safe_params, state, digest, job_root, private_root)
+        environment = worker_environment()
+        if source_id:
+            # Keep the signed URL out of both persisted inputs and replay, but distinguish requests.
+            environment.pop("GENOMI_ALPHAGENOME_AVI_PATH", None)
+            environment["GENOMI_ALPHAGENOME_AVI_URL"] = params["alphagenome_avi_url"]
+        return _launch_job(operation, safe_params, state, digest, job_root, private_root, environment, source_id)
 
 
 def _launch_job(
@@ -94,15 +110,9 @@ def _launch_job(
     digest: str,
     job_root: Path,
     private_root: Path,
+    environment: dict[str, str],
+    source_id: str | None,
 ) -> JsonObject:
-    environment = worker_environment()
-    if operation == "genomi.install" and safe_params.get("alphagenome_avi_url"):
-        # Keep signed query strings out of the persisted job and its replay.
-        if safe_params.get("alphagenome_avi") or safe_params.get("alphagenome_avi_source"):
-            raise ValueError("Choose one AVI path, URL or named source")
-        environment.pop("GENOMI_ALPHAGENOME_AVI_PATH", None)
-        environment["GENOMI_ALPHAGENOME_AVI_URL"] = safe_params.pop("alphagenome_avi_url")
-        safe_params.setdefault("libraries", "alphagenome-avi-grch38")
     job_id = _new_job_id(operation)
     job_path = job_root / f"{job_id}.json"
     log_path = job_root / f"{job_id}.log"
@@ -111,6 +121,7 @@ def _launch_job(
         "operation": operation,
         "params": safe_params,
         "params_digest": digest,
+        **({"source_fingerprint": source_id} if source_id else {}),
         "context_fingerprint": state,
         "status": "queued",
         "created_at": utc_now(),
@@ -380,16 +391,17 @@ def require_job_context(job: JsonObject) -> JsonObject | None:
     operation = str(job.get("operation") or "")
     params = job.get("params") or {}
     state = operation_context_fingerprint(operation, params)
-    if job.get("params_digest") != _params_digest(operation, params, state):
+    if job.get("params_digest") != _params_digest(operation, params, state, job.get("source_fingerprint")):
         raise OperationError("background_job_context_changed", "The job belongs to a different session or genome context.")
     return state
 
 
 def operation_params_digest(operation: str, params: JsonObject) -> str:
-    return _params_digest(operation, params, operation_context_fingerprint(operation, params))
+    inputs, source_id = _job_inputs(operation, params)
+    return _params_digest(operation, inputs, operation_context_fingerprint(operation, inputs), source_id)
 
 
-def _params_digest(operation: str, params: JsonObject, state: JsonObject | None) -> str:
+def _params_digest(operation: str, params: JsonObject, state: JsonObject | None, source_id: str | None) -> str:
     from . import context as runtime_context
 
     scope = runtime_context.context_scope()
@@ -397,6 +409,7 @@ def _params_digest(operation: str, params: JsonObject, state: JsonObject | None)
         {
             "operation": operation,
             "session": [scope["type"], scope["id"]],
+            **({"source_fingerprint": source_id} if source_id else {}),
             "params": params,
             "context_fingerprint": state,
         },
