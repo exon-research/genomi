@@ -217,7 +217,7 @@ def evidence_view(
     exposed_matrix = candidate_matrix if coverage_state == "data_returned" else []
     exposed_rankings = rankings if coverage_state == "data_returned" else []
     grouped = grouped_candidate_ids(exposed_matrix)
-    if coverage_state != "data_returned":
+    if coverage_state not in ("data_returned", "source_unavailable"):
         grouped["unmatched_candidates"] = [
             str(candidate.get("candidate_id"))
             for candidate in candidate_matrix

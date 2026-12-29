@@ -23,7 +23,9 @@ from .constants import GWAS_MAX_EMITTED_GENE_EVIDENCE
 from .text_utils import _normalize_gene, _normalize_genes, _pvalue_sort_value
 
 
-def _gene_candidate_matrix(genes: list[str], records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _gene_candidate_matrix(
+    genes: list[str], records: list[dict[str, Any]], *, unread_genes: Iterable[str] = ()
+) -> list[dict[str, Any]]:
     candidates = [_gene_candidate_row(gene, records) for gene in genes]
     ranked = sorted(
         [candidate for candidate in candidates if candidate["score"] > 0],
@@ -39,7 +41,11 @@ def _gene_candidate_matrix(genes: list[str], records: list[dict[str, Any]]) -> l
     selected = ranked[0] if ranked else None
     for candidate in candidates:
         candidate["rank"] = ranks.get(candidate["candidate_id"])
-        candidate["why_not_selected"] = _gene_why_not_selected(candidate, selected)
+        if candidate["score"] <= 0 and candidate["candidate_id"] in unread_genes:
+            candidate["answerability"] = "source_unavailable"
+            candidate["why_not_selected"] = ["gwas_catalog_read_failed_for_gene:retry_before_comparing"]
+        else:
+            candidate["why_not_selected"] = _gene_why_not_selected(candidate, selected)
     return sorted(candidates, key=lambda candidate: (candidate["rank"] is None, candidate["rank"] or 10**9, candidate["candidate_id"].casefold()))
 
 

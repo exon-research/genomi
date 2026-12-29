@@ -57,12 +57,6 @@ def _dedupe_text(values: Iterable[str]) -> list[str]:
     return output
 
 
-def _embedded_list(response: dict[str, Any], name: str) -> list[dict[str, Any]]:
-    embedded = response.get("_embedded") if isinstance(response.get("_embedded"), dict) else {}
-    values = embedded.get(name)
-    return [value for value in values if isinstance(value, dict)] if isinstance(values, list) else []
-
-
 def _reported_genes(loci: Iterable[Any]) -> list[str]:
     genes: list[str] = []
     for locus in loci:

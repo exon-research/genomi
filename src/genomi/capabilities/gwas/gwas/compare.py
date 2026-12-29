@@ -54,6 +54,13 @@ from .text_utils import (
 )
 
 
+def _catalog_coverage(coverage_state: str, errors: list[dict[str, str]]) -> dict[str, list[str]]:
+    return {
+        "consulted": ["gwas_catalog"] if coverage_state != "source_unavailable" else [],
+        "unavailable": ["gwas_catalog"] if errors else [],
+    }
+
+
 def compare_gwas_variant_evidence(
     phenotype: str,
     variants: Iterable[str],
@@ -188,6 +195,7 @@ def compare_gwas_variant_evidence(
         evidence_policy=decision_policy,
         warnings=warnings,
         coverage_state=coverage_state,
+        source_coverage=_catalog_coverage(coverage_state, errors),
     )
     result = {
         "status": status,
@@ -327,7 +335,10 @@ def compare_gwas_gene_evidence(
             for record in read["associations"]
         )
         source_status = "queried_gwas_catalog"
-    matrix = _gene_candidate_matrix(candidate_genes, records)
+    unread_genes = {error["gene"] for error in errors if "gene" in error}
+    if any("gene" not in error for error in errors):
+        unread_genes.update(candidate_genes)
+    matrix = _gene_candidate_matrix(candidate_genes, records, unread_genes=unread_genes)
     # The catalog's own count of each gene's associations for the read traits.
     catalog_counts = {read["gene"]: read["catalog_association_count"] for read in gene_reads}
     for candidate in matrix:
@@ -367,6 +378,7 @@ def compare_gwas_gene_evidence(
         evidence_policy=decision_policy,
         warnings=warnings,
         coverage_state=coverage_state,
+        source_coverage=_catalog_coverage(coverage_state, errors) if source_records is None else {},
     )
     result = {
         "status": status,

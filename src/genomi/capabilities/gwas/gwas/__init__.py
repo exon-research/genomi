@@ -68,7 +68,6 @@ from .text_utils import (
     _best_pvalue,
     _clean_text,
     _dedupe_text,
-    _embedded_list,
     _link_href,
     _mapped_genes,
     _normalize_gene,

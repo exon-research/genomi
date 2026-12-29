@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 from collections.abc import Callable, Iterable
@@ -10,20 +11,58 @@ from urllib.parse import quote
 
 from ....evidence.candidate_evidence import EXACT_TRAIT_MATCH, NEARBY_TRAIT_MATCH
 from ....retrieval.trait_terms import names_same_trait, spelled_out_trait
-from .text_utils import _embedded_list
 
 # A variant's full association list is read in at most this many requests.
 _FULL_READ_PAGE_LIMIT = 50
 
 
-def _fetch_gwas_response(
+def _usable_row(row: Any, collection: str) -> bool:
+    if not isinstance(row, dict) or row.get("error") or row.get("errors"):
+        return False
+    if collection == "efo_traits":
+        return all(isinstance(row.get(key), str) and row[key].strip() for key in ("efo_id", "efo_trait"))
+    identifier = row.get("association_id")
+    if type(identifier) not in (int, str) or not str(identifier).strip():
+        return False
+    for key in ("reported_trait", "efo_traits", "mapped_genes", "snp_effect_allele", "locations"):
+        if row.get(key) is not None and not isinstance(row[key], list):
+            return False
+    return any(isinstance(label, str) and label.strip() for label in row.get("reported_trait") or []) or any(
+        isinstance(entry, dict) and isinstance(entry.get("efo_trait"), str) and entry["efo_trait"].strip()
+        for entry in row.get("efo_traits") or []
+    )
+
+
+def _consistent_page(page: dict[str, int], rows: list[Any]) -> bool:
+    total = page.get("totalElements")
+    if total is not None and (total < len(rows) or (total > 0 and not rows)):
+        return False
+    pages = page.get("totalPages")
+    if pages is None:
+        return True
+    if pages == 0:
+        return not rows
+    return pages == 1 or bool(total)
+
+
+def _catalog_page(
     url: str,
+    collection: str,
     *,
     fetch: Callable[[str], dict[str, Any]],
     errors: list[dict[str, str]],
     variant: str | None = None,
-) -> dict[str, Any]:
-    """Fetch one catalog URL; a failure is recorded in ``errors`` and reads as empty."""
+    gene: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Read a HAL collection. An explicit zero count may omit the collection."""
+
+    def failed(reason: str) -> None:
+        error = {"url": url, "error": reason}
+        if variant:
+            error["variant"] = variant
+        if gene:
+            error["gene"] = gene
+        errors.append(error)
 
     try:
         response = fetch(url)
@@ -35,12 +74,31 @@ def _fetch_gwas_response(
         error = str(exc)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         error = f"parse error: {exc}"
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         error = f"I/O error: {exc}"
     else:
-        return response if isinstance(response, dict) else {}
-    errors.append(({"variant": variant} if variant else {}) | {"url": url, "error": error})
-    return {}
+        if not isinstance(response, dict) or response.get("error") or response.get("errors"):
+            failed("invalid_catalog_response")
+            return [], {}
+        page = response.get("page", {})
+        embedded = response.get("_embedded", {})
+        if not isinstance(embedded, dict) or not isinstance(page, dict) or any(
+            type(page[key]) is not int or page[key] < 0
+            for key in ("totalElements", "totalPages") if key in page
+        ):
+            failed("invalid_catalog_page")
+            return [], {}
+        total = page.get("totalElements")
+        rows = embedded.get(collection, [] if total == 0 and not embedded else None)
+        if not isinstance(rows, list) or not _consistent_page(page, rows):
+            failed("inconsistent_catalog_collection")
+            return [], {}
+        usable = [row for row in rows if _usable_row(row, collection)]
+        if len(usable) != len(rows):
+            failed("unreadable_catalog_rows")
+        return usable, page
+    failed(error)
+    return [], {}
 
 
 def resolve_catalog_traits(
@@ -62,10 +120,10 @@ def resolve_catalog_traits(
     traits: dict[str, dict[str, str]] = {}
     for query in queries:
         for text in dict.fromkeys(filter(None, (query, spelled_out_trait(query)))):
-            response = _fetch_gwas_response(
-                f"{api_base}/efo-traits?efo_trait={quote(text)}&size=10", fetch=fetch, errors=errors
+            rows, _ = _catalog_page(
+                f"{api_base}/efo-traits?efo_trait={quote(text)}&size=10", "efo_traits", fetch=fetch, errors=errors
             )
-            for trait in _embedded_list(response, "efo_traits"):
+            for trait in rows:
                 efo_id = str(trait.get("efo_id") or "").strip()
                 label = str(trait.get("efo_trait") or "").strip()
                 if efo_id:
@@ -107,12 +165,10 @@ def read_gene_trait_associations(
     by_id: dict[str, dict[str, Any]] = {}
     catalog_count = 0
     for url in urls:
-        response = _fetch_gwas_response(url, fetch=fetch, errors=errors)
-        associations = _embedded_list(response, "associations")
-        page = response.get("page") if isinstance(response.get("page"), dict) else {}
-        catalog_count += max(_count(page.get("totalElements")), len(associations))
+        associations, page = _catalog_page(url, "associations", fetch=fetch, errors=errors, gene=gene)
+        catalog_count += max(page.get("totalElements", 0), len(associations))
         for association in associations:
-            by_id.setdefault(str(association.get("association_id") or len(by_id)), association)
+            by_id.setdefault(str(association["association_id"]), association)
     return {
         "gene": gene,
         "queried_urls": urls,
@@ -145,22 +201,21 @@ def read_variant_associations(
     first_url = f"{api_base}/associations?rs_id={quote(rsid)}&sort=p_value&direction=asc&size={page_size}"
     by_id: dict[str, dict[str, Any]] = {}
 
-    def read(url: str) -> dict[str, Any]:
-        response = _fetch_gwas_response(url, fetch=fetch, errors=errors, variant=rsid)
-        for association in _embedded_list(response, "associations"):
-            by_id.setdefault(str(association.get("association_id") or len(by_id)), association)
-        return response
+    def read(url: str) -> dict[str, int]:
+        associations, page = _catalog_page(url, "associations", fetch=fetch, errors=errors, variant=rsid)
+        for association in associations:
+            by_id.setdefault(str(association["association_id"]), association)
+        return page
 
-    page = read(first_url).get("page")
-    page = page if isinstance(page, dict) else {}
-    catalog_count = max(_count(page.get("totalElements")), len(by_id))
+    page = read(first_url)
+    catalog_count = max(page.get("totalElements", 0), len(by_id))
     if catalog_count > len(by_id):
         for trait_id in trait_ids():
             read(f"{first_url}&efo_id={quote(trait_id)}&show_child_trait=true")
         if not any(matches_phenotype(association) for association in by_id.values()):
-            for number in range(1, min(_count(page.get("totalPages")), _FULL_READ_PAGE_LIMIT)):
+            for number in range(1, min(page.get("totalPages", 0), _FULL_READ_PAGE_LIMIT)):
                 read(f"{first_url}&page={number}")
-            if _count(page.get("totalPages")) > _FULL_READ_PAGE_LIMIT:
+            if page.get("totalPages", 0) > _FULL_READ_PAGE_LIMIT:
                 errors.append(
                     {
                         "variant": rsid,
@@ -168,12 +223,10 @@ def read_variant_associations(
                         "error": f"association list exceeds {_FULL_READ_PAGE_LIMIT} requests; read in part",
                     }
                 )
+            elif len(by_id) < catalog_count:
+                errors.append({"variant": rsid, "url": first_url, "error": "incomplete_association_list"})
     return {
         "queried_url": first_url,
         "associations": list(by_id.values()),
         "catalog_association_count": catalog_count,
     }
-
-
-def _count(value: Any) -> int:
-    return value if isinstance(value, int) and value > 0 else 0
