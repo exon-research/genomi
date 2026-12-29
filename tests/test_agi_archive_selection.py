@@ -12,6 +12,7 @@ from genomi.active_genome_index.text_io import open_genomic_binary
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
 from genomi.runtime import context
+from tests.test_multi_intake import group, vcf
 
 
 @pytest.fixture(autouse=True)
@@ -89,3 +90,19 @@ def test_dedicated_bundle_cannot_hide_competing_calls(tmp_path, second):
                 archive.writestr(f"{name}/variants.parquet/chrom=1/part.parquet", b"parquet")
     with pytest.raises(ValueError, match="ambiguous_genome_archive"):
         detect_source(path)
+
+
+def test_group_receipt_identifies_the_archive_member_on_reuse(tmp_path):
+    path = tmp_path / "calls.zip"
+    member = "nested/calls.vcf"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("README.txt", "description")
+        archive.writestr(member, _vcf("B"))
+    _parse(path)
+    event = vcf(tmp_path / "events.vcf", "1 70 sv A <DEL> . PASS END=78;SVTYPE=DEL GT 0/1", sample="B")
+    source = group({"path": str(path)}, event)
+    for status in ("completed", "cached"):
+        result = call_operation("genomi.parse_source", {"source": source})
+        assert result["steps"][0]["result"]["status"] == status
+        archived, = [row for row in result["members"] if row["role"] == "small_calls"]
+        assert archived["source_member"] == member
