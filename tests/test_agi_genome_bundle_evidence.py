@@ -1,5 +1,6 @@
 """A .genome delivery must account for its rows and distinguish imputed calls."""
 
+import gzip
 import json
 from pathlib import Path
 
@@ -19,8 +20,10 @@ from genomi.operations import call_operation
 from genomi.operations.registry.agi_access import open_agi
 from genomi.operations.registry.errors import OperationError
 from genomi.runtime import context
+from genomi.runtime.paths import genomi_data_root
 from tests.test_agi_portable import _export, _parse, _restore, isolated as isolated
 from tests.test_multi_intake import group, vcf
+from tests.test_rare_variant_assessment import _target
 
 
 def _manifest(bundle, rows):
@@ -176,3 +179,21 @@ def test_original_reimport_replaces_an_unverified_pin_without_editing_it(tmp_pat
     assert run["agi_snapshot_id"] != old["agi_snapshot_id"]
     assert compute_agi_artifact_sha256(path) == old["agi_artifact_sha256"]
     _check_evidence()
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_only_direct_bundle_observations_reach_screening_and_triage(tmp_path, grouped):
+    reference = genomi_data_root() / "resources" / "clinvar" / "GRCh38" / "clinvar.vcf.gz"
+    reference.parent.mkdir(parents=True)
+    with gzip.open(reference, "wt") as stream:
+        stream.write("##fileformat=VCFv4.2\n##fileDate=2026-01-01\n##source=ClinVar\n")
+        stream.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+        for pos in range(100, 601, 100):
+            stream.write(_target(pos) + "\n")
+    _parse(_source(_bundle(tmp_path), grouped))
+    screen = call_operation("rare_variants.screen_secondary_findings", {})
+    assert [row["variant"]["pos"] for row in screen["findings"]] == [100]
+    coverage = screen["evidence_envelope"]["coverage"]
+    assert (coverage["assessed_variant_count"], coverage["not_assessed_variant_count"]) == (1, 5)
+    triage = call_operation("rare_variants.triage_candidates", {})
+    assert [row["variant"]["pos"] for row in triage["candidates"]] == [100]
