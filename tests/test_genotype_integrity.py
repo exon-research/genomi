@@ -206,6 +206,71 @@ class GenotypeIntegrityTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
             [{"start": 2000, "end": 2001}, {"start": 2003, "end": 2004}],
         )
 
+    def test_reference_conflicts_block_point_and_interval_claims(self):
+        with self.path.open("a") as handle:
+            for pos, ref, gt in [
+                (2000, "A", "0/0"), (2000, "T", "0/0"),
+                (2001, "A", "0"), (2001, "A", "0/0"),
+                (2002, "A", "0/0"), (2002, "A", "0|0"),
+                (2003, "A", "0/0"), (2003, "A", "0/1"),
+            ]:
+                handle.write(f"chr8\t{pos}\t.\t{ref}\tG\t.\tPASS\t.\tGT:DP:GQ\t{gt}:33:65\n")
+        reader = self.parse()
+        for pos in (2000, 2001, 2002, 2003):
+            with self.subTest(pos=pos):
+                good = pos == 2002
+                point = reader.resolve_locus_genotype("8", pos, "A", "G")
+                self.assertEqual(point["sample_observation"]["reference_call_supported"], good)
+                region = self.tool("active_genome_index.classify_region_callability", region=f"8:{pos}-{pos}")
+                self.assertEqual(region["can_support_negative_or_reference_claim"], good)
+                self.assertEqual(region["covered_bases"], int(good))
+                if not good:
+                    self.assertFalse(region["evidence_envelope"]["negative_inference"]["allowed"])
+                (interval,) = reader.classify_reference_intervals([("8", pos, pos)])
+                self.assertEqual(interval["state"] == "called", good)
+        self.assertEqual(reader.coverage("8", 2000, 2003)["segments"], [{"start": 2002, "end": 2002}])
+
+    def test_ploidy_conflict_masks_only_the_intersection_of_blocks(self):
+        with self.path.open("a") as handle:
+            handle.write(
+                "chr8\t2000\t.\tA\t<NON_REF>\t.\tPASS\tEND=2010\tGT:DP:GQ\t0/0:33:65\n"
+                "chr8\t2003\t.\tC\t<NON_REF>\t.\tPASS\tEND=2006\tGT:DP:GQ\t0:33:65\n"
+            )
+        reader = self.parse()
+        expected = [{"start": 2000, "end": 2002}, {"start": 2007, "end": 2010}]
+        self.assertEqual(reader.coverage("8", 2000, 2010)["segments"], expected)
+        points = [("8", p) for p in (2002, 2003, 2005, 2007)]
+        for rows in (
+            reader.classify_site_calls(points),
+            reader.classify_reference_intervals([(c, p, p) for c, p in points]),
+        ):
+            self.assertEqual([r["state"] for r in rows], ["called", "conflicting_calls", "conflicting_calls", "called"])
+        point = reader.resolve_locus_genotype("8", 2003, "C", "T")
+        self.assertEqual(point["site_observation"]["site_status"], "conflicting_genotypes")
+
+    def test_fasta_must_agree_with_block_anchors_before_use(self):
+        with self.path.open("a") as handle:
+            handle.write("chr8\t2000\t.\tA\t<NON_REF>\t.\tPASS\tEND=2010\tGT:DP:GQ\t0/0:33:65\n")
+        reader = self.parse()
+        self.path.unlink()
+        for anchor in ("A", "C"):
+            fasta = self.genomi_home / f"{anchor}.fa"
+            fasta.write_text(">8\n" + "C" * 1999 + anchor + "C" * 10 + "\n")
+            for indexed in (False, True):
+                if indexed:
+                    fasta.with_suffix(".fa.fai").write_text("8\t2010\t3\t2010\t2011\n")
+                for pos, ref, origin in [(2000, "A", "record_ref"), (2005, "C", "reference_fasta")]:
+                    with self.subTest(anchor=anchor, indexed=indexed, pos=pos):
+                        point = reader.resolve_locus_genotype("8", pos, ref, "G", reference_fasta=fasta)
+                        site = point["site_observation"]
+                        if anchor == "A":
+                            self.assertTrue(site["reference_call_supported"])
+                            self.assertEqual(site["reference_base_source"], origin)
+                        else:
+                            self.assertEqual(site["site_status"], "reference_mismatch")
+                            self.assertFalse(site["reference_call_supported"])
+                            self.assertIsNone(site["alt_allele_count"])
+
     def test_dosage_withholds_filtered_contradictory_and_spanning_calls(self):
         with self.path.open("a") as handle:
             handle.write(
