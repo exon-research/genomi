@@ -193,11 +193,12 @@ def _resolve_dosage(
         blocks = [r for r in records if r["record_kind"] == RECORD_KIND_REFERENCE_BLOCK]
         if conflicting_reference_sample(blocks) is not None:
             return excluded(variant, "conflicting_genotype_calls")
-    if len(records) > 1 and any(r["record_kind"] == RECORD_KIND_VARIANT_CALL for r in records) and all(
-        r["pos"] == int(variant["pos"]) and r["sample_index"] == records[0]["sample_index"]
-        and not is_array_genotype_record(r) for r in records
-    ):
-        return _anchor_dosage(records, variant, bases, sources)
+        has_variant = any(r["record_kind"] == RECORD_KIND_VARIANT_CALL for r in records)
+        if (has_variant or _split_reference_effect(blocks, variant)) and all(
+            r["pos"] == int(variant["pos"]) and r["sample_index"] == records[0]["sample_index"]
+            and not is_array_genotype_record(r) for r in records
+        ):
+            return _anchor_dosage(records, variant, bases, sources)
     match = None
     gap = None
     reference = ""
@@ -232,6 +233,20 @@ def _resolve_dosage(
             return gap
         return excluded(variant, "conflicting_genotype_calls")
     return match or gap or missing(variant, "alleles_not_observed_at_locus")
+
+
+def _split_reference_effect(blocks: list[JsonObject], variant: JsonObject) -> bool:
+    """A zero GT constrains its listed ALTs even if a sibling omits the effect."""
+    if len(blocks) < 2 or variant.get("other_allele"):
+        return False
+    effect = str(variant["effect_allele"]).upper()
+    ref = str(variant.get("reference_allele") or blocks[0]["ref"]).upper()
+    # Only combine declarations against the same literal REF. A supplied
+    # reference spanning several blocks cannot change what an ALT means.
+    if effect == ref or set(ref + effect) - set("ACGT") or any(r["ref"] != ref for r in blocks):
+        return False
+    listed = sum(effect in row["alts"] for row in blocks)
+    return 0 < listed < len(blocks)
 
 
 def _anchor_dosage(
