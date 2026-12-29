@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if payload is not None:
         print(json.dumps(payload, indent=2, sort_keys=False))
+        if args.area == "install" and payload.get("status") == "partial":
+            return 1
     return 0
 
 

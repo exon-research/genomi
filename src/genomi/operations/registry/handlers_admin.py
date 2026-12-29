@@ -124,8 +124,26 @@ def _genomi_install(params: JsonObject) -> JsonObject:
 
     journal_sealing = seal_earlier_journals()
 
+    sync = runtime_update.get("dependency_sync")
+    runtime_ready = (
+        runtime_update["status"] in {"completed", "unmanaged"}
+        or (runtime_update["status"] == "skipped" and runtime_update.get("reason") == "disabled")
+    )
+    links_ready = host_skill_links["status"] == "completed" or (
+        host_skill_links["status"] == "skipped" and host_skill_links.get("reason") == "skill_assets_unavailable"
+    )
+    complete = (
+        runtime_ready
+        and (sync is None or sync["status"] in {"completed", "skipped"})
+        and links_ready
+        and install_result["status"] == "completed"
+        and reindex_result is not None and reindex_result["status"] == "completed"
+        and journal_sealing["status"] == "completed"
+        and registry_result["status"] == "completed"
+        and not migration["skipped"]
+    )
     return {
-        "status": "partial" if "partial" in (install_result.get("status"), journal_sealing["status"]) or migration["skipped"] else "completed",
+        "status": "completed" if complete else "partial",
         "genomi_home": str(genomi_data_root()),
         "libraries_requested": libraries,
         "install_scope": _genomi_install_scope(),
@@ -192,8 +210,17 @@ def _install_libraries_step(selected: list[str], params: JsonObject) -> JsonObje
 
 
 def _library_refresh_result_is_partial(result: JsonObject) -> bool:
-    status = str(result.get("status") or "")
-    return status == "manual_source_required" or bool(result.get("source_status"))
+    success = {
+        "completed", "downloaded", "updated", "up_to_date", "cached", "skipped",
+        "not_applicable", "parameterized_template",
+    }
+    if result.get("status") not in success or result.get("source_status"):
+        return True
+    # Multi-download receipts list status objects. Derived panels map names to paths.
+    files = result.get("files")
+    return isinstance(files, list) and any(
+        _library_refresh_result_is_partial(item) for item in files if isinstance(item, dict)
+    )
 
 
 def _refresh_public_retrieval_indexes() -> tuple[list[JsonObject], list[JsonObject]]:
@@ -269,6 +296,7 @@ def _runtime_update_step() -> JsonObject:
         return {
             **base,
             "status": "skipped",
+            "reason": "disabled",
             "restart_required": False,
             "message": f"Runtime git pull disabled by {suppressed_by}; this runtime is updated outside genomi.",
         }
@@ -338,6 +366,7 @@ def _git_pull_runtime_step() -> JsonObject:
         return {
             **base,
             "status": "skipped",
+            "reason": "uncommitted_changes",
             "restart_required": False,
             "repo": str(repo),
             "message": f"Runtime git checkout at {repo} has uncommitted changes; skipped git pull. Commit or stash, then re-run.",
