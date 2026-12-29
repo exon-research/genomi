@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from ...runtime.liftover import normalize_build
 from ...runtime.paths import (
     ACTIVE_GENOME_INDEX_DB_NAME,
     run_evidence_db_path_for_source,
@@ -365,10 +366,12 @@ def _read_manifest(bundle: BundleFiles) -> JsonObject:
 
 
 def _effective_genome_build(requested: str, declared: Any, detected: str | None) -> str:
-    normalized = (requested or "auto").strip()
-    if normalized.lower() == "auto":
-        return str(declared or detected or "GRCh38")
-    return normalized
+    builds = {normalize_build(str(label)) for label in (declared, detected) if label is not None}
+    if requested and requested.strip().lower() != "auto":
+        builds.add(normalize_build(requested))
+    if len(builds) > 1:
+        raise ValueError("genome_build_mismatch")
+    return next(iter(builds), "GRCh38")
 
 
 _BUNDLE_DECLARATIONS = (

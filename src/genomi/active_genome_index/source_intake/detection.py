@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from itertools import takewhile
 from pathlib import Path
 
+from ...runtime.static_dependencies import infer_genome_build_from_metadata
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
 from ..reference_quality import sequencing_header
 from ..text_io import archive_member_names, archive_payloads, open_genomic_binary
@@ -356,8 +357,13 @@ _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
     ),
 )
 
-_BUILD_NUMBER = re.compile(r"(?<![a-z0-9])(?:build|assembly|grch|ncbi)\s*[:=_-]?\s*([0-9]+)", re.I)
-_UCSC_BUILD = re.compile(r"\bhg\s*([0-9]+)\b", re.I)
+_ASSEMBLY_FIELD = re.compile(
+    r"(?:(?:^|(?<![a-z0-9])(?:human|genome|reference)[ _-]+)(?:assembly(?:[ _-]+build)?|build)"
+    r"(?![a-z])\s*(?:is\b|[:=_-])?|^(?:reference(?:info)?|coordinates|genome)\s*[:=])\s*",
+    re.I,
+)
+_BUILD_NUMBER = re.compile(r"(?:(?:grch|ncbi|v)\s*)?([0-9]+)(?![a-z0-9])", re.I)
+_BUILD_ALTERNATIVE = re.compile(r"\s*(?:or|and|/|,)\s*v?([0-9]{2})\b", re.I)
 _FAMILY_FINDER_BUILD = re.compile(r"(?:^|[_-])autosomal[_-]o([0-9]+)(?:[-_.]|$)", re.I)
 
 
@@ -393,16 +399,31 @@ def _scan_array(lines: list[str], delimiter: str) -> tuple[list[str], list[str] 
     return comments, header, first_data
 
 
+def _named_build(label: str) -> str | None:
+    try:
+        return infer_genome_build_from_metadata(["##reference=" + label])
+    except ValueError as exc:
+        if str(exc) == "conflicting_genome_build":
+            raise
+        raise ValueError("unsupported_array_genome_build") from exc
+
+
 def _array_reference_build(comments: list[str], filenames: tuple[str, ...]) -> str | None:
-    header = "\n".join(comments)
-    builds = {"GRCh" + number for number in _BUILD_NUMBER.findall(header)}
-    builds.update("GRCh" + number for number in re.findall(r"\bb(3[678])\b", header, re.I))
-    for number in _UCSC_BUILD.findall(header):
-        builds.add({"18": "GRCh36", "19": "GRCh37", "38": "GRCh38"}.get(number, "hg" + number))
-    if re.search(r"\bannotation release 104\b", header, re.I):
-        builds.add("GRCh37")
-    if re.search(r"\b(?:T2T|CHM13)\b", header, re.I):
-        builds.add("T2T")
+    builds = set()
+    for comment in comments:
+        text = comment.lstrip("# ").strip()
+        if re.search(r"\b(?:T2T|CHM13)\b", text, re.I):
+            raise ValueError("unsupported_array_genome_build")
+        if name := _named_build(text):
+            builds.add(name)
+        for field in _ASSEMBLY_FIELD.finditer(text):
+            value = text[field.end():].lstrip("\"'")
+            if number := _BUILD_NUMBER.match(value):
+                builds.add("GRCh" + number[1])
+                if other := _BUILD_ALTERNATIVE.match(value, number.end()):
+                    builds.add("GRCh" + other[1])
+            elif not value or not _named_build(value.split()[0]):
+                raise ValueError("unsupported_array_genome_build")
     for name in filenames:
         builds.update("GRCh" + number for number in _FAMILY_FINDER_BUILD.findall(name))
     if len(builds) > 1:
