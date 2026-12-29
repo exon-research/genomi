@@ -107,24 +107,6 @@ def build_reference_distribution(
             "missing_library": request["missing_library"],
             "ask_user": request["ask_user"],
         }
-    placement = ancestry_pca.place_sample_among_reference(agi_reader, genome_build=genome_build)
-    if placement["status"] == "panel_not_installed":
-        library = str(placement["reference_panel"]["library"])
-        request = library_manager.missing_request(
-            library,
-            intent="placing the genome among 1000 Genomes reference samples so the polygenic score can be adjusted for ancestry",
-            operation="prs.calculate_score",
-            genome_build=genome_build,
-        )
-        return {
-            "status": "requires_library_install",
-            "missing_library": request["missing_library"],
-            "ask_user": request["ask_user"],
-        }
-    ancestry_placement = _ancestry_placement_summary(placement)
-    if placement["status"] != "completed":
-        return {"status": "ancestry_placement_unavailable", "ancestry_placement": ancestry_placement}
-
     # A reference call outside the comparison does not establish coverage
     # inside it. Include the unresolved sample rows in this lookup too. A
     # policy exclusion or a failed coordinate transfer precedes observation
@@ -179,6 +161,24 @@ def build_reference_distribution(
             "minimum_compared_variant_count": min_compared_variants,
             "reference_panel": reference_panel,
         }
+
+    placement = ancestry_pca.place_sample_among_reference(agi_reader, genome_build=genome_build)
+    if placement["status"] == "panel_not_installed":
+        library = str(placement["reference_panel"]["library"])
+        request = library_manager.missing_request(
+            library,
+            intent="placing the genome among 1000 Genomes reference samples so the polygenic score can be adjusted for ancestry",
+            operation="prs.calculate_score",
+            genome_build=genome_build,
+        )
+        return {
+            "status": "requires_library_install",
+            "missing_library": request["missing_library"],
+            "ask_user": request["ask_user"],
+        }
+    ancestry_placement = _ancestry_placement_summary(placement)
+    if placement["status"] != "completed":
+        return {"status": "ancestry_placement_unavailable", "ancestry_placement": ancestry_placement}
 
     reference = _labelled_reference_samples(cached["samples"], placement["reference_samples"])
     # At least one principal component is required for ancestry adjustment.
