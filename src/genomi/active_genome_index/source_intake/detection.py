@@ -70,7 +70,10 @@ class _Probe:
 
 def _probe(source_path: Path, member_name: str | None) -> _Probe:
     with open_genomic_binary(source_path, member_name=member_name) as binary:
-        head = binary.read(_PROBE_BYTES)
+        return _content_probe(binary.read(_PROBE_BYTES), source_path, member_name)
+
+
+def _content_probe(head: bytes, source_path: Path, member_name: str | None) -> _Probe:
     names = (source_path.name, Path(member_name).name) if member_name else (source_path.name,)
     return _Probe(head=head, lines=head.decode("utf-8-sig", "replace").splitlines(), filenames=names)
 
@@ -110,7 +113,7 @@ def detect_source(source: str | Path) -> SourceDetection:
     genome_bundle = _detect_genome_bundle(source_path, members)
     if genome_bundle is not None:
         return genome_bundle
-    payloads = archive_payloads(members)
+    payloads = archive_payloads(source_path, members)
     if len(payloads) > 1:
         pair = archive_fastq_pair(payloads)
         if not pair or not all(_classify_fastq(_probe(source_path, name)) for name in pair):
@@ -179,7 +182,8 @@ def _detect_genome_bundle(source_path: Path, members: list[str]) -> SourceDetect
     if len(bundles) != 1 or len(normalized) != len(members):
         raise ValueError("ambiguous_genome_archive")
     prefix = bundles[0]
-    for name in archive_payloads(list(normalized)):
+    for raw in archive_payloads(source_path, members):
+        name = _normalized_archive_member_name(raw)
         if not name.startswith(prefix):
             raise ValueError("ambiguous_genome_archive")
         if not name.endswith(".parquet") and _classify_payload(_probe(source_path, normalized[name])):
@@ -371,7 +375,7 @@ def _split_columns(text: str, delimiter: str) -> list[str]:
     if delimiter == ",":
         try:
             return next(csv.reader([text]))
-        except StopIteration:
+        except (StopIteration, csv.Error):
             return []
     return text.split(delimiter)
 

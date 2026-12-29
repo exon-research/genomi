@@ -78,20 +78,49 @@ def _compression_of(head: bytes) -> str | None:
     return None
 
 
-def archive_payloads(names: list[str]) -> list[str]:
-    """Exclude known sidecars without collapsing duplicate archive entries."""
-    payloads = []
-    for name in names:
-        path = Path(name.replace("\\", "/").lower())
-        if "__macosx" in path.parts or path.name.startswith("._"):
-            continue
-        if path.name not in _SIDECAR_NAMES and not path.name.endswith(_SIDECAR_SUFFIXES):
-            payloads.append(name)
-    return payloads
+def _sidecar_name(name: str) -> bool:
+    path = Path(name.replace("\\", "/").lower())
+    return ("__macosx" in path.parts or path.name.startswith("._")
+            or path.name in _SIDECAR_NAMES or path.name.endswith(_SIDECAR_SUFFIXES))
 
 
-def _select_member(names: list[str]) -> str | None:
-    payloads = archive_payloads(names)
+def _sidecar_heads(path: Path, names: set[str], limit: int) -> Iterator[tuple[str, bytes]]:
+    """Inspect candidate sidecars in one pass even for compressed tar archives."""
+    if _looks_like_zip(path):
+        with zipfile.ZipFile(path) as archive:
+            for name in names:
+                with archive.open(name) as raw, _wrap_member_compression(raw, name) as stream:
+                    yield name, stream.read(limit)
+        return
+    with tarfile.open(path) as archive:
+        for member in archive:
+            if member.isfile() and member.name in names:
+                raw = archive.extractfile(member)
+                if raw is None:
+                    raise ValueError("unreadable_archive_member")
+                with raw, _wrap_member_compression(raw, member.name) as stream:
+                    yield member.name, stream.read(limit)
+
+
+def archive_payloads(path: Path, names: list[str]) -> list[str]:
+    """A sidecar name is a hint. An actual genomic payload always counts."""
+    if len(names) != len(set(names)):
+        # A lookup by name could otherwise read only the last duplicate.
+        raise ValueError("ambiguous_genome_archive")
+    sidecars = {name for name in names if _sidecar_name(name)}
+    if not sidecars:
+        return names
+    from .source_intake.detection import _PROBE_BYTES, _classify_payload, _content_probe
+
+    ignored = set()
+    for name, head in _sidecar_heads(path, sidecars, _PROBE_BYTES):
+        if _classify_payload(_content_probe(head, path, name)) is None:
+            ignored.add(name)
+    return [name for name in names if name not in ignored]
+
+
+def _select_member(path: Path, names: list[str]) -> str | None:
+    payloads = archive_payloads(path, names)
     if len(payloads) > 1:
         raise ValueError("ambiguous_genome_archive")
     return payloads[0] if payloads else None
@@ -110,7 +139,7 @@ def archive_member_names(path: Path) -> list[str]:
 
 def select_archive_member(path: Path) -> str | None:
     """Return a unique payload name, or refuse to choose between multiple inputs."""
-    return _select_member(archive_member_names(path))
+    return _select_member(path, archive_member_names(path))
 
 
 def _wrap_member_compression(stream: BinaryIO, member_name: str) -> BinaryIO:
@@ -191,7 +220,7 @@ def open_genomic_binary(
             raise ValueError("Supply one file, not a ZIP archive.")
         with zipfile.ZipFile(source_path) as archive:
             member = member_name or _select_member(
-                [i.filename for i in archive.infolist() if not i.is_dir()]
+                source_path, [i.filename for i in archive.infolist() if not i.is_dir()]
             )
             if member is None:
                 raise ValueError(f"zip archive has no genomic member: {source_path}")
@@ -203,7 +232,7 @@ def open_genomic_binary(
             raise ValueError("Supply one file, not a tar archive.")
         with tarfile.open(source_path) as archive:
             member = member_name or _select_member(
-                [m.name for m in archive.getmembers() if m.isfile()]
+                source_path, [m.name for m in archive.getmembers() if m.isfile()]
             )
             if member is None:
                 raise ValueError(f"tar archive has no genomic member: {source_path}")
