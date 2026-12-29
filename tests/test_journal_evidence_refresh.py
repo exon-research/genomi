@@ -200,3 +200,94 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
             evidence_links=[{"operation": "variant.resolve", "params": allowed}],
         )["entry"]
         self.assertEqual(entry["decision_status"], "supported")
+
+    def test_legacy_private_lookup_stays_readable_but_cannot_establish_current_support(self):
+        from genomi.runtime.context import session_calls
+
+        invoke(fx.RECORD)
+        result = invoke("variant.resolve", **CHANGED)
+        # An older client recorded the input and output, without a reading of the returned ClinVar facts.
+        session_calls.record_completed_call("variant.resolve", CHANGED, result, agi=session_calls.approved_call_scope())
+        link = {"operation": "variant.resolve", "params": CHANGED}
+        observation = call(
+            "journal.append_entry", scope="genome", entry_type="observation",
+            content="January evidence at 1000.", evidence_links=[link],
+        )["entry"]
+        decision = call(
+            "journal.append_entry", scope="genome", entry_type="decision",
+            content="Review the earlier observation.", cited_entry_ids=[observation["entry_id"]],
+        )["entry"]
+        fields = dict(scope="genome", entry_type="decision", decision_status="supported", content="Keep this finding.")
+        denied = call("journal.append_entry", **fields, evidence_links=[link], rejected=True)
+        self.assertEqual(denied["error"], "supported_claim_without_genomi_evidence_or_citation")
+        self.install_later_release()
+        self.reopen("new-version")
+        invoke(fx.COMPARE)
+        rows = {e["entry_id"]: e for e in call("journal.search_entries", scope="genome")["entries"]}
+        self.assertEqual(rows[observation["entry_id"]]["content"], observation["content"])
+        self.assertEqual(rows[observation["entry_id"]]["review_reasons"], ["clinvar_evidence_unverified"])
+        self.assertIn("cited_entry_clinvar_evidence_unverified", rows[decision["entry_id"]]["review_reasons"])
+        for previous in (observation, decision):
+            refused = call("journal.append_entry", **fields, cited_entry_ids=[previous["entry_id"]], rejected=True)
+            self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+        invoke("variant.resolve", **CHANGED)
+        renewed = call("journal.append_entry", **fields, evidence_links=[link])["entry"]
+        self.assertEqual(renewed["decision_status"], "supported")
+
+    def test_return_visit_traces_an_added_record_through_two_citations_without_rewriting_history(self):
+        baseline = invoke(fx.RECORD)["finding_snapshot"]["finding_snapshot_id"]
+        added = dict(CHANGED, pos=4000, ref="T", alt="C")
+        unchanged = dict(CHANGED, pos=6000, ref="G", alt="A")
+        observations = []
+        for allele in (added, unchanged):
+            result = invoke("variant.resolve", **allele)
+            self.assertEqual(result["public_context"]["clinvar_by_allele"], [])
+            saved = call(
+                "journal.append_entry", scope="genome", entry_type="observation", decision_status="supported",
+                content=f"No exact ClinVar record was returned at {allele['pos']} in January.",
+                evidence_links=[{"operation": "variant.resolve", "params": allele}],
+            )["entry"]
+            observations.append(saved["entry_id"])
+        decision = call(
+            "journal.append_entry", scope="genome", entry_type="decision",
+            content="Check again after an update.", cited_entry_ids=observations[:1],
+        )["entry"]
+        parent = call(
+            "journal.append_entry", scope="genome", entry_type="summary",
+            content="Our next review is pending.", cited_entry_ids=[decision["entry_id"]],
+        )["entry"]
+        self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
+        self.install_later_release()
+        self.reopen("review")
+        comparison = invoke(fx.COMPARE, finding_snapshot_id=baseline)
+        summary = call("journal.summarize", scope="genome")
+        rows = {e["entry_id"]: e for e in summary["summary"]["entries_to_review"]}
+        self.assertEqual(set(rows), {observations[0], decision["entry_id"], parent["entry_id"]})
+        first, = rows[parent["entry_id"]]["cited_entries"]
+        source, = rows[first["entry_id"]]["cited_entries"]
+        self.assertEqual(source["review_reasons"], ["clinvar_evidence_changed"])
+        entry, = call(
+            "journal.search_entries", scope="genome", text=source["entry_id"], evidence_operation="variant.resolve",
+        )["entries"]
+        link, = entry["evidence_links"]
+        reading = invoke(link["operation"], **link["linked_payload"]["params"])
+        record, = reading["public_context"]["clinvar_by_allele"]
+        self.assertEqual(record["source_version"], comparison["current_reading"]["library_version"])
+        self.assertEqual([r["clinvar_id"] for r in comparison["newly_matched"]], [record["clinvar_id"]])
+        for dependency in rows:
+            refused = call(
+                "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+                content="Keep the prior conclusion.", cited_entry_ids=[dependency], rejected=True,
+            )
+            self.assertEqual(refused["error"], "supported_claim_without_genomi_evidence_or_citation")
+        fresh = call(
+            "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+            content="Keep the unchanged observation.", cited_entry_ids=observations[1:],
+        )
+        self.assertEqual(fresh["entry"]["decision_status"], "supported")
+        call("active_genome_index.approve_access", approved_by_user=True, agi_id=self.agi["agi_id"],
+             read_targets={"rsids": ["rs900006000"]})
+        links = [link for e in call("journal.search_entries", scope="genome")["entries"]
+                 for link in e.get("evidence_links", [])]
+        self.assertEqual(len(links), 2)
+        self.assertTrue(all(link.get("private_evidence_omitted") and "linked_payload" not in link for link in links))

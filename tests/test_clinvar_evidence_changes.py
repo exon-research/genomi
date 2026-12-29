@@ -184,7 +184,7 @@ def test_a_pinned_index_alone_cannot_establish_current_evidence(agi):
     assert ClinVarRecheck(agi).check(ALLELE, digest) is None
 
 
-def test_missing_or_unrepeatable_evidence_never_establishes_a_change(agi):
+def test_only_a_complete_verified_search_can_establish_a_removed_match(agi):
     result = call_operation("variant.resolve", ALLELE)
     digest = reading_digest(ALLELE, result)
     assert digest
@@ -201,7 +201,24 @@ def test_missing_or_unrepeatable_evidence_never_establishes_a_change(agi):
         assert recheck.check({}, digest) == UNVERIFIED
 
     replace_import(agi, SECOND)
-    assert reading_digest(ALLELE, call_operation("variant.resolve", ALLELE)) is None
-    assert ClinVarRecheck(agi).check(ALLELE, digest) == UNVERIFIED
+    empty = reading_digest(ALLELE, call_operation("variant.resolve", ALLELE))
+    assert empty and ClinVarRecheck(agi).check(ALLELE, empty) is None
+    assert ClinVarRecheck(agi).check(ALLELE, digest) == CHANGED
     Path(agi["evidence_db"]).write_bytes(b"unreadable")
     assert ClinVarRecheck(agi).check(ALLELE, digest) == UNVERIFIED
+
+    assert ClinVarRecheck(agi).check(ALLELE, empty) == UNVERIFIED
+
+
+def test_incomplete_negative_lookup_is_never_a_verified_baseline(agi):
+    missing = {**ALLELE, "alt": "C"}
+    complete = reading_digest(missing, call_operation("variant.resolve", missing))
+    assert complete and ClinVarRecheck(agi).check(missing, complete) is None
+    source = Path(manager.status("clinvar-grch37")["required_paths"][0])
+    import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", max_records=1, force=True)
+    assert ClinVarRecheck(agi).check(missing, complete) == UNVERIFIED
+    import_clinvar_vcf(source, agi["evidence_db"], genome_build="GRCh37", force=True)
+    rsid = {"rsid": "rs42"}
+    assert ClinVarRecheck(agi).check(rsid, complete) == UNVERIFIED
+    build_clinvar_rsid_index(agi["evidence_db"])
+    assert ClinVarRecheck(agi).check(rsid, complete) == CHANGED
