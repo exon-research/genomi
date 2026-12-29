@@ -607,6 +607,18 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
                     "prs_raw_score_only:do_not_state_percentile_or_risk"
                 ])
 
+    def test_out_of_scope_terms_do_not_prompt_for_an_ancestry_panel(self) -> None:
+        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self._use_person("incompatible.vcf", genotype_overrides={("1", 100): "1", ("3", 1000): "1"})
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                if installed:
+                    self.world.install_ancestry_panel()
+                result = self._calculate()
+                status = result["score_result"]["reference_distribution"]["status"]
+                self.assertEqual(status, "outside_diploid_autosomal_scope")
+                self.assertNotIn("ask_user", result)
+
     def test_compared_term_must_remain_autosomal_on_the_sample_build(self) -> None:
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
         self.world.install_ancestry_panel(genome_build="GRCh37")
