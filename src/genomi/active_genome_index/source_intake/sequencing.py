@@ -21,15 +21,13 @@ from ..alignment import (
     materialize_bam_variant_vcf,
     normalize_alignment_genome_build,
     infer_genome_build_from_bam_header,
-    paired_fastq_r1_name,
-    paired_fastq_r2_name,
 )
 from ..alignment_reference import alignment_header, is_cram
 from ..import_space import SpaceLimit, _RESERVE, remaining
 from .agi_store import JsonObject, _init_source_evidence_db
-from .detection import SourceDetection
+from .detection import SourceDetection, archive_fastq_pair
 from .reference import installed_reference_fasta
-from ..text_io import archive_member_names, open_archive_member_raw, open_genomic_binary
+from ..text_io import archive_member_names, archive_payloads, open_archive_member_raw, open_genomic_binary
 from .vcf import _parse_vcf_active_genome_index
 
 
@@ -271,28 +269,10 @@ def _resolve_fastq_pair(
             "Name the inputs `<sample>_R1_*.fastq.gz` and `<sample>_R2_*.fastq.gz` (or `_1` / `_2`)."
         )
 
-    r1_member = detection.member_name
-    members = set(archive_member_names(source_path))
-    r2_basename = paired_fastq_r2_name(r1_member)
-    if r2_basename is None:
-        r1_basename = paired_fastq_r1_name(r1_member)
-        if r1_basename is None:
-            raise ValueError(
-                f"Archive FASTQ member must be an R1/R2 read with a recognized pair suffix: {detection.member_name}."
-            )
-        candidate_r1 = str(Path(r1_member).with_name(r1_basename))
-        if candidate_r1 not in members:
-            raise ValueError(
-                f"FASTQ archive must contain an R1 member paired with {r1_member}; expected {candidate_r1}."
-            )
-        r2_member = r1_member
-        r1_member = candidate_r1
-    else:
-        r2_member = str(Path(r1_member).with_name(r2_basename))
-    if r2_member not in members:
-        raise ValueError(
-            f"FASTQ archive must contain an R2 member paired with {r1_member}; expected {r2_member}."
-        )
+    pair = archive_fastq_pair(archive_payloads(archive_member_names(source_path)))
+    if not pair or detection.member_name not in pair:
+        raise ValueError("ambiguous_genome_archive")
+    r1_member, r2_member = pair
     pair_dir = work_dir / "source" / "fastq-pair"
     pair_dir.mkdir(parents=True, exist_ok=True)
     outputs = pair_dir / "reads_1.fq.gz", pair_dir / "reads_2.fq.gz"

@@ -82,15 +82,17 @@ def _classify_payload(probe: _Probe) -> SourceDetection | None:
     return _classify_vcf(probe) or _classify_fastq(probe) or _classify_consumer_array(probe)
 
 
-def _archive_pair(source_path: Path, payloads: list[str]) -> SourceDetection:
-    if len(payloads) == 2:
-        for name in payloads:
-            mate = paired_fastq_r2_name(name)
-            if not mate or str(Path(name).with_name(mate)) not in payloads:
-                continue
-            if all(_classify_fastq(_probe(source_path, read)) for read in payloads):
-                return SourceDetection(source_format="fastq", source_kind="paired_reads_input", member_name=name)
-    raise ValueError("ambiguous_genome_archive")
+def archive_fastq_pair(payloads: list[str]) -> tuple[str, str] | None:
+    """Keep the exact stored path, including any leading ./, for extraction."""
+    if len(payloads) != 2:
+        return None
+    for name in payloads:
+        mate = paired_fastq_r2_name(name)
+        if mate:
+            sibling = name.removesuffix(Path(name).name) + mate
+            if sibling in payloads:
+                return name, sibling
+    return None
 
 
 def detect_source(source: str | Path) -> SourceDetection:
@@ -109,7 +111,10 @@ def detect_source(source: str | Path) -> SourceDetection:
         return genome_bundle
     payloads = archive_payloads(members)
     if len(payloads) > 1:
-        return _archive_pair(source_path, payloads)
+        pair = archive_fastq_pair(payloads)
+        if not pair or not all(_classify_fastq(_probe(source_path, name)) for name in pair):
+            raise ValueError("ambiguous_genome_archive")
+        return SourceDetection(source_format="fastq", source_kind="paired_reads_input", member_name=pair[0])
     member_name = payloads[0] if payloads else None
     probe = _probe(source_path, member_name)
     detection = _classify_payload(probe)

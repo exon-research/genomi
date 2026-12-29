@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from genomi.active_genome_index.source_intake import detect_source
-from genomi.active_genome_index.text_io import open_genomic_binary
+from genomi.active_genome_index.text_io import open_genomic_binary, select_archive_member
 from genomi.operations import call_operation
 from genomi.operations.registry.errors import OperationError
 from genomi.runtime import context
@@ -48,6 +48,8 @@ def test_competing_calls_cannot_register_an_index(tmp_path, first, second):
     with pytest.raises(OperationError, match="ambiguous_genome_archive"):
         _parse(path)
     assert not context.load_registry().get("agis")
+    with pytest.raises(ValueError, match="ambiguous_genome_archive"):
+        select_archive_member(path)
     with pytest.raises(ValueError, match="ambiguous_genome_archive"), open_genomic_binary(path):
         pass
 
@@ -70,6 +72,7 @@ def test_unique_member_is_named_on_import_and_reuse(tmp_path):
         for name in ("README.txt", member + ".tbi", member + ".csi", member + ".md5"):
             archive.writestr(name, b"extra" * 100)
         archive.writestr(member, gzip.compress(_vcf("B")))
+    assert select_archive_member(path) == member
     for status in ("completed", "cached"):
         result = _parse(path)
         assert result["source_member"] == member

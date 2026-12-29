@@ -235,6 +235,10 @@ def parse_multi(source, *, evidence_db, source_evidence_db, shared_evidence_db, 
         storage = {"agi_snapshot_bytes": path.stat().st_size, "workspace_peak_bytes": space.peak}
         if all(m.path.is_file() for m in items):
             storage["added_file_bytes" if base else "original_file_bytes"] = sum(m.path.stat().st_size for m in items)
+        selected = {m.ordinal: m.detection.member_name for m in items if m.detection.member_name}
+        for member in members:
+            if member["member"] in selected:
+                member["source_member"] = selected[member["member"]]
         return {
             "status": "completed", "workflow_area": "active-genome-index", "storage": storage,
             **({"agi_parent_snapshot_id": snapshot, "inherited_member_count": len(base.members)} if base else {}),

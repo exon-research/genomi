@@ -108,6 +108,11 @@ def archive_member_names(path: Path) -> list[str]:
     return []
 
 
+def select_archive_member(path: Path) -> str | None:
+    """Return a unique payload name, or refuse to choose between multiple inputs."""
+    return _select_member(archive_member_names(path))
+
+
 def _wrap_member_compression(stream: BinaryIO, member_name: str) -> BinaryIO:
     """Peel a member's own compression by content, with its name as a fallback."""
     buffered = io.BufferedReader(stream)
