@@ -9,6 +9,7 @@ from .agi_info import InfoReader
 from .agi_phase import read_phase_ranges
 from .depth_storage import _unpack
 from .evidence_counts import retained_counts_valid
+from .record_kinds import UNVERIFIED_GENOME_CALL
 from .source_intake.extension import _unpack_fingerprint
 from .track_validation import validate_contigs, validate_tracks
 
@@ -41,6 +42,7 @@ def _check_projected_calls(db):
     if db.execute("""
         select 1 from records r left join agi_supplement s on s.rowid = -r.offset
         where r.offset < 0 and (s.rowid is null or
+            s.member=(select member from agi_members where is_primary) or
             (r.chrom,r.pos,r.end,r.ref,r.alt,r.sample_index,r.format,r.sample,r.genotype)
             is not (s.chrom,s.pos,s.end,s.ref,s.alt,s.sample_index,s.format,s.sample,s.genotype))
         limit 1
@@ -65,7 +67,16 @@ def _group(db, tables, digests):
     for member, count, lo, hi in db.execute(
         "select member,count(*),min(rowid),max(rowid) from agi_supplement group by member"
     ):
-        if member not in ids or member == primary_id or lo < 1:
+        if member not in ids or lo < 1:
+            raise ValueError("index_membership_mismatch")
+        # Primary observations always live in records, except withheld
+        # .genome no-calls displaced by an independent member on append.
+        if member == primary_id and (member in spans or db.execute("""
+            select 1 from agi_supplement s join agi_members m using(member)
+            where s.member=? and (m.role is not 'genome' or m.format is not 'genome'
+                or s.record_kind is not 'no_call' or s.filter is not ?
+                or s.is_variant is not 0 or s.offset<0 or s.genotype glob '*[0-9]*') limit 1
+        """, (member, UNVERIFIED_GENOME_CALL)).fetchone()):
             raise ValueError("index_membership_mismatch")
         if member in spans and (spans[member] != (lo, hi) or count != hi - lo + 1):
             raise ValueError("invalid_phase_ranges")
@@ -75,7 +86,7 @@ def _group(db, tables, digests):
     _check_projected_calls(db)
     primary = db.execute("select count(*) from records where offset>=0").fetchone()[0]
     for member, _, count, is_primary in members:
-        actual = events.get(member, 0) + (primary if is_primary else supplements.get(member, 0))
+        actual = events.get(member, 0) + (primary if is_primary else 0) + supplements.get(member, 0)
         if count == actual:
             continue
         # Logical input rows may have been merged into a smaller number of

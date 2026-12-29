@@ -269,7 +269,7 @@ def _resolve_fastq_pair(
             "Name the inputs `<sample>_R1_*.fastq.gz` and `<sample>_R2_*.fastq.gz` (or `_1` / `_2`)."
         )
 
-    pair = archive_fastq_pair(archive_payloads(archive_member_names(source_path)))
+    pair = archive_fastq_pair(archive_payloads(source_path, archive_member_names(source_path)))
     if not pair or detection.member_name not in pair:
         raise ValueError("ambiguous_genome_archive")
     r1_member, r2_member = pair

@@ -332,31 +332,33 @@ def _fail_example_rows(connection: sqlite3.Connection, limit: int, *, variants_o
         )
     return examples
 
-def incomplete_array_rows(metadata: dict[str, Any]) -> bool:
-    from .source_intake.agi_store import _ARRAY_ROW_VERSION
+def source_reimport_reason(connection: sqlite3.Connection, metadata: dict[str, Any], objects: set) -> str | None:
+    """The primary file format alone cannot establish which records a group contains."""
+    from .source_intake.agi_store import _ARRAY_ROW_VERSION, _BUNDLE_ROW_VERSION
     from .source_intake.arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 
-    array = (metadata.get("source_kind") == "consumer_genotype_array"
-             or metadata.get("source_format") in SUPPORTED_CONSUMER_ARRAY_FORMATS)
-    return array and metadata.get("array_row_version") != _ARRAY_ROW_VERSION
-
-
-def incomplete_bundle_rows(connection: sqlite3.Connection, metadata: dict[str, Any], objects: set) -> bool:
-    from .source_intake.agi_store import _BUNDLE_ROW_VERSION
-
-    version = metadata.get("bundle_row_version")
-    if type(version) is int and version == _BUNDLE_ROW_VERSION:
-        return False
-    if metadata.get("source_kind") == "genome_bundle" or metadata.get("source_format") == "genome":
-        return True
-    if any(
-        isinstance(member, dict) and (member.get("source_format") == "genome" or member.get("role") == "genome")
-        for member in metadata.get("members") or ()
-    ):
-        return True
-    return ("table", "agi_members") in objects and connection.execute(
-        "select 1 from agi_members where role='genome' or format='genome' limit 1"
-    ).fetchone() is not None
+    formats = {metadata.get("source_format"), metadata.get("agi_source_format")}
+    roles = set()
+    for member in metadata.get("members") or ():
+        if isinstance(member, dict):
+            roles.add(member.get("role"))
+            formats.add(member.get("source_format"))
+    if ("table", "agi_members") in objects:
+        for role, fmt in connection.execute("select role,format from agi_members"):
+            roles.add(role)
+            formats.add(fmt)
+    if metadata.get("source_kind") == "genome_bundle" or "genome" in formats or "genome" in roles:
+        version = metadata.get("bundle_row_version")
+        if type(version) is not int or version != _BUNDLE_ROW_VERSION:
+            return "incomplete_bundle_call_evidence"
+    if (metadata.get("source_kind") == "consumer_genotype_array" or "array" in roles
+            or formats.intersection(SUPPORTED_CONSUMER_ARRAY_FORMATS)):
+        version = metadata.get("array_row_version")
+        if not roles and (type(version) is not int or version < 2):
+            return "incomplete_array_no_call_evidence"
+        if type(version) is not int or version != _ARRAY_ROW_VERSION or metadata.get("genome_build") != "GRCh37":
+            return "unverified_array_genome_build"
+    return None
 
 
 def _active_genome_index_readiness_from_connection(connection: sqlite3.Connection) -> dict[str, Any]:
@@ -400,9 +402,7 @@ def _active_genome_index_readiness_from_connection(connection: sqlite3.Connectio
     schema_reason: str | None = None
     repairable = (marker_complete and status == ACTIVE_GENOME_INDEX_BUILD_STATUS_COMPLETED
                   and snapshot_identity_valid and bool(stats) and metadata.get("max_records") is None)
-    if schema_compat != AGI_SCHEMA_TOO_NEW and (
-        incomplete_array_rows(metadata) or incomplete_bundle_rows(connection, metadata, objects)
-    ):
+    if schema_compat != AGI_SCHEMA_TOO_NEW and source_reimport_reason(connection, metadata, objects):
         schema_compat = AGI_SCHEMA_NEEDS_REPARSE
     elif schema_compat == AGI_SCHEMA_NEEDS_MIGRATION and not repairable:
         schema_compat = AGI_SCHEMA_NEEDS_REPARSE

@@ -2,6 +2,7 @@
 
 import pytest
 
+from genomi.active_genome_index._agi_schema import _upsert_metadata, connect_existing
 from genomi.active_genome_index.active_genome_index import (
     ActiveGenomeIndexNeed,
     append_reference_pass,
@@ -10,6 +11,7 @@ from genomi.active_genome_index.active_genome_index import (
 )
 from genomi.active_genome_index.genotype_qc import assess_region_callability_from_agi
 from genomi.active_genome_index.source_intake import parse_source
+from genomi.active_genome_index.source_intake.agi_store import _BUNDLE_ROW_VERSION
 from genomi.active_genome_index.source_intake.arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 from tests.support.active_genome_index.contract_fixtures import ActiveGenomeIndexContractFixtureMixin
 
@@ -23,6 +25,10 @@ def _build(tmp_path, rows, *, header, agi_format, deferred=False):
     )
     path = tmp_path / "index.sqlite"
     create_active_genome_index(vcf, path, source_format=agi_format, defer_reference=deferred)
+    if agi_format == "genome":
+        # These direct observations are synthetic VCF rows, bypassing the bundle writer.
+        with connect_existing(path) as db:
+            _upsert_metadata(db, "bundle_row_version", _BUNDLE_ROW_VERSION)
     if deferred:
         append_reference_pass(path)
     return open_reader(path, need=ActiveGenomeIndexNeed.REFERENCE)

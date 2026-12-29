@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from ...runtime.liftover import normalize_build
 from ...runtime.paths import (
     ACTIVE_GENOME_INDEX_DB_NAME,
     run_evidence_db_path_for_source,
@@ -35,6 +36,7 @@ from ..record_kinds import (
     RECORD_KIND_NO_CALL,
     RECORD_KIND_REFERENCE_BLOCK,
     RECORD_KIND_VARIANT_CALL,
+    UNVERIFIED_GENOME_CALL,
 )
 from ..revisions import require_mutable_agi_build_path
 from ..site_filter_counts import site_filter_bucket, site_filter_counts
@@ -309,7 +311,7 @@ def _genome_bundle_record_row(row: tuple[Any, ...], *, row_index: int) -> tuple[
         fmt = "GT:DP:GQ"
         sample = f"{genotype}:{'.' if dp is None else int(dp)}:{'.' if gq is None else int(gq)}"
     if not direct:
-        site_filter = "UnverifiedGenomeCall"
+        site_filter = UNVERIFIED_GENOME_CALL
         fmt += ":OGT"
         sample += ":" + original
     return (
@@ -365,10 +367,12 @@ def _read_manifest(bundle: BundleFiles) -> JsonObject:
 
 
 def _effective_genome_build(requested: str, declared: Any, detected: str | None) -> str:
-    normalized = (requested or "auto").strip()
-    if normalized.lower() == "auto":
-        return str(declared or detected or "GRCh38")
-    return normalized
+    builds = {normalize_build(str(label)) for label in (declared, detected) if label is not None}
+    if requested and requested.strip().lower() != "auto":
+        builds.add(normalize_build(requested))
+    if len(builds) > 1:
+        raise ValueError("genome_build_mismatch")
+    return next(iter(builds), "GRCh38")
 
 
 _BUNDLE_DECLARATIONS = (
@@ -381,7 +385,7 @@ _BUNDLE_DECLARATIONS = (
     '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">',
     '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">',
     '##FORMAT=<ID=OGT,Number=1,Type=String,Description="Original genotype withheld from direct calls">',
-    '##FILTER=<ID=UnverifiedGenomeCall,Description="Source lacks an unambiguous high confidence observation">',
+    f'##FILTER=<ID={UNVERIFIED_GENOME_CALL},Description="Source lacks an unambiguous high confidence observation">',
 )
 
 

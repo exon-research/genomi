@@ -27,6 +27,7 @@ from pathlib import Path
 from ..alignment import paired_fastq_r1_name, paired_fastq_r2_name
 from ..reference_quality import sequencing_header
 from ..text_io import archive_member_names, archive_payloads, open_genomic_binary
+from .array_coordinates import declared_array_build, full_header_build
 
 # How much decompressed payload we decode to classify. Comfortably covers a WGS
 # VCF header (contig + INFO/FORMAT lines) plus the first hundreds of records, so
@@ -69,7 +70,10 @@ class _Probe:
 
 def _probe(source_path: Path, member_name: str | None) -> _Probe:
     with open_genomic_binary(source_path, member_name=member_name) as binary:
-        head = binary.read(_PROBE_BYTES)
+        return _content_probe(binary.read(_PROBE_BYTES), source_path, member_name)
+
+
+def _content_probe(head: bytes, source_path: Path, member_name: str | None) -> _Probe:
     names = (source_path.name, Path(member_name).name) if member_name else (source_path.name,)
     return _Probe(head=head, lines=head.decode("utf-8-sig", "replace").splitlines(), filenames=names)
 
@@ -109,7 +113,7 @@ def detect_source(source: str | Path) -> SourceDetection:
     genome_bundle = _detect_genome_bundle(source_path, members)
     if genome_bundle is not None:
         return genome_bundle
-    payloads = archive_payloads(members)
+    payloads = archive_payloads(source_path, members)
     if len(payloads) > 1:
         pair = archive_fastq_pair(payloads)
         if not pair or not all(_classify_fastq(_probe(source_path, name)) for name in pair):
@@ -119,6 +123,10 @@ def detect_source(source: str | Path) -> SourceDetection:
     probe = _probe(source_path, member_name)
     detection = _classify_payload(probe)
     if detection is not None:
+        if (detection.source_kind == "consumer_genotype_array" and len(probe.head) == _PROBE_BYTES
+                and all(not line or line.startswith("#") for line in probe.lines)):
+            names = probe.filenames if detection.source_format == "ftdna" else ()
+            detection = replace(detection, reference_build=full_header_build(source_path, member_name, names))
         if detection.source_format == "fastq" and member_name is not None:
             missing = "R1" if paired_fastq_r1_name(member_name) else "R2"
             raise ValueError(f"FASTQ archive must contain the paired {missing} member.")
@@ -178,7 +186,8 @@ def _detect_genome_bundle(source_path: Path, members: list[str]) -> SourceDetect
     if len(bundles) != 1 or len(normalized) != len(members):
         raise ValueError("ambiguous_genome_archive")
     prefix = bundles[0]
-    for name in archive_payloads(list(normalized)):
+    for raw in archive_payloads(source_path, members):
+        name = _normalized_archive_member_name(raw)
         if not name.startswith(prefix):
             raise ValueError("ambiguous_genome_archive")
         if not name.endswith(".parquet") and _classify_payload(_probe(source_path, normalized[name])):
@@ -200,7 +209,9 @@ def _normalized_archive_member_name(name: str) -> str:
 def _read_archive_text(source_path: Path, member_name: str) -> str:
     try:
         with open_genomic_binary(source_path, member_name=member_name) as handle:
-            return handle.read(_PROBE_BYTES).decode("utf-8", "replace")
+            # An archived manifest is one JSON document. Truncating it
+            # could discard its assembly before grouped cache selection.
+            return handle.read().decode("utf-8", "replace")
     except OSError:
         return ""
 
@@ -356,16 +367,11 @@ _ARRAY_SIGNATURES: tuple[_ArraySignature, ...] = (
     ),
 )
 
-_BUILD_NUMBER = re.compile(r"(?<![a-z0-9])(?:build|assembly|grch|ncbi)\s*[:=_-]?\s*([0-9]+)", re.I)
-_UCSC_BUILD = re.compile(r"\bhg\s*([0-9]+)\b", re.I)
-_FAMILY_FINDER_BUILD = re.compile(r"(?:^|[_-])autosomal[_-]o([0-9]+)(?:[-_.]|$)", re.I)
-
-
 def _split_columns(text: str, delimiter: str) -> list[str]:
     if delimiter == ",":
         try:
             return next(csv.reader([text]))
-        except StopIteration:
+        except (StopIteration, csv.Error):
             return []
     return text.split(delimiter)
 
@@ -393,23 +399,6 @@ def _scan_array(lines: list[str], delimiter: str) -> tuple[list[str], list[str] 
     return comments, header, first_data
 
 
-def _array_reference_build(comments: list[str], filenames: tuple[str, ...]) -> str | None:
-    header = "\n".join(comments)
-    builds = {"GRCh" + number for number in _BUILD_NUMBER.findall(header)}
-    builds.update("GRCh" + number for number in re.findall(r"\bb(3[678])\b", header, re.I))
-    for number in _UCSC_BUILD.findall(header):
-        builds.add({"18": "GRCh36", "19": "GRCh37", "38": "GRCh38"}.get(number, "hg" + number))
-    if re.search(r"\bannotation release 104\b", header, re.I):
-        builds.add("GRCh37")
-    if re.search(r"\b(?:T2T|CHM13)\b", header, re.I):
-        builds.add("T2T")
-    for name in filenames:
-        builds.update("GRCh" + number for number in _FAMILY_FINDER_BUILD.findall(name))
-    if len(builds) > 1:
-        raise ValueError("conflicting_genome_build")
-    return next(iter(builds), None)
-
-
 def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
     comments, header, _first_data = _scan_array(probe.lines, sig.delimiter)
     if sig.vendor_tokens:
@@ -427,7 +416,8 @@ def _match_array(probe: _Probe, sig: _ArraySignature) -> SourceDetection | None:
         return None
 
     family_finder = sig.source_format == "ftdna"
-    declared = _array_reference_build(comments, probe.filenames if family_finder else ())
+    partial_header = header is None and len(probe.head) == _PROBE_BYTES
+    declared = None if partial_header else declared_array_build(comments, probe.filenames if family_finder else ())
     if family_finder and comments and not declared and not any(
         re.search(r"family\s*tree\s*dna|family finder|ftdna", comment, re.I) for comment in comments
     ):

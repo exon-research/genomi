@@ -12,7 +12,8 @@ from ...runtime.paths import expand_user_path, genomi_data_root
 from ...runtime.liftover import normalize_build
 from ...runtime.static_dependencies import _BUILD_REFERENCE_TOKENS, _BUILD_BY_CHROMOSOME_1_LENGTH
 from ..identity import source_content_sha256
-from .arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS, array_build
+from .array_coordinates import array_build
+from .arrays import SUPPORTED_CONSUMER_ARRAY_FORMATS
 from .detection import SourceDetection, detect_source
 from ..text_io import open_genomic_binary
 

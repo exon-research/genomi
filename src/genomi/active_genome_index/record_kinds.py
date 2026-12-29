@@ -6,6 +6,7 @@ JsonObject = dict[str, Any]
 
 ARRAY_FORMAT = "GT_ARRAY"
 ARRAY_NO_CALL_FILTER = "NO_CALL"
+UNVERIFIED_GENOME_CALL = "UnverifiedGenomeCall"
 
 RECORD_KIND_VARIANT_CALL = "variant_call"
 RECORD_KIND_REFERENCE_BLOCK = "reference_block"

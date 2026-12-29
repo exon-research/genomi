@@ -110,3 +110,59 @@ def test_group_cannot_override_an_unsupported_array_header(tmp_path):
         call_operation("genomi.parse_source", {"source": group})
     assert error.value.details["reason"] == "unsupported_array_genome_build"
     assert not context.load_registry().get("agis")
+
+
+@pytest.mark.parametrize("declaration", [
+    "GRCh 38", "hg 38", "NCBI36", "Coordinates are based on build 38",
+    "Reference genome: 38", "We are using NCBI Build 38", "NCBI build: unknown",
+    "Genome build is 38", 'genome_build="38"', "Genome build: v38", "Reference: hs38",
+    "Reference: hs38DH", "assembly=GCF_000001405.40", "assembly=GCA_000001405.15",
+    "Genome build: unknown", "Genome build: NCBI36", "Genome assembly: unresolved",
+    "genome_build=", "Reference: unknown", "Genome build: GRCh37\n# assembly=unknown",
+])
+def test_declared_unusable_assembly_is_not_assumed_or_overridden(tmp_path, declaration):
+    path = tmp_path / "array.txt"
+    path.write_text(f"# {declaration}\n" + _EXPORTS["23andme"])
+    for requested in ("auto", "GRCh37"):
+        with pytest.raises(OperationError, match="unsupported_array_genome_build"):
+            _parse(path, genome_build=requested)
+    assert not context.load_registry().get("agis")
+
+
+@pytest.mark.parametrize("declaration", [
+    "NCBI Build 37.1", "hg 19", "Coordinates are based on build 37", "GRCh 37",
+    "Genome build 37. dbSNP build 151", "Genome build is 37", "Genome build: v37",
+    'genome_build="37"', "Reference: hs37d5", "assembly=GCF_000001405.25",
+    "assembly=GCA_000001405.14", "Genome assembly: 37\n# dbSNP Build: 151",
+])
+def test_explicit_build_is_distinct_from_annotation_versions(tmp_path, declaration):
+    path = tmp_path / "array.txt"
+    path.write_text(f"# {declaration}\n" + _EXPORTS["23andme"])
+    result = _parse(path)
+    assert (result["genome_build"], result["genome_build_source"]) == ("GRCh37", "declared")
+
+
+@pytest.mark.parametrize("declaration", ["Build 37 or 38", "Genome build: 37/38", "Genome build: 37, 38"])
+def test_ambiguous_build_choices_are_not_a_declaration(tmp_path, declaration):
+    path = tmp_path / "array.txt"
+    path.write_text(f"# {declaration}\n" + _EXPORTS["23andme"])
+    with pytest.raises(OperationError, match="conflicting_genome_build"):
+        _parse(path)
+
+
+def test_annotation_version_without_an_assembly_remains_undeclared(tmp_path):
+    path = tmp_path / "array.txt"
+    path.write_text("# dbSNP build 151. Annotation Release 104.\n" + _EXPORTS["23andme"])
+    assert _parse(path)["genome_build_source"] == "assumed"
+
+
+def test_late_coordinate_declaration_cannot_be_skipped_by_a_bounded_preview(tmp_path):
+    path = tmp_path / "sample.txt"
+    path.write_text("# 23andMe\n# rsid\tchromosome\tposition\tgenotype\n"
+                    + "# " + "x" * 270_000 + "\n# Genome build: 38\nrs123\t1\t100\tAG\n")
+    with pytest.raises(OperationError, match="unsupported_array_genome_build"):
+        _parse(path)
+    assert not context.load_registry().get("agis")
+
+    path.write_text(path.read_text().replace("build: 38", "build: 37"))
+    assert _parse(path)["genome_build_source"] == "declared"

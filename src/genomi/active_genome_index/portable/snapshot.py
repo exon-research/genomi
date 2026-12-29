@@ -19,6 +19,7 @@ from ..depth_storage import store_depth
 from ..integrity import verify_evidence
 from ..reader import ActiveGenomeIndexNeed, open_reader
 from ..source_intake import multi_records
+from ..track_validation import validate_tracks
 from .container import require
 from .metadata import portable_header, portable_label, portable_metadata, validate_metadata
 
@@ -135,6 +136,10 @@ def checked_snapshot(path: Path, *, allow_upgrade: bool = False):
         upgrade = (allow_upgrade and SCHEMA_VERSION == 13 and version == 12
                    and state["reason"] == "active_genome_index_needs_migration"
                    and not state["missing_objects"] and not state["missing_metadata"])
+        if "agi_members" in tables and state["reason"] == "active_genome_index_needs_reparse":
+            # Distinguish inconsistent member declarations from an authentic
+            # legacy group. Complete snapshots are validated in verify_evidence.
+            validate_tracks(db, tables)
         require(type(version) is int and (state["complete"] or upgrade), "complete_snapshot_required")
         header = read_header_from_active_genome_index(db)
         validate_metadata(metadata, header, multi="agi_members" in tables)
