@@ -119,3 +119,34 @@ class JournalRefreshTests(fx.EvidenceUpdateTestCase):
         )
         self.assertEqual(updated["entry"]["version"], 2)
         self.assertEqual(call("journal.summarize", scope="genome")["entries_to_review_count"], 0)
+
+    def test_restricted_approval_cannot_turn_hidden_lookups_into_new_support(self):
+        invoke(fx.RECORD)
+        observation, decision = self.save(CHANGED)
+        call("active_genome_index.approve_access", approved_by_user=True, agi_id=self.agi["agi_id"],
+             read_targets={"rsids": ["rs900006000"]})
+        for refs in (
+            {"cited_entry_ids": [observation]},
+            {"cited_entry_ids": [decision]},
+            {"evidence_links": [{"operation": "variant.resolve", "params": CHANGED}]},
+        ):
+            with self.subTest(reference=tuple(refs)):
+                rejected = call(
+                    "journal.append_entry", scope="genome", entry_type="decision", decision_status="supported",
+                    content="Apply this previously recorded annotation.", rejected=True, **refs,
+                )
+                self.assertIn(rejected["error"], {
+                    "supported_claim_without_genomi_evidence_or_citation",
+                    "evidence_link_call_not_completed_in_this_session",
+                })
+
+        # A newly checked target inside the current approval is still linkable.
+        allowed = {"rsid": "rs900006000"}
+        lookup = invoke("variant.resolve", **allowed)
+        self.assertTrue(lookup["evidence_envelope"]["personal_context"]["uses_personal_dna"])
+        entry = call(
+            "journal.append_entry", scope="genome", entry_type="observation", decision_status="supported",
+            content="Record for the approved target.",
+            evidence_links=[{"operation": "variant.resolve", "params": allowed}],
+        )["entry"]
+        self.assertEqual(entry["decision_status"], "supported")
