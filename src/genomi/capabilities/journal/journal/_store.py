@@ -19,7 +19,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._snapshots import JournalSnapshots, current_snapshots, session_snapshots
+from ._snapshots import JournalSnapshots, current_snapshots, recheck_clinvar_links, session_snapshots
 from ._standing_schema import STANDING_SCHEMA
 from ._values import _digest, _new_id, _now, _row_dict, _validate_scope
 
@@ -221,14 +221,22 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
 
 def _current_agi_snapshots(connection: sqlite3.Connection, scope: str) -> JournalSnapshots:
     """Read the approved genome's revision relationships once per notebook."""
-    if scope == "genome":
-        return current_snapshots(connection, _approved_genome())
-    if scope == "session":
-        from ._links import _include_private_evidence
+    from ._links import _include_private_evidence
 
-        approved = runtime_context.active_accessible_agi_record() if _include_private_evidence() else None
-        return session_snapshots(connection, _scope_id(scope), approved)
-    return JournalSnapshots()
+    if scope not in ("genome", "session"):
+        return JournalSnapshots()
+    has_access = _include_private_evidence()
+    if scope == "genome":
+        approved = _approved_genome()
+        scope_id = str(approved["agi_id"])
+        snapshots = current_snapshots(connection, approved)
+    else:
+        approved = runtime_context.active_accessible_agi_record() if has_access else None
+        scope_id = _scope_id(scope)
+        snapshots = session_snapshots(connection, scope_id, approved)
+    if approved and has_access:
+        recheck_clinvar_links(connection, snapshots, approved, scope, scope_id)
+    return snapshots
 
 
 def _notebook_for_entry(connection: sqlite3.Connection, entry_id: str) -> JsonObject:

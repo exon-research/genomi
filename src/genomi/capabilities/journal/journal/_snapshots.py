@@ -105,6 +105,37 @@ class JournalSnapshots:
         return bool(row and row[0] not in CLAIM_LIKE_ENTRY_TYPES and not row[1])
 
 
+def recheck_clinvar_links(
+    connection: sqlite3.Connection,
+    snapshots: JournalSnapshots,
+    genome: JsonObject,
+    scope: str,
+    scope_id: str,
+) -> None:
+    """Review the local evidence cited in this notebook, independently of genome revisions."""
+    from ._values import _json_loads
+
+    check = None
+    for entry, payload, digest in connection.execute(
+        """select l.entry_id, l.linked_payload_json, c.clinvar_digest
+           from journal_link_clinvar c join journal_evidence_links l using (link_id)
+           join journal_link_genomes g using (link_id)
+           join journal_entries j using (entry_id) join notebooks n using (notebook_id)
+           where n.scope = ? and n.scope_id = ? and g.agi_id = ?""",
+        (scope, scope_id, genome["agi_id"]),
+    ):
+        # Evidence from a different or unverified genome revision already needs review.
+        if snapshots.link_review.get(entry) not in (None, "clinvar_evidence_unverified"):
+            continue
+        if check is None:
+            from ...variant.variant_lookup.clinvar_revision import ClinVarRecheck
+
+            check = ClinVarRecheck(genome)
+        reason = check.check(_json_loads(payload, {})["params"], digest)
+        if reason:
+            snapshots.link_review[entry] = reason
+
+
 def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> JournalSnapshots:
     """Two copies can share an origin. A correction breaks only the measurement path."""
     edges = defaultdict(list)

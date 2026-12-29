@@ -90,6 +90,25 @@ written against an earlier genome snapshot. `journal.summarize` lists those
 entries under `entries_to_review` and counts them in
 `entries_to_review_count`.
 
+## Checking saved ClinVar evidence
+
+With full approval for the same genome, the Journal rechecks local ClinVar
+records returned by linked `variant.resolve` calls. It compares the records
+behind the lookup, so a new release date alone does not trigger review.
+
+- `clinvar_evidence_changed` means that the records or their annotations differ.
+  Repeat the lookup and read both releases before revising a conclusion.
+- `clinvar_evidence_unverified` means the current library, index or records
+  could not confirm the saved evidence. Leave the question open.
+- A `cited_entry_` prefix identifies a dependency. Follow `cited_entries` to
+  the observation, then use `journal.search_entries` to recover the lookup.
+
+The check covers the rows returned within the original query limit. It
+requires a saved comparison digest. Earlier links without one, transferred
+calls, custom database paths, empty results and other sources need separate
+review. To preserve the full comparison, record a finding snapshot before
+a library refresh. See [Evidence Updates](../evidence-updates/SKILL.md).
+
 ## Evidence links
 
 Link a Genomi result by naming the call that produced it: the `operation`

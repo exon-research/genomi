@@ -194,7 +194,8 @@
       "mutating": true,
       "external_io": [],
       "data_access": [
-        "local_private_journal"
+        "local_private_journal",
+        "selected_public_variant_targets"
       ],
       "discovery_role": "entry_tool"
     },
@@ -283,14 +284,15 @@
       "mutating": false,
       "external_io": [],
       "data_access": [
-        "local_private_journal"
+        "local_private_journal",
+        "selected_public_variant_targets"
       ],
       "discovery_role": "entry_tool"
     },
     "journal.summarize": {
       "capability": "journal",
       "namespace": "journal",
-      "description": "Summarize the current state of a journal, optionally for one target or tag set, and list what needs review.",
+      "description": "Summarize a journal by target or tag and list entries to review, including dependencies on changed or unverified local ClinVar records from linked variant lookups.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -343,7 +345,8 @@
       "mutating": false,
       "external_io": [],
       "data_access": [
-        "local_private_journal"
+        "local_private_journal",
+        "selected_public_variant_targets"
       ],
       "discovery_role": "focused_tool"
     },
@@ -397,7 +400,8 @@
       "mutating": false,
       "external_io": [],
       "data_access": [
-        "local_private_journal"
+        "local_private_journal",
+        "selected_public_variant_targets"
       ],
       "discovery_role": "focused_tool"
     }

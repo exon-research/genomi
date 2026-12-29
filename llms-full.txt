@@ -1518,7 +1518,7 @@ In July, you investigate a family trait or a set of unexplained variants. Six mo
 
 > **“What's changed since we last checked?”**
 
-- **An append-only Journal per genome.** Stored beside the genome and deleted with it. Every Genomi-backed claim links directly to the completed tool call behind it, and summaries flag when underlying evidence or genome snapshots update.
+- **An append-only Journal per genome.** Stored beside the genome and deleted with it. A saved observation can cite the call that produced it. The Journal flags changes to the genome revision, corrections to cited notes, and changes in tracked ClinVar records returned by `variant.resolve`. It also flags decisions that depend on those notes. See [what the Journal checks](skills/journal/SKILL.md#checking-saved-clinvar-evidence).
 - **Built for long-running research.** Heavy matching reports live per-chromosome progress via `genomi.check_background_job`, and [research parameters](docs/research-parameters.md) tune thresholds per call without touching the AGI.
 - **Portable across devices and models.** Export encrypted `.agi.age` + `.journal.age` + `.evidence.age` bundles and pick up immediately on another computer or Muse.
 
@@ -6031,6 +6031,25 @@ entries, was corrected or superseded, is unresolved or unsupported, or was
 written against an earlier genome snapshot. `journal.summarize` lists those
 entries under `entries_to_review` and counts them in
 `entries_to_review_count`.
+
+## Checking saved ClinVar evidence
+
+With full approval for the same genome, the Journal rechecks local ClinVar
+records returned by linked `variant.resolve` calls. It compares the records
+behind the lookup, so a new release date alone does not trigger review.
+
+- `clinvar_evidence_changed` means that the records or their annotations differ.
+  Repeat the lookup and read both releases before revising a conclusion.
+- `clinvar_evidence_unverified` means the current library, index or records
+  could not confirm the saved evidence. Leave the question open.
+- A `cited_entry_` prefix identifies a dependency. Follow `cited_entries` to
+  the observation, then use `journal.search_entries` to recover the lookup.
+
+The check covers the rows returned within the original query limit. It
+requires a saved comparison digest. Earlier links without one, transferred
+calls, custom database paths, empty results and other sources need separate
+review. To preserve the full comparison, record a finding snapshot before
+a library refresh. See [Evidence Updates](../evidence-updates/SKILL.md).
 
 ## Evidence links
 

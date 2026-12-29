@@ -160,7 +160,7 @@ FASTQ · Read 2    ───┘               │
 
 > **“距离我们上次检查，有什么新变化？”**
 
-- **每份基因组自带追加式 Journal。** 与基因组文件存在一起，删除时一并清理；每条 Genomi 背书的结论都链接到真实完成的工具调用，并在底层证据或索引更新后自动标记变更。
+- **每份基因组自带追加式 Journal。** 与基因组文件一起保存，删除时一并清理。观察记录可引用实际执行的工具调用。基因组版本变化、引用的笔记被更正或 `variant.resolve` 返回的受跟踪 ClinVar 记录发生变化时，Journal 会标出需要复核的记录及依赖这些记录的决定。详见[复核范围](skills/journal/SKILL.md#checking-saved-clinvar-evidence)。
 - **为长周期研究而生。** 耗时匹配任务通过 `genomi.check_background_job` 实时回报染色体进度；[研究参数](docs/research-parameters.md)可按次调整阈值，无需改动 AGI。
 - **跨设备、跨模型无缝延续。** 导出加密 `.agi.age` + `.journal.age` + `.evidence.age`，在新电脑或 Muse 上恢复即可继续研究。
 

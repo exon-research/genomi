@@ -160,7 +160,7 @@ In July, you investigate a family trait or a set of unexplained variants. Six mo
 
 > **“What's changed since we last checked?”**
 
-- **An append-only Journal per genome.** Stored beside the genome and deleted with it. Every Genomi-backed claim links directly to the completed tool call behind it, and summaries flag when underlying evidence or genome snapshots update.
+- **An append-only Journal per genome.** Stored beside the genome and deleted with it. A saved observation can cite the call that produced it. The Journal flags changes to the genome revision, corrections to cited notes, and changes in tracked ClinVar records returned by `variant.resolve`. It also flags decisions that depend on those notes. See [what the Journal checks](skills/journal/SKILL.md#checking-saved-clinvar-evidence).
 - **Built for long-running research.** Heavy matching reports live per-chromosome progress via `genomi.check_background_job`, and [research parameters](docs/research-parameters.md) tune thresholds per call without touching the AGI.
 - **Portable across devices and models.** Export encrypted `.agi.age` + `.journal.age` + `.evidence.age` bundles and pick up immediately on another computer or Muse.
 
