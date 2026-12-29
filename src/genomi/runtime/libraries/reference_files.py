@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
+import filecmp
 import shutil
 import tempfile
 from pathlib import Path
@@ -72,6 +72,23 @@ def _switch(link: Path, target: Path, scratch: Path) -> None:
     staged.replace(link)
 
 
+def identical_reference(fasta: Path, output: Path) -> Path | None:
+    """Preserve the path of an identical managed pair, even across forced downloads."""
+    try:
+        installed = installed_pair(fasta)
+        if installed is None or installed[0].parent.parent != output.resolve().parent.parent:
+            return None
+        old, index = installed
+        if not old.parent.name.startswith("release-"):
+            return None
+        if filecmp.cmp(index, _files(output)[1], shallow=False) and filecmp.cmp(old, output, shallow=False):
+            return old
+    except OSError:
+        # A damaged previous generation must not prevent a repair.
+        return None
+    return None
+
+
 def publish(fasta: Path, staged: Path) -> None:
     """Retarget all three names together, including on upgrade from ordinary files."""
     current = _current(fasta)
@@ -95,18 +112,6 @@ def publish(fasta: Path, staged: Path) -> None:
             alias = Path(current.name) / path.name
             if not path.is_symlink() or path.readlink() != alias:
                 _switch(path, alias, scratch)
-        previous = current.resolve()
+        # Active Genome Index contexts store the resolved pair for future reads.
+        # Publishing a newer assembly revision cannot retire that pair.
         _switch(current, staged.relative_to(fasta.parent.resolve()), scratch)
-    # Retain the last generation for readers that have already pinned it.
-    for directory in staged.parent.iterdir():
-        if directory in (staged, previous) or directory.is_symlink() or not directory.is_dir():
-            continue
-        if directory.name.startswith("previous-"):
-            with contextlib.suppress(OSError):
-                for path in files:
-                    (directory / path.name).unlink(missing_ok=True)
-                directory.rmdir()
-        elif directory.name.startswith("release-"):
-            receipt = read_manifest(manifest_path(directory / fasta.name))
-            if isinstance(receipt, dict) and receipt.get("generation") == directory.name:
-                shutil.rmtree(directory, ignore_errors=True)

@@ -732,17 +732,21 @@ def _refresh_gunzip_faidx(spec: LibrarySpec, *, force: bool, root: str | Path | 
             validators = source_fetch.download(url, compressed, user_agent=_user_agent(spec))
             transforms.gunzip_faidx(compressed, output, index)
             compressed.unlink()
-            metadata = {**file_metadata(output), "path": str(fasta)}
+            identical = reference_files.identical_reference(fasta, output)
+            published = identical or output
+            metadata = {**file_metadata(published), "path": str(fasta)}
             write_manifest(_manifest_path(output), {
                 **expected, **validators, "status": "completed", "downloaded_at_utc": utc_now(),
                 "fai": str(fai), "file": metadata, "index_sha256": transforms.sha256_file(index),
-                "generation": staged.name,
+                "generation": published.parent.name,
             })
-            reference_files.publish(fasta, staged)
-        except BaseException:
+            if identical:
+                _manifest_path(output).replace(_manifest_path(identical))
+            else:
+                reference_files.publish(fasta, staged)
+        finally:
             if fasta.resolve() != output.resolve():
                 shutil.rmtree(staged, ignore_errors=True)
-            raise
         return {**result, "status": "downloaded", "file": metadata}
 
 
