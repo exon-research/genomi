@@ -116,6 +116,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
 
             without_force = host_skills.reconcile_host_skill_links(source, parents=[host])
             self.assertFalse((host / "genomi").is_symlink())
+            self.assertEqual(without_force["status"], "partial")
             self.assertEqual(without_force["summary"]["skipped_conflict"], 1)
             self.assertEqual(without_force["host_dirs"][0]["skipped_conflict"], ["genomi"])
 
@@ -123,6 +124,41 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
             self.assertTrue((host / "genomi").is_symlink())
             self.assertEqual((host / "genomi").resolve(), source.resolve())
             self.assertEqual(with_force["summary"]["skipped_conflict"], 0)
+
+    def test_muse_and_independent_links_survive_repeated_reconciliation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _make_source(root / "checkout", ["prs"])
+            host = root / "host" / "skills"
+            host.mkdir(parents=True)
+            muse = source / "integrations" / "poppy" / "genomi-muse"
+            muse.mkdir(parents=True)
+            (muse / "SKILL.md").write_text("Poppy", encoding="utf-8")
+            external = root / "independent" / "skills" / "local"
+            external.mkdir(parents=True)
+            (host / "genomi-muse").symlink_to(muse, target_is_directory=True)
+            (host / "genomi-local").symlink_to(external, target_is_directory=True)
+            (host / "genomi-extension").symlink_to("../../integration/extension", target_is_directory=True)
+
+            for force in (False, False, True):
+                result = host_skills.reconcile_host_skill_links(source, parents=[host], force=force)
+                self.assertEqual(result["summary"]["removed_orphaned"], 0)
+                self.assertEqual((host / "genomi-muse" / "SKILL.md").read_text(), "Poppy")
+                self.assertEqual((host / "genomi-local").resolve(), external)
+                self.assertTrue((host / "genomi-extension").is_symlink())
+
+    def test_old_checkout_capability_links_are_retired_on_upgrade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = _make_source(root / "checkout", ["prs"])
+            earlier = _make_source(root / "old", ["former"])
+            host = root / "host" / "skills"
+            host_skills.reconcile_host_skill_links(earlier, parents=[host])
+            result = host_skills.reconcile_host_skill_links(source, parents=[host])
+
+            self.assertEqual(result["summary"]["removed_orphaned"], 1)
+            self.assertFalse((host / "genomi-former").is_symlink())
+            self.assertEqual((host / "genomi").resolve(), source)
 
     def test_removes_orphaned_genomi_capability_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
