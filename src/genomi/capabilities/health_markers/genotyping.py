@@ -65,7 +65,7 @@ def observe_marker(
     site = support["site_observation"]
     source_record = site.get("source_record") or {}
     allele_bases = [str(base).upper() for base in site.get("allele_bases") or []]
-    if site.get("site_status") == "reference_block_unresolved":
+    if site.get("site_status") == "reference_block_unresolved" and reference_fasta is None:
         # A reference block covers the site but no FASTA resolved its interior
         # base. The curated reference base for this build is that base.
         allele_bases = _reference_block_bases(str(source_record.get("genotype") or ""), reference_base)
@@ -100,6 +100,8 @@ def observe_marker(
         return {**observation, "call_state": UNEXPECTED_ALLELES,
                 "expected_reference": reference_base, "observed_reference": observed_reference}
     curated_alleles = {effect_allele, record["other_allele"]}
+    if extra := set(site.get("unconfirmed_alternate_alleles", ())) - curated_alleles:
+        return {"call_source": call_source, "call_state": UNEXPECTED_ALLELES, "unconfirmed_alternate_alleles": sorted(extra)}
     if len(allele_bases) != 2 or set(allele_bases) - curated_alleles or _has_multi_base_allele(source_record):
         observation["call_state"] = UNEXPECTED_ALLELES
         return observation

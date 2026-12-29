@@ -55,12 +55,14 @@ class MedicationMarkerTests(GenomiRuntimeTestCase):
         for rows in [
             ["0/1:40:40:PASS", "1/1:40:40:PASS"],
             ["1/1:40:40:PASS", "0/1:40:40:PASS"],
+            ["1|0:40:40:PASS", "0|1:40:40:PASS"],
             ["1:40:40:PASS"], ["0/0/1:40:40:PASS"], ["0/2:40:40:PASS"],
             ["0/1:0:0:PASS"], ["0/1:9:40:PASS"], ["0/1:40:19:PASS"],
             ["0/1:.:40:PASS"], ["0/1:40:.:PASS"], ["0/1:40:40:LowQ"],
         ]:
             with self.subTest(rows=rows):
                 result = self._review(*rows, limit=1)
+                self.assertIsNone(result["marker_calls"][0]["effect_allele_count"])
                 self.assertEqual(result["called_star_alleles"], [])
                 self.assertIsNone(result["diplotype"]["predicted_phenotype"])
                 self.assertIsNone(result["diplotype"]["possible_diplotype"])
@@ -300,6 +302,7 @@ class PGxStarAlleleTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "no_sample_context")
         self.assertEqual(result["marker_calls"][0]["evidence_status"], "no_active_genome_index_selected")
+        self.assertIsNone(result["marker_calls"][0]["effect_allele_count"])
         self.assertEqual(result["diplotype"]["possible_diplotype"], None)
         self.assertEqual(result["diplotype"]["predicted_phenotype"], None)
         self.assertEqual(result["diplotype"]["marker_support_status"], "no_sample_context")

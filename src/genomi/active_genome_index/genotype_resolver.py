@@ -363,6 +363,7 @@ def _classify_no_call_record(record: dict[str, Any], *, records: list[dict[str, 
         site_observation=_site_observation(
             record,
             matched_by="no_call",
+            record_type="consumer_array" if is_array_genotype_record(record) else None,
             allele_bases=[],
             alt_allele_count=None,
             reference_call_supported=False,
@@ -505,6 +506,19 @@ def _classify_variant_record(
         # The selected GT indexes only its own ALT vector. Preserve it under
         # source_record, but never invent a phase across independent rows.
         site_observation["observed_genotype"] = "/".join(allele_bases)
+    if len(records) > 1:
+        # A weak split call cannot supply a confirmed copy. Its alternate
+        # can still contradict a downstream two-allele marker model.
+        additional = {
+            base for row in records
+            if row.get("is_variant") and row["pos"] == record["pos"]
+            and row.get("sample_index") == record.get("sample_index") and row["ref"] == record["ref"]
+            and is_passing_call(row.get("filter"), row.get("sample"))
+            for base in row.get("observed_alleles") or []
+            if base != row["ref"] and base not in allele_bases
+        }
+        if additional:
+            site_observation["unconfirmed_alternate_alleles"] = sorted(additional)
     if target_alt not in alts and {target_alt, target_ref, *allele_bases} - {"A", "C", "G", "T"}:
         site_observation.update(reference_call_supported=False, alt_allele_count=None)
         return _support_payload(

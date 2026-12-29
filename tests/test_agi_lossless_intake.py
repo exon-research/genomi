@@ -69,6 +69,7 @@ def test_missing_array_probe_prevents_a_duplicate_from_supplying_a_count(tmp_pat
         result = reader.resolve_locus_genotype("1", pos, "A", "G")
         assert len(result["matched_records"]) == 2
         assert result["support_status"] == "no_call"
+        assert result["site_observation"]["record_type"] == "consumer_array"
         assert result["sample_observation"]["alt_allele_count"] is None
         assert result["accepted_report_evidence_classes"] == []
         site, = reader.classify_site_calls([("1", pos)])
