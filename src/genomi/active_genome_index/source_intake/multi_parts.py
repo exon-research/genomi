@@ -9,6 +9,7 @@ import os
 import shutil
 
 from .._agi_build import create_active_genome_index
+from .._agi_readiness import active_genome_index_readiness
 from ..alignment import materialize_bam_variant_vcf
 from ..import_space import check_workspace, require_capacity
 from ..identity import source_content_sha256
@@ -64,10 +65,10 @@ def _build_partition(item, items, folder, build, reference, workers, force, evid
         from ...runtime.external import read_manifest
 
         attestation = read_manifest(ready)
-        if isinstance(attestation, dict) and attestation.get("digest") == source_content_sha256(target):
+        if (isinstance(attestation, dict) and attestation.get("digest") == source_content_sha256(target)
+                and active_genome_index_readiness(target)["complete"]):
             reader = open_reader(target, need=ActiveGenomeIndexNeed.REFERENCE, genome_build=build)
-            if reader.complete:
-                return Partition(item, reader)
+            return Partition(item, reader)
     if item.role == "array":
         _build_consumer_array_active_genome_index(
             item.path, target, source_format=fmt, spec=_CONSUMER_ARRAY_SPECS[fmt], detection=item.detection,

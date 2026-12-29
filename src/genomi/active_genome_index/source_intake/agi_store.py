@@ -38,9 +38,8 @@ from .detection import SourceDetection
 JsonObject = dict[str, Any]
 
 
-# Invalidate only consumer-array work files on explicit reimport. Earlier
-# parsers could drop empty trailing fields or treat partial pairs as called.
-_ARRAY_ROW_VERSION = 2
+# Version 2 retained partial probes. Version 3 also verified assembly declarations.
+_ARRAY_ROW_VERSION = 3
 _BUNDLE_ROW_VERSION = 1
 
 
@@ -207,10 +206,7 @@ def _cached_array_active_genome_index_if_usable(
         )
     if detection.source_kind == "consumer_genotype_array" and metadata.get("array_row_version") != _ARRAY_ROW_VERSION:
         return None
-    if detection.source_kind == "genome_bundle" and (
-        metadata.get("bundle_row_version") != _BUNDLE_ROW_VERSION
-        or metadata.get("source_content_sha256") != source_content_sha256(source_path)
-    ):
+    if detection.source_kind == "genome_bundle" and metadata.get("bundle_row_version") != _BUNDLE_ROW_VERSION:
         return None
     if metadata.get("source") != str(source_path):
         return None
@@ -232,7 +228,7 @@ def _cached_array_active_genome_index_if_usable(
         return None
     expected_metadata = file_metadata(source_path)
     actual_metadata = metadata.get("source_metadata") or {}
-    if actual_metadata != expected_metadata:
+    if actual_metadata != expected_metadata or metadata.get("source_content_sha256") != source_content_sha256(source_path):
         return None
     return {
         **agi_snapshot_identity_from_metadata(metadata),
