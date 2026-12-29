@@ -238,9 +238,17 @@ def append_entry(
             changes = changes_from_superseded(
                 connection, entry_id, superseded_entry_id, current_agi_snapshots=current
             )
+        if (normalized_status == "supported" and current.clinvar_review
+                and any(link.get("clinvar_digest") for link in normalized_links) and current.clinvar_review(entry_id)):
+            raise JournalError(
+                "supported_claim_without_genomi_evidence_or_citation",
+                "Repeat the lookup against the current ClinVar library before relying on it.",
+            )
         if key:
             record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
-        entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
+        entry = _hydrate_entry(
+            connection, entry_id, include_private_evidence=_include_private_evidence(), current_agi_snapshots=current,
+        )
 
     return {
         "status": "completed",

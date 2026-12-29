@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from functools import cache
 import sqlite3
 
 from ....runtime.context import load_registry
@@ -88,6 +90,7 @@ class JournalSnapshots:
     same_source: frozenset[str] = frozenset()
     same_measurements: frozenset[str] = frozenset()
     link_review: dict[str, str] = field(default_factory=dict)
+    clinvar_review: Callable[[str], str | None] | None = None
 
     def current(self, connection: sqlite3.Connection, entry_id: str, snapshot: str) -> bool:
         if snapshot in self.same_measurements:
@@ -105,35 +108,37 @@ class JournalSnapshots:
         return bool(row and row[0] not in CLAIM_LIKE_ENTRY_TYPES and not row[1])
 
 
-def recheck_clinvar_links(
+def with_clinvar_review(
     connection: sqlite3.Connection,
     snapshots: JournalSnapshots,
     genome: JsonObject,
     scope: str,
     scope_id: str,
-) -> None:
-    """Review the local evidence cited in this notebook, independently of genome revisions."""
+) -> JournalSnapshots:
+    """Recheck only the entries read or cited, once per operation, with the same local release."""
+    from ...variant.variant_lookup.clinvar_revision import ClinVarRecheck
     from ._values import _json_loads
 
-    check = None
-    for entry, payload, digest in connection.execute(
-        """select l.entry_id, l.linked_payload_json, c.clinvar_digest
-           from journal_link_clinvar c join journal_evidence_links l using (link_id)
-           join journal_link_genomes g using (link_id)
-           join journal_entries j using (entry_id) join notebooks n using (notebook_id)
-           where n.scope = ? and n.scope_id = ? and g.agi_id = ?""",
-        (scope, scope_id, genome["agi_id"]),
-    ):
-        # Evidence from a different or unverified genome revision already needs review.
-        if snapshots.link_review.get(entry) not in (None, "clinvar_evidence_unverified"):
-            continue
-        if check is None:
-            from ...variant.variant_lookup.clinvar_revision import ClinVarRecheck
+    check = ClinVarRecheck(genome)
 
-            check = ClinVarRecheck(genome)
-        reason = check.check(_json_loads(payload, {})["params"], digest)
-        if reason:
-            snapshots.link_review[entry] = reason
+    @cache
+    def review(entry_id: str) -> str | None:
+        reason = None
+        for payload, digest in connection.execute(
+            """select l.linked_payload_json, c.clinvar_digest
+               from journal_evidence_links l join journal_link_clinvar c using (link_id)
+               join journal_link_genomes g using (link_id)
+               join journal_entries j using (entry_id) join notebooks n using (notebook_id)
+               where l.entry_id = ? and n.scope = ? and n.scope_id = ? and g.agi_id = ?""",
+            (entry_id, scope, scope_id, genome["agi_id"]),
+        ):
+            result = check.check(_json_loads(payload, {}).get("params"), digest)
+            if result == "clinvar_evidence_changed":
+                return result
+            reason = result or reason
+        return reason
+
+    return replace(snapshots, clinvar_review=review)
 
 
 def current_snapshots(connection: sqlite3.Connection, genome: JsonObject) -> JournalSnapshots:

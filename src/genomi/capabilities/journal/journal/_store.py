@@ -19,7 +19,7 @@ from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._snapshots import JournalSnapshots, current_snapshots, recheck_clinvar_links, session_snapshots
+from ._snapshots import JournalSnapshots, current_snapshots, session_snapshots, with_clinvar_review
 from ._standing_schema import STANDING_SCHEMA
 from ._values import _digest, _new_id, _now, _row_dict, _validate_scope
 
@@ -235,7 +235,7 @@ def _current_agi_snapshots(connection: sqlite3.Connection, scope: str) -> Journa
         scope_id = _scope_id(scope)
         snapshots = session_snapshots(connection, scope_id, approved)
     if approved and has_access:
-        recheck_clinvar_links(connection, snapshots, approved, scope, scope_id)
+        return with_clinvar_review(connection, snapshots, approved, scope, scope_id)
     return snapshots
 
 

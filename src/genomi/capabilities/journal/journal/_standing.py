@@ -147,7 +147,9 @@ def _revision_review(connection: sqlite3.Connection, entry_id: str, current: Jou
     snapshot = _snapshot_id(connection, entry_id)
     if snapshot and not current.current(connection, entry_id, snapshot):
         return "recorded_against_earlier_genome_snapshot"
-    return current.link_review.get(entry_id)
+    if entry_id in current.link_review:
+        return current.link_review[entry_id]
+    return current.clinvar_review(entry_id) if current.clinvar_review else None
 
 
 def rest_on_genomi_evidence(
