@@ -109,24 +109,28 @@ def _replace_with_symlink(link: Path, target: Path) -> None:
     link.symlink_to(target, target_is_directory=True)
 
 
-def _is_genomi_capability_link(link: Path) -> bool:
-    return link.name.startswith(CAPABILITY_SKILL_LINK_PREFIX)
+def _is_genomi_capability_link(link: Path, roots: set[Path]) -> bool:
+    """Only retire canonical skill targets. Integrations such as Muse own their links."""
+    if not link.name.startswith(CAPABILITY_SKILL_LINK_PREFIX) or link.name == "genomi-muse":
+        return False
+    try:
+        target = (link.parent / link.readlink()).resolve()
+    except (OSError, RuntimeError):
+        return False
+    if target.name != link.name.removeprefix(CAPABILITY_SKILL_LINK_PREFIX) or target.parent.name != "skills":
+        return False
+    return target.parent.parent in roots or not target.exists()
 
 
-def _remove_orphaned_capability_links(parent: Path, planned_names: set[str]) -> list[dict[str, str]]:
-    """Remove obsolete Genomi-owned capability symlinks from ``parent``.
-
-    Genomi owns the ``genomi-<capability>`` prefix inside host skill dirs. If a
-    capability skill is deleted or renamed, keeping its old symlink installed
-    would let the host keep loading stale skill guidance after an update.
-    Non-symlink conflicts are left alone and reported only when their name is a
-    planned current link.
-    """
+def _remove_orphaned_capability_links(
+    parent: Path, planned_names: set[str], roots: set[Path]
+) -> list[dict[str, str]]:
+    """Remove obsolete capability symlinks from the current or prior checkout."""
     removed: list[dict[str, str]] = []
     for link in sorted(parent.iterdir()):
         if link.name in planned_names:
             continue
-        if not link.is_symlink() or not _is_genomi_capability_link(link):
+        if not link.is_symlink() or not _is_genomi_capability_link(link, roots):
             continue
         previous = os.readlink(link)
         link.unlink()
@@ -171,6 +175,13 @@ def reconcile_host_skill_links(
     for parent in target_parents:
         try:
             parent.mkdir(parents=True, exist_ok=True)
+            roots = {source_root.resolve()}
+            umbrella = parent / ROOT_SKILL_LINK_NAME
+            if umbrella.is_symlink():
+                try:
+                    roots.add(umbrella.resolve())
+                except (OSError, RuntimeError):
+                    pass
             created: list[str] = []
             repaired: list[dict[str, str]] = []
             skipped_conflict: list[str] = []
@@ -194,7 +205,7 @@ def reconcile_host_skill_links(
                     link.symlink_to(target, target_is_directory=True)
                     created.append(name)
 
-            removed_orphaned = _remove_orphaned_capability_links(parent, planned_names)
+            removed_orphaned = _remove_orphaned_capability_links(parent, planned_names, roots)
         except OSError as exc:
             unavailable += 1
             host_dirs.append(
@@ -223,7 +234,7 @@ def reconcile_host_skill_links(
         host_dirs.append(entry)
 
     return {
-        "status": "partial" if unavailable else "completed",
+        "status": "partial" if unavailable or totals["skipped_conflict"] else "completed",
         "source_root": str(source_root.resolve()),
         "host_dirs": host_dirs,
         "summary": {
