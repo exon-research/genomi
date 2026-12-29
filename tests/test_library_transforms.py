@@ -131,6 +131,27 @@ class LibraryFileLockTests(unittest.TestCase):
             with transforms.file_lock(lock, timeout_seconds=0):
                 self.assertTrue(lock.is_file())
 
+    def test_output_lock_is_removed_on_exception_and_allows_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            lock = Path(temp) / "report.lock"
+            with self.assertRaisesRegex(OSError, "write failed"), transforms.file_lock(lock, temporary=True):
+                with self.assertRaises(TimeoutError), transforms.file_lock(lock, temporary=True, timeout_seconds=0):
+                    self.fail("A second publisher entered while the first still owned the report")
+                raise OSError("write failed")
+            self.assertFalse(lock.exists())
+            with transforms.file_lock(lock, temporary=True, timeout_seconds=0):
+                self.assertTrue(lock.is_file())
+            self.assertFalse(lock.exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows denies replacement of an open lock file")
+    def test_lock_cleanup_preserves_another_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            lock = Path(temp) / "report.lock"
+            with transforms.file_lock(lock, temporary=True):
+                lock.rename(lock.with_suffix(".moved"))
+                lock.write_text("replacement", encoding="ascii")
+            self.assertEqual(lock.read_text(encoding="ascii"), "replacement")
+
     def test_live_legacy_lock_or_unknown_file_is_left_intact(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             lock = Path(temp) / "reference.fa.lock"
