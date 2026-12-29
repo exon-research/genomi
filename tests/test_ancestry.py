@@ -247,7 +247,13 @@ class AncestryCapabilityTests(unittest.TestCase):
         stats = reference_panels.panel_paths("GRCh37")["panel_stats"]
         original = json.loads(stats.read_text())
         original.pop("dropped_loading_gram", None)
-        for fields in ({}, {"dropped_loading_gram": [[1.0]]}):
+        for fields in (
+            {},
+            {"dropped_loading_gram": [[1.0]]},
+            {"dropped_loading_gram": [[-10.0, 120.0], [0.0, 0.0]]},
+            {"dropped_loading_gram": [[1.0, 0.1], [0.2, 1.0]]},
+            {"dropped_loading_gram": [[1.0, 2.0], [2.0, 1.0]]},
+        ):
             with self.subTest(fields=fields):
                 stats.write_text(json.dumps({**original, **fields}))
                 blocked = call_operation("ancestry.project_pca", {})
@@ -257,6 +263,22 @@ class AncestryCapabilityTests(unittest.TestCase):
                 self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "completed")
         self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "cached")
         self.assertEqual(call_operation("ancestry.project_pca", {})["status"], "completed")
+
+    def test_partial_lift_accepts_roundoff_at_a_zero_eigenvalue(self) -> None:
+        markers = self._install_synthetic_panel(marker_count=24)
+        self._lift_first_markers(23)
+        self._write_indexed_vcf("lifted.vcf", markers, usable_count=23, genome_build="GRCh37")
+        original = call_operation("ancestry.project_pca", {})["pca_projection"]["component_scores"]
+        stats = reference_panels.panel_paths("GRCh37")["panel_stats"]
+        values = json.loads(stats.read_text())
+        gram = values["dropped_loading_gram"]
+        gram[0][1] *= 1 + 2e-16
+        gram[1][1] *= 1 - 2e-16
+        stats.write_text(json.dumps(values))
+        self.assertEqual(panel_build.build_grch37_panel_from_grch38()["status"], "cached")
+        result = call_operation("ancestry.project_pca", {})["pca_projection"]["component_scores"]
+        for name, value in result.items():
+            self.assertAlmostEqual(value, original[name])
 
     def test_overlap_action_projects_the_requested_profile_with_the_same_policy(self) -> None:
         markers = self._install_synthetic_panel(marker_count=20)
