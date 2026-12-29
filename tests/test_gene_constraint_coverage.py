@@ -63,3 +63,42 @@ def test_batch_failure_preserves_successful_genes_on_both_sides() -> None:
     assert result[genes[0]]["coverage_state"] == "in_scope_empty"
     assert result[genes[25]]["coverage_state"] == "source_unavailable"
     assert result[genes[-1]]["loeuf"] == 0.9173
+
+
+@pytest.mark.parametrize("metrics", [
+    {"pLI": -0.1}, {"pLI": 1.01}, {"oe_lof_upper": -0.25},
+    {"oe_lof": -0.25}, {"oe_mis": -0.25},
+    {"oe_lof_percentile": -1}, {"oe_lof_percentile": 101},
+    {"error": "timeout", "pLI": 0.0},
+])
+def test_invalid_constraint_values_preserve_independent_predictions(metrics) -> None:
+    gene = {**MTHFR_CONSTRAINT, "gnomad_constraint": metrics}
+    with _Sources(by_id=[_mthfr_rsid_record()], genes={GENE: gene}):
+        result = call_operation(OPERATION, {"variants": [{"rsid": "rs1801133"}]})
+    first = result["variant_predictions"][0]
+    assert first["predictions"]["alphamissense"]["score"] == 0.6324
+    assert first["gene_constraint"] == {"coverage_state": "source_unavailable"}
+    assert result["evidence_envelope"]["coverage"]["unavailable_sources"] == ["gnomad"]
+
+
+def test_constraint_bounds_are_specific_to_the_metric_and_the_gene() -> None:
+    valid = {
+        "gene_id": OTHER,
+        "gnomad_constraint": {"pLI": 0.0, "oe_lof_upper": 0.0, "oe_lof_percentile": 0, "oe_mis": 1.4, "mis_z": -2.1},
+    }
+    invalid = {**MTHFR_CONSTRAINT, "gnomad_constraint": {"pLI": -9, "oe_lof_upper": -2}}
+    result = _read({"data": {"gene_0": invalid, "gene_1": valid}}, [GENE, OTHER])
+    assert result[GENE] == {"coverage_state": "source_unavailable"}
+    assert result[OTHER] == {
+        "coverage_state": "data_returned", "pli": 0.0, "loeuf": 0.0, "loeuf_percentile": 0,
+        "observed_expected_missense": 1.4, "missense_z": -2.1,
+    }
+
+
+@pytest.mark.parametrize("payload", [
+    {"data": {"gene_0": None, "error": "unavailable"}},
+    {"data": {"gene_0": {**MTHFR_CONSTRAINT, "errors": ["unavailable"]}}},
+    {"data": {"gene_0": {**MTHFR_CONSTRAINT, "mane_select_transcript": {"error": "unavailable"}}}},
+])
+def test_nested_source_error_cannot_establish_empty_or_verified_constraint(payload) -> None:
+    assert _read(payload)[GENE] == {"coverage_state": "source_unavailable"}

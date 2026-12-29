@@ -125,15 +125,17 @@ def _pvalue_sort_value(value: Any) -> float:
 
     try:
         numeric = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float("inf")
-    if numeric > 0:
+    if 0 < numeric <= 1:
         return math.log10(numeric)
+    if numeric != 0 or not isinstance(value, str):
+        return float("inf")
     mantissa, _, exponent = str(value).lower().partition("e")
     try:
         return math.log10(float(mantissa)) + int(exponent)
-    except ValueError:
-        return float("-inf")
+    except (ValueError, OverflowError):
+        return float("inf")
 
 
 def _pvalue_from_parts(association: dict[str, Any]) -> float | None:
