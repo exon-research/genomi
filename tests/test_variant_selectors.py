@@ -21,8 +21,11 @@ def genome(tmp_path_factory):
         source = tmp_path / "variants.vcf"
         source.write_text(
             "##fileformat=VCFv4.2\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-            "1\t100\trs100;rs101\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+            "1\t100\trs100;rs101\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:40:45\n"
         )
         call_operation("genomi.parse_source", {"source": str(source), "genome_build": "GRCh38"})
         context.approve_agi_access(reason="Synthetic fixture")
@@ -87,3 +90,12 @@ def test_explicit_vcf_alternates_keep_their_exact_identity(genome, alternate):
     target, = result["resolved_targets"]
     assert (target["target_type"], target["ref"], target["alt"]) == ("allele", "A", alternate)
     assert result["sample_context"]["matches"] == []
+
+
+@pytest.mark.parametrize("alternates", ["T,G", "G,T"])
+def test_match_limit_keeps_genotype_support_for_each_selected_allele(genome, alternates):
+    result = resolve(query=f"1:100:A:{alternates}", limit=1)
+    assert [m["alt"] for m in result["sample_context"]["matches"]] == ["G"]
+    support = result["support_context"]["genotype_support"]
+    assert {row["alt"]: row["support_status"] for row in support} == {"T": "not_observed", "G": "supported"}
+    assert result["evidence_envelope"]["observations"]["support_record_count"] == 2
