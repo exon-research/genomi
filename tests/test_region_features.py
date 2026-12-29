@@ -114,3 +114,23 @@ class RegionFeatures(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(result["coverage"]["unavailable_source_count"], 1)
         self.assertFalse(result["coverage"]["gene_annotations_available"])
         self.assertEqual([row["feature_id"] for row in result["features"]], ["E2"])
+
+    def test_invalid_query_contigs_cannot_be_clean_empty_searches(self):
+        self.gtf.write_text(gtf_row())
+        for chrom in (".", "chr.", "chr"):
+            with self.subTest(chrom=chrom):
+                result = self.query(f"{chrom}:105", gencode_gtf=str(self.gtf))
+                self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+                self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+
+    def test_equidistant_genes_have_a_stable_representative(self):
+        left = gtf_row().replace("100\t200", "80\t90")
+        right = gtf_row().replace("100\t200", "110\t120").replace("\t-\t", "\t+\t").replace("G1", "G2")
+        same = left.replace("G1", "G3")
+        for text in (right + left + same, left + same + right, same + right + left):
+            self.gtf.write_text(text)
+            result = self.query("1:100", gencode_gtf=str(self.gtf))
+            classification = result["classification"]
+            self.assertEqual(classification["distance_to_nearest_TSS"], 10)
+            self.assertEqual(classification["nearest_tss_feature_id"], "G1")
+            self.assertEqual(classification["nearest_tss_position"], 90)
