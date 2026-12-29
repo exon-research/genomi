@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from genomi.operations import call_operation
 from genomi.runtime import context
+from genomi.runtime.primary_sequences import PRIMARY
 from genomi.runtime.row_export import RowWriter
 from genomi.tables import GenomeTables
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
@@ -52,6 +53,31 @@ class JoinSites(McpTrajectoryMixin, GenomiRuntimeTestCase):
                     entry, = table
                     self.assertEqual(entry["reason"], "outside_assembly_contig")
                     self.assertEqual(entry["coverage_state"], "out_of_scope_for_input")
+
+    def test_site_vcf_must_match_the_retained_contig_and_fit_its_own_header(self):
+        sample = self.genomi_home / "old.vcf"
+        sample.write_text(
+            "##fileformat=VCFv4.2\n##reference=GRCh37\n##contig=<ID=chrM,length=16571>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "chrM\t20\t.\tA\tT\t.\tPASS\t.\tGT\t1\n"
+        )
+        self.tool("genomi.parse_source", source=str(sample), genome_build="GRCh37", auto_reference_fasta=False)
+        sample.unlink()
+        header = VCF.replace("GRCh38", "GRCh37")
+        self.options["genome_build"] = "GRCh37"
+        for declaration, alt in [
+            ("length=16569", "T"), (f"M5={PRIMARY['GRCh37']['MT'][1]}", "T"), ("length=16571", "T,?"),
+        ]:
+            with self.subTest(declaration=declaration, alt=alt):
+                self.output = self.genomi_home / f"observed-{declaration}.jsonl"
+                self.options["output"] = str(self.output)
+                text = header.replace("#CHROM", f"##contig=<ID=MT,{declaration}>\n#CHROM")
+                result = self.panel(text + f"MT\t20\t.\tA\t{alt}\t.\tPASS\t.\n", error=True)
+                self.assertEqual(result["error"], "needs_input")
+        self.output = self.genomi_home / "valid.jsonl"
+        self.options["output"] = str(self.output)
+        _, rows = self.panel(header + "MT\t20\t.\tA\tT\t.\tPASS\t.\n")
+        self.assertEqual(rows[0]["records"][0]["allele_links"][0]["copies"], 1)
 
     def test_python_tables_local_and_shared_workspace(self):
         rows = [{"chrom": "chr1", "pos": pos, "label": "π" if i else None}
