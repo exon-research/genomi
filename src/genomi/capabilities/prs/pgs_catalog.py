@@ -68,7 +68,7 @@ def get_score_metadata(pgs_id: str) -> JsonObject:
     if not is_catalog_id(clean_id):
         return _invalid_input("Use a public PGS Catalog identifier to fetch metadata.")
     try:
-        metadata = _fetch_json(score_rest_url(clean_id))
+        metadata = fetch_rest_metadata(clean_id)
     except SourceUnavailable as exc:
         return _source_unavailable(exc)
     return {
@@ -251,7 +251,14 @@ def scoring_file_url_from_metadata(metadata: JsonObject, genome_build: str) -> s
 
 
 def fetch_rest_metadata(pgs_id: str) -> JsonObject:
-    return _fetch_json(score_rest_url(pgs_id))
+    url = score_rest_url(pgs_id)
+    try:
+        metadata = _fetch_json(url)
+    except ValueError as exc:
+        raise SourceUnavailable(url, "invalid_catalog_score_response") from exc
+    if metadata.get("id") != normalize_pgs_id(pgs_id):
+        raise SourceUnavailable(url, "catalog_score_id_mismatch")
+    return metadata
 
 
 def source_unavailable_result(exc: SourceUnavailable) -> JsonObject:
