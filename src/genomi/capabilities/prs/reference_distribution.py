@@ -192,12 +192,18 @@ def build_reference_distribution(
         }
     weights = np.asarray([float(item["effect_weight"]) for item in compared], dtype=float)
     dosage_rows = np.vstack([cached["dosages"][int(item["variant_index"])] for item in compared])
+    labelled = dosage_rows[:, reference["columns"]]
+    personal = np.asarray([item["effect_allele_dosage"] for item in compared])
+    # A term shared by the person and every comparator translates all
+    # scores equally. Remove it before rounding can erase smaller differences.
+    varying = (labelled.min(axis=1) != personal) | (labelled.max(axis=1) != personal)
     overflow = {"status": "score_arithmetic_overflow", "compared_variants": compared_variants}
     try:
         # A term outside the panel can cancel a large sum in the full score.
         person_score = accounting.contribution_sum(compared)
+        varying_score = accounting.contribution_sum([item for item, keep in zip(compared, varying, strict=True) if keep])
         reference_scores, scaled_person_score = _comparison_scores(
-            weights, dosage_rows[:, reference["columns"]], person_score,
+            weights[varying], labelled[varying], varying_score,
         )
     except OverflowError:
         return overflow

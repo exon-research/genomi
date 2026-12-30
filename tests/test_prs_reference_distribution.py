@@ -242,6 +242,20 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(reference["status"], "completed")
         self.assertIsNone(reference.get("nearest_reference_group"))
 
+    def test_shared_constant_weight_changes_only_the_reported_sums(self):
+        self.world.score_genotypes[0, :] = 2
+        self.world.write_reference_panel_files()
+        self._replace_weights(lambda pos, w: 0 if pos == 100 else round(20 * w))
+        baseline = self._ready()["score_result"]["reference_distribution"]
+        for offset in (2**38, -(2**60)):
+            self._replace_weights(lambda pos, w: offset if pos == 100 else round(20 * w))
+            current = self._calculate()["score_result"]["reference_distribution"]
+            self.assertEqual(current["status"], "completed")
+            self.assertEqual(current["compared_variants"]["person_score"],
+                             baseline["compared_variants"]["person_score"] + 2 * offset)
+            for key in ("z_score", "percentile", "nearest_reference_group"):
+                self.assertEqual(current[key], baseline[key])
+
     def test_reference_ranks_are_independent_of_score_units(self):
         ordinary = self._ready()["score_result"]
         baseline = ordinary["reference_distribution"]
