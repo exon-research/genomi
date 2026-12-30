@@ -224,3 +224,21 @@ def test_explicit_sample_block_length_still_takes_priority_over_padding(tmp_path
     reader = reader_for(tmp_path, "1 9 . AA GG,<NON_REF> . PASS . GT:LEN:DP:GQ 0/0:1:23:60")
     result, = reader.dosage_for_variants([term(9, "GG", "AA", "AA")])
     assert result["reason"] == "incomplete_reference_interval"
+
+
+@pytest.mark.parametrize("alt,gt,reason", [
+    ("A,C", "0/1", "invalid_allele_declaration"),
+    ("C,C", "1/2", "invalid_allele_declaration"),
+    ("C,*", "0/2", "unresolved_called_allele"),
+    ("C,<DEL>", "1/2", "unresolved_called_allele"),
+    ("C,N", "0/2", "unresolved_called_allele"),
+    ("C,<NON_REF>", "0/1", None),
+    ("C,*", "0/1", None),
+])
+def test_effect_only_model_requires_an_unambiguous_call(tmp_path, alt, gt, reason):
+    reader = reader_for(tmp_path, f"1 3 . A {alt} . PASS . GT:DP:GQ {gt}:23:60")
+    dose, = reader.dosage_for_variants([term(3, "C", "")])
+    if reason:
+        assert (dose["status"], dose["reason"]) == ("missing", reason)
+    else:
+        assert dose["effect_allele_dosage"] == 1

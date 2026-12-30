@@ -16,6 +16,11 @@ def match(*lines, effect="C", other="A", samples=1):
 
 
 class PanelCallTests(unittest.TestCase):
+    def test_unresolved_alleles_cannot_be_counted_as_non_effect_copies(self):
+        for alt in ("C,N", "C,*", "C,<DEL>"):
+            self.assertEqual(match(site("1/2", alt=alt), other=None), (panel.STATE_NOT_IN_PANEL, None))
+            self.assertEqual(match(site("1/0", alt=alt), other=None), (panel.STATE_FOUND, bytes([1])))
+
     def test_quality_failure_in_one_sample_withholds_the_term(self):
         for row in (
             site("0/1\t1/1", site_filter="LowQual"),

@@ -481,10 +481,14 @@ def _sequence_alleles(
     elif variant_ref and variant_ref != ref:
         return missing(variant, "reference_mismatch", record=record)
     alts = [str(value).upper() for value in record.get("alts") or []]
+    if ref in alts or len(set(alts)) != len(alts):
+        return missing(variant, "invalid_allele_declaration", record=record)
     indices = called_indices(genotype, alts)
     if not indices or (record_is_reference_block and any(indices)):
         return missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
+    if any(not allele or set(allele) - set("ACGT") for allele in allele_bases):
+        return missing(variant, "unresolved_called_allele", record=record)
     if record_is_reference_block:
         if issue := _block_issue(record):
             return missing(variant, issue, record=record)

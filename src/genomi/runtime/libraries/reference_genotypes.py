@@ -45,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "passing_diploid_score_alleles_at_one_locus"
+GENOTYPE_MODEL = "unambiguous_passing_diploid_score_alleles"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -394,7 +394,7 @@ def _match_window(
         if locus not in wanted:
             continue
         alts = fields[4].decode("ascii", errors="replace").upper().split(",")
-        literal = [i for i, alt in enumerate(alts) if re.fullmatch("[ACGTN]+", alt)]
+        literal = [i for i, alt in enumerate(alts) if re.fullmatch("[ACGT]+", alt)]
         if not literal:
             continue
         # Keep unusable literal rows. Silently dropping one can turn a
