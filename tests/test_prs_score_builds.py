@@ -73,6 +73,15 @@ class ScoreBuildTests(PolygenicScoreTestBase):
                 self.assertEqual(result["status"], "invalid_scoring_file")
         self.assertEqual(call_operation("prs.list_imported_scores")["score_count"], 0)
 
+    def test_catalog_text_labels_enforce_identity_build_and_count(self):
+        for declaration in ("# Original Genome Build = GRCh37", "# Number of Variants = 9",
+                            "# PGS ID = PGS900117", "# Number of Variants = 2\n#variants_number=1"):
+            with self.subTest(declaration=declaration):
+                self.assertEqual(self._import(declaration, harmonized=False)["status"], "invalid_scoring_file")
+        result = self._import("# Original Genome Build = hg38\n# Number of Variants = 1", harmonized=False)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["source_choice"]["build_evidence"], "genome_build")
+
     def test_truncated_score_is_rejected_on_import_and_cache_read(self):
         header = "#HmPOS_build=GRCh38"
         self.assertEqual(self._import(header + "\n#variants_number=50")["status"], "invalid_scoring_file")

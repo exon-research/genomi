@@ -285,6 +285,17 @@ class ScoreIdentityTests(PolygenicScoreTestBase):
         row, = call_operation("prs.check_score_overlap", {"pgs_id": "PGS900001"})["score_terms"]["rows"]
         self.assertEqual((row["chrom"], row["pos"], row["other_allele"]), ("1", 1012, "A"))
 
+    def test_retained_metadata_must_agree_with_the_verified_file(self):
+        self.source.write_bytes(b"# Number of Variants = 4\n" + self.original)
+        directory = Path(self._install()["score_cache"]["score_dir"])
+        manifest = scoring_files.read_manifest(directory)
+        manifest["scoring_file_metadata"].pop("variants_number", None)
+        manifest["scoring_file_metadata"]["number_of_variants"] = "4"
+        manifest["score_inputs_sha256"] = score_identity.inputs_digest(manifest, scoring_files.variants_db_path(directory))
+        scoring_files.manifest_path(directory).write_text(json.dumps(manifest))
+        self._select_approved_agi(self._write_indexed_vcf("sample.vcf"))
+        self.assertEqual(self._calculate()["reason"], "retained_file_mismatch")
+
     def test_previous_import_cannot_bypass_current_input_checks(self):
         # Simulate a file accepted by an earlier parser that stripped every comma.
         directory = Path(self._install()["score_cache"]["score_dir"])

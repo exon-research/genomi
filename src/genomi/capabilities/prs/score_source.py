@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import gzip
 import hashlib
+import json
 import math
 import re
 from collections import deque
@@ -45,7 +46,12 @@ def validate_weight_type(value: object) -> None:
 
 # Only content digests and term counts are shared. Paths and term data are never cached here.
 # Reads still verify every byte of both the original and the SQLite snapshot.
-_VALIDATED: deque[tuple[str, int, tuple[tuple[str, int], ...]]] = deque(maxlen=128)
+_VALIDATED: deque[bytes] = deque(maxlen=128)
+
+
+def _interpretation_key(sha256: str, count: int, skipped: dict, metadata: dict, harmonized: bool) -> bytes:
+    fields = [sha256, count, skipped, metadata, harmonized]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
 
 
 def parse_scoring_file(path: str | Path) -> JsonObject:
@@ -55,11 +61,17 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
 
 def valid_interpretation(path: Path, manifest: JsonObject) -> bool:
     """A retained file must pass the same input checks as a fresh import."""
-    key = (manifest["scoring_file_sha256"], manifest["variant_count"], tuple(sorted(manifest["skipped"].items())))
+    key = _interpretation_key(
+        manifest["scoring_file_sha256"], manifest["variant_count"], manifest["skipped"],
+        manifest["scoring_file_metadata"], manifest["coordinate_basis"] == "harmonized_pair",
+    )
     if key in _VALIDATED:
         return True
     parsed = _parse(path, None)
-    return all(parsed[field] == manifest[field] for field in ("scoring_file_sha256", "variant_count", "skipped"))
+    return key == _interpretation_key(
+        parsed["scoring_file_sha256"], parsed["variant_count"], parsed["skipped"],
+        parsed["metadata"], parsed["harmonized"],
+    )
 
 
 def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
@@ -117,7 +129,8 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
     if header is None:
         raise ValueError(f"scoring file has no header row: {path}")
     accounting.source_term_count(count, skipped, metadata)
-    _VALIDATED.append((digest.hexdigest(), count, tuple(sorted(skipped.items()))))
+    harmonized = {"hm_chr", "hm_pos"} <= set(names)
+    _VALIDATED.append(_interpretation_key(digest.hexdigest(), count, skipped, metadata, harmonized))
     return {
         "pgs_id": pgs_catalog.normalize_pgs_id(metadata.get("pgs_id")),
         "metadata": metadata,
@@ -125,7 +138,7 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
         "columns": header,
         "variant_count": count,
         "skipped": skipped,
-        "harmonized": {"hm_chr", "hm_pos"} <= set(names),
+        "harmonized": harmonized,
     }
 
 
@@ -201,9 +214,12 @@ def _parse_metadata_line(line: str, metadata: JsonObject) -> None:
         key, value = clean.split(":", 1)
     else:
         return
-    key = key.strip().strip("#").strip().replace(" ", "_").lower()
-    if key == "polygenic_score_(pgs)_id":
-        key = "pgs_id"
+    key = "_".join(key.strip().strip("#").lower().split())
+    key = {
+        "polygenic_score_(pgs)_id": "pgs_id",
+        "original_genome_build": "genome_build",
+        "number_of_variants": "variants_number",
+    }.get(key, key)
     if key:
         if key == "weight_type":
             validate_weight_type(value)
