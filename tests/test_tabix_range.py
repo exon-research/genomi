@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gzip
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +101,37 @@ class TabixRangeTests(unittest.TestCase):
     def test_malformed_index_is_reported_as_a_typed_error(self) -> None:
         with self.assertRaises(tabix_range.TabixRangeError):
             tabix_range.parse_tabix_index(b"not a tabix index")
+        raw = gzip.decompress(Path(self.vcf + ".tbi").read_bytes())
+        with self.assertRaises(tabix_range.TabixRangeError):
+            tabix_range.parse_tabix_index(gzip.compress(raw[:-12]))
+
+    def test_partial_and_corrupt_blocks_are_not_empty_window_results(self):
+        data = Path(self.vcf).read_bytes()
+        size = int.from_bytes(data[16:18], "little") + 1
+        damaged = bytearray(data[:size])
+        damaged[-8] ^= 1
+        for payload, end in (
+            (b"", 20), (data[:size - 1], 20), (bytes(damaged), 20),
+            (data[:size], (size << 16) + 1), (data[:size], 65535),
+        ):
+            span = tabix_range.WindowRange("chr1", 0, 0, end)
+            with self.subTest(length=len(payload), end=end), mock.patch.object(tabix_range, "read_bytes", return_value=payload):
+                with self.assertRaises(tabix_range.TabixRangeError):
+                    tabix_range.read_window_lines(self.vcf, span, user_agent=USER_AGENT)
+
+    def test_http_range_must_start_at_the_requested_block(self):
+        response = mock.MagicMock(status=206, headers={"Content-Range": "bytes 100-103/104"})
+        response.__enter__.return_value = response
+        response.read.return_value = b"data"
+        with mock.patch.object(tabix_range.urllib.request, "urlopen", return_value=response):
+            self.assertEqual(tabix_range.read_bytes("https://example.test/panel", 100, 106, user_agent=USER_AGENT), b"data")
+        for status, header in ((200, None), (206, "bytes 0-3/200"), (206, "bytes 100-105/200")):
+            response = mock.MagicMock(status=status, headers={"Content-Range": header})
+            response.__enter__.return_value = response
+            response.read.return_value = b"data"
+            with mock.patch.object(tabix_range.urllib.request, "urlopen", return_value=response):
+                with self.assertRaises(tabix_range.TabixRangeError):
+                    tabix_range.read_bytes("https://example.test/panel", 100, 106, user_agent=USER_AGENT)
 
 
 if __name__ == "__main__":

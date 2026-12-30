@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import bisect
 import gzip
+import re
 import struct
 import urllib.request
 import zlib
 from dataclasses import dataclass
+from http.client import IncompleteRead
 from pathlib import Path
 
 WINDOW_SHIFT = 14  # tabix leaf bins cover 16 kb
@@ -71,9 +73,13 @@ def parse_tabix_index(payload: bytes) -> dict[str, ContigWindows]:
         offset = 36
         names = [name.decode("utf-8") for name in raw[offset : offset + l_nm].split(b"\x00") if name]
         offset += l_nm
+        if l_nm < 0 or offset > len(raw) or len(names) != n_ref or len(set(names)) != n_ref:
+            raise TabixRangeError("invalid tabix contig names")
         contigs: dict[str, ContigWindows] = {}
         for ref_index in range(n_ref):
             (n_bin,) = struct.unpack_from("<i", raw, offset)
+            if n_bin < 0:
+                raise TabixRangeError("invalid tabix bin count")
             offset += 4
             leaf_begin: dict[int, int] = {}
             leaf_end: dict[int, int] = {}
@@ -81,6 +87,8 @@ def parse_tabix_index(payload: bytes) -> dict[str, ContigWindows]:
             for _ in range(n_bin):
                 bin_id, n_chunk = struct.unpack_from("<Ii", raw, offset)
                 offset += 8
+                if n_chunk < 0 or offset + 16 * n_chunk > len(raw):
+                    raise TabixRangeError("invalid tabix chunk count")
                 chunks = struct.unpack_from(f"<{2 * n_chunk}Q", raw, offset)
                 offset += 16 * n_chunk
                 window = int(bin_id) - _LEAF_BIN_OFFSET
@@ -95,6 +103,8 @@ def parse_tabix_index(payload: bytes) -> dict[str, ContigWindows]:
                     leaf_end[window] = last
             (n_intv,) = struct.unpack_from("<i", raw, offset)
             offset += 4 + 8 * n_intv
+            if n_intv < 0 or offset > len(raw):
+                raise TabixRangeError("truncated tabix linear index")
             contigs[names[ref_index]] = ContigWindows(
                 leaf_windows=tuple(sorted(leaf_begin)),
                 leaf_begin=leaf_begin,
@@ -102,7 +112,7 @@ def parse_tabix_index(payload: bytes) -> dict[str, ContigWindows]:
                 begin=begin,
                 end=end,
             )
-    except (struct.error, IndexError) as exc:
+    except (struct.error, IndexError, UnicodeError) as exc:
         raise TabixRangeError(f"tabix index is truncated or malformed: {exc}") from exc
     return contigs
 
@@ -137,7 +147,20 @@ def read_bytes(source: str, start: int, end: int, *, user_agent: str, timeout: f
             headers={"User-Agent": user_agent, "Range": f"bytes={start}-{end - 1}"},
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
+            header = response.headers.get("Content-Range") or ""
+            match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+|\*)", header)
+            if response.status != 206 or not match or int(match[1]) != start:
+                raise TabixRangeError("panel server did not return the requested byte range")
+            stop = int(match[2]) + 1
+            if stop != end and not (start < stop < end and match[3] == str(stop)):
+                raise TabixRangeError("panel server returned an unexpected range end")
+            try:
+                data = response.read(stop - start + 1)
+            except IncompleteRead as exc:
+                raise TabixRangeError("incomplete panel response") from exc
+            if len(data) != stop - start:
+                raise TabixRangeError("incomplete panel response")
+            return data
     with Path(source).open("rb") as handle:
         handle.seek(start)
         return handle.read(end - start)
@@ -149,7 +172,10 @@ def read_all(source: str, *, user_agent: str, timeout: float = 120.0) -> bytes:
     if source.startswith(("http://", "https://")):
         request = urllib.request.Request(source, headers={"User-Agent": user_agent})
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
+            try:
+                return response.read()
+            except IncompleteRead as exc:
+                raise TabixRangeError("incomplete tabix response") from exc
     return Path(source).read_bytes()
 
 
@@ -196,7 +222,11 @@ def _read_virtual_range(source: str, begin: int, end: int, *, user_agent: str, t
     parts: list[bytes] = []
     position = begin_block
     for block, size in _iter_blocks(data):
+        if position > end_block or (position == begin_block and begin_within > len(block)):
+            raise TabixRangeError("invalid indexed bgzip block boundary")
         if position == end_block:
+            if end_within > len(block):
+                raise TabixRangeError("indexed end exceeds the decoded block")
             block = block[:end_within]
         if position == begin_block:
             block = block[begin_within:]
@@ -205,7 +235,7 @@ def _read_virtual_range(source: str, begin: int, end: int, *, user_agent: str, t
             break
         position += size
     else:
-        if position < end_block:
+        if position != end_block or end_within:
             raise TabixRangeError("bgzip range ended before the indexed end offset")
     return b"".join(parts)
 
@@ -219,12 +249,16 @@ def _iter_blocks(data: bytes):
         if data[offset : offset + 4] != _BGZF_MAGIC:
             raise TabixRangeError("range does not start at a bgzip block boundary")
         (extra_length,) = struct.unpack_from("<H", data, offset + 10)
+        if offset + 12 + extra_length > total:
+            return
         block_size = _block_size(data, offset + 12, extra_length)
+        if block_size < 12 + extra_length + 8:
+            raise TabixRangeError("invalid bgzip block size")
         if offset + block_size > total:
             return
-        compressed = data[offset + 12 + extra_length : offset + block_size - 8]
         try:
-            yield zlib.decompress(compressed, -15), block_size
+            # Decode the complete gzip member so zlib checks its CRC and size.
+            yield zlib.decompress(data[offset : offset + block_size], 31), block_size
         except zlib.error as exc:
             raise TabixRangeError(f"bgzip block failed to decompress: {exc}") from exc
         offset += block_size
@@ -236,6 +270,8 @@ def _block_size(data: bytes, extra_start: int, extra_length: int) -> int:
     while cursor + 4 <= extra_end:
         subfield_id = data[cursor : cursor + 2]
         (subfield_length,) = struct.unpack_from("<H", data, cursor + 2)
+        if cursor + 4 + subfield_length > extra_end or (subfield_id == b"BC" and subfield_length != 2):
+            raise TabixRangeError("invalid bgzip extra field")
         if subfield_id == b"BC":
             (size_minus_one,) = struct.unpack_from("<H", data, cursor + 4)
             return size_minus_one + 1
