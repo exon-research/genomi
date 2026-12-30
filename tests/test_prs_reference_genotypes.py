@@ -160,6 +160,16 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         np.testing.assert_array_equal(doses[1], [0, 1, 2] * (count // 3))
         np.testing.assert_array_equal(doses[2], doses[0])
 
+    def test_wrong_panel_assembly_blocks_import(self):
+        path = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{path}.gz", "rt") as handle:
+            text = handle.read()
+        path.write_text(text.replace("##fileformat=VCFv4.2", "##fileformat=VCFv4.2\n##reference=GRCh37"))
+        pysam.tabix_index(str(path), preset="vcf", force=True)
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertEqual(result["progress"]["stored_variant_count"], 1)
+
     def test_duplicate_panel_sample_labels_block_import(self) -> None:
         path = self.world.directory / "panel.chr1.vcf"
         with gzip.open(f"{path}.gz", "rt") as handle:

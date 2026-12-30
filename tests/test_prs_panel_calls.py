@@ -57,3 +57,12 @@ class PanelCallTests(unittest.TestCase):
             self.assertEqual(match(*rows, **pair), (panel.STATE_FOUND, bytes([2, 1, 0])))
         ref_carrier = site("1/1\t0/2\t2/2", alt="C,G")
         self.assertEqual(match(ref_carrier, **pair), (panel.STATE_NOT_IN_PANEL, None))
+
+    def test_phased_split_rows_need_a_consistent_copy_assignment(self):
+        pair = dict(effect="C", other="G")
+        first = site("1|0:7", fmt="GT:PS")
+        for gt, expected in (("1|0:7", None), ("0|1:7", bytes([1])), ("1|0:8", bytes([1]))):
+            second = site(gt, fmt="GT:PS", alt="G")
+            self.assertEqual(match(first, second, **pair)[1], expected)
+        self.assertEqual(match(site("0|1"), site("1|0")), (panel.STATE_NOT_IN_PANEL, None))
+        self.assertEqual(match(site("|0|1")), (panel.STATE_FOUND, bytes([1])))

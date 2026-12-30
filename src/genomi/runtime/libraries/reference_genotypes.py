@@ -29,7 +29,7 @@ from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
 from ..sqlite_support import connect_readonly_sqlite, connect_sqlite
 from . import reference_genotype_cache as cache
-from . import registry, tabix_range
+from . import reference_panel_calls, registry, tabix_range
 from .reference_genotype_cache import STATE_FOUND, STATE_NOT_IN_PANEL, STATE_OUTSIDE_PANEL_SCOPE
 from .spec import Kind
 
@@ -47,7 +47,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "passing_diploid_score_alleles_across_tabix_bins"
+GENOTYPE_MODEL = "phase_concordant_diploid_score_alleles"
 MISSING_DOSAGE = 255
 _COMMIT_EVERY_WINDOWS = 16
 
@@ -306,7 +306,8 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
         source = panel_file_source(chrom)
         try:
             contig_name, contig_windows = _contig_windows(source, chrom, user_agent=user_agent)
-            cache.store_or_check_samples(connection, digest, _sample_ids(source, user_agent=user_agent), source)
+            sample_ids, text_ps = _panel_layout(source, user_agent=user_agent)
+            cache.store_or_check_samples(connection, digest, sample_ids, source)
         except (urllib.error.URLError, TimeoutError, OSError, tabix_range.TabixRangeError) as exc:
             raise PanelSourceUnavailable(source, str(exc)) from exc
         sample_count = int(connection.execute("select count(*) from samples").fetchone()[0])
@@ -316,7 +317,7 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
             window, window_requests = item
             span = tabix_range.window_range(contig_windows, contig_name, window)
             lines = _read_lines_with_retry(source, span, user_agent=user_agent) if span is not None else []
-            return _match_window(window_requests, lines, sample_count)
+            return _match_window(window_requests, lines, sample_count, text_ps=text_ps)
 
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             try:
@@ -352,22 +353,29 @@ def _contig_windows(source: str, chrom: str, *, user_agent: str) -> tuple[str, t
     raise tabix_range.TabixRangeError(f"panel index has no contig for chromosome {chrom}")
 
 
-def _sample_ids(source: str, *, user_agent: str) -> list[str]:
-    for line in reversed(tabix_range.read_header_lines(source, user_agent=user_agent)):
-        if line.startswith("#CHROM"):
-            return line.split("\t")[9:]
-    raise tabix_range.TabixRangeError("panel VCF header has no #CHROM line")
+def _panel_layout(source: str, *, user_agent: str) -> tuple[list[str], bool | None]:
+    from ...active_genome_index.indexed_vcf import vcf_layout
+    from ...active_genome_index.phase_sets import text_phase_sets
+
+    header = tabix_range.read_header_lines(source, user_agent=user_agent)
+    try:
+        _, samples, _ = vcf_layout(header, PANEL_GENOME_BUILD)
+    except ValueError as exc:
+        raise tabix_range.TabixRangeError(str(exc)) from exc
+    return list(samples), text_phase_sets(header)
 
 
 def _match_window(
     requests: list[VariantRequest],
     lines: list[bytes],
     sample_count: int,
+    *, text_ps: bool | None = False,
 ) -> list[tuple[int, str, str | None, str | None, bytes | None]]:
     import numpy as np
 
     wanted = {(_bare_chrom(r.chrom), r.pos) for r in requests}
     records: dict[tuple[str, int], list[tuple[str, list[str], np.ndarray | None]]] = {}
+    original: dict[tuple[str, int], list[list[bytes]]] = {}
     for line in lines:
         if not line or line.startswith(b"#"):
             continue
@@ -398,7 +406,12 @@ def _match_window(
                 else:
                     dosages = dosages[literal]
             alts = [alts[i] for i in literal]
+        if dosages is not None:
+            original.setdefault(locus, []).append(fields)
         records.setdefault(locus, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
+    for locus, split in original.items():
+        if len(split) > 1 and not reference_panel_calls.concordant_split_calls(split, text_ps=text_ps):
+            records[locus] = []
     rows: list[tuple[int, str, str | None, str | None, bytes | None]] = []
     for request in requests:
         resolved = _effect_dosage(request, records.get((_bare_chrom(request.chrom), request.pos), []))
@@ -467,31 +480,17 @@ def _alt_dosages(
             and np.all((second == 48) | (second == 49))
         ):
             return ((first == 49).astype(np.uint8) + (second == 49).astype(np.uint8)).reshape(1, sample_count)
-    if fmt != b"GT":
-        from ...active_genome_index.filtering import is_passing_call
-        from ...active_genome_index.sample_fields import format_keys, parse_sample, sample_metrics
-
-        try:
-            layout = fmt.decode("ascii")
-            keys = format_keys(layout)
-            if keys[0] != "GT":
-                return None
-            for sample in genotype_text.decode("ascii").split("\t"):
-                if "FT" in keys and not is_passing_call("PASS", parse_sample(layout, sample)):
-                    return None
-                gt, depth, quality = sample_metrics(layout, sample, allele_count=alt_count + 1)
-                if depth == 0 or (quality == 0 and gt and not gt.strip("0/|")):
-                    return None
-        except ValueError:
-            return None
-    elif b":" in genotype_text:
+    if not reference_panel_calls.passing_samples(fmt, genotype_text, alt_count):
         return None
     fields = genotype_text.split(b"\t")
     if len(fields) != sample_count:
         return None
     dosages = np.zeros((alt_count, sample_count), dtype=np.uint8)
     for sample_index, field in enumerate(fields):
-        alleles = field.split(b":", 1)[0].replace(b"/", b"|").split(b"|")
+        gt = field.partition(b":")[0]
+        if gt.startswith((b"/", b"|")):
+            gt = gt[1:]
+        alleles = gt.replace(b"/", b"|").split(b"|")
         if len(alleles) != 2:
             return None
         for allele in alleles:
