@@ -15,9 +15,9 @@ import shlex
 import sqlite3
 import time
 import urllib.error
-from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,7 +28,9 @@ if TYPE_CHECKING:
 from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
 from ..sqlite_support import connect_readonly_sqlite, connect_sqlite
+from . import reference_genotype_cache as cache
 from . import registry, tabix_range
+from .reference_genotype_cache import STATE_FOUND, STATE_NOT_IN_PANEL, STATE_OUTSIDE_PANEL_SCOPE
 from .spec import Kind
 
 JsonObject = dict[str, Any]
@@ -46,9 +48,6 @@ FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
 GENOTYPE_MODEL = "quality_checked_diploid_score_alleles_with_block_minima"
-STATE_FOUND = "found"
-STATE_NOT_IN_PANEL = "not_in_panel"
-STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
 MISSING_DOSAGE = 255
 _COMMIT_EVERY_WINDOWS = 16
 
@@ -230,10 +229,10 @@ def materialize(
     }
     _write_manifest(directory, base_manifest)
     with connect_sqlite(directory / GENOTYPES_DB_NAME) as connection:
-        _create_tables(connection)
+        cache.create_tables(connection)
         stored = {int(row[0]) for row in connection.execute("select variant_index from variants")}
         pending = [request for request in request_list if request.variant_index not in stored]
-        _fetch_pending(connection, pending)
+        _fetch_pending(connection, pending, variants_digest)
         counts = {
             str(state): int(count)
             for state, count in connection.execute("select state, count(*) from variants group by state")
@@ -265,10 +264,14 @@ def load_dosages(
     import numpy as np
 
     directory = cache_dir(score_id, genome_build, variants_digest=variants_digest, root=root)
-    if _cache_state(directory, _read_manifest(directory), variants_digest) != "installed":
-        raise ValueError("Reference genotypes for the requested score variants are unavailable.")
     wanted = sorted({int(index) for index in variant_indexes})
-    with connect_sqlite(directory / GENOTYPES_DB_NAME) as connection:
+    manifest = _read_manifest(directory)
+    if not (directory / GENOTYPES_DB_NAME).is_file():
+        raise ValueError("Reference genotypes for the requested score variants are unavailable.")
+    with connect_readonly_sqlite(directory / GENOTYPES_DB_NAME) as connection:
+        connection.execute("begin")
+        if _cache_state(directory, manifest, variants_digest, connection=connection) != "installed":
+            raise ValueError("Invalid reference genotype cache.")
         samples = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
         connection.execute("create temp table wanted_variants (variant_index integer primary key)")
         connection.executemany("insert into wanted_variants(variant_index) values (?)", [(index,) for index in wanted])
@@ -287,7 +290,7 @@ def load_dosages(
     }
 
 
-def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]) -> None:
+def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest], digest: str) -> None:
     by_chrom: dict[str, dict[int, list[VariantRequest]]] = {}
     outside: list[VariantRequest] = []
     for request in pending:
@@ -296,14 +299,14 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
             outside.append(request)
             continue
         by_chrom.setdefault(chrom, {}).setdefault(tabix_range.window_of(request.pos), []).append(request)
-    _store(connection, [(request.variant_index, STATE_OUTSIDE_PANEL_SCOPE, None, None, None) for request in outside])
+    cache.store(connection, digest, [(request.variant_index, STATE_OUTSIDE_PANEL_SCOPE, None, None, None) for request in outside])
     connection.commit()
     user_agent = registry.USER_AGENT
     for chrom in sorted(by_chrom, key=int):
         source = panel_file_source(chrom)
         try:
             contig_name, contig_windows = _contig_windows(source, chrom, user_agent=user_agent)
-            _store_or_check_samples(connection, _sample_ids(source, user_agent=user_agent), source)
+            cache.store_or_check_samples(connection, digest, _sample_ids(source, user_agent=user_agent), source)
         except (urllib.error.URLError, TimeoutError, OSError, tabix_range.TabixRangeError) as exc:
             raise PanelSourceUnavailable(source, str(exc)) from exc
         sample_count = int(connection.execute("select count(*) from samples").fetchone()[0])
@@ -318,7 +321,7 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             try:
                 for count, rows in enumerate(pool.map(fetch, windows), start=1):
-                    _store(connection, rows)
+                    cache.store(connection, digest, rows)
                     if count % _COMMIT_EVERY_WINDOWS == 0:
                         connection.commit()
             except (urllib.error.URLError, TimeoutError, OSError, tabix_range.TabixRangeError) as exc:
@@ -354,21 +357,6 @@ def _sample_ids(source: str, *, user_agent: str) -> list[str]:
         if line.startswith("#CHROM"):
             return line.split("\t")[9:]
     raise tabix_range.TabixRangeError("panel VCF header has no #CHROM line")
-
-
-def _store_or_check_samples(connection: sqlite3.Connection, sample_ids: list[str], source: str) -> None:
-    if not sample_ids or not _unique_samples(sample_ids):
-        raise tabix_range.TabixRangeError("panel VCF requires a unique ID for every sample")
-    stored = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
-    if not stored:
-        connection.executemany(
-            "insert into samples(sample_index, sample_id) values (?, ?)",
-            list(enumerate(sample_ids)),
-        )
-        connection.commit()
-        return
-    if stored != sample_ids:
-        raise tabix_range.TabixRangeError(f"panel sample order differs between chromosome files at {source}")
 
 
 def _match_window(
@@ -523,71 +511,10 @@ def _alt_dosages(
     return dosages
 
 
-def _create_tables(connection: sqlite3.Connection) -> None:
-    connection.executescript(
-        """
-        create table if not exists samples (
-          sample_index integer primary key,
-          sample_id text not null
-        );
-        create table if not exists variants (
-          variant_index integer primary key,
-          state text not null,
-          ref text,
-          alt text,
-          dosages blob
-        );
-        """
-    )
-
-
-def _store(connection: sqlite3.Connection, rows: list[tuple[int, str, str | None, str | None, bytes | None]]) -> None:
-    connection.executemany(
-        "insert or replace into variants(variant_index, state, ref, alt, dosages) values (?, ?, ?, ?, ?)",
-        rows,
-    )
-
-
-def _unique_samples(ids: list[str]) -> bool:
-    return len(set(ids)) == len(ids) and all(isinstance(value, str) and value.strip() not in {"", "."} for value in ids)
-
-
-def _valid_cache_rows(connection: sqlite3.Connection, manifest: JsonObject) -> bool:
-    """Validate every stored dosage before using or resuming a per-score panel."""
-    requested = manifest.get("requested_variant_count")
-    if not isinstance(requested, int) or not 0 <= requested <= VARIANT_LIMIT:
-        return False
-    samples = []
-    for index, sample_id in connection.execute("select sample_index, sample_id from samples order by sample_index"):
-        if index != len(samples):
-            return False
-        samples.append(sample_id)
-    if not _unique_samples(samples):
-        return False
-    counts: Counter[str] = Counter()
-    for index, state, blob in connection.execute("select variant_index, state, dosages from variants"):
-        if not 0 <= index < requested:
-            return False
-        if state == STATE_FOUND:
-            if not samples or not isinstance(blob, bytes) or len(blob) != len(samples):
-                return False
-            # Removing all diploid dosages must leave no missing codes or other bytes.
-            if blob.translate(None, b"\x00\x01\x02"):
-                return False
-        elif state not in {STATE_NOT_IN_PANEL, STATE_OUTSIDE_PANEL_SCOPE} or blob is not None:
-            return False
-        counts[state] += 1
-    if not manifest.get("complete"):
-        return True
-    return (
-        counts.total() == requested and len(samples) == manifest.get("sample_count")
-        and counts[STATE_FOUND] == manifest.get("found_variant_count")
-        and counts[STATE_NOT_IN_PANEL] == manifest.get("not_in_panel_variant_count")
-        and counts[STATE_OUTSIDE_PANEL_SCOPE] == manifest.get("outside_panel_scope_variant_count")
-    )
-
-
-def _cache_state(directory: Path, manifest_payload: JsonObject, variants_digest: str | None) -> str:
+def _cache_state(
+    directory: Path, manifest_payload: JsonObject, variants_digest: str | None,
+    *, connection: sqlite3.Connection | None = None,
+) -> str:
     if not manifest_payload or not (directory / GENOTYPES_DB_NAME).exists():
         return "not_installed"
     if manifest_payload.get("genotype_model") != GENOTYPE_MODEL:
@@ -595,10 +522,11 @@ def _cache_state(directory: Path, manifest_payload: JsonObject, variants_digest:
     if variants_digest is not None and manifest_payload.get("variants_digest") != variants_digest:
         return "stale"
     try:
-        with connect_readonly_sqlite(directory / GENOTYPES_DB_NAME) as connection:
-            if not _valid_cache_rows(connection, manifest_payload):
+        reader = nullcontext(connection) if connection is not None else connect_readonly_sqlite(directory / GENOTYPES_DB_NAME)
+        with reader as db:
+            if not cache.valid_rows(db, manifest_payload, VARIANT_LIMIT):
                 return "stale"
-    except sqlite3.DatabaseError:
+    except (sqlite3.DatabaseError, TypeError, ValueError):
         return "stale"
     if not manifest_payload.get("complete"):
         return "incomplete"

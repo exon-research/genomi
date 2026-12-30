@@ -552,6 +552,9 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         saved = database.read_bytes()
         dosage = "update variants set dosages=? where variant_index=0"
         for name, query, params in (
+            ("substituted genotypes", dosage, (bytes(120),)),
+            ("renamed sample", "update samples set sample_id=? where sample_index=0", ("OTHER",)),
+            ("changed allele", "update variants set alt='T' where variant_index=0", ()),
             ("missing code", dosage, (bytes([255]) + bytes(119),)),
             ("out of range", dosage, (bytes(119) + b"\x03",)),
             ("short", dosage, (bytes(119),)),

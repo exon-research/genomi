@@ -16,6 +16,7 @@ from genomi.operations import call_operation, list_operations
 from genomi.runtime.libraries import manager as library_manager
 from genomi.runtime.libraries import reference_genotypes as panel_genotypes
 from genomi.runtime.libraries import tabix_range
+from genomi.runtime.sqlite_support import connect_sqlite
 from tests.support.capabilities import prs_reference
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
@@ -217,6 +218,28 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         self.assertEqual(resumed["status"], "completed")
         self.assertEqual(resumed["reference_genotypes"]["found_variant_count"], 8)
         self.assertEqual({contig for contig, _window in calls}, {"chr2"})
+
+    def test_interrupted_panel_rechecks_stored_dosages_before_resume(self):
+        read = tabix_range.read_window_lines
+
+        def interrupt(source, span, **kwargs):
+            if span.contig == "chr2":
+                raise TimeoutError
+            return read(source, span, **kwargs)
+
+        with (
+            mock.patch.object(panel_genotypes, "FETCH_ATTEMPTS", 1),
+            mock.patch.object(tabix_range, "read_window_lines", side_effect=interrupt),
+        ):
+            result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["status"], "source_unavailable")
+        directory = panel_genotypes.cache_dir(PGS_ID, "GRCh38")
+        with connect_sqlite(directory / panel_genotypes.GENOTYPES_DB_NAME) as db:
+            db.execute("update variants set dosages=zeroblob(length(dosages)) where variant_index=0")
+        status = library_manager.prs_reference_genotypes_status(score_id=PGS_ID, genome_build="GRCh38")
+        self.assertEqual(status["status"], "stale")
+        self.assertEqual(call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})["status"], "completed")
+        np.testing.assert_array_equal(self._cached_dosages()["dosages"][0], self.world.score_genotypes[0])
 
     def test_cache_built_for_other_score_rows_is_stale(self) -> None:
         call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
