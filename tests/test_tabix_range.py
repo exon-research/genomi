@@ -75,6 +75,21 @@ class TabixRangeTests(unittest.TestCase):
         self.assertEqual(self._lines_starting_in_window("chr1", 40), [])
         self.assertEqual(self._lines_starting_in_window("chr2", 1), [])
 
+    def test_cross_boundary_deletions_survive_at_either_end_of_a_contig(self):
+        plain = Path(self._tmp.name) / "deletions.vcf"
+        plain.write_text(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "1\t16384\t.\tAC\tA\t.\tPASS\t.\n"
+            "2\t16384\t.\tAC\tA\t.\tPASS\t.\n"
+            "2\t20000\t.\tA\tG\t.\tPASS\t.\n"
+            "2\t32768\t.\tGT\tG\t.\tPASS\t.\n"
+        )
+        self.vcf = pysam.tabix_index(str(plain), preset="vcf", force=True)
+        self.contigs = tabix_range.parse_tabix_index(Path(self.vcf + ".tbi").read_bytes())
+        for contig, window, expected in (("1", 0, [16384]), ("2", 0, [16384]), ("2", 1, [20000, 32768])):
+            rows = self._lines_starting_in_window(contig, window)
+            self.assertEqual([int(row.split(b"\t")[1]) for row in rows], expected)
+
     def test_header_read_returns_the_sample_columns(self) -> None:
         header = tabix_range.read_header_lines(self.vcf, user_agent=USER_AGENT)
 

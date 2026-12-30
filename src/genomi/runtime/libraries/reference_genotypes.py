@@ -47,7 +47,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "quality_checked_diploid_score_alleles_with_block_minima"
+GENOTYPE_MODEL = "passing_diploid_score_alleles_across_tabix_bins"
 MISSING_DOSAGE = 255
 _COMMIT_EVERY_WINDOWS = 16
 

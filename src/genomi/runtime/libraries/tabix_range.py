@@ -37,6 +37,8 @@ class ContigWindows:
     leaf_windows: tuple[int, ...]
     leaf_begin: dict[int, int]
     leaf_end: dict[int, int]
+    begin: int
+    end: int
 
 
 @dataclass(frozen=True)
@@ -75,22 +77,30 @@ def parse_tabix_index(payload: bytes) -> dict[str, ContigWindows]:
             offset += 4
             leaf_begin: dict[int, int] = {}
             leaf_end: dict[int, int] = {}
+            begin, end = 2**64, 0
             for _ in range(n_bin):
                 bin_id, n_chunk = struct.unpack_from("<Ii", raw, offset)
                 offset += 8
                 chunks = struct.unpack_from(f"<{2 * n_chunk}Q", raw, offset)
                 offset += 16 * n_chunk
                 window = int(bin_id) - _LEAF_BIN_OFFSET
-                if not 0 <= window < _LEAF_BIN_COUNT or not chunks:
+                # Parent bins contain real records spanning window boundaries.
+                # Pseudo-bins above the leaves contain index statistics.
+                if window >= _LEAF_BIN_COUNT or not chunks:
                     continue
-                leaf_begin[window] = min(chunks[0::2])
-                leaf_end[window] = max(chunks[1::2])
+                first, last = min(chunks[0::2]), max(chunks[1::2])
+                begin, end = min(begin, first), max(end, last)
+                if window >= 0:
+                    leaf_begin[window] = first
+                    leaf_end[window] = last
             (n_intv,) = struct.unpack_from("<i", raw, offset)
             offset += 4 + 8 * n_intv
             contigs[names[ref_index]] = ContigWindows(
                 leaf_windows=tuple(sorted(leaf_begin)),
                 leaf_begin=leaf_begin,
                 leaf_end=leaf_end,
+                begin=begin,
+                end=end,
             )
     except (struct.error, IndexError) as exc:
         raise TabixRangeError(f"tabix index is truncated or malformed: {exc}") from exc
@@ -107,23 +117,10 @@ def window_range(contig_windows: ContigWindows, contig: str, window: int) -> Win
     """
 
     windows = contig_windows.leaf_windows
-    if not windows:
-        return None
     previous = _nearest_below(windows, window)
     following = _nearest_above(windows, window)
-    here = window in contig_windows.leaf_begin
-    if previous is not None:
-        begin = contig_windows.leaf_end[previous]
-    elif here:
-        begin = contig_windows.leaf_begin[window]
-    else:
-        return None
-    if following is not None:
-        end = contig_windows.leaf_begin[following]
-    elif here:
-        end = contig_windows.leaf_end[window]
-    else:
-        return None
+    begin = contig_windows.begin if previous is None else contig_windows.leaf_end[previous]
+    end = contig_windows.end if following is None else contig_windows.leaf_begin[following]
     if end <= begin:
         return None
     return WindowRange(contig=contig, window=window, begin=begin, end=end)
