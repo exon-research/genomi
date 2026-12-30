@@ -13,6 +13,21 @@ from tests.support.capabilities.prs_contract import (
 
 
 class PrsDosageContractTests(unittest.TestCase):
+    def test_literal_calls_require_both_score_alleles_even_at_zero_copies(self):
+        for alt in ("T", "T,<NON_REF>"):
+            for genotype, copies in (("0/0", 2), ("0/1", 1), ("1/1", 0), ("0", 1)):
+                with self.subTest(alt=alt, genotype=genotype):
+                    connection = memory_prs_index()
+                    self.addCleanup(connection.close)
+                    insert_prs_record(connection, pos=100, ref="C", alt=alt, genotype=genotype)
+                    terms = [
+                        score_variant(pos=100, effect_allele=effect, other_allele=other)
+                        for effect, other in ("GC", "CG", "CT")
+                    ]
+                    wrong_effect, wrong_other, control = agi_dosage.dosage_for_variants(connection, terms)
+                    self.assertEqual((wrong_effect["status"], wrong_other["status"]), ("missing", "missing"))
+                    self.assertEqual(control["effect_allele_dosage"], copies)
+
     def test_sparse_panel_seeks_only_requested_point_calls(self):
         connection = memory_prs_index()
         self.addCleanup(connection.close)

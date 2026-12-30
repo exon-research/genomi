@@ -194,7 +194,7 @@ def _resolve_dosage(
         if conflicting_reference_sample(blocks) is not None:
             return excluded(variant, "conflicting_genotype_calls")
         has_variant = any(r["record_kind"] == RECORD_KIND_VARIANT_CALL for r in records)
-        if (has_variant or _split_reference_effect(blocks, variant)) and all(
+        if (has_variant or _split_reference_alts(blocks, variant)) and all(
             r["pos"] == int(variant["pos"]) and r["sample_index"] == records[0]["sample_index"]
             and not is_array_genotype_record(r) for r in records
         ):
@@ -235,18 +235,16 @@ def _resolve_dosage(
     return match or gap or missing(variant, "alleles_not_observed_at_locus")
 
 
-def _split_reference_effect(blocks: list[JsonObject], variant: JsonObject) -> bool:
-    """A zero GT constrains its listed ALTs even if a sibling omits the effect."""
-    if len(blocks) < 2 or variant.get("other_allele"):
+def _split_reference_alts(blocks: list[JsonObject], variant: JsonObject) -> bool:
+    """Check the union of literal ALT declarations on agreeing zero GTs."""
+    if len(blocks) < 2:
         return False
-    effect = str(variant["effect_allele"]).upper()
     ref = str(variant.get("reference_allele") or blocks[0]["ref"]).upper()
     # Only combine declarations against the same literal REF. A supplied
     # reference spanning several blocks cannot change what an ALT means.
-    if effect == ref or set(ref + effect) - set("ACGT") or any(r["ref"] != ref for r in blocks):
+    if set(ref) - set("ACGT") or any(r["ref"] != ref for r in blocks):
         return False
-    listed = sum(effect in row["alts"] for row in blocks)
-    return 0 < listed < len(blocks)
+    return any(not alt_is_reference_only(row["alt"]) for row in blocks)
 
 
 def _anchor_dosage(
@@ -430,14 +428,6 @@ def _dosage_from_record(
     if isinstance(checked, dict):
         return checked
     record, ref, alts, alleles = checked
-    if record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and ref in {effect, other}:
-        return matched(
-            variant,
-            effect_allele_dosage=float(len(alleles) if effect == ref else 0),
-            ploidy=len(alleles),
-            record=record,
-            match_type="reference_haploid_inferred" if len(alleles) == 1 else "reference_homozygous_inferred",
-        )
     return _called_dosage(variant, record, alleles, {ref, *alts}, effect, other)
 
 
@@ -505,6 +495,19 @@ def _called_dosage(
     variant: JsonObject, record: JsonObject, allele_bases: list[str] | tuple[str, ...],
     declared: set[str], effect: str, other: str,
 ) -> JsonObject:
+    if record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and allele_bases[0] in {effect, other}:
+        # A literal ALT constrains the model at its anchor even for 0/0.
+        # Only a reference-only block can supply an undeclared counterpart.
+        if (record["pos"] != int(variant["pos"])
+                or ("additional_call_records" not in record and alt_is_reference_only(record["alt"]))
+                or (effect in declared and (not other or other in declared))):
+            return matched(
+                variant,
+                effect_allele_dosage=float(len(allele_bases) if effect == allele_bases[0] else 0),
+                ploidy=len(allele_bases),
+                record=record,
+                match_type="reference_haploid_inferred" if len(allele_bases) == 1 else "reference_homozygous_inferred",
+            )
     if other:
         if other not in declared:
             return missing(variant, "other_allele_not_in_record", record=record)

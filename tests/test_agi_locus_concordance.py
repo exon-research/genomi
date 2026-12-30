@@ -101,6 +101,11 @@ def test_split_reference_calls_count_only_declared_effects_without_other_allele(
     assert (unknown["status"], unknown["reason"]) == ("missing", "effect_allele_not_in_record")
     assert paired["effect_allele_dosage"] == 0
     assert paired["match_type"].startswith("reference_")
+    assert paired["record"]["alt"] == "C"
+    reverse, absent = reader.dosage_for_variants([score("A", "G"), score("A", "T")])
+    assert reverse["effect_allele_dosage"] == ploidy
+    assert reverse["record"]["alt"] == "G"
+    assert (absent["status"], absent["reason"]) == ("missing", "other_allele_not_in_record")
     assert outside["status"] == "missing"
     assert mismatch["reason"] == "reference_mismatch"
 
