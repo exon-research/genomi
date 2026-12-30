@@ -39,6 +39,11 @@ class ScoreWeightTypeTests(PolygenicScoreTestBase):
             "#weight_type=Multiplicative",
             "#weight_type=OR",
             "#weight_type=Hazard Ratio",
+            "#weight_type=Dominant",
+            "#weight_type=Recessive effect",
+            "#weight_type=Haplotype",
+            "#weight_type=Odds Ratio per allele",
+            "#weight_type=adjusted OR",
         ):
             with self.subTest(declaration=declaration):
                 self._write(declaration)
@@ -47,8 +52,16 @@ class ScoreWeightTypeTests(PolygenicScoreTestBase):
         self._write("#weight_type=beta", HEADER + "\tweight_type", ROW + "\t" + PRODUCT)
         self.assertEqual(call_operation("prs.import_scoring_file", self.params)["reason"], "unsupported_score_formula")
 
+    def test_conditional_term_cannot_be_applied_unconditionally(self):
+        for value in ("IF rs2=G/G", "only when no other allele is present"):
+            self._write("", HEADER + "\tinclusion_criteria", ROW + "\t" + value)
+            result = call_operation("prs.import_scoring_file", self.params)
+            self.assertEqual(result["status"], "invalid_scoring_file")
+        self._write("", HEADER + "\tinclusion_criteria", ROW + "\tNA")
+        self.assertEqual(call_operation("prs.import_scoring_file", self.params)["status"], "completed")
+
     def test_additive_and_unspecified_weights_retain_coefficients(self):
-        for weight in ("beta", "log(OR)", "ln(HR)", "NR"):
+        for weight in ("beta", "log(OR)", "ln(HR)", "NR", "log odds ratio per allele"):
             with self.subTest(weight=weight):
                 self._write(f"#weight_type={weight}")
                 parsed = score_source.parse_scoring_file(self.path)

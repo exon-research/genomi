@@ -19,8 +19,11 @@ JsonObject = dict[str, Any]
 _MODEL_FLAGS = {"is_haplotype", "is_diplotype", "is_interaction", "is_dominant", "is_recessive"}
 _DOSAGE_WEIGHTS = {"dosage_0_weight", "dosage_1_weight", "dosage_2_weight"}
 _RATIO = r"(?:or|hr|rr|odds ratio|hazard ratio|risk ratio|relative risk)"
-_RAW_RATIOS = re.compile(rf"{_RATIO}(?: {_RATIO})*")
-_NON_ADDITIVE = re.compile(r"\b(?:multiplicative|product|expected risk|non ?additive)\b")
+_RAW_RATIOS = re.compile(rf"(?:(?:adjusted|raw|unadjusted) )?{_RATIO}(?: {_RATIO})*(?: per (?:effect )?allele)?")
+_NON_ADDITIVE = re.compile(
+    r"\b(?:multiplicative|product|expected risk|non ?additive|dominant|recessive|haplotype|diplotype|interaction)\b"
+)
+_MODEL_COLUMNS = _MODEL_FLAGS | _DOSAGE_WEIGHTS | {"weight_type", "inclusion_criteria"}
 
 
 class UnsupportedScoreFormula(ValueError):
@@ -80,9 +83,7 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
             names = [name.strip().lower() for name in header]
             if len(set(names)) != len(names):
                 raise ValueError(f"Duplicate scoring file column on line {line_number}.")
-            model_columns = {
-                i: name for i, name in enumerate(names) if name in _MODEL_FLAGS | _DOSAGE_WEIGHTS | {"weight_type"}
-            }
+            model_columns = {i: name for i, name in enumerate(names) if name in _MODEL_COLUMNS}
             continue
         row_values = _split_line(line, delimiter)
         if row_values == header or (
