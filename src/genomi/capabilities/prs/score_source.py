@@ -59,6 +59,19 @@ def parse_scoring_file(path: str | Path) -> JsonObject:
     return {**_parse(path, variants), "variants": variants}
 
 
+def catalog_table_issue(
+    source_kind: str, declared_count: object, *, harmonized: bool, count: int, skipped: dict[str, int],
+) -> str | None:
+    """Check the selected Catalog file against the complete table before scoring."""
+    if source_kind not in {"pgs_catalog_harmonized_positions", "pgs_catalog_original_scoring_file"}:
+        return None
+    if harmonized != (source_kind == "pgs_catalog_harmonized_positions"):
+        return "catalog_coordinate_basis_mismatch"
+    if declared_count is not None and str(declared_count).strip() != str(count + sum(skipped.values())):
+        return "catalog_variant_count_mismatch"
+    return None
+
+
 def valid_interpretation(path: Path, manifest: JsonObject) -> bool:
     """A retained file must pass the same input checks as a fresh import."""
     key = _interpretation_key(

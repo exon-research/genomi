@@ -117,6 +117,7 @@ class PolygenicScoreImportCacheTests(PolygenicScoreTestBase):
         scoring_file = self._write_scoring_file(
             filename="PGS900001_original_GRCh37.txt",
             pgs_id="PGS900001",
+            harmonized=False,
         )
         metadata = {
             "id": "PGS900001",

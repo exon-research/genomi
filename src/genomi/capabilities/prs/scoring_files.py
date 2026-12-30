@@ -94,10 +94,22 @@ def import_scoring_file(
         }
 
     # Explicit inputs must pass header and identity checks even on a warm cache.
-    if clean_pgs_id and not (scoring_file or scoring_url):
+    if rest_metadata and not force:
         known_dir = library_manager.prs_scoring_file_dir(clean_pgs_id, authoritative_build)
-        if validate_score_cache(known_dir, expected_pgs_id=clean_pgs_id, expected_genome_build=authoritative_build)["valid"] and not force:
-            return _already_imported(known_dir, requested_genome_build=requested_build)
+        known = validate_score_cache(known_dir, expected_pgs_id=clean_pgs_id, expected_genome_build=authoritative_build)
+        if known["valid"]:
+            installed = known["manifest"]
+            previous = installed.get("source_choice")
+            # A local table can claim this ID. Compare downloaded contents
+            # unless the installed source is the same verified Catalog file.
+            if (isinstance(previous, dict) and installed.get("source") == source_url
+                    and previous.get("source_kind") == source_choice["source_kind"]
+                    and not score_source.catalog_table_issue(
+                        source_choice["source_kind"], rest_metadata.get("variants_number"),
+                        harmonized=installed["coordinate_basis"] == "harmonized_pair",
+                        count=installed["variant_count"], skipped=installed["skipped"],
+                    )):
+                return _already_imported(known_dir, requested_genome_build=requested_build)
 
     staging_dir: Path | None = None
     try:
@@ -127,6 +139,16 @@ def import_scoring_file(
         try:
             parsed = score_source.parse_scoring_file(cached_source)
             harmonized = parsed["harmonized"]
+            if issue := score_source.catalog_table_issue(
+                source_choice["source_kind"], rest_metadata.get("variants_number"),
+                harmonized=harmonized, count=parsed["variant_count"], skipped=parsed["skipped"],
+            ):
+                return {
+                    "status": "invalid_scoring_file", "reason": issue, "pgs_id": clean_pgs_id,
+                    "source_choice": source_choice, "genome_build": authoritative_build,
+                    "requested_genome_build": requested_build,
+                    "next_actions": [{"action": "provide_valid_pgs_scoring_file"}],
+                }
             source_choice["harmonized"] = harmonized
             field = validate_coordinate_build(
                 parsed["metadata"], harmonized=harmonized, genome_build=authoritative_build
@@ -346,6 +368,16 @@ def validate_score_cache(
         accounting.source_term_count(manifest_variant_count, manifest.get("skipped"), metadata)
     except ValueError as exc:
         return {"valid": False, "reason": "invalid_score_row_count", "manifest": manifest, "error": str(exc)}
+    choice = manifest.get("source_choice")
+    if isinstance(choice, dict) and str(choice.get("source_kind")).startswith("pgs_catalog_"):
+        if not isinstance(catalog, dict) or catalog.get("pgs_id") != manifest_pgs_id:
+            return {"valid": False, "reason": "catalog_score_id_mismatch", "manifest": manifest}
+        if issue := score_source.catalog_table_issue(
+            choice["source_kind"], catalog.get("variant_count"),
+            harmonized=manifest["coordinate_basis"] == "harmonized_pair",
+            count=manifest_variant_count, skipped=manifest["skipped"],
+        ):
+            return {"valid": False, "reason": issue, "manifest": manifest}
     db_path = variants_db_path(directory)
     if not db_path.exists():
         return {"valid": False, "reason": "missing_variants_db", "manifest": manifest}
