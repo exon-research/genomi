@@ -45,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "diploid_literal_alternates_with_score_allele_eligibility"
+GENOTYPE_MODEL = "passing_diploid_score_alleles"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -399,8 +399,8 @@ def _match_window(
         # Keep unusable literal rows. Silently dropping one can turn a
         # sibling ALT into reference copies in a split multi-allelic site.
         dosages = None
-        if len(fields) == 10 and fields[8].split(b":", 1)[0] == b"GT":
-            dosages = _alt_dosages(fields[9], sample_count, len(alts))
+        if len(fields) == 10 and fields[6] in (b"PASS", b"."):
+            dosages = _alt_dosages(fields[9], sample_count, len(alts), fmt=fields[8])
         if len(literal) != len(alts):
             # Decode the original GT indexes before dropping uncalled symbolic alleles.
             if dosages is not None:
@@ -460,12 +460,14 @@ def _effect_dosage(
     return ref, effect, by_alt[effect]
 
 
-def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.ndarray | None:
+def _alt_dosages(
+    genotype_text: bytes, sample_count: int, alt_count: int, *, fmt: bytes = b"GT",
+) -> np.ndarray | None:
     """Rows of per-sample dosage, one row per ALT allele; None when the row is not diploid GT for every sample."""
 
     import numpy as np
 
-    if alt_count == 1 and len(genotype_text) == 4 * sample_count - 1:
+    if fmt == b"GT" and alt_count == 1 and len(genotype_text) == 4 * sample_count - 1:
         raw = np.frombuffer(genotype_text, dtype=np.uint8)
         first, separators, second = raw[0::4], raw[1::4], raw[2::4]
         if (
@@ -475,6 +477,25 @@ def _alt_dosages(genotype_text: bytes, sample_count: int, alt_count: int) -> np.
             and np.all((second == 48) | (second == 49))
         ):
             return ((first == 49).astype(np.uint8) + (second == 49).astype(np.uint8)).reshape(1, sample_count)
+    if fmt != b"GT":
+        from ...active_genome_index.filtering import is_passing_call
+        from ...active_genome_index.sample_fields import format_keys, parse_sample, sample_metrics
+
+        try:
+            layout = fmt.decode("ascii")
+            keys = format_keys(layout)
+            if keys[0] != "GT":
+                return None
+            for sample in genotype_text.decode("ascii").split("\t"):
+                if "FT" in keys and not is_passing_call("PASS", parse_sample(layout, sample)):
+                    return None
+                gt, depth, quality = sample_metrics(layout, sample, allele_count=alt_count + 1)
+                if depth == 0 or (quality == 0 and gt and not gt.strip("0/|")):
+                    return None
+        except ValueError:
+            return None
+    elif b":" in genotype_text:
+        return None
     fields = genotype_text.split(b"\t")
     if len(fields) != sample_count:
         return None
