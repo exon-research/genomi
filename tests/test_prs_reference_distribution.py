@@ -322,6 +322,22 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertEqual(current["percentile"], baseline["percentile"])
         self.assertEqual(current["z_score"], baseline["z_score"])
 
+    def test_third_allele_removes_the_term_from_both_sides_of_the_comparison(self):
+        genotypes = ["0/0", "0/1", "1/1", "0/2", "1/2", "2/2"] * (len(self.world.samples) // 6)
+        self.world.replace_panel_sites({200: [("T,A", genotypes)]})
+        result = self._ready()["score_result"]
+        self.assertAlmostEqual(result["raw_weighted_score"], 2.45)
+        reference = result["reference_distribution"]
+        self.assertEqual(reference["status"], "completed")
+        self.assertEqual(reference["compared_variants"]["count"], 7)
+        self.assertAlmostEqual(reference["compared_variants"]["person_score"], 1.15)
+        # Position 200 has unit weight and the effect is REF.
+        scores = self.world.expected_reference_scores() - (2 - self.world.score_genotypes[1])
+        group_scores = scores[self.world.group_index == 0]
+        self.assertAlmostEqual(reference["nearest_reference_group"]["percentile"], _rank_percentile(1.15, group_scores))
+        strict = self._calculate(min_compared_variants=8)["score_result"]
+        self.assertEqual(strict["reference_distribution"]["status"], "insufficient_compared_variants")
+
     def test_score_is_placed_among_reference_samples_scored_on_the_same_variants(self) -> None:
         result = self._ready()
 

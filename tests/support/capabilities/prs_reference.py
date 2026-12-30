@@ -9,6 +9,7 @@ read from local files; no network is involved.
 
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 from unittest import mock
@@ -118,6 +119,22 @@ class ReferenceWorld:
             compressed = Path(pysam.tabix_index(str(plain), preset="vcf", force=True))
             paths[chrom] = compressed
         return paths
+
+    def replace_panel_sites(self, replacements: dict[int, list[tuple[str, list[str]]]]) -> None:
+        panel = self.directory / "panel.chr1.vcf"
+        with gzip.open(f"{panel}.gz", "rt") as handle:
+            lines = handle.read().splitlines()
+        with panel.open("w") as out:
+            for line in lines:
+                fields = line.split("\t")
+                if line.startswith("#") or int(fields[1]) not in replacements:
+                    out.write(line + "\n")
+                    continue
+                for alt, genotypes in replacements[int(fields[1])]:
+                    fields[4] = alt
+                    fields[9:] = genotypes
+                    out.write("\t".join(fields) + "\n")
+        pysam.tabix_index(str(panel), preset="vcf", force=True)
 
     def use_local_reference_panel(self):
         """Patch the panel source so genotype retrieval reads the local fixture files."""

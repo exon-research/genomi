@@ -166,7 +166,9 @@ depends on. Report these with the number, not after it:
 - Read `compared_variants` for the number of score terms compared, their
   fraction of all terms and their fraction of total absolute weight. The
   percentile describes that subset of the score. `min_compared_variants`
-  sets a separate minimum for comparison.
+  sets a separate minimum for comparison. If any panel sample carries an
+  allele outside a term's declared pair, the comparison omits that term
+  for everyone. The personal raw score still includes eligible personal calls.
 - `development_population_distance`: how far the person sits from the
   reference groups that stand for the score's development samples.
   `relative_distance` is in units of the typical distance of those groups' own

@@ -45,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "diploid_distinct_literal_alternates"
+GENOTYPE_MODEL = "diploid_literal_alternates_with_score_allele_eligibility"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -445,6 +445,10 @@ def _effect_dosage(
         if dosages is None or np.any(dosages == MISSING_DOSAGE) or ref in alts or len(set(alts)) != len(alts):
             return None
         for alt, counts in zip(alts, dosages, strict=True):
+            # Each retained term must be usable for every panel sample.
+            # A listed third allele matters only when someone carries it.
+            if other and alt not in {effect, other} and counts.any():
+                return None
             if alt in by_alt and not np.array_equal(by_alt[alt], counts):
                 return None
             by_alt[alt] = counts

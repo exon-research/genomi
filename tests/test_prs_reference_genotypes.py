@@ -106,27 +106,11 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         self.assertEqual(result["reference_genotypes"]["found_variant_count"], 3)
         self.assertEqual(set(self._cached_dosages()["dosages"]), {5, 6, 7})
 
-    def _replace_sites(self, replacements: dict[int, list[tuple[str, list[str]]]]) -> None:
-        panel = self.world.directory / "panel.chr1.vcf"
-        with gzip.open(f"{panel}.gz", "rt") as handle:
-            lines = handle.read().splitlines()
-        with panel.open("w") as out:
-            for line in lines:
-                fields = line.split("\t")
-                if line.startswith("#") or int(fields[1]) not in replacements:
-                    out.write(line + "\n")
-                    continue
-                for alt, genotypes in replacements[int(fields[1])]:
-                    fields[4] = alt
-                    fields[9:] = genotypes
-                    out.write("\t".join(fields) + "\n")
-        pysam.tabix_index(str(panel), preset="vcf", force=True)
-
     def test_reference_split_rows_must_agree_and_fit_two_copies(self) -> None:
         count = len(self.world.samples)
         heterozygotes = ["1|0"] * count
         conflict = ["1|1", *heterozygotes[1:]]
-        self._replace_sites({
+        self.world.replace_panel_sites({
             100: [("C", heterozygotes), ("C", conflict)],
             200: [("T", heterozygotes), ("A", ["1", *heterozygotes[1:]])],
             400: [("T", heterozygotes), ("T", heterozygotes)],
@@ -138,20 +122,32 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         np.testing.assert_array_equal(doses[3], np.ones(count))
 
     def test_reference_complement_counts_each_distinct_alternate_once(self) -> None:
-        first = ["1|0", "1|0", "0|0"] * (len(self.world.samples) // 3)
-        second = ["0|1", "0|0", "0|0"] * (len(self.world.samples) // 3)
-        self._replace_sites({200: [("T", first), ("A", second), ("T", first)]})
-        call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
-        doses = self._cached_dosages()["dosages"]
-        np.testing.assert_array_equal(doses[1], [0, 1, 2] * (len(self.world.samples) // 3))
+        first = panel_genotypes._alt_dosages(b"1|0\t1|0\t0|0", 3, 1)
+        second = panel_genotypes._alt_dosages(b"0|1\t0|0\t0|0", 3, 1)
+        rows = [("G", ["T"], first), ("G", ["A"], second), ("G", ["T"], first)]
+        request = panel_genotypes.VariantRequest(0, "1", 200, "G", None)
+        _, _, counts = panel_genotypes._effect_dosage(request, rows)
+        np.testing.assert_array_equal(counts, [0, 1, 2])
+        for effect, other in ("GT", "TG"):
+            paired = panel_genotypes.VariantRequest(0, "1", 200, effect, other)
+            self.assertIsNone(panel_genotypes._effect_dosage(paired, rows))
+
+    def test_panel_requires_every_genotype_to_fit_the_declared_pair(self):
+        for effect, other, expected in (("T", "C", [2, 1, 0]), ("C", "T", [0, 1, 2])):
+            request = panel_genotypes.VariantRequest(0, "3", 86128431, effect, other)
+            for gt in (b"0/2", b"1/2", b"2/2"):
+                calls = panel_genotypes._alt_dosages(b"0/0\t0/1\t1/1\t" + gt, 4, 2)
+                self.assertIsNone(panel_genotypes._effect_dosage(request, [("T", ["C", "A"], calls)]))
+                _, _, counts = panel_genotypes._effect_dosage(request, [("T", ["C", "A"], calls[:, :3])])
+                np.testing.assert_array_equal(counts, expected)
 
     def test_mixed_panel_alternates_preserve_literal_genotype_indexes(self) -> None:
         count = len(self.world.samples)
         first = ["1|1", "1|0", "0|0"] * (count // 3)
         second = ["2|2", "2|0", "0|0"] * (count // 3)
-        self._replace_sites({
+        self.world.replace_panel_sites({
             100: [("<NON_REF>,C", second)],
-            200: [("T", ["0|0"] * count), ("A,*", first)],
+            200: [("A", ["0|0"] * count), ("T,*", first)],
             300: [("G", first), ("<DUP>", ["1|0"] * count)],
             400: [("T", first), ("G,*", ["0|2", *first[1:]])],
             20000: [("A,<NON_REF>", ["2|1", *first[1:]])],
