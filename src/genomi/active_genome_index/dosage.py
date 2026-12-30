@@ -487,7 +487,7 @@ def _sequence_alleles(
     if not indices or (record_is_reference_block and any(indices)):
         return missing(variant, "unparseable_genotype", record=record)
     allele_bases = [ref if i == 0 else alts[i - 1] for i in indices]
-    if any(not allele or set(allele) - set("ACGT") for allele in allele_bases):
+    if any(not allele or allele.strip("ACGT") for allele in allele_bases):
         return missing(variant, "unresolved_called_allele", record=record)
     if record_is_reference_block:
         if issue := _block_issue(record):
@@ -502,9 +502,16 @@ def _called_dosage(
     if record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and allele_bases[0] in {effect, other}:
         # A literal ALT constrains the model at its anchor even for 0/0.
         # Only a reference-only block can supply an undeclared counterpart.
-        if (record["pos"] != int(variant["pos"])
-                or ("additional_call_records" not in record and alt_is_reference_only(record["alt"]))
-                or (effect in declared and (not other or other in declared))):
+        reference_only = record["pos"] != int(variant["pos"]) or (
+            "additional_call_records" not in record and alt_is_reference_only(record["alt"])
+        )
+        # An anchor base shared by both sides of an indel does not establish
+        # which sequence is REF. An explicit REF has already passed the span checks.
+        if reference_only and other and not variant.get("reference_allele") and (
+            len(effect) != len(other) or (effect + other).strip("ACGT")
+        ):
+            return missing(variant, "unresolved_reference_base", record=record)
+        if reference_only or (effect in declared and (not other or other in declared)):
             return matched(
                 variant,
                 effect_allele_dosage=float(len(allele_bases) if effect == allele_bases[0] else 0),

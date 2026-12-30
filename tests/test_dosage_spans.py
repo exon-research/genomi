@@ -242,3 +242,15 @@ def test_effect_only_model_requires_an_unambiguous_call(tmp_path, alt, gt, reaso
         assert (dose["status"], dose["reason"]) == ("missing", reason)
     else:
         assert dose["effect_allele_dosage"] == 1
+
+
+@pytest.mark.parametrize("alt", [".", "<NON_REF>", "<*>"])
+def test_block_anchor_cannot_choose_the_reference_length_for_an_indel(tmp_path, alt):
+    reader = reader_for(tmp_path, f"1 3 . A {alt} . PASS END=6 GT:DP:GQ 0/0:23:60")
+    short, long, snv, insertion, deletion = reader.dosage_for_variants([
+        term(3, "A", "AC"), term(3, "AC", "A"), term(3, "A", "C"),
+        term(3, "A", "AC", "A"), term(3, "A", "AC", "AC"),
+    ])
+    for dose in (short, long):
+        assert (dose["status"], dose["reason"]) == ("missing", "unresolved_reference_base")
+    assert [row["effect_allele_dosage"] for row in (snv, insertion, deletion)] == [2, 2, 0]
