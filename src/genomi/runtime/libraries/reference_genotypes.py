@@ -45,7 +45,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "passing_diploid_score_alleles"
+GENOTYPE_MODEL = "passing_diploid_score_alleles_at_one_locus"
 STATE_FOUND = "found"
 STATE_NOT_IN_PANEL = "not_in_panel"
 STATE_OUTSIDE_PANEL_SCOPE = "outside_panel_scope"
@@ -378,8 +378,8 @@ def _match_window(
 ) -> list[tuple[int, str, str | None, str | None, bytes | None]]:
     import numpy as np
 
-    wanted_positions = {int(request.pos) for request in requests if request.pos is not None}
-    records_by_pos: dict[int, list[tuple[str, list[str], np.ndarray | None]]] = {}
+    wanted = {(_bare_chrom(r.chrom), r.pos) for r in requests}
+    records: dict[tuple[str, int], list[tuple[str, list[str], np.ndarray | None]]] = {}
     for line in lines:
         if not line or line.startswith(b"#"):
             continue
@@ -390,7 +390,8 @@ def _match_window(
             pos = int(fields[1])
         except ValueError:
             continue
-        if pos not in wanted_positions:
+        locus = (_bare_chrom(fields[0].decode("ascii", errors="replace")), pos)
+        if locus not in wanted:
             continue
         alts = fields[4].decode("ascii", errors="replace").upper().split(",")
         literal = [i for i, alt in enumerate(alts) if re.fullmatch("[ACGTN]+", alt)]
@@ -409,10 +410,10 @@ def _match_window(
                 else:
                     dosages = dosages[literal]
             alts = [alts[i] for i in literal]
-        records_by_pos.setdefault(pos, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
+        records.setdefault(locus, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
     rows: list[tuple[int, str, str | None, str | None, bytes | None]] = []
     for request in requests:
-        resolved = _effect_dosage(request, records_by_pos.get(int(request.pos or 0), []))
+        resolved = _effect_dosage(request, records.get((_bare_chrom(request.chrom), request.pos), []))
         if resolved is None:
             rows.append((request.variant_index, STATE_NOT_IN_PANEL, None, None, None))
             continue
@@ -431,17 +432,15 @@ def _effect_dosage(
 
     effect = request.effect_allele.upper()
     other = (request.other_allele or "").upper()
-    references = {
-        ref for ref, alts, _ in records
-        if (effect in alts and (not other or other == ref)) or (ref == effect and (not other or other in alts))
-    }
-    if len(references) != 1:
+    if not records or effect == other:
         return None
-    ref = references.pop()
+    ref = records[0][0]
+    if not re.fullmatch("[ACGT]+", ref):
+        return None
     by_alt: dict[str, np.ndarray] = {}
     for record_ref, alts, dosages in records:
         if record_ref != ref:
-            continue
+            return None
         if dosages is None or np.any(dosages == MISSING_DOSAGE) or ref in alts or len(set(alts)) != len(alts):
             return None
         for alt, counts in zip(alts, dosages, strict=True):
@@ -452,8 +451,11 @@ def _effect_dosage(
             if alt in by_alt and not np.array_equal(by_alt[alt], counts):
                 return None
             by_alt[alt] = counts
+    if (effect != ref and effect not in by_alt) or (other and other != ref and other not in by_alt):
+        return None
     total = np.sum(list(by_alt.values()), axis=0, dtype=np.int64)
-    if np.any(total > 2):
+    # A pair of ALTs leaves no room for a REF copy in any sample.
+    if np.any(total > 2) or (other and ref not in {effect, other} and np.any(total != 2)):
         return None
     if effect == ref:
         return ref, other or min(by_alt), 2 - total

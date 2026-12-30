@@ -35,3 +35,19 @@ class PanelCallTests(unittest.TestCase):
         rows = [site("0/1"), site("0/0:LowQual", alt="G", fmt="GT:FT")]
         for order in (rows, rows[::-1]):
             self.assertEqual(match(*order, effect="A", other="C"), (panel.STATE_NOT_IN_PANEL, None))
+
+    def test_only_the_requested_locus_can_establish_a_panel_genotype(self):
+        unrelated = site("1/1", chrom="chr2")
+        self.assertEqual(match(unrelated), (panel.STATE_NOT_IN_PANEL, None))
+        self.assertEqual(match(unrelated, site("0/1", chrom="1")), (panel.STATE_FOUND, bytes([1])))
+        for ref in ("T", "AC"):
+            self.assertEqual(match(site("0/1"), site("1/1", ref=ref, alt="G")), (panel.STATE_NOT_IN_PANEL, None))
+
+    def test_two_alternate_score_alleles_require_two_eligible_copies(self):
+        pair = dict(effect="C", other="G", samples=3)
+        joint = site("1/1\t1/2\t2/2", alt="C,G")
+        split = [site("1/1\t0/1\t0/0"), site("0/0\t1/0\t1/1", alt="G")]
+        for rows in ([joint], split, split[::-1]):
+            self.assertEqual(match(*rows, **pair), (panel.STATE_FOUND, bytes([2, 1, 0])))
+        ref_carrier = site("1/1\t0/2\t2/2", alt="C,G")
+        self.assertEqual(match(ref_carrier, **pair), (panel.STATE_NOT_IN_PANEL, None))
