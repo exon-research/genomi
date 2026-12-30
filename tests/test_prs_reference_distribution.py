@@ -178,6 +178,23 @@ class DevelopmentPopulationDistanceTests(unittest.TestCase):
             [("variant_association_gwas", "EUR"), ("score_training", "AFR"), ("score_training", None)],
         )
 
+    def test_incomplete_counts_cannot_define_sample_weights(self):
+        for count in (None, 0, -1, "unknown", 1.25, float("nan"), float("inf"), True):
+            with self.subTest(count=count):
+                result = self._distance(self._manifest([
+                    {"ancestry_broad": "European", "sample_number": count},
+                    {"ancestry_broad": "East Asian"},
+                    {"ancestry_broad": "Oceanian", "sample_number": 1},
+                ]), (0, 0))
+                self.assertEqual(result["status"], "incomplete_development_sample_counts")
+                self.assertIsNone(result["development_samples"][0]["sample_number"])
+
+    def test_unlabelled_samples_remain_in_the_population_denominator(self):
+        result = self._distance(self._manifest([
+            {"ancestry_broad": "European", "sample_number": "50"}, {"sample_number": 150},
+        ]), (0, 0))
+        self.assertEqual(result["represented_development_sample_fraction"], 0.25)
+
     def test_missing_or_unrepresented_development_ancestry_is_stated(self) -> None:
         not_reported = self._distance({}, (0.0, 0.0))
         not_represented = self._distance(

@@ -368,21 +368,21 @@ def development_population_distance(
     """How far the person sits from the reference groups that stand for the score's development samples."""
 
     sample_sets = _development_sample_sets(score_manifest)
-    if not sample_sets:
+    if not any(row["ancestry_broad"] for row in sample_sets):
         return {"status": "development_ancestry_not_reported"}
+    if any(row["sample_number"] is None for row in sample_sets):
+        return {"status": "incomplete_development_sample_counts", "development_samples": sample_sets}
     labels = np.asarray(reference_labels)
     available = set(reference_labels)
-    weights: dict[str, float] = {}
+    weights: dict[str, int] = {}
     for sample_set in sample_sets:
         group = sample_set.get("reference_group")
         if group in available:
-            weights[group] = weights.get(group, 0.0) + float(sample_set.get("sample_number") or 0)
-    if weights and sum(weights.values()) <= 0:
-        weights = {group: 1.0 for group in weights}
+            weights[group] = weights.get(group, 0) + sample_set["sample_number"]
     total = sum(weights.values())
     if not weights or total <= 0:
         return {"status": "development_ancestry_not_represented_in_reference_panel", "development_samples": sample_sets}
-    all_samples = sum(float(sample_set.get("sample_number") or 0) for sample_set in sample_sets)
+    all_samples = sum(sample_set["sample_number"] for sample_set in sample_sets)
     shares = {group: weight / total for group, weight in sorted(weights.items())}
     centroids = {group: reference_coordinates[labels == group].mean(axis=0) for group in shares}
 
@@ -403,7 +403,7 @@ def development_population_distance(
         "metric": DISTANCE_METRIC,
         "development_samples": sample_sets,
         "development_reference_groups": [{"label": group, "sample_share": share} for group, share in shares.items()],
-        "represented_development_sample_fraction": (total / all_samples) if all_samples > 0 else None,
+        "represented_development_sample_fraction": total / all_samples,
         "distance": person_distance,
         "typical_distance_within_development_reference_groups": typical,
         "relative_distance": person_distance / scale,
@@ -425,16 +425,20 @@ def _development_sample_sets(score_manifest: JsonObject) -> list[JsonObject]:
         return []
     sample_sets: list[JsonObject] = []
     for stage, key in (("variant_association_gwas", "development"), ("score_training", "training")):
-        for sample_set in distribution.get(key) or []:
+        rows = distribution.get(key)
+        if not isinstance(rows, list):
+            continue
+        for sample_set in rows:
             if not isinstance(sample_set, dict):
                 continue
             ancestry = str(sample_set.get("ancestry_broad") or "").strip()
-            if not ancestry:
-                continue
+            count = sample_set.get("sample_number")
+            if isinstance(count, str) and count.isascii() and count.isdecimal() and len(count) <= 19:
+                count = int(count)
             entry: JsonObject = {
                 "stage": stage,
-                "ancestry_broad": ancestry,
-                "sample_number": sample_set.get("sample_number"),
+                "ancestry_broad": ancestry or None,
+                "sample_number": count if type(count) is int and count > 0 else None,
             }
             group = DEVELOPMENT_ANCESTRY_REFERENCE_GROUPS.get(ancestry.lower())
             if group:
