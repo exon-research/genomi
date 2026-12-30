@@ -336,6 +336,9 @@ def nearest_reference_group_position(
             "reference_sample_count": int(group_scores.shape[0]),
             "minimum_reference_sample_count": policy.MIN_GROUP_SAMPLES.value(),
         }
+    # The rounded mean of identical floats can differ from every entry.
+    if np.all(group_scores == group_scores[0]):
+        return None
     spread = float(np.std(group_scores))
     if spread <= 0:
         return None

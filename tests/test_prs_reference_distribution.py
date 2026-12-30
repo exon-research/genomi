@@ -234,6 +234,14 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         })
         self.assertEqual(result["status"], "completed")
 
+    def test_constant_nearest_group_does_not_supply_a_rank(self):
+        self.world.score_genotypes[0, :40] = 1
+        self.world.write_reference_panel_files()
+        self._replace_weights(lambda pos, _: 0.11 if pos == 100 else 0)
+        reference = self._ready()["score_result"]["reference_distribution"]
+        self.assertEqual(reference["status"], "completed")
+        self.assertIsNone(reference.get("nearest_reference_group"))
+
     def test_reference_ranks_are_independent_of_score_units(self):
         ordinary = self._ready()["score_result"]
         baseline = ordinary["reference_distribution"]
