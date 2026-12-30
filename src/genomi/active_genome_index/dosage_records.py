@@ -10,6 +10,7 @@ from ..coordinates import chromosome_aliases
 from .intervals import panel_span_join
 from .record_kinds import RECORD_KIND_REFERENCE_BLOCK, RECORD_KIND_VARIANT_CALL
 from .reference_quality import BlockPolicy, mark_reference_quality
+from .sample_fields import sample_metrics
 from .vcf import parse_sample
 
 JsonObject = dict[str, Any]
@@ -21,6 +22,7 @@ _RECORD_COLUMNS = (
 )
 _MINIMAL_COLUMNS = (
     _RECORD_COLUMNS + ", case when instr(r.format, 'FT') or (:blocks and r.genotype_quality = 0) "
+    "or (r.depth is null and instr(r.format, 'MIN_DP')) "
     "or (instr(r.genotype, '|') and instr(r.format, 'PS')) "
     "then r.sample end as filtered_sample"
 )
@@ -104,6 +106,10 @@ def _row_to_record_dict(row: sqlite3.Row, sequencing_blocks: BlockPolicy) -> Jso
         "offset": int(row["offset"]),
         "sample_index": int(row["sample_index"] or 0),
     }
+    if record["depth"] is None and "MIN_DP" in (record["sample"] or {}):
+        _, record["depth"], _ = sample_metrics(
+            row["format"], row["filtered_sample"], allele_count=1 + len(record["alts"]),
+        )
     if sequencing_blocks.applies(row["offset"]) and record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and record["genotype_quality"] == 0:
         mark_reference_quality(record)
     return record

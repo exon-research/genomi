@@ -254,3 +254,11 @@ def test_block_anchor_cannot_choose_the_reference_length_for_an_indel(tmp_path, 
     for dose in (short, long):
         assert (dose["status"], dose["reason"]) == ("missing", "unresolved_reference_base")
     assert [row["effect_allele_dosage"] for row in (snv, insertion, deletion)] == [2, 2, 0]
+
+
+@pytest.mark.parametrize("metrics", ["0:30:.", "0:30", "-1:30:0", ".:30:0"])
+def test_reference_minimum_preserves_known_zero_depth(tmp_path, metrics):
+    reader = reader_for(tmp_path, f"1 3 . A <NON_REF> . PASS END=7 GT:DP:GQ:MIN_DP 0/0:{metrics}")
+    for dose in reader.dosage_for_variants([term(3, "A", "C"), term(5, "G", "A", "A")]):
+        assert (dose["status"], dose["reason"]) == ("missing", "zero_depth_reference_block")
+        assert dose["record"]["depth"] == 0

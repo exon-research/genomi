@@ -26,6 +26,7 @@ class PanelCallTests(unittest.TestCase):
             site("0/1\t1/1", site_filter="LowQual"),
             site("0/1:PASS\t1/1:LowQual", fmt="GT:FT"),
             site("0/1:0\t1/1:15", fmt="GT:DP"),
+            site("0/0:0:.\t1/1:15:.", fmt="GT:DP:MIN_DP"),
             site("0/1:8\t0/0:0", fmt="GT:GQ"),
             site("0/1:8,7\t0/1:0,0", fmt="GT:AD"),
             site("0/1:0/0\t1/1:0/1", fmt="GT:GT"),

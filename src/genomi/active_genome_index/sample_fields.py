@@ -111,7 +111,11 @@ def sample_metrics(
     # GATK MIN_DP is the minimum at any position within a reference block.
     if genotype and not genotype.strip("0/|"):
         if "MIN_DP" in keys:
-            if depth is not None and minimum_depth is not None:
+            if depth == 0 or minimum_depth == 0:
+                # Neither an omitted nor a malformed companion metric can
+                # raise the minimum above a measured zero.
+                depth = 0
+            elif depth is not None and minimum_depth is not None:
                 depth = min(depth, minimum_depth)
             elif depth_field in (None, "."):
                 depth = minimum_depth
