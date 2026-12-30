@@ -18,6 +18,25 @@ from .score_builds import normalize_build
 JsonObject = dict[str, Any]
 _MODEL_FLAGS = {"is_haplotype", "is_diplotype", "is_interaction", "is_dominant", "is_recessive"}
 _DOSAGE_WEIGHTS = {"dosage_0_weight", "dosage_1_weight", "dosage_2_weight"}
+_RATIO = r"(?:or|hr|rr|odds ratio|hazard ratio|risk ratio|relative risk)"
+_RAW_RATIOS = re.compile(rf"{_RATIO}(?: {_RATIO})*")
+_NON_ADDITIVE = re.compile(r"\b(?:multiplicative|product|expected risk|non ?additive)\b")
+
+
+class UnsupportedScoreFormula(ValueError):
+    def __init__(self, weight_type: str):
+        self.details = {"reason": "unsupported_score_formula", "weight_type": weight_type}
+        super().__init__(f"Unsupported score formula for weight_type={weight_type!r}.")
+
+
+def validate_weight_type(value: object) -> None:
+    """Reject declared products and raw ratios. Log ratios are per-copy coefficients."""
+    if value is None:
+        return
+    weight_type = str(value).strip()
+    normalized = re.sub(r"[^a-z0-9]+", " ", weight_type.casefold()).strip()
+    if _NON_ADDITIVE.search(normalized) or _RAW_RATIOS.fullmatch(normalized):
+        raise UnsupportedScoreFormula(weight_type)
 
 
 # Only content digests and term counts are shared. Paths and term data are never cached here.
@@ -62,7 +81,7 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
             if len(set(names)) != len(names):
                 raise ValueError(f"Duplicate scoring file column on line {line_number}.")
             model_columns = {
-                i: name for i, name in enumerate(names) if name in _MODEL_FLAGS | _DOSAGE_WEIGHTS
+                i: name for i, name in enumerate(names) if name in _MODEL_FLAGS | _DOSAGE_WEIGHTS | {"weight_type"}
             }
             continue
         row_values = _split_line(line, delimiter)
@@ -75,6 +94,9 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
             skipped["malformed_row"] = skipped.get("malformed_row", 0) + 1
             continue
         for i, name in model_columns.items():
+            if name == "weight_type":
+                validate_weight_type(row_values[i])
+                continue
             value = row_values[i].strip().lower()
             if value in {"", ".", "na", "nr"} or (name in _MODEL_FLAGS and value in {"false", "0"}):
                 continue
@@ -176,6 +198,8 @@ def _parse_metadata_line(line: str, metadata: JsonObject) -> None:
     if key == "polygenic_score_(pgs)_id":
         key = "pgs_id"
     if key:
+        if key == "weight_type":
+            validate_weight_type(value)
         if key == "pgs_id" and key in metadata:
             if pgs_catalog.normalize_pgs_id(metadata[key]) != pgs_catalog.normalize_pgs_id(value):
                 raise ValueError("Conflicting scoring file declarations for pgs_id.")

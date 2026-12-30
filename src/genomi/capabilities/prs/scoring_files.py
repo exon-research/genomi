@@ -25,6 +25,19 @@ SOURCE_FILE_NAME = "scoring_file.txt.gz"
 USER_AGENT = "Genomi PRS scoring-file importer/0.1"
 
 
+def _unsupported_formula(
+    exc: score_source.UnsupportedScoreFormula, pgs_id: str | None, genome_build: str, requested_build: str,
+) -> JsonObject:
+    return {
+        "status": "invalid_scoring_file",
+        **exc.details,
+        "pgs_id": pgs_id,
+        "genome_build": genome_build,
+        "requested_genome_build": requested_build,
+        "next_actions": [{"action": "provide_additive_scoring_file"}],
+    }
+
+
 def import_scoring_file(
     *,
     pgs_id: str | None = None,
@@ -62,6 +75,9 @@ def import_scoring_file(
             }
         try:
             rest_metadata = pgs_catalog.fetch_rest_metadata(clean_pgs_id)
+            score_source.validate_weight_type(rest_metadata.get("weight_type"))
+        except score_source.UnsupportedScoreFormula as exc:
+            return _unsupported_formula(exc, clean_pgs_id, authoritative_build, requested_build)
         except pgs_catalog.SourceUnavailable as exc:
             return pgs_catalog.source_unavailable_result(exc)
         source_choice = pgs_catalog.scoring_file_source_from_metadata(rest_metadata, requested_build)
@@ -117,6 +133,8 @@ def import_scoring_file(
             )
             if field:
                 source_choice["build_evidence"] = field
+        except score_source.UnsupportedScoreFormula as exc:
+            return _unsupported_formula(exc, clean_pgs_id or inferred_id, authoritative_build, requested_build)
         except (OSError, ValueError, EOFError, zlib.error) as exc:
             return {
                 "status": "invalid_scoring_file",
@@ -299,9 +317,15 @@ def validate_score_cache(
     if not isinstance(metadata, dict):
         return {"valid": False, "reason": "invalid_scoring_file_metadata", "manifest": manifest}
     try:
+        score_source.validate_weight_type(metadata.get("weight_type"))
+        catalog = manifest.get("pgs_catalog_metadata")
+        if isinstance(catalog, dict):
+            score_source.validate_weight_type(catalog.get("weight_type"))
         validate_coordinate_build(
             metadata, harmonized=manifest.get("coordinate_basis") == "harmonized_pair", genome_build=manifest_build
         )
+    except score_source.UnsupportedScoreFormula as exc:
+        return {"valid": False, **exc.details, "manifest": manifest}
     except ValueError as exc:
         return {"valid": False, "reason": "coordinate_build_mismatch", "manifest": manifest, "error": str(exc)}
     expected_build = normalize_build(expected_genome_build) if expected_genome_build else ""
@@ -424,15 +448,16 @@ def list_imported_scores(root: str | Path | None = None) -> JsonObject:
     if base.exists():
         for manifest in sorted(base.glob("*/*/manifest.json")):
             validation = validate_score_cache(manifest.parent)
-            if validation["valid"]:
-                metadata = validation["manifest"]
-                issue = _input_problem(manifest.parent, metadata)
-                if issue:
-                    unavailable.append({
-                        "pgs_id": metadata["pgs_id"], "genome_build": metadata["genome_build"], "reason": issue,
-                    })
-                else:
-                    records.append(_cache_summary(manifest.parent, metadata))
+            if not validation["valid"] and validation["reason"] != "unsupported_score_formula":
+                continue
+            metadata = validation["manifest"]
+            issue = _input_problem(manifest.parent, metadata) if validation["valid"] else validation["reason"]
+            if issue:
+                unavailable.append({
+                    "pgs_id": metadata["pgs_id"], "genome_build": metadata["genome_build"], "reason": issue,
+                })
+            else:
+                records.append(_cache_summary(manifest.parent, metadata))
     return {
         "status": "completed",
         **({"unavailable_scores": unavailable} if unavailable else {}),

@@ -73,6 +73,12 @@ scoring file and its imported rows before reusing an installed score.
 file you intend to use. To replace the installed score, repeat the import
 with the intended source and `force=true`.
 
+The scorer sums per-copy contributions. A declared product, expected-risk
+normalization or raw ratio returns `invalid_scoring_file` with reason
+`unsupported_score_formula`. Log ratios and beta coefficients can be
+used directly. An unreported weight type leaves the additive assumption
+unverified.
+
 `scoring_file_sha256` identifies the original file after gzip decompression,
 including headers, skipped lines and supplementary columns. Match it to
 your file before using `source_row_number` to retrieve additional fields.
