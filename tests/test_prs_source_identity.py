@@ -244,6 +244,14 @@ class ScoreIdentityTests(PolygenicScoreTestBase):
         self.assertEqual(self._install()["status"], "invalid_scoring_file")
         self.assertEqual(call_operation("prs.list_imported_scores", {})["score_count"], 0)
 
+    def test_weight_tokens_and_column_alignment_are_unambiguous(self):
+        for value in ("1_2", "１２", "1e-400", "0.5\t1.5", '"0.5'):
+            self.source.write_bytes(self.original.replace(b"\t0.5\n", f"\t{value}\n".encode()))
+            with self.subTest(value=value):
+                self.assertEqual(self._install()["status"], "invalid_scoring_file")
+        self.source.write_bytes(self.original.replace(b"0.5", b"+5.E-1").replace(b"-0.25", b"-.25"))
+        self.assertEqual(self._install()["status"], "completed")
+
     def test_valid_repeated_positions_and_supplementary_fields_survive(self) -> None:
         self.source.write_text(
             "chr\tpos\teffect_allele\tother_allele\teffect_weight\tbeta\tOR\torientation\n"

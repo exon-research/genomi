@@ -24,6 +24,7 @@ _NON_ADDITIVE = re.compile(
     r"\b(?:multiplicative|product|expected risk|non ?additive|dominant|recessive|haplotype|diplotype|interaction)\b"
 )
 _MODEL_COLUMNS = _MODEL_FLAGS | _DOSAGE_WEIGHTS | {"weight_type", "inclusion_criteria"}
+_COEFFICIENT = re.compile(r"[+-]?([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
 
 
 class UnsupportedScoreFormula(ValueError):
@@ -86,6 +87,8 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
             model_columns = {i: name for i, name in enumerate(names) if name in _MODEL_COLUMNS}
             continue
         row_values = _split_line(line, delimiter)
+        if len(row_values) > len(header):
+            raise ValueError(f"Unexpected extra scoring fields on line {line_number}.")
         if row_values == header or (
             any(v.strip().lower() in {"effect_allele", "effect allele"} for v in row_values)
             and any(v.strip().lower() in {"effect_weight", "weight", "beta"} for v in row_values)
@@ -102,7 +105,7 @@ def _parse(path: str | Path, variants: list[JsonObject] | None) -> JsonObject:
             if value in {"", ".", "na", "nr"} or (name in _MODEL_FLAGS and value in {"false", "0"}):
                 continue
             raise ValueError(f"Unsupported non-additive score field {name} on line {line_number}")
-        row = dict(zip(names, row_values, strict=False))
+        row = dict(zip(names, row_values, strict=True))
         parsed = _variant_from_row(row, line_number=line_number)
         if parsed.get("status") != "usable":
             reason = str(parsed.get("reason") or "unusable")
@@ -181,7 +184,10 @@ def _iter_text_lines(path: str | Path):
 
 def _split_line(line: str, delimiter: str) -> list[str]:
     if delimiter == "\t":
-        return next(csv.reader([line], delimiter="\t"))
+        try:
+            return next(csv.reader([line], delimiter="\t", strict=True))
+        except csv.Error as exc:
+            raise ValueError("Malformed quoted scoring field.") from exc
     return line.split()
 
 
@@ -217,13 +223,15 @@ def _unambiguous(row: JsonObject, names: tuple[str, ...], line: int, *, numeric:
         value for key in names
         if (value := row.get(key, "").strip()).upper() not in {"", "NA", "NR", "."}
     ]
+    if numeric:
+        for value in values:
+            token = _COEFFICIENT.fullmatch(value)
+            if not token or (float(value) == 0 and token[1].strip("0.")):
+                raise ValueError(f"Invalid or underflowing {names[0]} on line {line}.")
     if len(values) > 1:
         equal = len(set(map(str.upper, values))) == 1
         if numeric and not equal:
-            try:
-                equal = len(set(map(float, values))) == 1
-            except ValueError:
-                pass
+            equal = len(set(map(float, values))) == 1
         if not equal:
             raise ValueError(f"Conflicting {names[0]} fields on line {line}.")
     return values[0] if values else ""
