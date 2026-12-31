@@ -163,6 +163,22 @@ def matches_facets(facets: Mapping[str, Sequence[str]] | None, filters: Mapping[
     return True
 
 
+def match_streams(
+    queries: list[RetrievalQuery], fetch: Callable[[str], list[tuple[str, float]]],
+) -> list[RankedStream]:
+    rankings: dict[str, list[tuple[str, float]]] = {}
+    streams = []
+    for query in queries:
+        expression = fts_query(query.text)
+        if not expression:
+            continue
+        if expression not in rankings:
+            rankings[expression] = fetch(expression)
+        if rows := rankings[expression]:
+            streams.append(RankedStream(query, rows))
+    return streams
+
+
 def _fts5_streams(
     documents: list[RetrievalDocument],
     queries: list[RetrievalQuery],
@@ -177,30 +193,27 @@ def _fts5_streams(
     columns = ", ".join(_quote_identifier(field) for field in fields)
     try:
         with connect_sqlite(":memory:", row_factory=False) as connection:
-            connection.execute(f"CREATE VIRTUAL TABLE docs USING fts5({columns}, tokenize='unicode61 remove_diacritics 2')")
+            connection.execute(
+                f"CREATE VIRTUAL TABLE docs USING fts5({columns}, content='', tokenize='unicode61 remove_diacritics 2')"
+            )
             placeholders = ", ".join("?" for _ in fields)
-            for rowid, doc in enumerate(documents, start=1):
-                connection.execute(
-                    f"INSERT INTO docs(rowid, {columns}) VALUES (?, {placeholders})",
-                    [rowid, *[str(doc.fields.get(field) or "") for field in fields]],
-                )
+            connection.executemany(
+                f"INSERT INTO docs(rowid, {columns}) VALUES (?, {placeholders})",
+                (
+                    [rowid, *[str(doc.fields.get(field) or "") for field in fields]]
+                    for rowid, doc in enumerate(documents, start=1)
+                ),
+            )
             rank_args = ", ".join(str(float(field_weights.get(field, 1.0))) for field in fields)
-            streams: list[RankedStream] = []
-            for query in queries:
-                expression = fts_query(query.text)
-                if not expression:
-                    continue
+
+            def fetch(expression: str) -> list[tuple[str, float]]:
                 rows = connection.execute(
                     f"SELECT rowid, bm25(docs, {rank_args}) AS rank FROM docs WHERE docs MATCH ? ORDER BY rank, rowid",
                     (expression,),
                 )
-                ranked = [
-                    (documents[rowid - 1].doc_id, -raw_score)
-                    for rowid, raw_score in rows
-                ]
-                if ranked:
-                    streams.append(RankedStream(query, ranked))
-            return streams
+                return [(documents[rowid - 1].doc_id, -raw_score) for rowid, raw_score in rows]
+
+            return match_streams(queries, fetch)
     except sqlite3.Error:
         return None
 

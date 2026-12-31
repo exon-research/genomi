@@ -135,28 +135,23 @@ class IndexSnapshot:
             where retrieval_fts match ? and d.doc_id <> ''
         """
         statement = f"select d.doc_id, -bm25(retrieval_fts{args}) as score {matches} order by score desc, d.rowid"
+        size = -1
+        if len(queries) == 1 and allowed is None and page_size < self.document_count:
+            # A single stream preserves rank order unless scores tie at the page boundary.
+            denominator = RANK_CONSTANT.value() + page_size
+            weight = float(queries[0].weight)
+            if weight * (1.0 / denominator) > weight * (1.0 / (denominator + 1)):
+                size = page_size
+
+        def fetch(expression: str) -> list[tuple[str, float]]:
+            rows = self.connection.execute(statement + " limit ?", (expression, size))
+            return rows.fetchall() if allowed is None else [row for row in rows if row[0] in allowed]
+
+        streams = hybrid.match_streams(queries, fetch)
         total = None
-        rankings: dict[str, list[tuple[str, float]]] = {}
-        streams: list[hybrid.RankedStream] = []
-        for query in queries:
-            expression = hybrid.fts_query(query.text)
-            if not expression:
-                continue
-            if expression not in rankings:
-                size = -1
-                if len(queries) == 1 and allowed is None and page_size < self.document_count:
-                    # A single stream preserves rank order unless scores tie at the page boundary.
-                    denominator = RANK_CONSTANT.value() + page_size
-                    weight = float(query.weight)
-                    if weight * (1.0 / denominator) > weight * (1.0 / (denominator + 1)):
-                        size = page_size
-                rows = self.connection.execute(statement + " limit ?", (expression, size))
-                rankings[expression] = rows.fetchall() if allowed is None else [row for row in rows if row[0] in allowed]
-                if size == len(rankings[expression]):
-                    total = self.connection.execute("select count(*) " + matches, (expression,)).fetchone()[0]
-            ranked = rankings[expression]
-            if ranked:
-                streams.append(hybrid.RankedStream(query, ranked))
+        if streams and size == len(streams[0].rows):
+            expression = hybrid.fts_query(queries[0].text)
+            total = self.connection.execute("select count(*) " + matches, (expression,)).fetchone()[0]
         return streams, total
 
     def _payloads(self, ids: list[str]) -> dict[str, JsonObject]:
