@@ -279,31 +279,32 @@ def _search_score_rows(
     semantic: retrieval_semantic.SemanticContext | None = None,
     index_path: Path | None = None,
 ) -> JsonObject:
-    documents = [_retrieval_document_from_row(row) for row in rows]
     semantic = semantic or retrieval_semantic.parse_semantic_context(None)
     retrieval_queries, query_model = _prs_retrieval_queries(query=query, trait=trait, semantic=semantic)
     required_facets: dict[str, Sequence[str]] = {}
     normalized_efo = _normalize_trait_id(str(efo_id or ""))
     if normalized_efo:
         required_facets["efo_id"] = [normalized_efo]
+    page_size = max(1, int(limit or DEFAULT_LIMIT))
+    hit_limit = len(rows) if query_model["host_terms"] else page_size
     if index_path is not None and index_path.exists():
         search_result = retrieval_index.search_index(
             index_path,
             queries=retrieval_queries,
             field_weights=PRS_FIELD_WEIGHTS,
             required_facets=required_facets,
-            limit=max(1, int(limit or DEFAULT_LIMIT)),
+            limit=hit_limit,
         )
     else:
         search_result = retrieval_hybrid.search(
-            documents=documents,
+            documents=[_retrieval_document_from_row(row) for row in rows],
             queries=retrieval_queries,
             field_weights=PRS_FIELD_WEIGHTS,
             required_facets=required_facets,
-            limit=max(1, int(limit or DEFAULT_LIMIT)),
+            limit=hit_limit,
         )
     selected: list[JsonObject] = []
-    for hit in search_result["hits"]:
+    for hit in search_result["hits"][:page_size]:
         summary = _score_summary_from_csv(hit.payload)
         summary["retrieval"] = {
             "score": hit.score,

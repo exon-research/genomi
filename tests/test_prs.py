@@ -146,6 +146,29 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertTrue(all(item["status"] == "hit" for item in semantic_context["term_matches"]))
         self.assertTrue(all(item["status"] in {"miss", "ignored_for_exact_identifier"} for item in semantic_context["term_misses"]))
 
+    def test_search_page_size_does_not_hide_index_matches_or_expansion_evidence(self) -> None:
+        rows = [
+            self._pgs_metadata_row(
+                pgs_id=f"PGS{900000 + index}",
+                reported_trait=label, mapped_trait_labels=label, mapped_trait_ids="EFO_0004611",
+            )
+            for index, label in enumerate(["cholesterol"] * 51 + ["lipids"])
+        ]
+        with mock.patch.object(prs_pgs_catalog, "_fetch_score_metadata_rows", return_value=rows):
+            result = call_operation("prs.search_scores", {
+                "query": "cholesterol", "limit": 1,
+                "semantic_context": {"raw_query": "cholesterol", "host_expansions": ["lipids"]},
+            })
+        with self.subTest("catalog"):
+            self.assertEqual(result["summary"], {"matched_count": 52, "returned_count": 1})
+        with self.subTest("evidence"):
+            matches = result["semantic_context"]["term_matches"]
+            self.assertEqual([(row["text"], row["matched_record_ids"]) for row in matches], [("lipids", ["PGS900051"])])
+        with self.subTest("index"):
+            listed = call_operation("genomi.search_indexes", {"source": "pgs_scores", "query": "cholesterol", "limit": 1})
+            index = listed["search_results"][0]
+            self.assertEqual((index["retrieval"]["matched_count"], len(index["hits"])), (51, 1))
+
     def test_search_scores_filters_by_efo_trait_id(self) -> None:
         rows = [
             self._pgs_metadata_row(

@@ -110,12 +110,11 @@ def search(
             },
         }
 
-    fts_result = _fts5_streams(docs, query_list, field_weights, limit=max(limit * 4, 50))
+    fts_result = _fts5_streams(docs, query_list, field_weights)
     streams = fts_result["streams"] if fts_result["available"] else _python_bm25_streams(
         docs,
         query_list,
         field_weights,
-        limit=max(limit * 4, 50),
     )
     matched_ids = {
         str(item.get("doc_id") or "")
@@ -171,8 +170,6 @@ def _fts5_streams(
     documents: list[RetrievalDocument],
     queries: list[RetrievalQuery],
     field_weights: Mapping[str, float],
-    *,
-    limit: int,
 ) -> dict[str, Any]:
     if not documents:
         return {"available": True, "streams": []}
@@ -198,9 +195,9 @@ def _fts5_streams(
                 if not fts_query:
                     continue
                 rows = connection.execute(
-                    f"SELECT rowid, bm25(docs, {rank_args}) AS rank FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
-                    (fts_query, limit),
-                ).fetchall()
+                    f"SELECT rowid, bm25(docs, {rank_args}) AS rank FROM docs WHERE docs MATCH ? ORDER BY rank, rowid",
+                    (fts_query,),
+                )
                 ranked = [
                     {"doc_id": documents[int(row[0]) - 1].doc_id, "rank": index + 1, "raw_score": -float(row[1])}
                     for index, row in enumerate(rows)
@@ -218,8 +215,6 @@ def _python_bm25_streams(
     documents: list[RetrievalDocument],
     queries: list[RetrievalQuery],
     field_weights: Mapping[str, float],
-    *,
-    limit: int,
 ) -> list[JsonObject]:
     indexed: dict[str, dict[str, float]] = {}
     doc_lengths: dict[str, float] = {}
@@ -259,10 +254,10 @@ def _python_bm25_streams(
             if score > 0:
                 ranked.append({"doc_id": doc.doc_id, "raw_score": score})
         ranked.sort(key=lambda item: (-float(item["raw_score"]), str(item["doc_id"])))
-        for index, item in enumerate(ranked[:limit]):
+        for index, item in enumerate(ranked):
             item["rank"] = index + 1
         if ranked:
-            streams.append({"stream": query.stream, "weight": query.weight, "ranked": ranked[:limit]})
+            streams.append({"stream": query.stream, "weight": query.weight, "ranked": ranked})
     return streams
 
 

@@ -131,7 +131,7 @@ def search_index(
         )
 
     try:
-        streams = _fts5_streams(db_path, query_list, weights, filtered, limit=max(limit * 4, 50))
+        streams = _fts5_streams(db_path, query_list, weights, filtered)
         fts5_available = True
     except sqlite3.Error:
         streams = []
@@ -258,8 +258,6 @@ def _fts5_streams(
     queries: list[hybrid.RetrievalQuery],
     field_weights: Mapping[str, float],
     documents: list[hybrid.RetrievalDocument],
-    *,
-    limit: int,
 ) -> list[JsonObject]:
     if not documents:
         return []
@@ -280,14 +278,14 @@ def _fts5_streams(
                 continue
             if rank_args:
                 rows = connection.execute(
-                    f"select rowid, bm25(retrieval_fts, {rank_args}) as rank from retrieval_fts where retrieval_fts match ? order by rank limit ?",
-                    (fts_query, limit),
-                ).fetchall()
+                    f"select rowid, bm25(retrieval_fts, {rank_args}) as rank from retrieval_fts where retrieval_fts match ? order by rank, rowid",
+                    (fts_query,),
+                )
             else:
                 rows = connection.execute(
-                    "select rowid, bm25(retrieval_fts) as rank from retrieval_fts where retrieval_fts match ? order by rank limit ?",
-                    (fts_query, limit),
-                ).fetchall()
+                    "select rowid, bm25(retrieval_fts) as rank from retrieval_fts where retrieval_fts match ? order by rank, rowid",
+                    (fts_query,),
+                )
             ranked = []
             for row in rows:
                 doc_id = doc_id_by_rowid.get(int(row["rowid"]))
