@@ -140,6 +140,16 @@ class _TableStreams:
             self._active.clear()
 
 
+def _jsonl_count(stream: io.BufferedReader) -> int:
+    """Count records in blocks, including a final line without a newline."""
+    count = 0
+    partial = False
+    while chunk := stream.read(_BLOCK_SIZE):
+        count += chunk.count(b"\n")
+        partial = not chunk.endswith(b"\n")
+    return count + int(partial)
+
+
 class EvidenceTable:
     """Re-iterable within a GenomeTables context. Each row is an evidence dictionary.
 
@@ -171,7 +181,7 @@ class EvidenceTable:
                     except ValueError as error:
                         raise TableError("Invalid or incomplete score review.", result) from error
                 else:
-                    self._count = sum(chunk.count(b"\n") for chunk in iter(lambda: checked.read(_BLOCK_SIZE), b""))
+                    self._count = _jsonl_count(checked)
             if self._count != receipt.get("row_count") or _fingerprint(os.fstat(stream.fileno())) != self._identity:
                 raise TableError("Evidence changed or the row count disagrees with its receipt.", result)
 
@@ -191,8 +201,14 @@ class EvidenceTable:
                 if self._score:
                     yield from review_file.read(checked, self._framed)
                 else:
-                    for line in checked:
-                        yield json.loads(line)
+                    for number, line in enumerate(checked, 1):
+                        try:
+                            row = json.loads(line)
+                        except ValueError as error:
+                            raise TableError(f"Invalid JSON on evidence row {number}.", self.result) from error
+                        if not isinstance(row, dict):
+                            raise TableError(f"Expected an object on evidence row {number}.", self.result)
+                        yield row
 
 
 def _cell(value: Any) -> str:

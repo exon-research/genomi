@@ -17,6 +17,7 @@ class TableHostTests(unittest.TestCase):
         self.workspace = Path(tmp.name)
         self.snapshot = "one"
         self.receipt = {}
+        self.data = json.dumps({"records": []}).encode() + b"\n"
         self.client = GenomeTables(self.host, workspace=self.workspace)
 
     def host(self, name, params):
@@ -26,7 +27,7 @@ class TableHostTests(unittest.TestCase):
         self.assertTrue(self.file.is_relative_to(self.workspace))
         self.assertEqual(self.file.parent.stat().st_mode & 0o777, 0o700)
         self.input = Path(params["sites"]).read_text()
-        data = json.dumps({"records": []}).encode() + b"\n"
+        data = self.data
         self.file.write_bytes(data)
         return {"agi_snapshot_id": self.snapshot, "joined_sites_export": {
             "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
@@ -53,6 +54,29 @@ class TableHostTests(unittest.TestCase):
         self.assertEqual(list(self.workspace.iterdir()), [])
         with self.assertRaisesRegex(RuntimeError, "original GenomeTables block"):
             list(first)
+
+    def test_jsonl_final_row_counts_with_or_without_a_trailing_newline(self):
+        with self.client:
+            for ending in (b"", b"\n"):
+                with self.subTest(ending=ending):
+                    self.data = b'{"id":1}\n{"id":2}' + ending
+                    self.receipt = {"row_count": 2}
+                    table = self.read()
+                    self.assertEqual(len(table), 2)
+                    self.assertEqual(list(table), [{"id": 1}, {"id": 2}])
+            self.data = b'{"id":1}\n{"id":2}'
+            self.receipt = {"row_count": 1}
+            with self.assertRaises(TableError):
+                self.read()
+
+    def test_jsonl_only_yields_evidence_objects(self):
+        with self.client:
+            for data in (b"null\n", b"[]\n", b"{broken}\n"):
+                with self.subTest(data=data):
+                    self.data = data
+                    with self.assertRaises(TableError) as caught:
+                        list(self.read())
+                    self.assertEqual(caught.exception.result["agi_snapshot_id"], self.snapshot)
 
     def test_jsonl_edit_cannot_reach_a_reader_even_with_unchanged_stat(self):
         path = self.workspace / "export"
