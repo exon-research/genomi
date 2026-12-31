@@ -150,3 +150,45 @@ def test_dense_and_sparse_panels_agree_with_duplicates_and_aliases(tmp_path):
             r for i in range(0, len(values), 100) for r in fn(values[i : i + 100])
         ]
         assert dense == sparse
+
+
+def test_variant_pages_keep_spanning_calls_once_and_skip_gaps(tmp_path):
+    reader = build(
+        tmp_path,
+        "chr1 5 rs5 A <DEL> . PASS END=80 GT:DP 0/1:20",
+        "chr1 10 rs10 A G . PASS . GT:DP:FT 0/1:3:LowDP",
+        "chr1 10 rs10 A G . PASS . GT:DP:FT 0/1:31:PASS",
+        "chr1 10 rs10 A G . PASS . GT:DP:FT 0/1:32:PASS",
+        "chr1 22 rs22 A G . PASS . GT:DP 0/1:22",
+        "chr1 30 rs30 A G . PASS . GT:DP 0/1:30",
+        "chr1 45 rs45 A G . PASS . GT:DP 0/1:45",
+        "chr1 70 rs70 A G . PASS . GT:DP 0/1:70",
+        "chr2 12 rs12 A G . PASS . GT:DP 0/1:12",
+    )
+    intervals = [
+        ("1", 60, 70), ("chr1", 18, 30), ("2", 12, 12),
+        ("1", 10, 20), ("chr1", 11, 12), ("chr1", 60, 70),
+    ]
+    pages = [reader.query_interval_variants(intervals, skip=skip, limit=2) for skip in (0, 2, 4, 6)]
+    assert [[(r["id"], r["depth"]) for r in page] for page in pages] == [
+        [("rs5", 20), ("rs10", 31)], [("rs22", 22), ("rs30", 30)],
+        [("rs70", 70), ("rs12", 12)], [],
+    ]
+
+
+def test_anchor_and_region_limits_preserve_target_order_and_spans(tmp_path):
+    reader = build(
+        tmp_path,
+        "chr1 3 rs3 A <DEL> . PASS END=20 GT 0/1",
+        "chr1 8 rs8 A <DEL> . PASS END=23 GT 0/1",
+        "chr1 10 rs10;rs11 A G . PASS . GT 0/1",
+        "chr1 10 rs10 A C . PASS . GT 1/1",
+    )
+    sites = [("1", 10), "rs11", ("chr1", 22), "rs8", "RS10"]
+    assert [[row["alt"] for row in group] for group in reader.query_anchors(sites, limit=1)] == [
+        ["G"], ["G"], [], ["<DEL>"], ["G"],
+    ]
+    windows = [("1", 10, 10), ("chr1", 10, 11), ("1", 22, 22), ("1", 10, 10)]
+    assert [[row["pos"] for row in group] for group in reader.query_regions(windows, limit=2)] == [
+        [10, 10], [3, 8], [8], [10, 10],
+    ]

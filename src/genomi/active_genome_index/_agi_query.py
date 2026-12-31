@@ -54,7 +54,8 @@ def read_anchors(
     if limit < 1:
         return [[] for _ in targets]
     suffix = f" and {passing_call_sql(connection)}" if pass_only else ""
-    suffix += " order by chrom_sort, pos, offset, sample_index limit ?"
+    # Unary + keeps SQLite from replanning the batch on each LIMIT binding.
+    suffix += " order by chrom_sort, pos, offset, sample_index limit +?"
     spellings = {key: _id_spellings(key) for key in targets if isinstance(key, str)}
     identifiers = {label: [label] for labels in spellings.values() for label in labels}
     if identifiers:
@@ -95,11 +96,18 @@ def read_interval_variants(
         return []
     if skip < 0:
         raise ValueError("Expected a nonnegative skip count")
-    targets = [
+    # Only the union matters for a page. Scan shared anchors once per spelling.
+    targets: list[tuple[str, int, int]] = []
+    for alias, lo, hi in sorted(
         (alias, start, end)
         for chrom, start, end in intervals
         for alias in chromosome_aliases(chrom)
-    ]
+    ):
+        if targets and targets[-1][0] == alias and lo <= targets[-1][2] and lo <= hi:
+            _, start, end = targets[-1]
+            targets[-1] = (alias, start, max(end, hi))
+        else:
+            targets.append((alias, lo, hi))
     marks = ",".join("(?, ?, ?)" for _ in targets)
     args = [value for target in targets for value in target]
     # Scan only the covering chromosome index for overlaps, including calls
@@ -207,6 +215,7 @@ def read_region(
     # Earlier spans and anchors within the interval are disjoint. A point
     # read prioritizes the anchor, then the nearest covering spans, before
     # restoring genomic order. A range pages in genomic order throughout.
+    # As in read_anchors, keep the changing LIMIT out of SQLite's plan.
     order = "pos desc" if start == end else "chrom_sort, pos"
     sql = f"""
         with hits as (
@@ -216,7 +225,7 @@ def read_region(
             select r.* from records r indexed by records_span_idx
             where {where} and {covering_sql(":lo")}
         )
-        select * from hits order by {order}, offset, sample_index limit :limit
+        select * from hits order by {order}, offset, sample_index limit +:limit
     """
     rows = connection.execute(sql, dict(aliases, lo=start, hi=end, limit=limit, sample_index=sample_index))
     decode = InfoReader(connection)
