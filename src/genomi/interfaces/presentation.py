@@ -275,14 +275,6 @@ def _present_generic(operation: str, result: JsonObject) -> JsonObject:
         ordered["headline"] = headline
     if envelope:
         ordered["evidence_envelope"] = envelope
-    if operation == "clinvar.query_matches":
-        # Inside this exact VCF projection DB, RAW and *_DB are literal INFO
-        # IDs. Keep the same keys as the export, still redacting path values.
-        for row, shown in zip(projected.get("match_records", ()), body.get("match_records", ()), strict=True):
-            shown["clinvar"]["info"] = {
-                tag: _compact_scalar_value(value) for tag, value in row["clinvar"]["info"].items()
-                if isinstance(value, (str, bool))
-            }
     if operation == "rare_variants.screen_secondary_findings" and "sensitivity" in projected:
         # Each profile owns a bounded gene table, even when nested below a comparison.
         profiles = projected["sensitivity"]["profiles"]
@@ -914,6 +906,12 @@ def _leading_phase_call(key: object, value: object) -> bool:
     return False
 
 
+def _vcf_field(value: str | bool) -> object:
+    if isinstance(value, str) and "," in value and "/" in value:
+        return ",".join(str(_compact_scalar_value(part)) for part in value.split(","))
+    return _compact_scalar_value(value)
+
+
 def _compact_generic_value(value: object, *, depth: int = 0) -> object:
     # A record's nested objects are part of the record and are delivered with it,
     # however deep the operation placed them.
@@ -929,11 +927,16 @@ def _compact_generic_value(value: object, *, depth: int = 0) -> object:
                     and "genotype" in value and all(isinstance(v, (int, str)) for v in item)):
                 compact[str(key)] = [_compact_scalar_value(v) for v in item]
                 continue
+            if key == "info" and isinstance(item, dict) and ("record_kind" in value or "clinvar_id" in value):
+                compact[key] = {
+                    tag: _vcf_field(val) for tag, val in item.items() if isinstance(val, (str, bool))
+                }
+                continue
             if key == "sample" and isinstance(item, dict) and isinstance(value.get("format"), list):
                 # FORMAT identifiers such as DB or RAW denote sample fields.
                 # Keep their values while applying the normal path redaction.
                 compact[key] = {
-                    tag: val if _leading_phase_call(tag, val) else _compact_scalar_value(val)
+                    tag: val if _leading_phase_call(tag, val) else _vcf_field(val)
                     for tag, val in item.items() if tag in value["format"] and isinstance(val, str)
                 }
                 continue

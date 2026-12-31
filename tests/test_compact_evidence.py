@@ -9,6 +9,7 @@ from genomi.runtime import background_jobs, context
 from tests.support.personal_research import write_case
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+from tests.test_multi_intake import vcf
 
 
 def _unpack(value):
@@ -30,13 +31,31 @@ class CompactEvidenceTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         write_case(source, self.genomi_home)
         self.tool("genomi.parse_source", source=str(source), genome_build="GRCh37")
 
-    def _compact(self, name, timeout="30"):
+    def _compact(self, name, timeout="30", **params):
         with patch.dict(
             os.environ,
             GENOMI_MCP_BACKGROUND="1",
             GENOMI_MCP_BACKGROUND_TIMEOUT_SECONDS=timeout,
         ):
-            return self.tool("genomi.invoke", tool=name, params={}, view="compact")
+            return self.tool("genomi.invoke", tool=name, params=params, view="compact")
+
+    def test_variant_info_ids_survive_compact_rows_and_replay(self):
+        source = vcf(
+            self.genomi_home / "annotated.vcf",
+            *(f"1 {i} rs{i} A G . PASS DB;RAW={i},/tmp/annotation;NOTE_DB=~/local,.,A,,B GT:NOTE 0/1:x,/tmp/note"
+              for i in range(100, 105)),
+        )
+        self.tool("genomi.parse_source", source=source["path"], genome_build="GRCh38", auto_reference_fasta=False)
+        result = self._compact("variant.resolve", region="1:100-104")
+        trace = result.pop("full_trace")
+        full = self.tool(trace["operation"], **trace["params"])["operation_result"]
+        self.assertEqual(_unpack(result), dict(full, dispatched_tool="variant.resolve"))
+        self.assertEqual(full["sample_context"]["matches"][0]["sample"]["NOTE"], "x,[omitted_local_path]")
+        self.assertEqual(
+            [row["info"] for row in full["sample_context"]["matches"]],
+            [{"DB": True, "RAW": f"{i},[omitted_local_path]", "NOTE_DB": "[omitted_local_path],.,A,,B"}
+             for i in range(100, 105)],
+        )
 
     def test_all_candidate_groups_round_trip_and_replay_requires_approval(self):
         scan = self._compact("clinvar.scan_candidates")
