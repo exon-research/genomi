@@ -34,6 +34,18 @@ def genome(tmp_path_factory):
 
 
 @pytest.mark.parametrize("params", [
+    {"chrom": "1", "pos": 2**63},
+    {"region": f"1:100-{2**63}"},
+    {"query": f"rs100 1:{2**63}:A:G"},
+    {"query": f"1:100-{2**63}"},
+])
+def test_out_of_range_coordinates_are_refused_before_lookup(genome, params):
+    with pytest.raises(OperationError) as refusal:
+        resolve(**params)
+    assert refusal.value.code == "out_of_scope_for_input"
+
+
+@pytest.mark.parametrize("params", [
     {"chrom": "1", "pos": 100, "alt": "T"},
     {"chrom": "1", "pos": 100, "ref": "A"},
     {"chrom": "1", "pos": 100, "ref": "A", "alt": "<DEL"},

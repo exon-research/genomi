@@ -84,11 +84,11 @@ def _resolve_targets(
     if rsid is not None:
         targets.append({"target_type": "rsid", "rsid": _normalize_rsid(rsid), "resolution_status": "identifier"})
 
-    parsed_pos = _int_or_none(pos)
     cleaned_chrom = _clean_chrom(chrom) if chrom else None
     if any(value is not None for value in (chrom, pos, ref, alt)):
-        if not cleaned_chrom or parsed_pos is None or parsed_pos < 1:
+        if not cleaned_chrom or pos is None:
             raise UnsupportedSelector("Supply the chromosome and a positive position together.")
+        parsed_pos = _position(pos)
         if ref is not None or alt is not None:
             if not ref or not alt:
                 raise UnsupportedSelector("Supply both REF and ALT to select an allele.")
@@ -107,7 +107,7 @@ def _resolve_targets(
                 raise UnsupportedSelector("Supply a complete region with ordered coordinates.") from exc
             warnings.append("invalid_region_input:target_not_resolved")
         else:
-            targets.append(_region_target(_clean_chrom(reg_chrom), start, end, genome_build, source="parameters"))
+            targets.append(_region_target(_clean_chrom(reg_chrom), start, _position(end), genome_build, source="parameters"))
 
     if query:
         for match in _RSID_TOKEN.finditer(query):
@@ -143,9 +143,7 @@ def _coordinate_targets(query: str, genome_build: str) -> list[JsonObject]:
         if not locus:
             raise UnsupportedSelector("Supply a complete chromosome and position.")
         chrom = _clean_chrom(locus["chrom"])
-        position = int(locus["pos"].replace(",", ""))
-        if position < 1:
-            raise UnsupportedSelector("Use a positive position.")
+        position = _position(locus["pos"])
         exact = EXACT_COLON_RE.match(query, locus.start()) or EXACT_ARROW_RE.match(query, locus.start())
         interval = REGION_RE.match(query, locus.start())
         cursor = (exact or interval or locus).end()
@@ -154,7 +152,7 @@ def _coordinate_targets(query: str, genome_build: str) -> list[JsonObject]:
             targets.extend(_allele_targets(chrom, position, exact["ref"], exact["alt"], genome_build, source="query_text"))
             continue
         if interval:
-            end = int(interval["end"].replace(",", ""))
+            end = _position(interval["end"])
             if end < position:
                 raise UnsupportedSelector("The region end must be at or after its start.")
             targets.append(_region_target(chrom, position, end, genome_build, source="query_text"))
@@ -325,6 +323,13 @@ def _chrom_aliases(chrom: str) -> list[str]:
 
 def _clean_allele(value: Any) -> str:
     return normalize_allele(str(value).strip())
+
+
+def _position(value: str | int) -> int:
+    position = _int_or_none(value)
+    if position is None or not 1 <= position < 2**63:
+        raise UnsupportedSelector("Supply a positive position within the signed 64-bit range.")
+    return position
 
 
 def _int_or_none(value: Any) -> int | None:
