@@ -1,0 +1,121 @@
+import sqlite3
+from contextlib import closing
+from unittest.mock import patch
+
+import pytest
+
+from genomi.retrieval import hybrid, index
+from genomi.retrieval.hybrid import RetrievalDocument, RetrievalHit, RetrievalQuery
+
+
+def build_index(tmp_path, documents):
+    path = tmp_path / "catalog.sqlite"
+    index.refresh_index(path, source="catalog", scope="public", documents=documents, field_weights={"title": 1})
+    return path
+
+
+def search_catalog(tmp_path, backend, documents, **options):
+    if backend == "persistent":
+        return index.search_index(build_index(tmp_path, documents), **options)
+    if backend == "python":
+        with patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError("cannot open database")):
+            return hybrid.search(documents=documents, field_weights={"title": 1}, **options)
+    return hybrid.search(documents=documents, field_weights={"title": 1}, **options)
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+def test_late_match_wins_weighted_fusion_even_on_a_one_hit_page(tmp_path, backend):
+    documents = [
+        *(RetrievalDocument(f"oak-{i}", {"title": "oak"}, {}) for i in range(51)),
+        *(RetrievalDocument(f"ash-{i}", {"title": "ash"}, {}) for i in range(53)),
+        RetrievalDocument("both", {"title": "oak ash"}, {"tags": ["oak", "ash"]}),
+        RetrievalDocument("other", {"title": "elm"}, {}),
+    ]
+    queries = iter([RetrievalQuery("oak", "raw"), RetrievalQuery("ash", "expanded", 0.9)])
+    result = search_catalog(tmp_path, backend, documents, queries=queries, limit=1)
+
+    hit, = result["hits"]
+    assert hit.doc_id == "both"
+    assert hit.payload == {"tags": ["oak", "ash"]}
+    raw_share, expanded_share = 1 / (60 + 52), 0.9 / (60 + 54)
+    assert hit.score == pytest.approx(raw_share + expanded_share)
+    expanded, raw = hit.streams
+    assert (expanded["stream"], expanded["rank"]) == ("expanded", 54)
+    assert (raw["stream"], raw["rank"]) == ("raw", 52)
+    assert expanded["rrf_contribution"] == pytest.approx(expanded_share)
+    assert raw["rrf_contribution"] == pytest.approx(raw_share)
+    assert expanded["raw_score"] > 0 and raw["raw_score"] > 0
+    diagnostics = result["diagnostics"]
+    assert diagnostics["candidate_count"] == 106
+    assert diagnostics["matched_count"] == 105
+    assert diagnostics["stream_count"] == 2
+    assert diagnostics["fts5"] is (backend != "python")
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory"])
+def test_facets_precede_ranking_and_fused_ties_use_document_id(tmp_path, backend):
+    eligible = {"kind": ["map:city"], "status": ["current"]}
+    documents = [
+        RetrievalDocument("z", {"title": "harbor"}, {}, eligible),
+        *(RetrievalDocument(str(i), {"title": "harbor"}, {}, {"kind": ["map:city"]}) for i in range(60)),
+        RetrievalDocument("b", {"title": "harbor"}, {}, eligible),
+        RetrievalDocument("a", {"title": "river"}, {}, eligible),
+        RetrievalDocument("unrelated", {"title": "park"}, {}, eligible),
+        RetrievalDocument("outside", {"title": "river"}, {}, {"status": ["current"]}),
+    ]
+    result = search_catalog(
+        tmp_path, backend, documents,
+        queries=[RetrievalQuery("harbor", "raw"), RetrievalQuery("river", "expanded")],
+        required_facets={"kind": ["town", " MAP_CITY "], "status": ["CURRENT"]}, limit=3,
+    )
+    assert [(hit.doc_id, hit.streams[0]["rank"]) for hit in result["hits"]] == [("a", 1), ("z", 1), ("b", 2)]
+    assert result["diagnostics"]["candidate_count"] == 4
+    assert result["diagnostics"]["matched_count"] == 3
+
+
+def test_blank_queries_browse_filtered_catalog_in_source_order(tmp_path):
+    path = build_index(tmp_path, [
+        RetrievalDocument("excluded", {"title": "oak"}, {}),
+        RetrievalDocument("z", {"title": "ash"}, {"n": 1}, {"kind": ["tree"]}),
+        RetrievalDocument("a", {"title": "oak"}, {"n": 2}, {"kind": ["tree"]}),
+    ])
+    result = index.search_index(
+        path, queries=[RetrievalQuery("  ", "blank"), RetrievalQuery("oak", "ignored", 0)],
+        required_facets={"kind": ["tree"]}, limit=1,
+    )
+    assert result["hits"] == [RetrievalHit("z", {"n": 1}, 0.0, ())]
+    assert result["diagnostics"] == {
+        "model": "catalog_slice", "candidate_count": 2, "matched_count": 2, "stream_count": 0, "fts5": None,
+    }
+
+
+@pytest.mark.parametrize("titles", [[], ["oak", "ash"]])
+def test_no_hits_report_the_size_of_the_searched_catalog(tmp_path, titles):
+    path = build_index(tmp_path, [RetrievalDocument(title, {"title": title}, {}) for title in titles])
+    result = index.search_index(path, queries=[RetrievalQuery("elm", "raw")])
+    assert result["hits"] == []
+    assert result["diagnostics"]["candidate_count"] == len(titles)
+    assert result["diagnostics"]["matched_count"] == 0
+    assert result["diagnostics"]["stream_count"] == 0
+
+
+@pytest.mark.parametrize("fts", ["ready", "missing", "stale"])
+def test_search_matches_original_and_stem_even_if_full_text_index_needs_rebuilding(tmp_path, fts):
+    path = build_index(tmp_path, [
+        RetrievalDocument("singular", {"title": "city"}, {}),
+        RetrievalDocument("plural", {"title": "cities"}, {}),
+        RetrievalDocument("other", {"title": "citizen"}, {}),
+    ])
+    with closing(sqlite3.connect(path)) as connection, connection:
+        if fts == "missing":
+            connection.execute("drop table retrieval_fts")
+        elif fts == "stale":
+            connection.execute("update retrieval_fts set title = 'outdated'")
+
+    result = index.search_index(path, queries=[RetrievalQuery("cities", "raw")])
+    assert {hit.doc_id for hit in result["hits"]} == {"singular", "plural"}
+    model = "persistent_sqlite_fts5_bm25_rrf_v1" if fts == "ready" else "hybrid_bm25_rrf_v1"
+    assert result["diagnostics"]["model"] == model
+    assert result["diagnostics"]["index_path"] == str(path)
+    assert result["diagnostics"]["persistent_index"] is True
+    assert result["diagnostics"]["matched_count"] == 2
