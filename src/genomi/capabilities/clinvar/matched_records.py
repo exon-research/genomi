@@ -31,7 +31,6 @@ from .static_annotation.cache import library_name_for_clinvar
 JsonObject = dict[str, Any]
 OPERATION = "clinvar.query_matches"
 PAGE_ROWS = 25
-_FILTERS = ("genes", "condition_terms", "condition_ids", "variation_ids", "rsids")
 
 
 class InvalidMatchCursor(ValueError):
@@ -52,49 +51,64 @@ def _identifier(value: str) -> str:
     return rest if rest.startswith(first + ":") else value.strip().casefold()
 
 
+def _phrase(value: str) -> str:
+    return " " + _words(value) + " "
+
+
+_FILTERS = {
+    "genes": str.upper,
+    "condition_terms": _phrase,
+    "condition_ids": _identifier,
+    "variation_ids": str,
+    "rsids": str.lower,
+}
+
+
 @dataclass(frozen=True)
 class Selection:
     """OR within one field, AND across fields on a single ClinVar record."""
 
     filters: dict[str, list[str]]
+    criteria: dict[str, frozenset[str]]
     include_trimmed_sample_alleles: bool = False
     info_fields: tuple[str, ...] = ()
 
     @classmethod
     def from_params(cls, params: JsonObject) -> Selection:
         filters = {}
-        for field in _FILTERS:
+        criteria = {}
+        for field, normalize in _FILTERS.items():
             if field not in params:
                 continue
             values = params[field]
             if not values or any(not v.strip() or not _words(v) for v in values):
                 raise ValueError(f"Supply a nonempty list of meaningful {field}.")
             filters[field] = list(dict.fromkeys(v.strip() for v in values))
+            criteria[field] = frozenset(normalize(v) for v in filters[field])
         return cls(
             filters,
+            criteria,
             include_trimmed_sample_alleles=params.get("include_trimmed_sample_alleles", False),
             info_fields=tuple(params.get("info_fields", ())),
         )
 
     def accepts(self, record: JsonObject) -> bool:
-        f = self.filters
+        f = self.criteria
         if "variation_ids" in f and str(record.get("clinvar_id")) not in f["variation_ids"]:
             return False
-        if "genes" in f:
-            genes = _gene_symbols(record.get("gene_info") or "")
-            if not any(g.upper() in genes for g in f["genes"]):
-                return False
+        if "genes" in f and f["genes"].isdisjoint(_gene_symbols(record.get("gene_info") or "")):
+            return False
         if "rsids" in f:
-            ids = {v.lower() for v in _clinvar_rsids((record.get("info") or {}).get("RS"))}
-            if not any(v.lower() in ids for v in f["rsids"]):
+            ids = _clinvar_rsids((record.get("info") or {}).get("RS"))
+            if f["rsids"].isdisjoint(v.lower() for v in ids):
                 return False
         if "condition_ids" in f:
-            ids = {_identifier(x) for x in re.split(r"[,|]", record.get("condition_identifiers") or "")}
-            if not any(_identifier(v) in ids for v in f["condition_ids"]):
+            ids = re.split(r"[,|]", record.get("condition_identifiers") or "")
+            if f["condition_ids"].isdisjoint(_identifier(x) for x in ids):
                 return False
         if "condition_terms" in f:
-            labels = [" " + _words(s) + " " for s in (record.get("conditions") or "").split("|")]
-            if not any(" " + _words(v) + " " in label for v in f["condition_terms"] for label in labels):
+            labels = [_phrase(s) for s in (record.get("conditions") or "").split("|")]
+            if not any(term in label for term in f["condition_terms"] for label in labels):
                 return False
         return True
 

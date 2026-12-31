@@ -195,6 +195,25 @@ class ClinVarMatchQueryTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
                 self.assertEqual(result["evidence_envelope"]["finding_state"], "not_observed_in_consulted_scope")
                 self.assertFalse(result["evidence_envelope"]["negative_inference"]["allowed"])
 
+    def test_alternative_spellings_keep_the_original_selection_across_pages(self):
+        filters = {
+            "genes": ["other", "demo", "DEMO"],
+            "condition_terms": ["absent", "Alpha%20SPECTRUM", "alpha spectrum"],
+            "condition_ids": ["mondo:MONDO:503", *(f"MONDO:{n}" for n in range(504, 534))],
+            "variation_ids": [str(n) for n in range(1001, 1036)],
+            "rsids": [f"RS{n}" for n in range(4002, 4035)],
+            "info_fields": ["AF_TGP"],
+        }
+        first = self.tool(QUERY, **filters)
+        self.assertEqual(first["page"], {"offset": 0, "emitted": 25, "total": 31, "remaining": 6})
+        params = advance(first)
+        self.assertEqual({k: params[k] for k in filters}, filters)
+        second = self.tool(QUERY, **params)
+        self.assertEqual(second["page"], {"offset": 25, "emitted": 6, "total": 31, "remaining": 0})
+        rows = first["match_records"] + second["match_records"]
+        self.assertEqual(sorted(int(r["clinvar"]["clinvar_id"]) for r in rows), list(range(1003, 1034)))
+        self.assertTrue(all(r["clinvar"]["info"] == {"AF_TGP": "0.007"} for r in rows))
+
     def test_search_escaped_punctuation_preserves_source_text(self):
         result = self.tool(QUERY, condition_terms=["alpha spectrum type 2"])
         self.assertEqual(
