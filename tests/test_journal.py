@@ -672,6 +672,30 @@ class JournalTests(unittest.TestCase):
         by_tag = call_operation("journal.search_entries", {"tags": ["pgx"], "limit": 3})
         self.assertEqual((by_tag["count"], by_tag["total_matches"]), (3, 4))
 
+    def test_semantic_search_reports_matches_beyond_the_returned_page(self) -> None:
+        for number in range(51):
+            call_operation("journal.append_entry", {
+                "entry_type": "protocol_note", "content": f"Clopidogrel note {number}.",
+            })
+        other = call_operation("journal.append_entry", {
+            "entry_type": "protocol_note", "content": "Aspirin note.",
+        })["entry"]
+        result = call_operation("journal.search_entries", {
+            "text": "clopidogrel",
+            "limit": 1,
+            "semantic_context": {"raw_query": "clopidogrel", "host_expansions": ["aspirin", "warfarin"]},
+        })
+        with self.subTest("page"):
+            self.assertEqual((len(result["entries"]), result["total_matches"]), (1, 52))
+            self.assertIn("Clopidogrel", result["entries"][0]["content"])
+        with self.subTest("expansions"):
+            terms = result["semantic_context"]
+            self.assertEqual(
+                {m["text"]: m["matched_entry_ids"] for m in terms["term_matches"]},
+                {"aspirin": [other["entry_id"]]},
+            )
+            self.assertEqual([m["text"] for m in terms["term_misses"]], ["warfarin"])
+
     def test_a_claim_is_recorded_as_supported_only_on_genomi_evidence_or_cited_entries(self) -> None:
         claim = {"scope": "session", "entry_type": "decision", "content": "Gene A is the lead.", "decision_status": "supported"}
         for links in ([], [{"operation": "host.ran_a_model", "evidence_id": "run-1"}], [ran("host.ran_a_model")]):

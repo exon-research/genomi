@@ -107,12 +107,7 @@ def search_entries(
         ),
     )
     if semantic.has_hints:
-        semantic_entries = _semantic_journal_entries(
-            entries,
-            text=text,
-            semantic=semantic,
-            limit=selected_limit,
-        )
+        semantic_entries = _semantic_journal_entries(entries, text=text, semantic=semantic)
         entries = semantic_entries["entries"]
         retrieval_payload = semantic_entries["retrieval"]
         total_matches = int(retrieval_payload["matched_count"])
@@ -282,7 +277,6 @@ def _semantic_journal_entries(
     *,
     text: str | None,
     semantic: retrieval_semantic.SemanticContext,
-    limit: int,
 ) -> JsonObject:
     documents = [_journal_retrieval_document(entry) for entry in entries]
     queries: list[retrieval_hybrid.RetrievalQuery] = []
@@ -297,7 +291,7 @@ def _semantic_journal_entries(
         documents=documents,
         queries=queries,
         field_weights={"title": 2.0, "content": 3.0, "target": 2.0, "tags": 1.0, "evidence": 0.5},
-        limit=limit,
+        limit=len(documents),
     )
     term_matches: list[JsonObject] = []
     term_misses: list[JsonObject] = []
