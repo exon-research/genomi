@@ -741,6 +741,33 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(earlier["superseded_by"], replacement["entry_id"])
         self.assertTrue(earlier["evidence_links"][0]["private_evidence_omitted"])
 
+    def test_search_filters_entries_but_keeps_all_their_links_and_citation_history(self) -> None:
+        observation = call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "observation", "content": "Initial reading.",
+            "evidence_links": [ran("variant.resolve", "rs1")],
+        })["entry"]
+        summary = call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "summary", "content": "Combined review.",
+            "cited_entry_ids": [observation["entry_id"]], "created_by": "reviewer",
+            "evidence_links": [
+                {"operation": "host.review", "evidence_id": "first"},
+                {"operation": "host.catalog", "evidence_id": "second"},
+                {"operation": "host.review", "evidence_id": "last"},
+            ],
+        })["entry"]
+        call_operation("journal.append_entry", {
+            "entry_id": observation["entry_id"], "amendment_type": "correction", "content": "Revised reading.",
+        })
+        result = call_operation("journal.search_entries", {
+            "entry_type": "summary", "evidence_operation": "host.catalog", "created_by": "reviewer",
+            "semantic_context": {"raw_query": "unmatched", "host_expansions": ["first"]}, "limit": 1,
+        })
+        entry, = result["entries"]
+        self.assertEqual(entry["entry_id"], summary["entry_id"])
+        self.assertEqual([link["evidence_id"] for link in entry["evidence_links"]], ["first", "second", "last"])
+        self.assertEqual(entry["cited_evidence_operations"], ["variant.resolve"])
+        self.assertEqual(entry["review_reasons"], ["cited_entry_corrected"])
+
     def test_a_claim_is_recorded_as_supported_only_on_genomi_evidence_or_cited_entries(self) -> None:
         claim = {"scope": "session", "entry_type": "decision", "content": "Gene A is the lead.", "decision_status": "supported"}
         for links in ([], [{"operation": "host.ran_a_model", "evidence_id": "run-1"}], [ran("host.ran_a_model")]):

@@ -56,18 +56,29 @@ def scope_label(scope: str | None) -> str:
     return "_and_".join(_selected_scopes(scope))
 
 
-def _notebook_entry_rows(connection: sqlite3.Connection, scope: str) -> list[sqlite3.Row]:
-    """The entries of this scope's own notebook, newest first. One file can hold several notebooks."""
+def _notebook_entry_rows(
+    connection: sqlite3.Connection, scope: str, *, entry_id: str | None = None,
+    entry_type: str | None = None, created_by: str | None = None, evidence_operation: str | None = None,
+) -> sqlite3.Cursor:
+    """Read the named notebook only, newest first, including earlier versions."""
+    conditions = ["n.scope = ?", "n.scope_id = ?"]
+    params = [scope, _scope_id(scope)]
+    for column, value in (("entry_id", entry_id), ("entry_type", entry_type), ("created_by", created_by)):
+        if value is not None:
+            conditions.append(f"e.{column} = ?")
+            params.append(value)
+    if evidence_operation is not None:
+        conditions.append("e.entry_id in (select entry_id from journal_evidence_links where operation = ?)")
+        params.append(evidence_operation)
     return connection.execute(
-        """
-        select journal_entries.entry_id
-        from journal_entries
-        join notebooks on notebooks.notebook_id = journal_entries.notebook_id
-        where notebooks.scope = ? and notebooks.scope_id = ?
-        order by journal_entries.created_at desc, journal_entries.rowid desc
+        f"""
+        select e.*, n.scope, n.scope_id from journal_entries e
+        join notebooks n using (notebook_id)
+        where {" and ".join(conditions)}
+        order by e.created_at desc, e.rowid desc
         """,
-        (scope, _scope_id(scope)),
-    ).fetchall()
+        params,
+    )
 
 
 @contextlib.contextmanager
@@ -215,7 +226,7 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
             continue
         with _connect(path) as connection:
             _init_schema(connection)
-            if any(row["entry_id"] == entry_id for row in _notebook_entry_rows(connection, selected_scope)):
+            if _notebook_entry_rows(connection, selected_scope, entry_id=entry_id).fetchone() is not None:
                 return selected_scope, path
     return None
 

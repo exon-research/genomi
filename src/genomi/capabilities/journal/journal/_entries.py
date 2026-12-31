@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 
 from ....retrieval import hybrid as retrieval_hybrid
 from ._constants import (
@@ -37,15 +38,9 @@ def _all_matching_entries(
             agi_record = access.agi_record
             _init_schema(connection)
             current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
-            for row in _notebook_entry_rows(connection, selected_scope):
-                entries.append(
-                    _hydrate_entry(
-                        connection,
-                        row["entry_id"],
-                        agi_record=agi_record if include_private_evidence else None,
-                        current_agi_snapshots=current,
-                    )
-                )
+            rows = _notebook_entry_rows(connection, selected_scope)
+            batch = _searchable_entries(connection, rows, agi_record=agi_record if include_private_evidence else None)
+            entries.extend(_with_history(entry, connection, current) for entry in batch)
     entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     return entries
 
@@ -59,7 +54,7 @@ def _hydrate_entry(
 ) -> JsonObject:
     row = connection.execute(
         """
-        select journal_entries.*, notebooks.scope, notebooks.scope_id, notebooks.privacy_scope as notebook_privacy_scope
+        select journal_entries.*, notebooks.scope, notebooks.scope_id
         from journal_entries
         join notebooks on notebooks.notebook_id = journal_entries.notebook_id
         where journal_entries.entry_id = ?
@@ -68,24 +63,66 @@ def _hydrate_entry(
     ).fetchone()
     if row is None:
         raise JournalError("not_found", f"Journal entry not found: {entry_id}")
-    entry = _row_dict(row)
-    links = [
-        _link_response(
-            _row_dict(link_row),
-            include_private_evidence=agi_record is not None
-            and agi_record["agi_id"] == (entry["scope_id"] if entry["scope"] == "genome" else link_row["agi_id"]),
-        )
-        for link_row in connection.execute(
-            """
-            select journal_evidence_links.*, journal_link_genomes.agi_id
-            from journal_evidence_links
-            left join journal_link_genomes on journal_link_genomes.link_id = journal_evidence_links.link_id
-            where journal_evidence_links.entry_id = ?
-            order by journal_evidence_links.created_at asc
+    entry, = _searchable_entries(connection, [row], agi_record=agi_record)
+    current = current_agi_snapshots or _current_agi_snapshots(connection, entry["scope"], agi_record=agi_record)
+    return _with_history(entry, connection, current)
+
+
+def _searchable_entries(
+    connection: sqlite3.Connection, rows: Iterable[sqlite3.Row], *, agi_record: JsonObject | None,
+    tags: list[str] | None = None, target: JsonObject | None = None,
+) -> list[JsonObject]:
+    """Rank only on visible entry fields and links, before reading the page's review history."""
+    entries = {}
+    for row in rows:
+        entry = _entry_fields(row)
+        if _entry_matches(entry, tags=tags, target=target):
+            entries[entry["entry_id"]] = entry
+
+    ids = list(entries)
+    batch_size = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    for start in range(0, len(ids), batch_size):
+        batch = ids[start:start + batch_size]
+        links = connection.execute(
+            f"""
+            select l.*, g.agi_id from journal_evidence_links l
+            left join journal_link_genomes g using (link_id)
+            where l.entry_id in ({",".join("?" for _ in batch)})
+            order by l.entry_id, l.created_at, l.rowid
             """,
-            (entry_id,),
+            batch,
         )
-    ]
+        for link in links:
+            entry = entries[link["entry_id"]]
+            agi_id = entry["scope_id"] if entry["scope"] == "genome" else link["agi_id"]
+            entry["evidence_links"].append(_link_response(
+                _row_dict(link), include_private_evidence=agi_record is not None and agi_record["agi_id"] == agi_id,
+            ))
+    return list(entries.values())
+
+
+def _entry_fields(entry: sqlite3.Row) -> JsonObject:
+    return {
+        "entry_id": entry["entry_id"],
+        "notebook_id": entry["notebook_id"],
+        "scope": entry["scope"],
+        "scope_id": entry["scope_id"],
+        "entry_type": entry["entry_type"],
+        "title": entry["title"],
+        "content": entry["content"],
+        "decision_status": entry["decision_status"],
+        "target": _json_loads(entry["target_json"], {}),
+        "tags": _json_loads(entry["tags_json"], []),
+        "created_by": entry["created_by"],
+        "created_at": entry["created_at"],
+        "updated_at": entry["updated_at"],
+        "superseded_by": entry["superseded_by"],
+        "evidence_links": [],
+    }
+
+
+def _with_history(entry: JsonObject, connection: sqlite3.Connection, current: JournalSnapshots) -> JsonObject:
+    entry_id = entry["entry_id"]
     amendments = [
         _row_dict(amendment_row)
         for amendment_row in connection.execute(
@@ -94,70 +131,31 @@ def _hydrate_entry(
         )
     ]
     return {
-        "entry_id": entry["entry_id"],
-        "notebook_id": entry["notebook_id"],
-        "scope": entry["scope"],
-        "scope_id": entry["scope_id"],
-        "entry_type": entry["entry_type"],
-        "title": entry.get("title"),
-        "content": entry["content"],
-        "decision_status": entry.get("decision_status"),
-        "target": _json_loads(entry["target_json"], {}),
-        "tags": _json_loads(entry["tags_json"], []),
-        "created_by": entry["created_by"],
-        "created_at": entry["created_at"],
-        "updated_at": entry["updated_at"],
-        "superseded_by": entry.get("superseded_by"),
-        "evidence_links": links,
+        **entry,
         "amendments": amendments,
-        **entry_standing(
-            connection,
-            entry_id,
-            current_agi_snapshots=(
-                _current_agi_snapshots(connection, entry["scope"], agi_record=agi_record)
-                if current_agi_snapshots is None
-                else current_agi_snapshots
-            ),
-        ),
+        **entry_standing(connection, entry_id, current_agi_snapshots=current),
     }
 
 
-def _entry_matches(
-    entry: JsonObject,
-    *,
-    entry_type: str | None,
-    tags: list[str],
-    target: JsonObject | None,
-    tokens: list[str],
-    created_by: str | None = None,
-    evidence_operation: str | None = None,
-) -> bool:
-    if entry_type and entry.get("entry_type") != entry_type:
-        return False
-    if evidence_operation and evidence_operation not in {
-        link["operation"] for link in entry.get("evidence_links") or []
-    }:
-        return False
-    if created_by and entry.get("created_by") != created_by:
-        return False
-    entry_tags = {str(tag).lower() for tag in entry.get("tags") or []}
-    if tags and not {tag.lower() for tag in tags}.issubset(entry_tags):
-        return False
-    if target is not None and not _target_matches(entry.get("target") or {}, target):
-        return False
-    if tokens:
-        haystack = " ".join(
-            [
-                str(entry.get("title") or ""),
-                str(entry.get("content") or ""),
-                json.dumps(entry.get("target") or {}, sort_keys=True),
-                json.dumps(entry.get("tags") or [], sort_keys=True),
-                json.dumps(entry.get("evidence_links") or [], sort_keys=True),
-            ]
-        ).lower()
-        if not all(token in haystack for token in tokens):
+def _entry_matches(entry: JsonObject, *, tags: list[str] | None, target: JsonObject | None) -> bool:
+    if tags:
+        entry_tags = {str(tag).lower() for tag in entry.get("tags") or []}
+        if not {tag.lower() for tag in tags}.issubset(entry_tags):
             return False
-    return True
+    return target is None or _target_matches(entry.get("target") or {}, target)
+
+
+def _matches_tokens(entry: JsonObject, tokens: list[str]) -> bool:
+    haystack = " ".join(
+        [
+            str(entry.get("title") or ""),
+            str(entry.get("content") or ""),
+            json.dumps(entry.get("target") or {}, sort_keys=True),
+            json.dumps(entry.get("tags") or [], sort_keys=True),
+            json.dumps(entry.get("evidence_links") or [], sort_keys=True),
+        ]
+    ).lower()
+    return all(token in haystack for token in tokens)
 
 
 def _journal_retrieval_document(entry: JsonObject) -> retrieval_hybrid.RetrievalDocument:

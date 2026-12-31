@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from contextlib import ExitStack
 
 from ....retrieval import hybrid as retrieval_hybrid
 from ....retrieval import semantic as retrieval_semantic
-from ....runtime.parameters.evidence import EXPANSION_WEIGHT
 from ....runtime.sealed_sqlite import sealed_key_storage
 from ._constants import (
     NOTEBOOK_PRIVACY_SCOPES,
@@ -18,9 +18,11 @@ from ._entries import (
     _all_matching_entries,
     _compact_entry,
     _entry_matches,
-    _hydrate_entry,
     _journal_retrieval_document,
+    _matches_tokens,
     _memory_type,
+    _searchable_entries,
+    _with_history,
 )
 from ._links import (
     JournalReadAccess,
@@ -70,50 +72,45 @@ def search_entries(
     access = JournalReadAccess()
     agi_record = access.agi_record
     entries: list[JsonObject] = []
-    for selected_scope in selected_scopes:
-        path = journal_db_path(selected_scope)
-        if not path.exists():
-            continue
-        with _connect(path) as connection:
+    with ExitStack() as journals:
+        sources = {}
+        for selected_scope in selected_scopes:
+            path = journal_db_path(selected_scope)
+            if not path.exists():
+                continue
+            connection = journals.enter_context(_connect(path))
             access.require_current()
             _init_schema(connection)
             current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
-            for row in _notebook_entry_rows(connection, selected_scope):
-                if entry_id and row["entry_id"] != entry_id:
-                    continue
-                entry = _hydrate_entry(
-                    connection,
-                    row["entry_id"],
-                    agi_record=agi_record,
-                    current_agi_snapshots=current,
-                )
-                if _entry_matches(
-                    entry,
-                    entry_type=normalized_type,
-                    tags=requested_tags,
-                    target=normalized_target,
-                    tokens=filter_tokens,
-                    created_by=_optional_text(created_by),
-                    evidence_operation=_optional_text(evidence_operation),
-                ):
-                    entries.append(entry)
-    entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    selected_limit = max(1, int(limit or 25))
-    total_matches = len(entries)
-    retrieval_payload: JsonObject | None = None
-    streams = retrieval_semantic.retrieval_streams(
-        raw_query=semantic.raw_query or text,
-        host_terms=retrieval_semantic.search_terms(semantic),
-        private_metadata=agi_record is not None,
-    )
-    if semantic.has_hints:
-        semantic_entries = _semantic_journal_entries(entries, text=text, semantic=semantic, streams=streams)
-        entries = semantic_entries["entries"]
-        retrieval_payload = semantic_entries["retrieval"]
-        total_matches = int(retrieval_payload["matched_count"])
-        semantic_usage = semantic_entries["semantic_context"]
-    else:
-        semantic_usage = retrieval_semantic.term_usage_payload(semantic, streams=streams)
+            sources[selected_scope] = (connection, current)
+            rows = _notebook_entry_rows(
+                connection, selected_scope, entry_id=entry_id, entry_type=normalized_type,
+                created_by=_optional_text(created_by), evidence_operation=_optional_text(evidence_operation),
+            )
+            batch = _searchable_entries(
+                connection, rows, agi_record=agi_record, tags=requested_tags, target=normalized_target,
+            )
+            entries.extend(entry for entry in batch if not filter_tokens or _matches_tokens(entry, filter_tokens))
+        entries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        selected_limit = max(1, int(limit or 25))
+        total_matches = len(entries)
+        retrieval_payload: JsonObject | None = None
+        streams = retrieval_semantic.retrieval_streams(
+            raw_query=semantic.raw_query or text,
+            host_terms=retrieval_semantic.search_terms(semantic),
+            private_metadata=agi_record is not None,
+        )
+        if semantic.has_hints:
+            semantic_entries = _semantic_journal_entries(
+                entries, text=text, semantic=semantic, streams=streams, limit=selected_limit,
+            )
+            entries = semantic_entries["entries"]
+            retrieval_payload = semantic_entries["retrieval"]
+            total_matches = int(retrieval_payload["matched_count"])
+            semantic_usage = semantic_entries["semantic_context"]
+        else:
+            semantic_usage = retrieval_semantic.term_usage_payload(semantic, streams=streams)
+        page = [_with_history(entry, *sources[entry["scope"]]) for entry in entries[:selected_limit]]
     result = {
         "status": "completed",
         "query": {
@@ -125,9 +122,9 @@ def search_entries(
             **({"created_by": _optional_text(created_by)} if _optional_text(created_by) else {}),
             "limit": selected_limit,
         },
-        "count": min(len(entries), selected_limit),
+        "count": len(page),
         "total_matches": total_matches,
-        "entries": entries[:selected_limit],
+        "entries": page,
         **({"retrieval": retrieval_payload} if retrieval_payload is not None else {}),
         "semantic_context": semantic_usage,
     }
@@ -148,7 +145,7 @@ def summarize_notebook(
     entries = [
         entry
         for entry in _all_matching_entries(scope, access=access)
-        if _entry_matches(entry, entry_type=None, tags=requested_tags, target=requested_target, tokens=[])
+        if _entry_matches(entry, tags=requested_tags, target=requested_target)
     ]
     selected_limit = max(1, int(limit or 8))
 
@@ -289,38 +286,17 @@ def _semantic_journal_entries(
     text: str | None,
     semantic: retrieval_semantic.SemanticContext,
     streams: list[JsonObject],
+    limit: int,
 ) -> JsonObject:
     documents = [_journal_retrieval_document(entry) for entry in entries]
-    queries: list[retrieval_hybrid.RetrievalQuery] = []
-    if text:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream="query", weight=1.0))
-    if semantic.raw_query and semantic.raw_query != text:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
-    terms = retrieval_semantic.search_terms(semantic)
-    for index, term in enumerate(terms, start=1):
-        queries.append(retrieval_hybrid.RetrievalQuery(text=term, stream=f"semantic:host_term:{index}", weight=EXPANSION_WEIGHT.value()))
+    expansions = retrieval_semantic.host_queries(semantic)
     result = retrieval_hybrid.search(
         documents=documents,
-        queries=queries,
+        queries=retrieval_semantic.text_queries(text, semantic.raw_query) + expansions,
         field_weights={"title": 2.0, "content": 3.0, "target": 2.0, "tags": 1.0, "evidence": 0.5},
-        limit=len(documents),
+        limit=limit,
     )
-    term_matches: list[JsonObject] = []
-    term_misses: list[JsonObject] = []
-    for index, term in enumerate(terms, start=1):
-        stream = f"semantic:host_term:{index}"
-        matched = [hit.doc_id for hit in result["hits"] if any(str(detail.get("stream") or "") == stream for detail in hit.streams)]
-        if matched:
-            term_matches.append(
-                {
-                    "text": term,
-                    "status": "hit",
-                    "match_type": "matched_journal_entry_fields",
-                    "matched_entry_ids": matched[:5],
-                }
-            )
-        else:
-            term_misses.append({"text": term, "status": "miss"})
+    samples = result.get("stream_samples", {})
     return {
         "entries": [hit.payload for hit in result["hits"]],
         "retrieval": {
@@ -329,8 +305,15 @@ def _semantic_journal_entries(
         },
         "semantic_context": retrieval_semantic.term_usage_payload(
             semantic,
-            term_matches=term_matches,
-            term_misses=term_misses,
+            term_matches=[
+                {
+                    "text": term.text,
+                    "status": "hit",
+                    "match_type": "matched_journal_entry_fields",
+                    "matched_entry_ids": samples[term.stream],
+                }
+                for term in expansions if samples.get(term.stream)
+            ],
             streams=streams,
         ),
     }
