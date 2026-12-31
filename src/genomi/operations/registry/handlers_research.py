@@ -130,6 +130,7 @@ def _evidence_query_research(params: JsonObject) -> JsonObject:
 
 
 def _evidence_search_research(params: JsonObject) -> JsonObject:
+    require_params_in_input_schema("research.search", params)
     resolved = _research_context(params)
     return intent_research.search_reviewed_research(
         _path(resolved, "db"),

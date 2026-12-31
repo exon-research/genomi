@@ -301,6 +301,7 @@
           },
           "limit": {
             "type": "integer",
+            "minimum": 1,
             "default": 50
           }
         },

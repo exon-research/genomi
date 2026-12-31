@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from genomi.evidence import query_research_findings, record_research_findings
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
 from genomi.runtime.paths import shared_evidence_db_path
 from genomi.runtime.sqlite_support import connect_sqlite
@@ -127,6 +127,35 @@ class ResearchOwnerTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.assertEqual(evidence["metadata"]["run_sample_slug"], first)
         self.assertEqual(evidence["tables"]["research_findings"], 2)
         self.assertEqual(evidence["tables"]["genotype_support"], 1)
+
+    def test_research_search_requires_a_positive_page_size(self):
+        for limit in (-1, 0):
+            with self.subTest(limit=limit):
+                params = {"query": "sunstone", "scope": "shared", "limit": limit}
+                rejected = self.tool("research.search", **params, error=True)
+                self.assertEqual(rejected["error"], "invalid_params")
+                with self.assertRaises(OperationError) as error:
+                    call_operation("research.search", params)
+                self.assertEqual(error.exception.code, "invalid_params")
+
+    def test_search_counts_and_expansion_hits_cover_the_entire_selected_scope(self):
+        self.parse_as(fx.GENOME, "First")
+        shared = [note("sunstone", 1, finding_id=f"citation-{index}") for index in range(51)]
+        shared.append(note("riverbed", 1, finding_id="other"))
+        call_operation("research.record", {"db": self.db, "scope": "shared", "payload": shared, "sync_shared": False})
+        call_operation("research.record", {"scope": "private", "payload": note("firgrove", 2)})
+        result = call_operation("research.search", {
+            "db": self.db, "scope": "shared", "query": "sunstone", "limit": 1,
+            "semantic_context": {"raw_query": "sunstone", "host_expansions": ["riverbed", "firgrove"]},
+        })
+        self.assertEqual([r["finding"]["summary"] for r in result["records"]], ["sunstone"])
+        with self.subTest("coverage"):
+            self.assertEqual(result["retrieval"]["matched_count"], 52)
+        with self.subTest("expansions"):
+            terms = result["semantic_context"]
+            self.assertEqual({t["text"]: t["matched_records"] for t in terms["term_matches"]},
+                             {"riverbed": [{"scope": "shared", "finding_id": "other"}]})
+            self.assertEqual([t["text"] for t in terms["term_misses"]], ["firgrove"])
 
     def test_mixed_search_keeps_shared_and_private_records_with_the_same_identifier(self):
         self.parse_as(fx.GENOME, "First")

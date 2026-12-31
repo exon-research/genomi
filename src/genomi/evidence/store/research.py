@@ -191,6 +191,8 @@ def search_research_findings(
     tokens = [token.casefold() for token in query.split() if token.strip()]
     if not tokens and not semantic.has_hints:
         raise ValueError("research.search query must contain at least one token")
+    if limit < 1:
+        raise ValueError("research.search requires a positive limit")
     if target_type is not None:
         target_type = target_type.strip().lower()
         if target_type not in RESEARCH_TARGET_TYPES:
@@ -235,10 +237,11 @@ def search_research_findings(
             "finding": 3.0,
             "metadata": 1.0,
         },
-        limit=limit,
+        limit=len(documents) if semantic.has_hints else limit,
     )
-    selected = [hit.payload for hit in search_result["hits"]]
-    semantic_usage = _research_semantic_usage(semantic, hits=list(search_result["hits"]), query=query)
+    hits = search_result["hits"]
+    selected = [hit.payload for hit in hits[:limit]]
+    semantic_usage = _research_semantic_usage(semantic, hits=hits, query=query)
     return {
         "query": {
             "source": "research_findings",

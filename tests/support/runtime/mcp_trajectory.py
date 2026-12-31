@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from genomi.interfaces import mcp
+from tests.support.runtime.genomi import DEFAULT_TASK_ENTRY_TOOLS
 
 
 class McpTrajectoryMixin:
@@ -13,7 +14,7 @@ class McpTrajectoryMixin:
         self.costs = []
 
     def tool(self, name, *, error=False, **params):
-        direct = name.startswith("genomi.")
+        direct = name in DEFAULT_TASK_ENTRY_TOOLS
         response = mcp.handle_request(
             {
                 "id": 1,

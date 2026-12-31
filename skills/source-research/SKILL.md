@@ -112,7 +112,7 @@ Use the source access date separately to assess freshness.
 
 **Use when**: the agent needs token search across stored reviewed findings and does not have exact target fields.
 
-**Params**: `query` (string, required); `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `db` (path, session); `semantic_context` (object); `target_type` (string, one of condition | drug | gene | topic | variant); `scope` (string, one of private | shared); `limit` (integer, default 50).
+**Params**: `query` (string, required); `expansion_weight` (number [0.001, 10] = 0.7); `rank_fusion_constant` (integer [1, 10000] = 60); `db` (path, session); `semantic_context` (object); `target_type` (string, one of condition | drug | gene | topic | variant); `scope` (string, one of private | shared); `limit` (integer, default 50, at least 1).
 
 ## Related guidance
 
