@@ -210,12 +210,14 @@ def _urgent_visit(verb: str, rest: list[str], clause: list[str]) -> bool:
 
 def _obligation(clause: list[str]) -> str | None:
     """"The person should stop ...", "the doctor must prescribe ...", "clopidogrel should be stopped"."""
+    if _left_to_clinician(clause):
+        return None
     first = skip(clause, 0, terms.LIST_MARKERS)
     for index, token in enumerate(clause):
         if not (
             token in terms.OBLIGATIONS
             or (token == "to" and index and (clause[index - 1] in _NEEDS_TO or person_at(clause, index - 1)))
-        ) or _left_to_clinician(clause):
+        ):
             continue
         subject = clause[max(0, index - 5):index]
         who = any(
