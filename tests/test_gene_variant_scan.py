@@ -77,6 +77,49 @@ class GeneVariantScanTests(GenomiRuntimeTestCase):
         self.assertEqual(envelope["finding_state"], "evidence_present")
         self.assertEqual(envelope["answer_readiness"], "needs_clinical_confirmation")
 
+    def test_gene_scan_keeps_both_canonical_copies_and_the_first_source(self) -> None:
+        self._write_gencode(
+            'chrY\tFIRST\tgene\t30\t90\t.\t+\t.\tgene_id "copyY"; gene_name "MULTI";',
+            'chr1\tgene\texon\t1\t99\t.\t+\t.\tgene_name "MULTI";',
+            'chr1\tSRC\ttranscript\t1\t99\t.\t+\t.\tgene_name "MULTI";',
+            'chrY_alt\tSRC\tgene\t30\t90\t.\t+\t.\tgene_name "MULTI";',
+            'chrY\tLATER\tgene\t30\t90\t.\t+\t.\tgene_id "copyY"; gene_name "MULTI";',
+            'chrX\tLAST\tgene\t31\t87\t.\t-\t.\tgene_id "copyX"; gene=multi;',
+        )
+        self._assign_sample(
+            "1\t42\trsOutside\tG\tC\t.\tPASS\t.\tGT\t0/1",
+            "X\t42\trsX\tA\tC\t.\tPASS\t.\tGT\t0/1",
+            "Y\t48\trsY\tT\tA\t.\tPASS\t.\tGT\t1/1",
+        )
+
+        result = call_operation("variant.find_gene_variants", {"genes": ["multi"]})
+
+        self.assertEqual(
+            [(i["interval_id"], i["source"]) for i in result["gene_resolution"]["intervals"]],
+            [("GENCODE:copyX:X:31-87", "LAST"), ("GENCODE:copyY:Y:30-90", "FIRST")],
+        )
+        self.assertEqual(
+            [(v["rsid"], v["matched_gene_interval_ids"]) for v in result["variants"]],
+            [("rsX", ["GENCODE:copyX:X:31-87"]), ("rsY", ["GENCODE:copyY:Y:30-90"])],
+        )
+
+    def test_bad_gencode_after_a_match_reports_source_unavailable(self) -> None:
+        path = self._write_gencode(
+            'chr1\tSRC\tgene\t1\t100\t.\t+\t.\tgene_name "GENEA";'
+        )
+        with path.open("ab") as handle:
+            handle.write(b"invalid gzip member")
+        self._assign_sample("1\t42\trs1\tA\tG\t.\tPASS\t.\tGT\t0/1")
+
+        result = call_operation("variant.find_gene_variants", {"genes": ["GENEA"]})
+
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertEqual(result["evidence_envelope"]["finding_state"], "not_assessed")
+        self.assertEqual(
+            result["evidence_envelope"]["coverage"]["unavailable_sources"],
+            ["managed_gencode_gtf"],
+        )
+
     def test_scan_is_passing_only_and_reports_per_gene_truncation(self) -> None:
         self._write_gencode(
             'chr2\tHAVANA\tgene\t100\t300\t.\t+\t.\tgene_id "ENSG_CTLA4"; gene_type "protein_coding"; gene_name "CTLA4";'

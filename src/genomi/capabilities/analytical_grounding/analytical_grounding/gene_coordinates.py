@@ -40,7 +40,7 @@ def resolve_gencode_gene_intervals(
 
     with _open_text(Path(gencode_gtf)) as handle:
         for line in handle:
-            if not line.strip() or line.startswith("#"):
+            if "\tgene\t" not in line or line.startswith("#"):
                 continue
             parts = line.rstrip("\n").split("\t")
             if len(parts) < 9:
