@@ -79,6 +79,30 @@ class NutrigenomicsOperationTests(unittest.TestCase):
         accepted = {item["text"] for item in result["semantic_context"]["term_matches"]}
         self.assertIn("lactose_tolerance", accepted)
 
+    def test_resolved_domain_hints_are_reported_as_hits(self) -> None:
+        result = operations.retrieve_domain_markers(
+            domain_id="iron",
+            semantic_context={
+                "raw_query": "iron",
+                "host_expansions": ["Iron-storage", "serum_ferritin", "unrelated"],
+            },
+        )
+        self.assertEqual(result["domain"]["id"], "iron_storage")
+        usage = result["semantic_context"]
+        self.assertEqual([term["text"] for term in usage["term_matches"]], ["Iron-storage", "serum_ferritin"])
+        self.assertEqual([term["text"] for term in usage["term_misses"]], ["unrelated"])
+
+    def test_excluded_domain_takes_precedence_over_an_in_scope_hint(self) -> None:
+        for domain in ("personalized_diet_match", "Personalized diet match", "personalized-diet-match"):
+            with self.subTest(domain=domain):
+                result = operations.retrieve_domain_markers(
+                    domain_id=domain,
+                    semantic_context={"raw_query": domain, "host_expansions": ["iron_storage"]},
+                )
+                self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+                self.assertEqual(result["status"], "domain_out_of_scope_by_construction")
+                self.assertEqual(result["semantic_context"]["term_misses"], [{"text": "iron_storage", "status": "miss"}])
+
     def test_retrieve_domain_markers_refuses_out_of_scope_by_construction(self) -> None:
         result = operations.retrieve_domain_markers(domain_id="personalized_diet_match")
         self.assertEqual(result["coverage_state"], "out_of_scope_for_input")

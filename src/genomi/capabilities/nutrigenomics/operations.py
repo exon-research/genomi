@@ -179,11 +179,19 @@ def _empty(
     return response
 
 
+def _domain_hints(semantic: retrieval_semantic.SemanticContext) -> list[str]:
+    return retrieval_semantic.search_terms(
+        semantic, entity_types=("domain", "nutrigenomic_domain", "trait_or_condition", "phenotype"),
+    )
+
+
 def _resolve_domain_id(domain_id: str | None, semantic: retrieval_semantic.SemanticContext) -> str | None:
     direct = str(domain_id or "").strip()
-    if direct in source_context.DOMAIN_DEFINITIONS or direct in source_context.OUT_OF_SCOPE_BY_CONSTRUCTION:
-        return direct
-    for text in [direct, *retrieval_semantic.search_terms(semantic, entity_types=("domain", "nutrigenomic_domain", "trait_or_condition", "phenotype"))]:
+    normalized = _norm(direct)
+    for excluded in source_context.OUT_OF_SCOPE_BY_CONSTRUCTION:
+        if normalized == _norm(excluded):
+            return excluded
+    for text in [direct, *_domain_hints(semantic)]:
         resolved = _match_declared_domain(text)
         if resolved:
             return resolved
@@ -214,10 +222,10 @@ def _with_semantic_usage(
 ) -> JsonObject:
     if not semantic.has_hints:
         return response
-    matched = [resolved_domain_id]
-    if resolved_domain_id and resolved_domain_id in source_context.DOMAIN_DEFINITIONS:
-        definition = source_context.DOMAIN_DEFINITIONS[resolved_domain_id]
-        matched.extend([definition.get("label"), *(definition.get("downstream_traits") or [])])
+    matched = [
+        text for text in _domain_hints(semantic)
+        if resolved_domain_id and _match_declared_domain(text) == resolved_domain_id
+    ]
     response["semantic_context"] = retrieval_semantic.term_usage_payload(
         semantic,
         term_matches=retrieval_semantic.matched_terms(
