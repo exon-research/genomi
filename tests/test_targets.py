@@ -4,6 +4,7 @@ import unittest
 
 from tests.support.capabilities.candidates import compare_candidate_payload
 
+from genomi.capabilities.phenotype.gene_identification import retrieve_trait_gene_records
 from genomi.capabilities.phenotype.targets import (
     compare_target_gene_evidence,
     retrieve_disease_clinical_drug_targets,
@@ -35,6 +36,29 @@ def _candidate_row(drug: str, stage: str, gene: str) -> dict:
 
 
 class DrugTargetEvidenceComparisonTests(unittest.TestCase):
+    def test_one_failed_association_keeps_other_records_and_independent_clinical_lookups(self) -> None:
+        def fetch(query, variables):
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [
+                    {"id": "EFO_1", "name": "height"}, {"id": "EFO_2", "name": "height"},
+                ]}}}
+            if "AssociatedTargets" in query:
+                if variables["efoId"] == "EFO_2":
+                    return {"data": {"disease": None}}
+                rows = [{"score": 0.92, "target": {"approvedSymbol": "GENEA"}}]
+                return {"data": {"disease": {"id": "EFO_1", "associatedTargets": {"rows": rows}}}}
+            disease_id = variables["diseaseId"]
+            rows = [_candidate_row("example", "PHASE_3", "GENEB")] if disease_id == "EFO_2" else []
+            return {"data": {"disease": {"id": disease_id, "drugAndClinicalCandidates": {"rows": rows}}}}
+
+        result = retrieve_trait_gene_records(trait="height", fetch_opentargets_graphql=fetch)
+        self.assertEqual(result["coverage_state"], "data_returned")
+        self.assertEqual({row["gene"] for row in result["gene_records"]}, {"GENEA", "GENEB"})
+        self.assertEqual(result["coverage"]["native_retrieval"]["record_count"], 1)
+        self.assertEqual(result["coverage"]["clinical_drug_target_retrieval"]["record_count"], 1)
+        failure, = result["source_coverage"]["sources_consulted_but_unavailable"]
+        self.assertIn("EFO_2", failure["error"])
+
     def test_trait_match_describes_the_search_label_and_records_keep_the_detail_label(self) -> None:
         def fetch(query: str, variables: dict) -> dict:
             if "DiseaseSearch" in query:

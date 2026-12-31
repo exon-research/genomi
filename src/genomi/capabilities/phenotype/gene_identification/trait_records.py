@@ -227,7 +227,7 @@ def _combined_opentargets_trait_targets(
         )
         records.extend(record for record in result.get("records", []) if isinstance(record, dict))
         disease_hits.extend(hit for hit in result.get("disease_hits", []) if isinstance(hit, dict))
-        if result.get("status") == "unavailable":
+        if result.get("error"):
             errors.append(result["error"])
     status = "completed" if records else ("unavailable" if errors else "searched_empty")
     return {
@@ -299,8 +299,12 @@ def _retrieve_opentargets_trait_targets(
     fetch = fetch_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
     try:
         hits = _trait_entries(fetch, trait)
-        records: list[dict[str, Any]] = []
-        for hit in hits:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
+        return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc) or type(exc).__name__}
+    records: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for hit in hits:
+        try:
             association_payload = fetch(
                 """
                 query AssociatedTargets($efoId: String!, $size: Int!) {
@@ -364,14 +368,14 @@ def _retrieve_opentargets_trait_targets(
                         },
                     }
                 )
-        return {
-            "status": "completed" if records else "searched_empty",
-            "records": _dedupe_by_key(records, ("record_id", "gene", "condition")),
-            "disease_hits": [{key: hit[key] for key in ("id", "name", "trait_match")} for hit in hits],
-            "error": None,
-        }
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
-        return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc) or type(exc).__name__}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"{hit['id']}: {str(exc) or type(exc).__name__}")
+    return {
+        "status": "completed" if records else ("unavailable" if errors else "searched_empty"),
+        "records": _dedupe_by_key(records, ("record_id", "gene", "condition")),
+        "disease_hits": [{key: hit[key] for key in ("id", "name", "trait_match")} for hit in hits],
+        "error": "; ".join(errors) if errors else None,
+    }
 
 
 def _trait_entries(fetch: Any, trait: str) -> list[dict[str, Any]]:
