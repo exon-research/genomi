@@ -14,14 +14,13 @@ from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any
 
-from ..coordinates import chromosome_aliases
 from .anchor_calls import AnchorCall, calls_conflict
 from .agi_phase import PhaseSources
 from .coordinate_build import ContigBounds
 from .overlap_calls import AGREE, site_overlap
 from .event_masks import EventMasks
 from .observations import normalize_allele
-from .intervals import covering_sql, panel_span_join
+from .intervals import covering_sql, panel_contigs, panel_span_join
 from .reference_quality import BlockPolicy, block_policy, mark_reference_quality
 from .reference_coverage import LIMITED_REFERENCE, ReferenceOverlaps, reference_issue
 from .vcf import parse_sample
@@ -87,22 +86,6 @@ def callset_scope(connection: sqlite3.Connection) -> str:
     return SCOPE_VARIANT_SITES_ONLY
 
 
-def _panel_contigs(
-    connection: sqlite3.Connection,
-    targets: Sequence[tuple[str, int]] | Sequence[tuple[str, int, int]],
-) -> dict[str, list[str]]:
-    """Avoid repeated probes for absent contig spellings on dense panels."""
-    names = {str(target[0]) for target in targets}
-    aliases = {name: chromosome_aliases(name) for name in names}
-    if len(targets) <= 2 * len(names):
-        return aliases
-    present = {
-        spelling for spelling in {alias for group in aliases.values() for alias in group}
-        if connection.execute("select 1 from records where chrom = ? limit 1", (spelling,)).fetchone()
-    }
-    return {name: [alias for alias in group if alias in present] for name, group in aliases.items()}
-
-
 def classify_site_calls(
     connection: sqlite3.Connection,
     sites: Sequence[tuple[str, int]],
@@ -130,7 +113,7 @@ def classify_site_calls(
     spanning_variants: set[int] = set()
     spans: dict[tuple[int, int], int] = {}
     if sites:
-        contigs = _panel_contigs(connection, sites)
+        contigs = panel_contigs(connection, sites)
         connection.execute("drop table if exists _agi_site_call_sites")
         connection.execute(
             "create temp table _agi_site_call_sites (site_index integer not null, chrom text not null, pos integer not null)"
@@ -332,7 +315,7 @@ def classify_reference_intervals(
     masks = EventMasks(connection)
     queries = {
         chrom: (_interval_query(len(aliases)), {f"chrom{i}": name for i, name in enumerate(aliases)})
-        for chrom, aliases in _panel_contigs(connection, intervals).items() if aliases
+        for chrom, aliases in panel_contigs(connection, intervals).items() if aliases
     }
     results = []
     for chrom, start, end in intervals:

@@ -4,7 +4,7 @@ from collections import defaultdict
 import sqlite3
 from typing import Any
 
-from ..coordinates import chromosome_aliases, chromosome_key
+from ..coordinates import chromosome_key
 from .agi_bounds import evidence_exclusion, read_agi_bounds
 from .anchor_calls import AnchorCall, reconcile_calls
 from .array_genotypes import array_genotype_bases, count_array_allele, is_array_genotype_record
@@ -14,6 +14,7 @@ from .dosage_evidence import excluded, matched, missing
 from .dosage_records import fetch_panel_records, span_anchors
 from .event_masks import CONFLICT, EventMasks
 from .filtering import call_sort_key, is_passing_call, is_passing_filter
+from .intervals import panel_contigs
 from .observations import called_indices
 from .overlap_calls import AGREE, MAX_LOCUS_RECORDS, compare_overlaps
 from .reference_coverage import conflicting_reference_sample
@@ -74,19 +75,15 @@ def _batch(
     skip_ambiguous_palindromic: bool, bases: bytearray | None, *, sources: PhaseSources,
 ) -> list[JsonObject]:
     results: list[JsonObject | None] = [None] * len(variants)
-    candidates_per_variant: list[list[str]] = []
-    sites: list[tuple[str, int]] = []
-    sites_seen: set[tuple[str, int]] = set()
+    targets: list[tuple[str, int]] = []
 
     for i, variant in enumerate(variants):
         if skip_ambiguous_palindromic and variant.get("palindromic") and not variant.get("harmonized"):
             results[i] = excluded(variant, "ambiguous_palindromic_unharmonized")
-            candidates_per_variant.append([])
             continue
         other = variant.get("other_allele")
         if other and str(other).upper() == str(variant["effect_allele"]).upper():
             results[i] = excluded(variant, "identical_score_alleles")
-            candidates_per_variant.append([])
             continue
         pos = int(variant["pos"])
         # Retain out-of-scope records for inspection when SQLite can represent
@@ -94,25 +91,16 @@ def _batch(
         if not -(2**63) <= pos < 2**63:
             reason = bounds.span_exclusion(str(variant["chrom"]), pos, pos)
             results[i] = excluded(variant, reason or "invalid_coordinate")
-            candidates_per_variant.append([])
             continue
-        candidates = chromosome_aliases(str(variant["chrom"]))
-        candidates_per_variant.append(candidates)
-        for candidate in candidates:
-            key = (candidate, pos)
-            if key in sites_seen:
-                continue
-            sites_seen.add(key)
-            sites.append(key)
+        targets.append((str(variant["chrom"]), pos))
 
-    if not sites:
-        for i, variant in enumerate(variants):
-            if results[i] is None:
-                results[i] = missing(variant, "no_record_at_locus")
+    if not targets:
         return [item for item in results if item is not None]
 
+    contigs = panel_contigs(connection, targets)
+    sites = list(dict.fromkeys((alias, pos) for chrom, pos in targets for alias in contigs[chrom]))
     blocks = block_policy(connection)
-    records_by_key = fetch_panel_records(connection, sites, blocks)
+    records_by_key = fetch_panel_records(connection, sites, blocks) if sites else {}
 
     for i, variant in enumerate(variants):
         if results[i] is not None:
@@ -124,7 +112,7 @@ def _batch(
         width = len(reference) if reference else 1
         seen_records: set[tuple[int, int]] = set()
         candidate_records: list[JsonObject] = []
-        for candidate in candidates_per_variant[i]:
+        for candidate in contigs[str(variant["chrom"])]:
             for record in records_by_key.get((candidate, pos), ()):
                 dedupe = (int(record["offset"]), int(record["sample_index"]))
                 if dedupe in seen_records:

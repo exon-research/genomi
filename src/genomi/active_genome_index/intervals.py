@@ -6,8 +6,11 @@ bins. A root bin captures even cross-boundary or arbitrarily long events.
 The index is a candidate filter only. The exact bounds are always checked.
 """
 
+from collections.abc import Sequence
 import sqlite3
 from typing import Literal
+
+from ..coordinates import chromosome_aliases
 
 # Low three bits distinguish the five levels. Key zero is the root. The
 # smallest shift leaves room for the tag even at SQLite's maximum integer.
@@ -43,6 +46,22 @@ def covering_sql(point: str) -> str:
     """
 
 
+def panel_contigs(
+    connection: sqlite3.Connection,
+    targets: Sequence[tuple[str, int]] | Sequence[tuple[str, int, int]],
+) -> dict[str, list[str]]:
+    """Avoid repeated probes for absent contig spellings on dense panels."""
+    names = {str(target[0]) for target in targets}
+    aliases = {name: chromosome_aliases(name) for name in names}
+    if len(targets) <= 2 * len(names):
+        return aliases
+    present = {
+        spelling for spelling in {alias for group in aliases.values() for alias in group}
+        if connection.execute("select 1 from records where chrom = ? limit 1", (spelling,)).fetchone()
+    }
+    return {name: [alias for alias in group if alias in present] for name, group in aliases.items()}
+
+
 def panel_span_join(
     connection: sqlite3.Connection,
     table: Literal["_agi_site_call_sites", "_agi_dosage_sites"],
@@ -59,7 +78,8 @@ def panel_span_join(
             (16 * site_count,),
         ).fetchone()
         if large is None:
-            connection.execute(f"create index {table}_idx on {table}(chrom, pos)")
+            if connection.execute("select 1 from records indexed by records_span_idx where end > pos limit 1").fetchone():
+                connection.execute(f"create index {table}_idx on {table}(chrom, pos)")
             return f"""
                 from records r indexed by records_span_idx cross join {table} s
                 where r.end > r.pos and s.chrom = r.chrom and s.pos > r.pos and s.pos <= r.end

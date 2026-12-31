@@ -65,6 +65,19 @@ def test_dense_panel_preserves_aliases_gaps_masks_and_input_order(reader):
     assert reader.classify_reference_intervals(intervals * 8) == single_spans * 8
 
 
+def test_dense_dosage_preserves_mask_and_bounds_when_all_contigs_are_absent(reader):
+    with connect(reader.agi_path) as conn:
+        conn.execute("insert into agi_masks values('2', 17, 17, 'conflicting_calls')")
+    panel = [
+        dict(variant_index=i, chrom="chr2", pos=pos, effect_allele="C", other_allele="A", effect_weight=1)
+        for i, pos in enumerate((17, 18, 0, 17))
+    ]
+    rows = reader.dosage_for_variants(panel)
+    assert [(row["variant_index"], row["reason"]) for row in rows] == [
+        (0, "conflicting_calls"), (1, "no_record_at_locus"), (2, "invalid_coordinate"), (3, "conflicting_calls"),
+    ]
+
+
 def test_allow_exact_deletion_without_inferring_other_alleles(reader):
     deletion = reader.resolve_locus_genotype("1", 100, "AT", "A")
     assert deletion["support_status"] == "supported"
