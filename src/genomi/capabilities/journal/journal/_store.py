@@ -238,7 +238,7 @@ def _current_agi_snapshots(
     if scope not in ("genome", "session"):
         return JournalSnapshots()
     if scope == "genome":
-        approved = _approved_genome()
+        approved = agi_record or _approved_genome()
         scope_id = str(approved["agi_id"])
         snapshots = current_snapshots(connection, approved)
     else:

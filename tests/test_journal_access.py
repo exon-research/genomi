@@ -12,6 +12,42 @@ from tests.test_journal_completed_calls import chat as chat, parse
 
 
 @pytest.mark.usefixtures("chat")
+@pytest.mark.parametrize("amend", [False, True])
+def test_queued_genome_write_is_bound_to_the_selected_notebook(monkeypatch, amend):
+    from genomi.capabilities.journal.journal import _writing
+
+    other = parse("two.vcf", "Other", "1/1")
+    owner = parse("one.vcf", "Owner")
+    first = call_operation("journal.append_entry", {
+        "scope": "genome", "entry_type": "patient_report", "content": "Initial note.",
+    })["entry"]["entry_id"]
+    pending = {"scope": "genome", "content": "Pending note."}
+    if amend:
+        pending["entry_id"] = first
+    else:
+        pending["entry_type"] = "patient_report"
+    open_notebook = _writing._connect
+
+    def switch_before_open(path):
+        call_operation("active_genome_index.approve_access", {"approved_by_user": True, "agi_id": other})
+        return open_notebook(path)
+
+    with monkeypatch.context() as waiting:
+        waiting.setattr(_writing, "_connect", switch_before_open)
+        with pytest.raises(OperationError) as exc:
+            call_operation("journal.append_entry", pending)
+        assert exc.value.code == "active_genome_index_snapshot_changed"
+
+    assert call_operation("journal.search_entries", {"scope": "genome"})["entries"] == []
+    call_operation("active_genome_index.approve_access", {"approved_by_user": True, "agi_id": owner})
+    entry, = call_operation("journal.search_entries", {"scope": "genome"})["entries"]
+    assert entry["entry_id"] == first
+    assert entry["amendments"] == []
+    saved = call_operation("journal.append_entry", pending)["entry"]
+    assert (saved["amendments"][0] if amend else saved)["content"] == "Pending note."
+
+
+@pytest.mark.usefixtures("chat")
 def test_revoked_access_rolls_back_a_decision_supported_through_a_chain(monkeypatch):
     from genomi.capabilities.journal.journal import _writing
 

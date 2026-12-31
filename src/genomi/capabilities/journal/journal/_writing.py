@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
+from ....runtime.context import context_authority_lock
 from ._clinical_wording import check_entry_wording
 from ._clinician_question import check_clinician_question
 from ._constants import (
@@ -132,7 +133,9 @@ def append_entry(
     warnings: list[str] = []
     entry_id = _new_id("entry")
     now = _now()
-    path = journal_db_path(selected_scope)
+    with context_authority_lock():
+        access = JournalReadAccess()
+        path = journal_db_path(selected_scope)
     request_sha256 = hashlib.sha256(
         _json_dumps(
             {
@@ -153,12 +156,12 @@ def append_entry(
         ).encode("utf-8")
     ).hexdigest()
     with _connect(path) as connection:
+        access.require_current()
         _init_schema(connection)
         # One writer at a time decides whether this key or this notebook already exists.
         connection.execute("begin immediate")
-        notebook = _ensure_notebook(connection, selected_scope)
-        access = JournalReadAccess()
         agi_record = access.agi_record
+        notebook = _ensure_notebook(connection, selected_scope, agi_id=agi_record["agi_id"] if agi_record else None)
         current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
         recorded = entry_recorded_under_key(connection, notebook["notebook_id"], key, request_sha256) if key else None
         if recorded is not None:
@@ -234,7 +237,7 @@ def append_entry(
             # Record the snapshot behind the result even if selection changes after insertion.
             snapshot = next((link["read_agi_snapshot_id"] for link in normalized_links
                              if link.get("read_agi_snapshot_id")), None)
-            record_genome_snapshot(connection, entry_id, snapshot or str(_approved_genome()["agi_snapshot_id"]))
+            record_genome_snapshot(connection, entry_id, snapshot or str((agi_record or _approved_genome())["agi_snapshot_id"]))
         changes: JsonObject | None = None
         if superseded_entry_id:
             record_supersession(connection, entry_id, notebook["notebook_id"], normalized_type, superseded_entry_id)
@@ -289,6 +292,7 @@ def _append_to_existing_entry(
     has_amendment = _optional_text(amendment_content) is not None
     if not has_amendment and not evidence_links:
         raise JournalError("invalid_params", "Provide content and/or evidence_links when entry_id is supplied.")
+    access = JournalReadAccess()
     located = _locate_entry(_required_text(entry_id, "entry_id"), scope=scope)
     if located is None:
         raise JournalError("not_found", f"Journal entry not found: {entry_id}")
@@ -297,9 +301,9 @@ def _append_to_existing_entry(
     now = _now()
     amendment: JsonObject | None = None
     with _connect(path) as connection:
+        access.require_current()
         _init_schema(connection)
         connection.execute("begin immediate")
-        access = JournalReadAccess()
         if selected_scope == "genome":
             amended = connection.execute(
                 "select entry_type from journal_entries where entry_id = ?", (entry_id,)
