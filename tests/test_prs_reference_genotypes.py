@@ -160,6 +160,37 @@ class PolygenicScoreReferenceGenotypeTests(PolygenicScoreTestBase):
         np.testing.assert_array_equal(doses[1], [0, 1, 2] * (count // 3))
         np.testing.assert_array_equal(doses[2], doses[0])
 
+    def test_crlf_panel_preserves_sample_order_and_dosages(self):
+        path = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{path}.gz", "rb") as handle:
+            path.write_bytes(handle.read().replace(b"\n", b"\r\n"))
+        pysam.tabix_index(str(path), preset="vcf", force=True)
+        result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(result["status"], "completed")
+        cached = self._cached_dosages()
+        self.assertEqual(cached["samples"], self.world.sample_ids)
+        self.assertEqual(set(cached["dosages"]), set(range(8)))
+        np.testing.assert_array_equal(cached["dosages"][0], self.world.score_genotypes[0])
+
+    def test_invalid_indexed_coordinates_block_import_until_repaired(self):
+        path = self.world.directory / "panel.chr1.vcf"
+        with gzip.open(f"{path}.gz", "rt") as handle:
+            text = handle.read()
+        for invalid in (
+            text.replace("chr1\t100\t", "chr1\t0100\t"),
+            text.replace("chr1\t100\t", "chr1\t1_00\t"),
+            text.replace("##contig=<ID=chr1>", "##contig=<ID=chr1,length=99>"),
+        ):
+            path.write_text(invalid)
+            pysam.tabix_index(str(path), preset="vcf", force=True)
+            result = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+            self.assertEqual(result["status"], "source_unavailable")
+            self.assertEqual(result["progress"]["stored_variant_count"], 1)
+        self.world.write_reference_panel_files()
+        repaired = call_operation("prs.import_reference_genotypes", {"pgs_id": PGS_ID})
+        self.assertEqual(repaired["status"], "completed")
+        self.assertEqual(repaired["reference_genotypes"]["found_variant_count"], 8)
+
     def test_wrong_panel_assembly_blocks_import(self):
         path = self.world.directory / "panel.chr1.vcf"
         with gzip.open(f"{path}.gz", "rt") as handle:

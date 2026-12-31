@@ -2,6 +2,7 @@
 
 import unittest
 
+from genomi.active_genome_index.coordinate_build import ContigBounds
 from genomi.runtime.libraries import reference_genotypes as panel
 
 
@@ -11,7 +12,7 @@ def site(gt, *, fmt="GT", site_filter="PASS", ref="A", alt="C", chrom="chr1"):
 
 def match(*lines, effect="C", other="A", samples=1):
     request = panel.VariantRequest(0, "1", 100, effect, other)
-    row, = panel._match_window([request], list(lines), samples)
+    row, = panel._match_window([request], list(lines), samples, bounds=ContigBounds([], panel.PANEL_GENOME_BUILD))
     return row[1], row[4]
 
 
@@ -20,6 +21,20 @@ class PanelCallTests(unittest.TestCase):
         for alt in ("C,N", "C,*", "C,<DEL>"):
             self.assertEqual(match(site("1/2", alt=alt), other=None), (panel.STATE_NOT_IN_PANEL, None))
             self.assertEqual(match(site("1/0", alt=alt), other=None), (panel.STATE_FOUND, bytes([1])))
+
+    def test_unresolved_split_copies_match_the_joint_call(self):
+        pair = dict(effect="A", other="C", samples=2)
+        literal = site("1|0\t0|0")
+        for alt in ("*", "N", "AN", "<NON_REF>", "<*>"):
+            with self.subTest(alt=alt):
+                joint = site("1|2\t0|0", alt=f"C,{alt}")
+                self.assertEqual(match(joint, **pair), (panel.STATE_NOT_IN_PANEL, None))
+                for calls in ("0|1\t0|0", "0|0\t./."):
+                    sibling = site(calls, alt=alt)
+                    for rows in ((literal, sibling), (sibling, literal)):
+                        self.assertEqual(match(*rows, **pair), match(joint, **pair))
+                uncalled = site("0|0\t0|0", alt=alt)
+                self.assertEqual(match(literal, uncalled, **pair), (panel.STATE_FOUND, bytes([1, 2])))
 
     def test_quality_failure_in_one_sample_withholds_the_term(self):
         for row in (

@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import numpy as np
 
+    from ...active_genome_index.coordinate_build import ContigBounds
+
 from ..external import utc_now
 from ..paths import prs_reference_genotypes_dir
 from ..sqlite_support import connect_readonly_sqlite, connect_sqlite
@@ -47,7 +49,7 @@ FETCH_WORKERS = 8
 FETCH_ATTEMPTS = 3
 MANIFEST_NAME = "manifest.json"
 GENOTYPES_DB_NAME = "genotypes.sqlite"
-GENOTYPE_MODEL = "phase_concordant_diploid_score_alleles"
+GENOTYPE_MODEL = "bounded_phase_concordant_diploid_literal_copies"
 MISSING_DOSAGE = 255
 _COMMIT_EVERY_WINDOWS = 16
 
@@ -306,7 +308,7 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
         source = panel_file_source(chrom)
         try:
             contig_name, contig_windows = _contig_windows(source, chrom, user_agent=user_agent)
-            sample_ids, text_ps = _panel_layout(source, user_agent=user_agent)
+            sample_ids, text_ps, bounds = _panel_layout(source, user_agent=user_agent)
             cache.store_or_check_samples(connection, digest, sample_ids, source)
         except (urllib.error.URLError, TimeoutError, OSError, tabix_range.TabixRangeError) as exc:
             raise PanelSourceUnavailable(source, str(exc)) from exc
@@ -317,7 +319,7 @@ def _fetch_pending(connection: sqlite3.Connection, pending: list[VariantRequest]
             window, window_requests = item
             span = tabix_range.window_range(contig_windows, contig_name, window)
             lines = _read_lines_with_retry(source, span, user_agent=user_agent) if span is not None else []
-            return _match_window(window_requests, lines, sample_count, text_ps=text_ps)
+            return _match_window(window_requests, lines, sample_count, bounds=bounds, text_ps=text_ps)
 
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             try:
@@ -353,25 +355,28 @@ def _contig_windows(source: str, chrom: str, *, user_agent: str) -> tuple[str, t
     raise tabix_range.TabixRangeError(f"panel index has no contig for chromosome {chrom}")
 
 
-def _panel_layout(source: str, *, user_agent: str) -> tuple[list[str], bool | None]:
+def _panel_layout(source: str, *, user_agent: str) -> tuple[list[str], bool | None, ContigBounds]:
     from ...active_genome_index.indexed_vcf import vcf_layout
     from ...active_genome_index.phase_sets import text_phase_sets
 
     header = tabix_range.read_header_lines(source, user_agent=user_agent)
     try:
-        _, samples, _ = vcf_layout(header, PANEL_GENOME_BUILD)
+        _, samples, bounds = vcf_layout(header, PANEL_GENOME_BUILD)
     except ValueError as exc:
         raise tabix_range.TabixRangeError(str(exc)) from exc
-    return list(samples), text_phase_sets(header)
+    return list(samples), text_phase_sets(header), bounds
 
 
 def _match_window(
     requests: list[VariantRequest],
     lines: list[bytes],
     sample_count: int,
-    *, text_ps: bool | None = False,
+    *, bounds: ContigBounds, text_ps: bool | None = False,
 ) -> list[tuple[int, str, str | None, str | None, bytes | None]]:
     import numpy as np
+
+    from ...active_genome_index.indexed_vcf import vcf_position
+    from ...active_genome_index.observations import is_non_ref_placeholder
 
     wanted = {(_bare_chrom(r.chrom), r.pos) for r in requests}
     records: dict[tuple[str, int], list[tuple[str, list[str], np.ndarray | None]]] = {}
@@ -380,21 +385,30 @@ def _match_window(
         if not line or line.startswith(b"#"):
             continue
         fields = line.split(b"\t", 9)
-        if len(fields) < 5:
+        if len(fields) < 5 or not fields[0]:
+            raise tabix_range.TabixRangeError("Incomplete panel VCF record.")
+        if fields[1] == b"0":  # Telomeric sentinel outside one-based queries.
             continue
         try:
-            pos = int(fields[1])
-        except ValueError:
-            continue
-        locus = (_bare_chrom(fields[0].decode("ascii", errors="replace")), pos)
+            contig = fields[0].decode("ascii")
+            pos = vcf_position(bounds, contig, fields[1].decode("ascii"))
+        except ValueError as exc:
+            raise tabix_range.TabixRangeError(str(exc)) from exc
+        locus = (_bare_chrom(contig), pos)
         if locus not in wanted:
             continue
+        ref = fields[3].decode("ascii", errors="replace").upper()
+        if len(ref) > 1 and (reason := bounds.span_exclusion(contig, pos, pos, ref)):
+            raise tabix_range.TabixRangeError(f"VCF REF span exceeds contig bounds ({reason}).")
         alts = fields[4].decode("ascii", errors="replace").upper().split(",")
         literal = [i for i, alt in enumerate(alts) if re.fullmatch("[ACGT]+", alt)]
-        if not literal:
+        # Independent structural events can share the SNV anchor. A spanning
+        # deletion or an unresolved sequence copy, however, occupies a slot
+        # even when written on a separate row.
+        if not literal and not any(
+            alt == "*" or is_non_ref_placeholder(alt) or alt.isalpha() for alt in alts
+        ):
             continue
-        # Keep unusable literal rows. Silently dropping one can turn a
-        # sibling ALT into reference copies in a split multi-allelic site.
         dosages = None
         if len(fields) == 10 and fields[6] in (b"PASS", b"."):
             dosages = _alt_dosages(fields[9], sample_count, len(alts), fmt=fields[8])
@@ -403,12 +417,14 @@ def _match_window(
             if dosages is not None:
                 if any(dosages[i].any() for i in range(len(alts)) if i not in literal):
                     dosages = None
+                elif not literal:
+                    continue  # No sample carries an unresolved copy.
                 else:
                     dosages = dosages[literal]
             alts = [alts[i] for i in literal]
         if dosages is not None:
             original.setdefault(locus, []).append(fields)
-        records.setdefault(locus, []).append((fields[3].decode("ascii", errors="replace").upper(), alts, dosages))
+        records.setdefault(locus, []).append((ref, alts, dosages))
     for locus, split in original.items():
         if len(split) > 1 and not reference_panel_calls.concordant_split_calls(split, text_ps=text_ps):
             records[locus] = []

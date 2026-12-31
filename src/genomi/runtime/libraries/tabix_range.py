@@ -182,7 +182,8 @@ def read_all(source: str, *, user_agent: str, timeout: float = 120.0) -> bytes:
 def read_window_lines(source: str, span: WindowRange, *, user_agent: str, timeout: float = 120.0) -> list[bytes]:
     """The complete text lines inside one window's virtual-offset range."""
 
-    return _read_virtual_range(source, span.begin, span.end, user_agent=user_agent, timeout=timeout).split(b"\n")
+    data = _read_virtual_range(source, span.begin, span.end, user_agent=user_agent, timeout=timeout)
+    return [line.removesuffix(b"\r") for line in data.split(b"\n")]
 
 
 def read_header_lines(source: str, *, user_agent: str, timeout: float = 120.0) -> list[str]:
@@ -203,7 +204,7 @@ def read_header_lines(source: str, *, user_agent: str, timeout: float = 120.0) -
             for line in complete:
                 if not line.startswith(b"#"):
                     return lines
-                lines.append(line.decode("utf-8", errors="replace"))
+                lines.append(line.removesuffix(b"\r").decode("utf-8", errors="replace"))
         if consumed == 0:
             raise TabixRangeError("no complete bgzip block at the start of the file")
         offset += consumed
