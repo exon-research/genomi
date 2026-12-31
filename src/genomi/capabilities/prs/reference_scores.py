@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from operator import mul
 from typing import Any
 
 import numpy as np
@@ -11,6 +10,26 @@ import numpy as np
 from ...runtime.parameters import prs as policy
 
 JsonObject = dict[str, Any]
+
+
+def _panel_sums(weights: list[int], dosages: np.ndarray) -> np.ndarray:
+    """Compute exact weighted sums without a Python loop over every genotype."""
+    # At most two copies per term. Each partial dot product must fit in
+    # signed int64, even if all terms have the same sign and dosage two.
+    base = (2**63 - 1) // (2 * len(weights))
+
+    def partial(coefficients: list[int] | tuple[int, ...]) -> np.ndarray:
+        return np.einsum("i,ij->j", np.asarray(coefficients, dtype=np.int64), dosages, dtype=np.int64).astype(object)
+
+    # Combine the much smaller per-sample vectors using Python integers.
+    result = np.zeros(dosages.shape[1], dtype=object)
+    place = 1
+    while max(map(abs, weights)) > base:
+        high, low = zip(*(divmod(w, base) for w in weights), strict=True)
+        result += place * partial(low)
+        weights = list(high)
+        place *= base
+    return result + place * partial(weights)
 
 
 def rank_percentile(value: float | int, reference: np.ndarray) -> float:
@@ -37,11 +56,7 @@ class ComparisonScores:
         person = sum(w * int(t["effect_allele_dosage"]) for w, t in zip(weights, terms, strict=True))
         # Keep Python integers through ranking. Rounding each sum to a float
         # can turn a whole group into ties under a large shared offset.
-        panel = np.fromiter(
-            (sum(map(mul, weights, column.tolist())) for column in dosages.T),
-            dtype=object, count=dosages.shape[1],
-        )
-        return cls(panel, person)
+        return cls(_panel_sums(weights, dosages), person)
 
     def scaled(self) -> tuple[np.ndarray, float]:
         """Center and scale within the comparison population before fitting."""

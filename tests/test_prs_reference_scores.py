@@ -9,6 +9,15 @@ from genomi.capabilities.prs.reference_scores import ComparisonScores
 
 
 class ReferenceScoreTests(TestCase):
+    def test_full_panel_sums_do_not_wrap_before_cancellation(self):
+        weights = [2**60, 1, -(2**60), -3] * 1250
+        terms = [{"effect_weight": w, "effect_allele_dosage": 1} for w in weights]
+        # Each column stresses a different sign or a small remainder.
+        panel = np.tile(np.array([[2, 0, 2], [0, 0, 1], [0, 2, 2], [0, 0, 0]], dtype=np.uint8), (1250, 1))
+        scores = ComparisonScores.from_dosages(terms, panel)
+        self.assertEqual(scores.panel.tolist(), [1250 * 2**61, -1250 * 2**61, 1250])
+        self.assertEqual(scores.person, -2500)
+
     def test_small_differences_within_large_scores_keep_their_rank(self):
         # Ten members below, ten tied with the person and twenty above.
         terms = [
