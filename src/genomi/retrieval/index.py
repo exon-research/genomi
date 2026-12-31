@@ -43,7 +43,8 @@ def refresh_index(
         wal=True,
         foreign_keys=False,
     ) as connection:
-        _reset_schema(connection, fields)
+        columns = ", ".join(_quote_identifier(field) for field in fields)
+        _reset_schema(connection, columns)
         generated_at = utc_now()
         metadata = {
             "source": source,
@@ -54,35 +55,41 @@ def refresh_index(
             "generated_at": generated_at,
             "provenance": dict(provenance or {}),
         }
-        for key, value in metadata.items():
-            connection.execute(
-                "insert into retrieval_metadata(key, value_json) values (?, ?)",
-                (key, _json_dumps(value)),
+        encode = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode
+        metadata_json = {key: encode(value) for key, value in metadata.items()}
+        connection.executemany(
+            "insert into retrieval_metadata(key, value_json) values (?, ?)",
+            metadata_json.items(),
+        )
+        provenance_json = metadata_json["provenance"]
+        connection.executemany(
+            """
+            insert into retrieval_documents(
+              rowid, doc_id, payload_json, fields_json, facets_json, provenance_json
             )
-        columns = ", ".join(_quote_identifier(field) for field in fields)
-        placeholders = ", ".join("?" for _ in fields)
-        for rowid, doc in enumerate(docs, start=1):
-            connection.execute(
-                """
-                insert into retrieval_documents(
-                  rowid, doc_id, payload_json, fields_json, facets_json, provenance_json
-                )
-                values (?, ?, ?, ?, ?, ?)
-                """,
+            values (?, ?, ?, ?, ?, ?)
+            """,
+            (
                 (
                     rowid,
                     doc.doc_id,
-                    _json_dumps(doc.payload),
-                    _json_dumps(dict(doc.fields)),
-                    _json_dumps(dict(doc.facets or {})),
-                    _json_dumps(dict(provenance or {})),
+                    encode(doc.payload),
+                    encode(dict(doc.fields)),
+                    encode(dict(doc.facets)) if doc.facets else "{}",
+                    provenance_json,
+                )
+                for rowid, doc in enumerate(docs, start=1)
+            ),
+        )
+        if fields:
+            placeholders = ", ".join("?" for _ in fields)
+            connection.executemany(
+                f"insert into retrieval_fts(rowid, {columns}) values (?, {placeholders})",
+                (
+                    [rowid, *[str(doc.fields.get(field) or "") for field in fields]]
+                    for rowid, doc in enumerate(docs, start=1)
                 ),
             )
-            if fields:
-                connection.execute(
-                    f"insert into retrieval_fts(rowid, {columns}) values (?, {placeholders})",
-                    [rowid, *[str(doc.fields.get(field) or "") for field in fields]],
-                )
     return {
         "status": "completed",
         "index_path": str(db_path),
@@ -91,7 +98,7 @@ def refresh_index(
         "document_count": len(docs),
         "field_count": len(fields),
         "generated_at": generated_at,
-        "provenance": dict(provenance or {}),
+        "provenance": metadata["provenance"],
     }
 
 
@@ -214,9 +221,10 @@ def describe_index(path: str | Path, *, default_scope: str = "public") -> JsonOb
     return _index_record(db_path, read_metadata(db_path), default_scope=default_scope)
 
 
-def _reset_schema(connection: sqlite3.Connection, fields: list[str]) -> None:
+def _reset_schema(connection: sqlite3.Connection, columns: str) -> None:
     connection.executescript(
         """
+        begin immediate;
         drop table if exists retrieval_metadata;
         drop table if exists retrieval_documents;
         drop table if exists retrieval_fts;
@@ -236,13 +244,9 @@ def _reset_schema(connection: sqlite3.Connection, fields: list[str]) -> None:
         );
         """
     )
-    if fields:
-        columns = ", ".join(_quote_identifier(field) for field in fields)
-        connection.execute(
-            f"create virtual table retrieval_fts using fts5({columns}, tokenize='unicode61 remove_diacritics 2')"
-        )
-    else:
-        connection.execute("create virtual table retrieval_fts using fts5(content, tokenize='unicode61 remove_diacritics 2')")
+    connection.execute(
+        f"create virtual table retrieval_fts using fts5({columns or 'content'}, tokenize='unicode61 remove_diacritics 2')"
+    )
 
 
 def _ensure_read_schema(connection: sqlite3.Connection) -> None:
@@ -356,10 +360,6 @@ def _quote_identifier(value: str) -> str:
 
 def _normalize_facet(value: object) -> str:
     return str(value or "").strip().upper().replace(":", "_")
-
-
-def _json_dumps(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def _json_loads(value: object, default: Any) -> Any:

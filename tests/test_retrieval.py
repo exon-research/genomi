@@ -119,3 +119,24 @@ def test_search_matches_original_and_stem_even_if_full_text_index_needs_rebuildi
     assert result["diagnostics"]["index_path"] == str(path)
     assert result["diagnostics"]["persistent_index"] is True
     assert result["diagnostics"]["matched_count"] == 2
+
+
+def test_failed_refresh_keeps_the_complete_previous_catalog(tmp_path):
+    original = [
+        RetrievalDocument("first", {"title": "original"}, {"version": 1}, {"tags": ["a"]}),
+        RetrievalDocument("second", {"title": "original"}, {"version": 1}, {"tags": ["b"]}),
+    ]
+    path = build_index(tmp_path, original)
+    metadata = index.read_metadata(path)
+    duplicate = RetrievalDocument("duplicate", {"name": "replacement"}, {})
+    with pytest.raises(sqlite3.IntegrityError):
+        index.refresh_index(
+            path, source="catalog", documents=[duplicate, duplicate], field_weights={"name": 1},
+            scope="public", provenance={"edition": 2},
+        )
+
+    assert index.read_metadata(path) == metadata
+    assert index.load_documents(path) == original
+    result = index.search_index(path, queries=[RetrievalQuery("original", "query")])
+    assert [hit.doc_id for hit in result["hits"]] == ["first", "second"]
+    assert result["diagnostics"]["fts5"] is True
