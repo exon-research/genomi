@@ -821,9 +821,8 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
 
     if expected is not None and (job.get("status") != "completed" or job.get("job_id") != job_id):
         raise OperationError("evidence_trace_changed", "The completed evidence job is unavailable.")
-    payload = background_jobs.public_job_status(job)
-    if compact and job_id and payload.get("status") == "in_progress":
-        payload["check"]["params"]["view"] = "compact"
+    compact = compact and job_id == job.get("job_id") and not job_path
+    payload = background_jobs.public_job_status(job, compact=compact)
     if isinstance(job.get("params"), dict):
         try:
             defaults = defaults_applied_for_call(str(job.get("operation") or ""), dict(job.get("params") or {}))
@@ -838,6 +837,6 @@ def _runtime_check_background_job(params: JsonObject) -> JsonObject:
             raise OperationError("invalid_background_result", "background operation result must be an object")
         payload["operation_result"] = job_evidence_view(
             job, present_result(operation, result),
-            compact=compact and job_id == job.get("job_id") and not job_path, expected=expected,
+            compact=compact, expected=expected,
         )
     return payload

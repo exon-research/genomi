@@ -1,11 +1,37 @@
 from __future__ import annotations
 
+import os
 from unittest import mock
 
 from genomi.runtime import background_jobs
 from genomi.runtime import context as runtime_context
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
+from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
+
+
+class BackgroundContinuationTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
+    def test_polling_from_the_envelope_keeps_the_requested_view(self) -> None:
+        operation = "sequence.translate"
+        params = {"sequence": "ATG"}
+        job_id = "queued-translation"
+        background_jobs.write_job(
+            background_jobs.jobs_dir() / f"{job_id}.json",
+            {
+                "operation": operation, "params": params, "status": "queued", "job_id": job_id,
+                "params_digest": background_jobs.operation_params_digest(operation, params),
+                "created_at": background_jobs.utc_now(),
+            },
+        )
+        with mock.patch.dict(os.environ, GENOMI_MCP_BACKGROUND="1", GENOMI_MCP_BACKGROUND_TIMEOUT_SECONDS="0"):
+            for view in ({"view": "compact"}, {}):
+                pending = self.tool("genomi.invoke", tool=operation, params=params, **view)
+                for _ in range(2):
+                    self.assertEqual(pending["status"], "in_progress")
+                    action = pending["evidence_envelope"]["next_actions"][0]
+                    self.assertEqual(action["params"], {"job_id": job_id, **view})
+                    self.assertEqual(pending["check"], {"operation": action["operation"], "params": action["params"]})
+                    pending = self.tool(action["operation"], **action["params"])
 
 
 class BackgroundJobTests(GenomiRuntimeTestCase):

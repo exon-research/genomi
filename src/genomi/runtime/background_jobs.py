@@ -346,7 +346,9 @@ def _seconds_since(value: Any) -> float | None:
     return (datetime.now(tz=timezone.utc) - parsed).total_seconds()
 
 
-def public_job_status(job: JsonObject, *, timeout_seconds: float | None = None) -> JsonObject:
+def public_job_status(
+    job: JsonObject, *, timeout_seconds: float | None = None, compact: bool = False,
+) -> JsonObject:
     status = str(job.get("status") or "unknown")
     operation = str(job.get("operation") or "")
     job_id = str(job.get("job_id") or "")
@@ -370,6 +372,8 @@ def public_job_status(job: JsonObject, *, timeout_seconds: float | None = None) 
     if status == "failed":
         payload["error"] = job.get("error") or {"code": "background_job_failed", "message": "Background job failed."}
     if status in ACTIVE_STATUSES:
+        if compact:
+            payload["check"]["params"]["view"] = "compact"
         # Surface how long since the last heartbeat so a caller can tell an
         # alive-but-slow job (heartbeat advancing) from a stuck one without
         # knowing the worker's internals.

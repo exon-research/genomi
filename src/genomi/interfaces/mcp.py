@@ -173,6 +173,7 @@ def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
 
             target, params = validate_invocation(arguments)
             operation = target.name
+        compact = name == "genomi.invoke" and arguments.get("view") == "compact"
         timeout_seconds = background_jobs.background_timeout_seconds()
         request = background_jobs.start_operation_job(operation, params)
         job = background_jobs.wait_for_job(str(request["job_id"]), timeout_seconds=timeout_seconds)
@@ -180,10 +181,7 @@ def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
             result = job.get("result") or {}
             if not isinstance(result, dict):
                 raise OperationError("invalid_background_result", "background operation result must be an object")
-            presented = job_evidence_view(
-                job, present_result(operation, result),
-                compact=name == "genomi.invoke" and arguments.get("view") == "compact",
-            )
+            presented = job_evidence_view(job, present_result(operation, result), compact=compact)
         elif job.get("status") == "failed":
             error = job.get("error") if isinstance(job.get("error"), dict) else {}
             failure = OperationError.from_job_error(
@@ -196,10 +194,9 @@ def _call_tool(name: str, arguments: JsonObject) -> JsonObject:
             raise failure
         else:
             presented = background_jobs.public_job_status(
-                {**job, "reused_existing": bool(request.get("reused_existing"))}, timeout_seconds=timeout_seconds,
+                {**job, "reused_existing": bool(request.get("reused_existing"))},
+                timeout_seconds=timeout_seconds, compact=compact,
             )
-            if name == "genomi.invoke" and arguments.get("view") == "compact":
-                presented["check"]["params"]["view"] = "compact"
             defaults = defaults_applied_for_call(operation, params)
             if defaults:
                 presented["defaults_applied"] = defaults

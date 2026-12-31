@@ -1008,13 +1008,11 @@ def _status_next_actions(status: str, result: dict[str, Any]) -> list[dict[str, 
         return [{"action": "verify_current_context", "operation": "genomi.describe_context"}]
     if status == "in_progress":
         job_id = result.get("job_id")
-        return [
-            {
-                "action": "poll_background_job",
-                "operation": "genomi.check_background_job",
-                "params": {"job_id": job_id} if job_id else {},
-            }
-        ]
+        check = result.get("check")
+        params = check.get("params") if isinstance(check, dict) else None
+        if not isinstance(params, dict):
+            params = {"job_id": job_id} if job_id else {}
+        return [{"action": "poll_background_job", "operation": "genomi.check_background_job", "params": params}]
     if status in {"requires_library_install", "needs_library_install"}:
         library_status = _extract_library_status(result)
         install_command = library_status.get("install_command") if library_status else None
