@@ -28,6 +28,17 @@ class PrsDosageContractTests(unittest.TestCase):
                     self.assertEqual((wrong_effect["status"], wrong_other["status"]), ("missing", "missing"))
                     self.assertEqual(control["effect_allele_dosage"], copies)
 
+    def test_equal_calls_at_distinct_sites_have_independent_evidence(self):
+        connection = memory_prs_index()
+        self.addCleanup(connection.close)
+        for pos in (100, 200):
+            insert_prs_record(connection, pos=pos, ref="A", alt="G", genotype="0/1")
+        terms = [score_variant(pos=pos, effect_allele="G", other_allele="A") for pos in (200, 100)]
+        first, second = agi_dosage.dosage_for_variants(connection, terms)
+        self.assertEqual([first["record"]["pos"], second["record"]["pos"]], [200, 100])
+        first["record"]["observed_alleles"].clear()
+        self.assertEqual(second["record"]["observed_alleles"], ["A", "G"])
+
     def test_sparse_panel_seeks_only_requested_point_calls(self):
         connection = memory_prs_index()
         self.addCleanup(connection.close)

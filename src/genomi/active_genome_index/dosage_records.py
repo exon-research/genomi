@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import lru_cache
 import json
 import sqlite3
 from typing import Any
@@ -17,7 +19,7 @@ JsonObject = dict[str, Any]
 
 _RECORD_COLUMNS = (
     "r.chrom, r.pos, r.end, r.ref, r.alt, r.filter, r.format, r.genotype, r.depth, "
-    "r.record_kind, r.observed_alleles, r.offset, r.sample_index, r.chrom_sort, "
+    "r.record_kind, r.observed_alleles, r.offset, r.sample_index, "
     "r.genotype_quality"
 )
 _MINIMAL_COLUMNS = (
@@ -38,6 +40,7 @@ def fetch_panel_records(
     try:
         connection.executemany("insert into _agi_dosage_sites(chrom, pos) values (?, ?)", sites)
 
+        decode = lru_cache(maxsize=128)(_observed_alleles)
         records_by_key: dict[tuple[str, int], list[JsonObject]] = {}
         seen_keys: set[tuple[str, int, int, int]] = set()
 
@@ -60,7 +63,7 @@ def fetch_panel_records(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row, blocks))
+            records_by_key.setdefault((chrom, pos), []).append(_row_to_record_dict(row, blocks, decode))
 
         # Interior deletions and no-calls both mask reference inference.
         span_rows = connection.execute(
@@ -79,38 +82,42 @@ def fetch_panel_records(
             if dedupe_key in seen_keys:
                 continue
             seen_keys.add(dedupe_key)
-            records_by_key.setdefault((query_chrom, query_pos), []).append(_row_to_record_dict(row, blocks))
+            records_by_key.setdefault((query_chrom, query_pos), []).append(_row_to_record_dict(row[2:], blocks, decode))
 
         return records_by_key
     finally:
         connection.execute("drop table if exists _agi_dosage_sites")
 
 
-def _row_to_record_dict(row: sqlite3.Row, sequencing_blocks: BlockPolicy) -> JsonObject:
-    alt = "" if row["alt"] == "." else str(row["alt"] or "")
+def _row_to_record_dict(
+    row: sqlite3.Row | tuple, sequencing_blocks: BlockPolicy, decode: Callable[[str | None], tuple[str, ...]],
+) -> JsonObject:
+    (chrom, pos, end, ref, alt, site_filter, fmt, gt, depth, kind, observed, offset, sample_index,
+     quality, sample) = row
+    alt = "" if alt == "." else str(alt or "")
     record = {
-        "chrom": row["chrom"],
-        "pos": int(row["pos"]),
-        "end": int(row["end"]),
-        "ref": row["ref"],
+        "chrom": chrom,
+        "pos": int(pos),
+        "end": int(end),
+        "ref": ref,
         "alt": alt,
         "alts": alt.split(",") if alt else [],
-        "filter": row["filter"],
-        "sample": parse_sample(row["format"], row["filtered_sample"]) if row["filtered_sample"] else None,
-        "format": row["format"],
-        "genotype": row["genotype"],
-        "depth": row["depth"],
-        "genotype_quality": row["genotype_quality"],
-        "record_kind": row["record_kind"],
-        "observed_alleles": _json_list(row["observed_alleles"]),
-        "offset": int(row["offset"]),
-        "sample_index": int(row["sample_index"] or 0),
+        "filter": site_filter,
+        "sample": parse_sample(fmt, sample) if sample else None,
+        "format": fmt,
+        "genotype": gt,
+        "depth": depth,
+        "genotype_quality": quality,
+        "record_kind": kind,
+        "observed_alleles": list(decode(observed)),
+        "offset": int(offset),
+        "sample_index": int(sample_index or 0),
     }
     if record["depth"] is None and "MIN_DP" in (record["sample"] or {}):
         _, record["depth"], _ = sample_metrics(
-            row["format"], row["filtered_sample"], allele_count=1 + len(record["alts"]),
+            fmt, sample, allele_count=1 + len(record["alts"]),
         )
-    if sequencing_blocks.applies(row["offset"]) and record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and record["genotype_quality"] == 0:
+    if sequencing_blocks.applies(offset) and record["record_kind"] == RECORD_KIND_REFERENCE_BLOCK and record["genotype_quality"] == 0:
         mark_reference_quality(record)
     return record
 
@@ -127,17 +134,17 @@ def span_anchors(
         f"where r.chrom in ({marks}) and r.pos between ? and ? limit ?",
         (*aliases, pos, end, limit),
     )
-    span = [_row_to_record_dict(row, blocks) for row in rows]
+    span = [_row_to_record_dict(row, blocks, _observed_alleles) for row in rows]
     for row in span:
         row["is_variant"] = row["record_kind"] == RECORD_KIND_VARIANT_CALL
     return span
 
 
-def _json_list(value: Any) -> list[str]:
+def _observed_alleles(value: str | None) -> tuple[str, ...]:
     if not value:
-        return []
+        return ()
     try:
         parsed = json.loads(str(value))
     except (TypeError, json.JSONDecodeError):
-        return []
-    return [str(item) for item in parsed] if isinstance(parsed, list) else []
+        return ()
+    return tuple(str(item) for item in parsed) if isinstance(parsed, list) else ()
