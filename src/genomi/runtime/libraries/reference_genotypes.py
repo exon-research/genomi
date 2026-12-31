@@ -486,16 +486,21 @@ def _alt_dosages(
 
     import numpy as np
 
-    if fmt == b"GT" and alt_count == 1 and len(genotype_text) == 4 * sample_count - 1:
+    if fmt == b"GT" and 1 <= alt_count <= 9 and len(genotype_text) == 4 * sample_count - 1:
         raw = np.frombuffer(genotype_text, dtype=np.uint8)
         first, separators, second = raw[0::4], raw[1::4], raw[2::4]
+        # Every even byte is an allele digit in this fixed-width layout.
+        alleles = raw[::2]
         if (
             np.all(raw[3::4] == ord("\t"))
             and np.all((separators == ord("/")) | (separators == ord("|")))
-            and np.all((first == 48) | (first == 49))
-            and np.all((second == 48) | (second == 49))
+            and alleles.min() >= ord("0")
+            and alleles.max() <= ord("0") + alt_count
         ):
-            return ((first == 49).astype(np.uint8) + (second == 49).astype(np.uint8)).reshape(1, sample_count)
+            dosages = np.empty((alt_count, sample_count), dtype=np.uint8)
+            for digit, row in enumerate(dosages, start=ord("1")):
+                np.add(first == digit, second == digit, out=row, dtype=np.uint8)
+            return dosages
     if not reference_panel_calls.passing_samples(fmt, genotype_text, alt_count):
         return None
     fields = genotype_text.split(b"\t")

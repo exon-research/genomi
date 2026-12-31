@@ -17,6 +17,23 @@ def match(*lines, effect="C", other="A", samples=1):
 
 
 class PanelCallTests(unittest.TestCase):
+    def test_every_diploid_pair_counts_copies_in_original_alt_order(self):
+        for alt_count in (1, 2, 3, 9, 10):
+            with self.subTest(alt_count=alt_count):
+                pairs = [(i, j) for i in range(alt_count + 1) for j in range(alt_count + 1)]
+                calls = "\t".join(f"{i}{'|' if i % 2 else '/'}{j}" for i, j in pairs).encode()
+                counts = panel._alt_dosages(calls, len(pairs), alt_count)
+                self.assertEqual(counts.tolist(), [
+                    [pair.count(alt) for pair in pairs] for alt in range(1, alt_count + 1)
+                ])
+
+    def test_fixed_width_calls_require_valid_digits_and_delimiters(self):
+        for gt in ("0|3", "0|:", "/|2", "0!2", "1|2 0|0"):
+            with self.subTest(gt=gt):
+                self.assertEqual(match(site(gt, alt="C,G"), other=None), (panel.STATE_NOT_IN_PANEL, None))
+        self.assertEqual(match(site("1|2 0|0", alt="C,G"), samples=2, other=None),
+                         (panel.STATE_NOT_IN_PANEL, None))
+
     def test_unresolved_alleles_cannot_be_counted_as_non_effect_copies(self):
         for alt in ("C,N", "C,*", "C,<DEL>"):
             self.assertEqual(match(site("1/2", alt=alt), other=None), (panel.STATE_NOT_IN_PANEL, None))
