@@ -297,12 +297,12 @@ def _retrieve_opentargets_trait_targets(
     if not trait:
         return {"status": "not_applicable", "records": [], "disease_hits": [], "error": None}
     fetch = fetch_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
+    errors: list[str] = []
     try:
-        hits = _trait_entries(fetch, trait)
+        hits = _trait_entries(fetch, trait, errors)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
         return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc) or type(exc).__name__}
     records: list[dict[str, Any]] = []
-    errors: list[str] = []
     for hit in hits:
         try:
             association_payload = fetch(
@@ -330,7 +330,7 @@ def _retrieve_opentargets_trait_targets(
                 if not symbol or (genes and symbol not in genes):
                     continue
                 score = row.get("score")
-                disease_name = _clean_text(disease.get("name") or hit.get("name") or trait)
+                disease_name = _clean_text(disease.get("name")) or hit["name"]
                 disease_id = _clean_text(disease.get("id") or hit.get("id"))
                 records.append(
                     {
@@ -378,10 +378,10 @@ def _retrieve_opentargets_trait_targets(
     }
 
 
-def _trait_entries(fetch: Any, trait: str) -> list[dict[str, Any]]:
+def _trait_entries(fetch: Any, trait: str, errors: list[str]) -> list[dict[str, Any]]:
     """The Open Targets entries read for a trait: the entries naming it, else its nearest ones."""
 
-    hits = targets.resolve_trait_entries(fetch, trait, limit=targets.OPENTARGETS_DISEASE_SEARCH_LIMIT)
+    hits = targets.resolve_trait_entries(fetch, trait, limit=targets.OPENTARGETS_DISEASE_SEARCH_LIMIT, errors=errors)
     exact = [hit for hit in hits if hit["trait_match"] == EXACT_TRAIT_MATCH]
     return exact or hits[:NEARBY_ENTRIES.value()]
 

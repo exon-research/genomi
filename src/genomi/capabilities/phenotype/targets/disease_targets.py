@@ -57,6 +57,7 @@ def retrieve_disease_clinical_drug_targets(
     if mode == "gene_membership" and not candidate_genes:
         raise ValueError("phenotype.retrieve_disease_drug_targets mode='gene_membership' requires genes")
     fetch = fetch_opentargets_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
+    search_errors: list[str] = []
     try:
         # Only a source search hit can supply a missing detail label, never a caller's wording.
         if _resolved_hit is not None:
@@ -64,7 +65,7 @@ def retrieve_disease_clinical_drug_targets(
         elif efo_id:
             hit = {"id": efo_id, "score": None}
         else:
-            hits = _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT)
+            hits = _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT, errors=search_errors)
             hit = hits[0] if hits else None
         retrieval = None
         if hit:
@@ -109,6 +110,8 @@ def retrieve_disease_clinical_drug_targets(
         # then bounds the targets and the records delivered.
         all_targets = _group_disease_drug_targets(source_records, candidate_genes=candidate_genes)
         targets = all_targets[:return_limit]
+        if not targets and search_errors:
+            raise ValueError("; ".join(search_errors))
         source_records = _records_in_target_order(source_records, all_targets)
         gene_membership = _gene_membership_rows(candidate_genes, source_records) if mode == "gene_membership" else []
         status = "completed" if targets else "no_clinical_drug_targets"
@@ -128,7 +131,9 @@ def retrieve_disease_clinical_drug_targets(
             gene_membership=gene_membership,
             source_coverage={
                 "sources_consulted_and_empty": consulted_empty,
-                "sources_consulted_but_unavailable": [],
+                "sources_consulted_but_unavailable": [
+                    {"source": "Open Targets Platform disease search", "error": error} for error in search_errors
+                ],
                 "sources_not_integrated": ["DrugBank direct licensed target table", "ChEMBL direct REST mechanism table"],
             },
             raw_candidate_count=int(retrieval["clinical_candidate_count"] or 0),
@@ -177,23 +182,14 @@ def _opentargets_disease_search(fetch: Any, query_text: str, *, limit: int) -> l
         {"query": query_text, "size": max(1, int(limit or OPENTARGETS_DISEASE_SEARCH_LIMIT))},
     )
     hits = payload["data"]["search"]["hits"]
-    if not isinstance(hits, list) or any(
-        not isinstance(hit, dict) or not _clean_text(hit.get("id")) or not _clean_text(hit.get("name"))
-        for hit in hits
-    ):
+    if not isinstance(hits, list):
         raise ValueError("Invalid Open Targets disease search hits")
-    return [
-        {
-            "id": _clean_text(hit.get("id")),
-            "name": _clean_text(hit.get("name")),
-            "entity": _clean_text(hit.get("entity")),
-            "score": hit.get("score"),
-        }
-        for hit in hits
-    ]
+    return hits
 
 
-def resolve_trait_entries(fetch: Any, query_text: str, *, limit: int) -> list[dict[str, Any]]:
+def resolve_trait_entries(
+    fetch: Any, query_text: str, *, limit: int, errors: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Open Targets entries for a trait or disease, the entries that name it first.
 
     Search ranks narrower entries above the trait itself for short lab wording
@@ -203,8 +199,24 @@ def resolve_trait_entries(fetch: Any, query_text: str, *, limit: int) -> list[di
     """
 
     hits: list[dict[str, Any]] = []
+    failures: list[str] = []
     for text in dict.fromkeys(filter(None, (query_text, trait_terms.spelled_out_trait(query_text)))):
-        hits.extend(_opentargets_disease_search(fetch, text, limit=limit))
+        try:
+            entries = _opentargets_disease_search(fetch, text, limit=limit)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            failures.append(str(exc) or type(exc).__name__)
+            continue
+        for entry in entries:
+            identifier = _clean_text(entry.get("id")) if isinstance(entry, dict) else ""
+            name = _clean_text(entry.get("name")) if isinstance(entry, dict) else ""
+            if not identifier or not name:
+                failures.append(f"Invalid Open Targets search hit: {identifier or 'missing id'}")
+                continue
+            hits.append({"id": identifier, "name": name, "entity": _clean_text(entry.get("entity")), "score": entry.get("score")})
+    if failures and not hits:
+        raise ValueError("; ".join(failures))
+    if errors is not None:
+        errors.extend(failures)
     hits = _dedupe_dicts(hits, key_fields=("id",))
     for hit in hits:
         hit["trait_match"] = (
@@ -213,9 +225,9 @@ def resolve_trait_entries(fetch: Any, query_text: str, *, limit: int) -> list[di
     return sorted(hits, key=lambda hit: hit["trait_match"] != EXACT_TRAIT_MATCH)
 
 
-def _first_disease_hits(fetch: Any, queries: Iterable[str], *, limit: int) -> list[dict[str, Any]]:
+def _first_disease_hits(fetch: Any, queries: Iterable[str], *, limit: int, errors: list[str]) -> list[dict[str, Any]]:
     for query in queries:
-        hits = resolve_trait_entries(fetch, query, limit=limit)
+        hits = resolve_trait_entries(fetch, query, limit=limit, errors=errors)
         if hits:
             return hits
     return []

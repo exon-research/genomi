@@ -36,6 +36,33 @@ def _candidate_row(drug: str, stage: str, gene: str) -> dict:
 
 
 class DrugTargetEvidenceComparisonTests(unittest.TestCase):
+    def test_mixed_search_hits_keep_usable_disease_records_and_report_incomplete_coverage(self) -> None:
+        valid = {"id": "EFO_1", "name": "height"}
+        broken = {"id": "EFO_2", "name": None}
+
+        def fetch(query, variables):
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": hits}}}
+            if "AssociatedTargets" in query:
+                rows = [{"score": 0.92, "target": {"approvedSymbol": "GENEA"}}]
+                return {"data": {"disease": {"id": "EFO_1", "name": "  ", "associatedTargets": {"rows": rows}}}}
+            rows = [_candidate_row("example", "PHASE_3", "GENEB")]
+            return {"data": {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": {"rows": rows}}}}
+
+        for hits in ([valid, broken], [broken, valid], [broken]):
+            with self.subTest(hits=hits):
+                clinical = retrieve_disease_clinical_drug_targets(disease="height", fetch_opentargets_graphql=fetch)
+                trait = retrieve_trait_gene_records(trait="height", fetch_opentargets_graphql=fetch)
+                for result in (clinical, trait):
+                    self.assertTrue(result["source_coverage"]["sources_consulted_but_unavailable"])
+                    if valid in hits:
+                        self.assertEqual(result["coverage_state"], "data_returned")
+                    else:
+                        self.assertEqual(result["status"], "source_unavailable")
+                if valid in hits:
+                    self.assertEqual([row["gene"] for row in clinical["targets"]], ["GENEB"])
+                    self.assertEqual({row["gene"] for row in trait["gene_records"]}, {"GENEA", "GENEB"})
+
     def test_one_failed_association_keeps_other_records_and_independent_clinical_lookups(self) -> None:
         def fetch(query, variables):
             if "DiseaseSearch" in query:
