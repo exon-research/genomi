@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from genomi.evidence import extract_clinvar_candidates, init_evidence_db
+from genomi.operations import OperationError, call_operation
 from genomi.runtime import context
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 from tests.support.runtime.mcp_trajectory import McpTrajectoryMixin
@@ -120,6 +121,16 @@ class ClinVarInventoryPagesTests(McpTrajectoryMixin, GenomiRuntimeTestCase):
         self.assertEqual(len(local["candidate_inventory"]), 3)
         self.assertEqual(local["summary"]["emitted_candidate_variants"], 3)
         self.assertTrue(local["summary"]["truncated"])
+
+    def test_only_omitting_the_group_filter_selects_the_default_inventory(self):
+        invalid = self.tool(SCAN, evidence_groups=[], error=True)
+        self.assertEqual(invalid["error"], "invalid_params")
+        with self.assertRaises(OperationError) as error:
+            call_operation(SCAN, {"evidence_groups": []})
+        self.assertEqual(error.exception.code, "invalid_params")
+        default = self.tool(SCAN)
+        self.assertTrue(default["selection"]["default_groups_applied"])
+        self.assertEqual(default["summary"]["group_rows"]["total"], sum(len(rows) for _, rows in GROUPS.values()))
 
     def test_exact_page_and_empty_group_terminate_without_followups(self):
         self._traverse(self.tool(SCAN, evidence_groups=["clinvar_vus"], **THRESHOLDS), ["clinvar_vus"])

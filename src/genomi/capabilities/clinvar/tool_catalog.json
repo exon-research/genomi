@@ -117,6 +117,7 @@
           },
           "evidence_groups": {
             "type": "array",
+            "minItems": 1,
             "items": {
               "type": "string",
               "enum": [

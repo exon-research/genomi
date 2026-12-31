@@ -21,6 +21,7 @@ from .coerce import (
     _with_context,
 )
 from .errors import JsonObject, OperationError
+from .validation import require_params_in_input_schema
 
 
 def _private_output(params: JsonObject, reader: ActiveGenomeIndexReader) -> Path | None:
@@ -76,6 +77,7 @@ def _clinvar_match(params: JsonObject) -> JsonObject:
 
 
 def _clinvar_scan(params: JsonObject) -> JsonObject:
+    require_params_in_input_schema("clinvar.scan_candidates", params)
     if "cursor" in params and (not params["cursor"] or params.get("force") or params.get("output")):
         raise OperationError("invalid_params", "Use a nonempty cursor without force or output to continue a scan.")
     reader = open_agi(need=ActiveGenomeIndexNeed.VARIANT, action="reading parsed Active Genome Index artifacts", params=params)
