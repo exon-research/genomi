@@ -190,7 +190,15 @@ class VariantWindows:
 
         self._window = None
         source = self._reader.fetch(contig, left, right)
-        rows = list(islice(source, self._limit + 1))
+        try:
+            rows = list(islice(source, self._limit + 1))
+        except ValueError:
+            if not self._reader.is_vcf or (left, right) == (start, stop):
+                raise
+            # A malformed VCF row may be outside the requested interval.
+            self._check()
+            self._window = _Window(contig, left, right, None)
+            return self._window
         self._check()
         if len(rows) > self._limit:
             # Only the interval before the first omitted start is complete.

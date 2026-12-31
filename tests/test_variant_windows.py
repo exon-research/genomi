@@ -291,6 +291,22 @@ def test_require_index_and_check_age(source):
         VariantWindows(source)
 
 
+@pytest.mark.parametrize("kind", ("tbi", "csi"))
+def test_malformed_genotype_only_fails_queries_covering_its_record(tmp_path, kind):
+    path = _indexed(
+        tmp_path,
+        kind,
+        "chr1\t1\tfirst\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n"
+        "chr1\t2\tbroken\tA\tT\t.\tPASS\t.\tGT\t0/1\t0/\n"
+        "chr1\t3\tlast\tA\tC\t.\tPASS\t.\tGT\t1/1\t0/0\n",
+    )
+    with VariantWindows(path) as reader:
+        assert [r.id for r in reader.fetch("chr1", 0, 1)] == ["first"]
+        with pytest.raises(ValueError):
+            list(reader.fetch("chr1", 1, 2))
+        assert [r.id for r in reader.fetch("chr1", 2, 3)] == ["last"]
+
+
 @pytest.mark.parametrize("csi", [False, True])
 @pytest.mark.parametrize(
     ("alt", "info"),
