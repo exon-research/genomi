@@ -4,6 +4,7 @@ import heapq
 import math
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -111,6 +112,24 @@ def _word_stems(text: object) -> Iterable[tuple[str, str]]:
 
 def tokenize(text: object) -> list[str]:
     return [stem for _, stem in _word_stems(text)]
+
+
+def _non_latin_words(text: object) -> list[str]:
+    value = str(text or "")
+    if value.isascii():
+        return []
+    # A combining mark belongs to its word. Splitting there can turn distinct words into one query.
+    separated = "".join(
+        ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " " for ch in value.casefold()
+    )
+    words = []
+    for word in separated.split():
+        if word.isascii():
+            continue
+        letters = [ch for ch in word if ch.isalpha()]
+        if len(letters) >= 2 and not any(unicodedata.name(ch, "").startswith("LATIN ") for ch in letters):
+            words.append(word)
+    return words
 
 
 def search(
@@ -274,6 +293,27 @@ def _python_bm25_streams(
     queries: list[RetrievalQuery],
     field_weights: Mapping[str, float],
 ) -> list[RankedStream]:
+    # Keep document lengths for English ranking independent of non-Latin query streams.
+    standard, non_latin = {}, {}
+    for query in queries:
+        if terms := tokenize(query.text):
+            standard[query] = terms
+        elif terms := _non_latin_words(query.text):
+            non_latin[query] = terms
+    ranked = {}
+    for batch, words in ((standard, tokenize), (non_latin, _non_latin_words)):
+        if batch:
+            for stream in _rank_terms(documents, batch, field_weights, words):
+                ranked[stream.query] = stream
+    return [ranked[query] for query in queries if query in ranked]
+
+
+def _rank_terms(
+    documents: list[RetrievalDocument],
+    queries: Mapping[RetrievalQuery, list[str]],
+    field_weights: Mapping[str, float],
+    words: Callable[[object], list[str]],
+) -> list[RankedStream]:
     indexed: dict[str, dict[str, float]] = {}
     doc_lengths: dict[str, float] = {}
     doc_freq: dict[str, int] = {}
@@ -283,7 +323,7 @@ def _python_bm25_streams(
             weight = float(field_weights.get(field, 1.0))
             if weight <= 0:
                 continue
-            for term in tokenize(value):
+            for term in words(value):
                 weighted_terms[term] = weighted_terms.get(term, 0.0) + weight
         indexed[doc.doc_id] = weighted_terms
         doc_lengths[doc.doc_id] = sum(weighted_terms.values())
@@ -293,10 +333,8 @@ def _python_bm25_streams(
     total_docs = max(1, len(documents))
     avg_len = sum(doc_lengths.values()) / total_docs if total_docs else 0.0
     streams: list[RankedStream] = []
-    for query in queries:
-        query_terms = list(dict.fromkeys(tokenize(query.text)))
-        if not query_terms:
-            continue
+    for query, terms in queries.items():
+        query_terms = dict.fromkeys(terms)
         ranked: list[tuple[str, float]] = []
         for doc in documents:
             score = 0.0
@@ -395,6 +433,8 @@ def fts_query(text: str) -> str:
         parts.append(f"{stem}*" if prefix else stem)
         if word != stem and not (prefix and word.startswith(stem)):
             parts.append(word)
+    if not parts:
+        parts = [f'"{word}"' for word in _non_latin_words(text)]
     return " OR ".join(dict.fromkeys(parts))
 
 

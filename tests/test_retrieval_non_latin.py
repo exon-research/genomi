@@ -1,0 +1,95 @@
+"""Whole non-Latin terms can reach the same records as English queries."""
+
+import sqlite3
+
+import pytest
+
+from genomi.operations import call_operation
+from genomi.retrieval import hybrid
+from genomi.retrieval.hybrid import RetrievalDocument, RetrievalQuery
+from tests.test_retrieval import search_catalog
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+def test_non_latin_terms_match_complete_words_and_keep_mixed_queries(backend, tmp_path):
+    documents = [
+        RetrievalDocument(key, {"title": title}, {"title": title})
+        for key, title in [
+            ("whole", "Report：糖尿病。"),
+            ("longer", "糖尿病毒"),
+            ("first", "1型糖尿病"),
+            ("second", "2型糖尿病"),
+            ("mixed", "aspirin 中文"),
+            ("latin", "aspirin"),
+            ("accent", "an"),
+            ("full", "अधिकार"),
+            ("same-start", "अध्याय"),
+        ]
+    ]
+    result = search_catalog(tmp_path, backend, documents, queries=[
+        RetrievalQuery("糖尿病", "whole"), RetrievalQuery("áñ", "accented"),
+    ])
+    assert [hit.doc_id for hit in result["hits"]] == ["whole"]
+
+    specific = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery("2型糖尿病", "raw")])
+    assert [hit.doc_id for hit in specific["hits"]] == ["second"]
+
+    marked = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery("अधिकार", "raw")])
+    assert [hit.doc_id for hit in marked["hits"]] == ["full"]
+
+    english = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery("aspirin", "raw")])
+    mixed = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery("aspirin 糖尿病", "raw")])
+    assert [hit.doc_id for hit in english["hits"]] == ["latin", "mixed"]
+    assert mixed == english
+    combined = search_catalog(tmp_path, backend, documents, queries=[
+        RetrievalQuery("aspirin", "raw"), RetrievalQuery("糖尿病", "second"),
+    ])
+    assert [hit for hit in combined["hits"] if hit.doc_id in {"latin", "mixed"}] == english["hits"]
+
+
+@pytest.mark.parametrize("backend", ["memory", "python"])
+@pytest.mark.parametrize("domain", ["journal", "research"])
+def test_host_term_samples_include_non_latin_hits_beyond_the_requested_page(backend, domain, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GENOMI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GENOMI_SESSION_ID", "public-terms")
+    monkeypatch.delenv("GENOMI_CONTEXT", raising=False)
+    ids = []
+    for text in ("aspirin", "Report：中文。", "糖尿病", "糖尿病毒"):
+        if domain == "journal":
+            result = call_operation("journal.append_entry", {
+                "entry_type": "plan", "scope": "project", "content": text,
+            })
+            ids.append(result["entry"]["entry_id"])
+        else:
+            result = call_operation("research.record", {"scope": "shared", "payload": {
+                "target": {"type": "topic", "topic": "Archive"},
+                "source": {"title": "Catalog", "url": "https://example.test/item"},
+                "finding": {"text": text},
+            }})
+            ids.append(result["findings"][0]["finding_id"])
+    if backend == "python":
+        def unavailable(*args, **kwargs):
+            raise sqlite3.OperationalError("Full-text search unavailable")
+        monkeypatch.setattr(hybrid, "connect_sqlite", unavailable)
+    hints = {"raw_query": "aspirin", "host_expansions": ["中文", "糖尿病", "未找到"]}
+    params = {"semantic_context": hints, "limit": 1}
+    if domain == "journal":
+        page = call_operation("journal.search_entries", {**params, "scope": "project", "text": "aspirin"})
+        assert [r["entry_id"] for r in page["entries"]] == ids[:1]
+        direct = call_operation("journal.search_entries", {
+            "scope": "project", "text": "糖尿病", "semantic_context": {"raw_query": "糖尿病"},
+        })
+        assert [r["entry_id"] for r in direct["entries"]] == [ids[2]]
+        sample_key = "matched_entry_ids"
+    else:
+        page = call_operation("research.search", {**params, "scope": "shared", "query": "aspirin"})
+        assert [r["finding_id"] for r in page["records"]] == ids[:1]
+        direct = call_operation("research.search", {"scope": "shared", "query": "糖尿病"})
+        assert [r["finding_id"] for r in direct["records"]] == [ids[2]]
+        sample_key = "matched_record_ids"
+    assert page["retrieval"]["fts5"] is (backend == "memory")
+    assert page["retrieval"]["matched_count"] == 3
+    terms = page["semantic_context"]
+    assert [(m["text"], m[sample_key]) for m in terms["term_matches"]] == [("中文", ids[1:2]), ("糖尿病", ids[2:3])]
+    assert terms["term_misses"] == [{"text": "未找到", "status": "miss"}]
