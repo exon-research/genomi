@@ -273,6 +273,41 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
             for key in ("z_score", "percentile", "nearest_reference_group"):
                 self.assertEqual(current[key], baseline[key])
 
+    def test_complementary_dosages_translate_all_scores_equally(self):
+        # The two dosages sum to two for the person and every reference sample.
+        self.world.score_genotypes[2] = 2 - self.world.score_genotypes[0]
+        self.world.write_reference_panel_files()
+        for offset in (0, 2**38, -(2**60)):
+            self._replace_weights(lambda pos, w: offset if pos in (100, 300) else round(20 * w))
+            result = self._ready() if offset == 0 else self._calculate()
+            current = result["score_result"]["reference_distribution"]
+            self.assertEqual(current["status"], "completed")
+            if offset == 0:
+                baseline = current
+            self.assertEqual(current["compared_variants"]["person_score"],
+                             baseline["compared_variants"]["person_score"] + 2 * offset)
+            for key in ("z_score", "percentile", "nearest_reference_group"):
+                self.assertEqual(current[key], baseline[key])
+
+    def test_offset_shared_only_in_the_nearest_group_preserves_its_rank(self):
+        self.world.score_genotypes[0, 40:80] = 2
+        self.world.write_reference_panel_files()
+        self._replace_weights(lambda pos, w: 0 if pos == 100 else round(20 * w))
+        baseline = self._ready(like_group="AFR")["score_result"]["reference_distribution"]
+        self.assertEqual(baseline["nearest_reference_group"]["label"], "AFR")
+        self._replace_weights(lambda pos, w: 2**60 if pos == 100 else round(20 * w))
+        current = self._calculate()["score_result"]["reference_distribution"]
+        self.assertEqual(current["nearest_reference_group"], baseline["nearest_reference_group"])
+
+    def test_standardization_overflow_preserves_the_raw_score(self):
+        self.world.score_genotypes[0] = 0
+        self.world.write_reference_panel_files()
+        self._replace_weights(lambda pos, _: {100: 8e307, 300: 1}.get(pos, 0))
+        with np.errstate(over="raise", invalid="raise"):
+            result = self._ready()["score_result"]
+        self.assertEqual(result["raw_weighted_score"], 1.6e308)
+        self.assertEqual(result["reference_distribution"]["status"], "score_arithmetic_overflow")
+
     def test_reference_ranks_are_independent_of_score_units(self):
         ordinary = self._ready()["score_result"]
         baseline = ordinary["reference_distribution"]

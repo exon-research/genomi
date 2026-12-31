@@ -13,7 +13,7 @@ clinical category.
 from __future__ import annotations
 
 from itertools import chain
-from math import frexp, fsum, isfinite, ldexp
+from math import fsum, isfinite
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,7 @@ from ...runtime.libraries import manager as library_manager
 from ...runtime.libraries import reference_genotypes as panel_genotypes
 from ...runtime.parameters import prs as policy
 from . import accounting, reference_genotypes
+from .reference_scores import ComparisonScores, rank_percentile
 
 JsonObject = dict[str, Any]
 
@@ -190,29 +191,21 @@ def build_reference_distribution(
             "minimum_reference_sample_count": minimum_samples,
             "reference_panel": reference_panel,
         }
-    weights = np.asarray([float(item["effect_weight"]) for item in compared], dtype=float)
-    dosage_rows = np.vstack([cached["dosages"][int(item["variant_index"])] for item in compared])
-    labelled = dosage_rows[:, reference["columns"]]
-    personal = np.asarray([item["effect_allele_dosage"] for item in compared])
-    # A term shared by the person and every comparator translates all
-    # scores equally. Remove it before rounding can erase smaller differences.
-    varying = (labelled.min(axis=1) != personal) | (labelled.max(axis=1) != personal)
     overflow = {"status": "score_arithmetic_overflow", "compared_variants": compared_variants}
     try:
         # A term outside the panel can cancel a large sum in the full score.
         person_score = accounting.contribution_sum(compared)
-        varying_score = accounting.contribution_sum([item for item, keep in zip(compared, varying, strict=True) if keep])
-        reference_scores, scaled_person_score = _comparison_scores(
-            weights[varying], labelled[varying], varying_score,
-        )
+        dosage_rows = np.vstack([cached["dosages"][int(item["variant_index"])] for item in compared])
+        scores = ComparisonScores.from_dosages(compared, dosage_rows[:, reference["columns"]])
+        scaled_panel, scaled_person = scores.scaled()
     except OverflowError:
         return overflow
     person_coordinates = np.asarray(placement["component_scores"], dtype=float)
 
     adjusted = ancestry_adjusted_position(
-        person_score=scaled_person_score,
+        person_score=scaled_person,
         person_coordinates=person_coordinates,
-        reference_scores=reference_scores,
+        reference_scores=scaled_panel,
         reference_coordinates=reference["coordinates"],
     )
     if adjusted is None:
@@ -244,40 +237,15 @@ def build_reference_distribution(
             reference_labels=reference["labels"],
         ),
     }
-    nearest = nearest_reference_group_position(
-        placement["nearest_reference_groups"],
-        person_score=scaled_person_score,
-        reference_scores=reference_scores,
-        reference_labels=reference["labels"],
-    )
+    try:
+        nearest = scores.nearest_group_position(placement["nearest_reference_groups"], reference["labels"])
+    except OverflowError:
+        return overflow
     if nearest is not None:
         if not isfinite(nearest.get("z_score", 0.0)):
             return overflow
         result["nearest_reference_group"] = nearest
     return result
-
-
-def _comparison_scores(
-    weights: np.ndarray, dosages: np.ndarray, person_score: float,
-) -> tuple[np.ndarray, float]:
-    """Fit and rank in common power-of-two units while retaining the original score for reporting."""
-    def panel_scores(coefficients: np.ndarray) -> np.ndarray:
-        # Match contribution_sum's reduction so identical genotypes tie in every BLAS implementation.
-        return np.fromiter(
-            (fsum((coefficients * column).tolist()) for column in dosages.T), dtype=float, count=dosages.shape[1]
-        )
-
-    shift = 0
-    try:
-        with np.errstate(over="raise"):
-            scores = panel_scores(weights)
-    except (OverflowError, FloatingPointError):
-        _, shift = frexp(float(np.max(np.abs(weights))))
-        scores = panel_scores(np.ldexp(weights, -shift))
-    # The variance floor and log link need a consistent scale. Use actual
-    # scores so a large coefficient at zero dosage cannot hide variation.
-    _, exponent = frexp(float(np.max(np.abs(scores))))
-    return np.ldexp(scores, -exponent), ldexp(person_score, -shift - exponent)
 
 
 def ancestry_adjusted_position(
@@ -307,54 +275,14 @@ def ancestry_adjusted_position(
         return None
     variance_coefficients = _fit_log_variance(design, squared_reference_residuals, overall_variance)
     variance = np.exp(np.clip(np.sum(rows * variance_coefficients, axis=1), -50.0, 50.0))
-    adjusted = residuals / np.sqrt(variance)
-    person_z = float(adjusted[-1])
+    deviations = np.sqrt(variance)
+    # Only the person can lie arbitrarily far outside the fitted panel.
+    # A nonfinite z-score is reported by the caller as arithmetic overflow.
+    person_z = float(residuals[-1]) / float(deviations[-1])
     return {
         "z_score": person_z,
-        "percentile": _rank_percentile(person_z, adjusted[:-1]),
+        "percentile": rank_percentile(person_z, residuals[:-1] / deviations[:-1]),
         "principal_component_count": component_count,
-    }
-
-
-def nearest_reference_group_position(
-    nearest_reference_groups: list[JsonObject],
-    *,
-    person_score: float,
-    reference_scores: np.ndarray,
-    reference_labels: list[str],
-) -> JsonObject | None:
-    """The same score read against the single nearest reference superpopulation."""
-
-    nearest = next(
-        (group for group in nearest_reference_groups if group.get("group_type") == "superpopulation"),
-        None,
-    )
-    if nearest is None:
-        return None
-    label = str(nearest["label"])
-    members = np.asarray([item == label for item in reference_labels], dtype=bool)
-    group_scores = reference_scores[members]
-    if group_scores.shape[0] < policy.MIN_GROUP_SAMPLES.value():
-        return {
-            "label": label,
-            "group_type": "superpopulation",
-            "status": "insufficient_reference_group_samples",
-            "reference_sample_count": int(group_scores.shape[0]),
-            "minimum_reference_sample_count": policy.MIN_GROUP_SAMPLES.value(),
-        }
-    # The rounded mean of identical floats can differ from every entry.
-    if np.all(group_scores == group_scores[0]):
-        return None
-    spread = float(np.std(group_scores))
-    if spread <= 0:
-        return None
-    return {
-        "label": label,
-        "group_type": "superpopulation",
-        "label_scope": "1000 Genomes reference-panel population label",
-        "reference_sample_count": int(group_scores.shape[0]),
-        "z_score": float((person_score - float(np.mean(group_scores))) / spread),
-        "percentile": _rank_percentile(person_score, group_scores),
     }
 
 
@@ -465,14 +393,6 @@ def _fit_log_variance(design: np.ndarray, squared_residuals: np.ndarray, overall
         if converged:
             return coefficients
     return constant
-
-
-def _rank_percentile(value: float, reference_values: np.ndarray) -> float:
-    """Count exact ties at half weight. Distinct representable scores retain their order."""
-
-    below = float(np.sum(reference_values < value))
-    equal = float(np.sum(reference_values == value))
-    return 100.0 * (below + 0.5 * equal + 0.5) / (float(reference_values.shape[0]) + 1.0)
 
 
 def _labelled_reference_samples(panel_samples: list[str], placement_samples: list[JsonObject]) -> JsonObject:
