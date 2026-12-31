@@ -4,7 +4,6 @@ import shutil
 from pathlib import Path
 
 from ..paths import genomi_data_root
-from ..sealed_sqlite import forget_sealed_store_keys, sealed_store_key_ids
 from .agi_inference import infer_agi_record
 from .agi_records import describe_user
 from .agi_registry import find_agi_by_intake_source
@@ -323,6 +322,8 @@ def _remove_agi_artifacts(
     revisions: list[JsonObject],
     root: str | Path | None,
 ) -> JsonObject:
+    from ..sealed_sqlite import forget_sealed_store_keys, sealed_store_key_ids
+
     removed_count = 0
     missing_count = 0
     skipped_count = 0

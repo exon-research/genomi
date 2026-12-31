@@ -7,7 +7,6 @@ Only metadata is written to the journal. Original bytes never enter it.
 
 from __future__ import annotations
 
-import ctypes
 import errno
 import os
 from pathlib import Path
@@ -29,6 +28,8 @@ def rename_exclusive(source: Path, destination: Path) -> None:
     if os.name == "nt":
         os.rename(source, destination)
         return
+    import ctypes
+
     libc = ctypes.CDLL(None, use_errno=True)
     src, dst = os.fsencode(source), os.fsencode(destination)
     if sys.platform == "darwin" and hasattr(libc, "renamex_np"):

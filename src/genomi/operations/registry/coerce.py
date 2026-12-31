@@ -5,7 +5,6 @@ from pathlib import Path
 from ...active_genome_index.coordinate_build import require_agi_build
 from ...active_genome_index.read_scope import bind_snapshot
 from ...runtime.job_context import require_job_revision
-from ...evidence import init_evidence_db
 from ...runtime import context as runtime_context
 from ...runtime.paths import expand_user_path, shared_evidence_db_path
 from .errors import JsonObject, OperationError
@@ -158,6 +157,8 @@ def _with_context(
         if genome_build and (actual := _run_genome_build(active)):
             resolved["genome_build"] = require_agi_build(resolved.get("genome_build"), actual)
     if db and allow_shared_db_without_vcf and not resolved.get("db"):
+        from ...evidence import init_evidence_db
+
         shared_db_path = shared_evidence_db_path()
         init_evidence_db(shared_db_path)
         resolved["db"] = str(shared_db_path)

@@ -16,7 +16,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..evidence import envelope as _env
 from . import file_digests
 from .context.anonymous import worker_environment
 from .external import utc_now
@@ -384,6 +383,8 @@ def public_job_status(
             payload["progress"] = job["progress"]
     payload = _drop_none(payload)
     if payload.get("status") in {"in_progress", "failed"}:
+        from ..evidence import envelope as _env
+
         payload["evidence_envelope"] = _env.derive_default_envelope(operation or "background_job", payload)
     return payload
 

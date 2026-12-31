@@ -40,7 +40,7 @@ OPERATIONS: list[Operation] = [
     Operation('genomi.invoke', 'handlers_admin._genomi_invoke'),
     Operation('genomi.check_libraries', 'handlers_admin._resources_libraries'),
     Operation('genomi.list_resources', 'handlers_admin._resources_list'),
-    Operation('genomi.search_indexes', 'handlers_admin._genomi_search_indexes'),
+    Operation('genomi.search_indexes', 'handlers_search._genomi_search_indexes'),
     Operation('active_genome_index.approve_access', 'handlers_agi_lifecycle._genomi_approve_agi_access'),
     Operation('active_genome_index.revoke_access', 'handlers_agi_lifecycle._genomi_revoke_agi_access'),
     Operation('active_genome_index.list', 'handlers_agi_lifecycle._genomi_list_agis'),

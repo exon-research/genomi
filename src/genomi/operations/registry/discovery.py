@@ -10,7 +10,6 @@ import difflib
 import re
 from collections.abc import Iterator
 
-from ...runtime import skill_assets
 from .catalog_meta import (
     CAPABILITY_ENTRY_OPERATIONS,
     CAPABILITY_METADATA,
@@ -203,6 +202,8 @@ def focused_skill_context(
     operations: list[Operation], *, exact: bool = False
 ) -> JsonObject:
     """Return focused guidance beside an explicitly expanded tool category."""
+
+    from ...runtime import skill_assets
 
     capability_ids = sorted(
         {_operation_capability(operation) for operation in operations}
