@@ -54,6 +54,10 @@ MISSING_DOSAGE = 255
 _COMMIT_EVERY_WINDOWS = 16
 
 
+class PanelCacheUnavailable(ValueError):
+    """The requested reference panel is missing, incomplete or stale."""
+
+
 class PanelSourceUnavailable(RuntimeError):
     """The public panel could not be read; what was already fetched is kept."""
 
@@ -258,22 +262,27 @@ def load_dosages(
     score_id: str,
     genome_build: str,
     variant_indexes: Iterable[int],
+    requires_score_dir: bool = False,
     variants_digest: str | None = None,
     root: str | Path | None = None,
 ) -> JsonObject:
-    """Sample ids and the effect-allele dosage row of each requested variant found in the panel."""
+    """Return the validated manifest, sample IDs and requested effect-allele dosages together."""
 
     import numpy as np
 
-    directory = cache_dir(score_id, genome_build, variants_digest=variants_digest, root=root)
+    directory = cache_dir(
+        score_id, genome_build, variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root
+    )
     wanted = sorted({int(index) for index in variant_indexes})
     manifest = _read_manifest(directory)
-    if not (directory / GENOTYPES_DB_NAME).is_file():
-        raise ValueError("Reference genotypes for the requested score variants are unavailable.")
-    with connect_readonly_sqlite(directory / GENOTYPES_DB_NAME) as connection:
+    try:
+        connection = connect_readonly_sqlite(directory / GENOTYPES_DB_NAME)
+    except sqlite3.DatabaseError as exc:
+        raise PanelCacheUnavailable("Reference genotypes for the requested score variants are unavailable.") from exc
+    with connection:
         connection.execute("begin")
         if _cache_state(directory, manifest, variants_digest, connection=connection) != "installed":
-            raise ValueError("Invalid reference genotype cache.")
+            raise PanelCacheUnavailable("Invalid reference genotype cache.")
         samples = [str(row[0]) for row in connection.execute("select sample_id from samples order by sample_index")]
         connection.execute("create temp table wanted_variants (variant_index integer primary key)")
         connection.executemany("insert into wanted_variants(variant_index) values (?)", [(index,) for index in wanted])
@@ -287,6 +296,7 @@ def load_dosages(
             (STATE_FOUND,),
         ).fetchall()
     return {
+        "manifest": manifest,
         "samples": samples,
         "dosages": {int(row[0]): np.frombuffer(row[1], dtype=np.uint8) for row in rows},
     }

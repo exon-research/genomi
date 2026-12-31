@@ -100,14 +100,6 @@ def build_reference_distribution(
         "score_id": score_id, "genome_build": score_build, "variants_digest": digest,
         "requires_score_dir": requires_score_dir,
     }
-    cache_state = library_manager.prs_reference_genotypes_status(**panel)
-    if not cache_state["installed"]:
-        request = library_manager.prs_reference_genotypes_missing_request(**panel)
-        return {
-            "status": "requires_reference_genotypes",
-            "missing_library": request["missing_library"],
-            "ask_user": request["ask_user"],
-        }
     # A reference call outside the comparison does not establish coverage
     # inside it. Include the unresolved sample rows in this lookup too. A
     # policy exclusion or a failed coordinate transfer precedes observation
@@ -118,12 +110,13 @@ def build_reference_distribution(
         and term.get("reason") != "ambiguous_palindromic_unharmonized"
         and term["effect_weight"] != 0
     ]
-    cached = library_manager.load_prs_reference_genotypes(
-        score_id=score_id,
-        genome_build=score_build,
-        variants_digest=digest,
-        variant_indexes=[int(item["variant_index"]) for item in chain(matched, unknown)],
-    )
+    try:
+        cached = library_manager.load_prs_reference_genotypes(
+            **panel, variant_indexes=[int(item["variant_index"]) for item in chain(matched, unknown)],
+        )
+    except panel_genotypes.PanelCacheUnavailable:
+        request = library_manager.prs_reference_genotypes_missing_request(**panel)
+        return {"status": "requires_reference_genotypes", **request}
     compared = [item for item in matched if int(item["variant_index"]) in cached["dosages"]]
     # The panel and the sample can map a score term to different contigs.
     # Check sample coordinates and ploidy on the exact set being compared.
@@ -145,9 +138,7 @@ def build_reference_distribution(
             "unresolved_in_panel_count": unobserved,
         }
     compared_variants = _compared_variants(compared, matched, score_variants)
-    reference_panel = reference_genotypes.reference_summary(
-        panel_genotypes.manifest(score_id, score_build, variants_digest=digest)
-    )
+    reference_panel = reference_genotypes.reference_summary(cached["manifest"])
     if not compared:
         return {
             "status": "no_compared_variants",

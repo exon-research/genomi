@@ -580,6 +580,23 @@ class PolygenicScoreReferenceDistributionTests(PolygenicScoreTestBase):
         self.assertIn("--force", result["next_actions"][0]["install_command"])
         self.assertEqual(result["next_actions"][1]["operation"], "prs.calculate_score")
 
+    def test_panel_summary_describes_the_genotypes_read_even_after_replacement(self):
+        baseline = self._ready()["score_result"]["reference_distribution"]
+        manifest = panel_genotypes.cache_dir(PGS_ID, "GRCh38") / panel_genotypes.MANIFEST_NAME
+        load = panel_genotypes.load_dosages
+
+        def replace_after_read(**kwargs):
+            result = load(**kwargs)
+            manifest.write_text('{"complete": false}')
+            return result
+
+        with mock.patch.object(panel_genotypes, "load_dosages", side_effect=replace_after_read):
+            reference = self._calculate()["score_result"]["reference_distribution"]
+        self.assertEqual(reference, baseline)
+        next_score = self._calculate()["score_result"]["reference_distribution"]
+        self.assertEqual(next_score["status"], "requires_reference_genotypes")
+        self.assertEqual(next_score["missing_library"]["status"], "stale")
+
     def test_damaged_reference_cache_requires_reimport_before_comparison(self) -> None:
         baseline = self._ready()["score_result"]
         directory = panel_genotypes.cache_dir(PGS_ID, "GRCh38")

@@ -370,12 +370,13 @@ def load_prs_reference_genotypes(
     score_id: str,
     genome_build: str,
     variant_indexes: list[int],
+    requires_score_dir: bool = False,
     variants_digest: str | None = None,
     root: str | Path | None = None,
 ) -> dict[str, Any]:
     return reference_genotypes.load_dosages(
         score_id=score_id, genome_build=genome_build, variant_indexes=variant_indexes,
-        variants_digest=variants_digest, root=root,
+        variants_digest=variants_digest, requires_score_dir=requires_score_dir, root=root,
     )
 
 
