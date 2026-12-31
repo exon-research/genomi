@@ -35,6 +35,43 @@ def _candidate_row(drug: str, stage: str, gene: str) -> dict:
 
 
 class DrugTargetEvidenceComparisonTests(unittest.TestCase):
+    def test_trait_match_describes_the_search_label_and_records_keep_the_detail_label(self) -> None:
+        def fetch(query: str, variables: dict) -> dict:
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "EFO_1", "name": "height"}]}}}
+            return {"data": {"disease": {
+                "id": "EFO_1",
+                "name": "standing height",
+                "drugAndClinicalCandidates": {"rows": [_candidate_row("example", "PHASE_3", "GENEA")]},
+            }}}
+
+        result = retrieve_disease_clinical_drug_targets(disease="height", fetch_opentargets_graphql=fetch)
+        hit = result["disease_hits"][0]
+        self.assertEqual((hit["name"], hit["trait_match"]), ("height", "exact_trait_match"))
+        self.assertEqual(result["source_records"][0]["indication"], "standing height")
+
+    def test_unknown_disease_id_has_no_resolved_hit(self) -> None:
+        result = retrieve_disease_clinical_drug_targets(
+            disease_id="EFO_1", fetch_opentargets_graphql=lambda *_: {"data": {"disease": None}},
+        )
+        self.assertEqual(result["status"], "disease_not_found")
+        self.assertEqual(result["coverage"]["disease_hits"], 0)
+
+    def test_unusable_source_responses_cannot_establish_empty_coverage(self) -> None:
+        for data in (
+            {"search": None},
+            {"disease": {"id": "EFO_2", "drugAndClinicalCandidates": {"rows": []}}},
+            {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": None}},
+            {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": {"rows": None}}},
+        ):
+            with self.subTest(data=data):
+                result = retrieve_disease_clinical_drug_targets(
+                    disease="height", disease_id="EFO_1" if "disease" in data else None,
+                    fetch_opentargets_graphql=lambda *_: {"data": data},
+                )
+                self.assertEqual(result["status"], "source_unavailable")
+                self.assertEqual(result["coverage_state"], "out_of_scope_for_input")
+
     def test_limit_keeps_the_most_advanced_targets_and_counts_the_rest(self) -> None:
         rows = [
             _candidate_row("early", "PHASE_2", "GENEA"),

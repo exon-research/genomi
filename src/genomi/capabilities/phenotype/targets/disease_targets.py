@@ -62,7 +62,19 @@ def retrieve_disease_clinical_drug_targets(
             if efo_id
             else _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT)
         )
-        if not disease_hits:
+        hit = disease_hits[0] if disease_hits else None
+        retrieval = None
+        if hit:
+            retrieval = _opentargets_disease_drug_target_records(
+                fetch,
+                disease_id=hit["id"],
+                disease_name=_clean_text(hit.get("name")),
+                candidate_genes=candidate_genes,
+                minimum_clinical_stage=minimum_clinical_stage,
+            )
+            if retrieval is None and not efo_id:
+                raise ValueError("Open Targets search hit has no disease details")
+        if retrieval is None:
             response = _disease_drug_target_response(
                 disease=disease_label,
                 disease_id=efo_id,
@@ -76,7 +88,9 @@ def retrieve_disease_clinical_drug_targets(
                 targets=[],
                 gene_membership=[],
                 source_coverage={
-                    "sources_consulted_and_empty": ["Open Targets Platform disease search"],
+                    "sources_consulted_and_empty": [
+                        "Open Targets Platform disease lookup" if efo_id else "Open Targets Platform disease search"
+                    ],
                     "sources_consulted_but_unavailable": [],
                     "sources_not_integrated": ["DrugBank direct licensed target table", "ChEMBL direct REST mechanism table"],
                 },
@@ -84,16 +98,8 @@ def retrieve_disease_clinical_drug_targets(
             if semantic.has_hints:
                 response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, [], "", candidate_genes)
             return response
-        hit = disease_hits[0]
-        retrieval = _opentargets_disease_drug_target_records(
-            fetch,
-            disease_id=hit["id"],
-            disease_name=_clean_text(hit.get("name")),
-            candidate_genes=candidate_genes,
-            minimum_clinical_stage=minimum_clinical_stage,
-        )
         resolved = {key: hit[key] for key in ("id", "score", "trait_match") if key in hit}
-        resolved["name"] = retrieval["disease_name"]
+        resolved["name"] = hit.get("name") or retrieval["disease_name"]
         source_records = retrieval["source_records"]
         return_limit = max(1, int(limit or 25))
         # Every record is read so the strongest clinical stages lead; `limit`
@@ -167,7 +173,12 @@ def _opentargets_disease_search(fetch: Any, query_text: str, *, limit: int) -> l
         """,
         {"query": query_text, "size": max(1, int(limit or OPENTARGETS_DISEASE_SEARCH_LIMIT))},
     )
-    hits = ((payload.get("data") or {}).get("search") or {}).get("hits") or []
+    hits = payload["data"]["search"]["hits"]
+    if not isinstance(hits, list) or any(
+        not isinstance(hit, dict) or not _clean_text(hit.get("id")) or not _clean_text(hit.get("name"))
+        for hit in hits
+    ):
+        raise ValueError("Invalid Open Targets disease search hits")
     return [
         {
             "id": _clean_text(hit.get("id")),
@@ -176,7 +187,6 @@ def _opentargets_disease_search(fetch: Any, query_text: str, *, limit: int) -> l
             "score": hit.get("score"),
         }
         for hit in hits
-        if isinstance(hit, dict) and _clean_text(hit.get("id"))
     ]
 
 
@@ -263,6 +273,16 @@ def _disease_drug_target_semantic_usage(
     )
 
 
+def disease_rows(disease: object, disease_id: str, field: str) -> list[dict[str, Any]]:
+    """Both Open Targets queries must return rows for the requested disease."""
+    if not isinstance(disease, dict) or disease.get("id", disease_id) != disease_id:
+        raise ValueError("Invalid Open Targets disease identity")
+    rows = disease[field]["rows"]
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"Invalid Open Targets {field} rows")
+    return rows
+
+
 def _opentargets_disease_drug_target_records(
     fetch: Any,
     *,
@@ -270,7 +290,7 @@ def _opentargets_disease_drug_target_records(
     disease_name: str,
     candidate_genes: list[str],
     minimum_clinical_stage: str,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     payload = fetch(
         """
         query DiseaseClinicalDrugTargets($diseaseId: String!) {
@@ -313,14 +333,15 @@ def _opentargets_disease_drug_target_records(
         """,
         {"diseaseId": disease_id},
     )
-    disease = (payload.get("data") or {}).get("disease") or {}
-    disease_label = _clean_text(disease.get("name") or disease_name)
-    rows = ((disease.get("drugAndClinicalCandidates") or {}).get("rows") or []) if isinstance(disease, dict) else []
+    disease = payload["data"]["disease"]
+    if disease is None:
+        return None
+    rows = disease_rows(disease, disease_id, "drugAndClinicalCandidates")
+    disease_label = _clean_text(disease.get("name")) or disease_name
+    candidates = disease["drugAndClinicalCandidates"]
     records: list[dict[str, Any]] = []
     minimum_rank = _clinical_stage_rank(minimum_clinical_stage)
     for row in rows:
-        if not isinstance(row, dict):
-            continue
         stage = _clean_text(row.get("maxClinicalStage"))
         if minimum_rank and _clinical_stage_rank(stage) < minimum_rank:
             continue
@@ -382,7 +403,7 @@ def _opentargets_disease_drug_target_records(
                 )
     return {
         "disease_name": disease_label,
-        "clinical_candidate_count": (disease.get("drugAndClinicalCandidates") or {}).get("count", len(rows)),
+        "clinical_candidate_count": candidates.get("count", len(rows)),
         "source_records": _dedupe_records(records),
     }
 

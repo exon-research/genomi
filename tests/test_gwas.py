@@ -265,6 +265,24 @@ class GwasCatalogTests(unittest.TestCase):
         self.assertEqual(by_gene["PCSK9"]["direct_record_count"], 0)
         self.assertEqual(by_gene["SLC18A1"]["association_record_count"], 0)
 
+    def test_trait_retrieval_distinguishes_failed_coverage_from_a_clean_empty_search(self) -> None:
+        def timeout(*args):
+            raise TimeoutError
+
+        def partial(query, variables):
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "EFO_1", "name": "height"}]}}}
+            if "AssociatedTargets" in query:
+                return {"data": {"disease": {"id": "EFO_2", "associatedTargets": {"rows": []}}}}
+            return {"data": {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": {"rows": []}}}}
+
+        for fetch, failures in ((timeout, 2), (partial, 1)):
+            with self.subTest(failures=failures):
+                result = retrieve_trait_gene_records(trait="height", genes=["GENEA"], fetch_opentargets_graphql=fetch)
+                self.assertEqual((result["status"], result["coverage_state"]), ("source_unavailable", "out_of_scope_for_input"))
+                self.assertEqual(len(result["source_coverage"]["sources_consulted_but_unavailable"]), failures)
+                self.assertEqual(result["gene_records"], [])
+
     def test_trait_gene_records_retrieves_opentargets_records_natively(self) -> None:
         calls = []
 

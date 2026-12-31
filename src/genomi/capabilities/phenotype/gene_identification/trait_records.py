@@ -11,6 +11,7 @@ from ....runtime.parameters.phenotype import NEARBY_ENTRIES, TARGET_DEPTH, TRAIT
 from ....runtime.http_json import post_graphql as _fetch_opentargets_graphql
 from ....retrieval import semantic as retrieval_semantic, trait_terms
 from .. import targets
+from ..targets.disease_targets import disease_rows
 
 from ._base import (
     OPENTARGETS_GRAPHQL_API_URL,
@@ -126,7 +127,7 @@ def retrieve_trait_gene_records(
     }
     if native_retrieval.get("status") == "searched_empty":
         source_coverage["sources_consulted_and_empty"].append("Open Targets Platform target-disease associations")
-    if native_retrieval.get("status") == "unavailable":
+    if native_retrieval.get("error"):
         source_coverage["sources_consulted_but_unavailable"].append(
             {"source": "Open Targets Platform target-disease associations", "error": native_retrieval.get("error")}
         )
@@ -134,11 +135,11 @@ def retrieve_trait_gene_records(
         source_coverage["sources_not_integrated"].append("Open Targets Platform target-disease associations")
     if clinical_drug_target_retrieval.get("status") in {"no_clinical_drug_targets", "disease_not_found"}:
         source_coverage["sources_consulted_and_empty"].append("Open Targets Platform disease drug and clinical candidates")
-    if clinical_drug_target_retrieval.get("status") == "source_unavailable":
-        unavailable = clinical_drug_target_retrieval.get("source_coverage", {}).get("sources_consulted_but_unavailable") or []
-        source_coverage["sources_consulted_but_unavailable"].append(
-            {"source": "Open Targets Platform disease drug and clinical candidates", "error": unavailable[0].get("error") if unavailable and isinstance(unavailable[0], dict) else None}
-        )
+    source_coverage["sources_consulted_but_unavailable"].extend(clinical_drug_target_retrieval.get("unavailable", []))
+    if not matched_records and source_coverage["sources_consulted_but_unavailable"]:
+        status = evidence_state = "source_unavailable"
+        coverage_state = "out_of_scope_for_input"
+        gene_records = []
     if not use_opentargets and clinical_drug_target_retrieval.get("status") == "not_requested":
         source_coverage["sources_not_integrated"].append("Open Targets Platform disease drug and clinical candidates")
     result = {
@@ -215,7 +216,6 @@ def _combined_opentargets_trait_targets(
     records: list[dict[str, Any]] = []
     disease_hits: list[dict[str, Any]] = []
     errors: list[str] = []
-    searched_empty = False
     for trait in traits:
         result = _retrieve_opentargets_trait_targets(
             trait,
@@ -227,11 +227,9 @@ def _combined_opentargets_trait_targets(
         )
         records.extend(record for record in result.get("records", []) if isinstance(record, dict))
         disease_hits.extend(hit for hit in result.get("disease_hits", []) if isinstance(hit, dict))
-        if result.get("status") == "searched_empty":
-            searched_empty = True
-        if result.get("status") == "unavailable" and result.get("error"):
-            errors.append(str(result.get("error")))
-    status = "completed" if records else ("unavailable" if errors and not searched_empty else "searched_empty")
+        if result.get("status") == "unavailable":
+            errors.append(result["error"])
+    status = "completed" if records else ("unavailable" if errors else "searched_empty")
     return {
         "status": status,
         "records": _dedupe_by_key(records, ("record_id", "gene", "condition")),
@@ -255,7 +253,7 @@ def _combined_clinical_drug_target_records(
         return {"status": "not_requested", "source_records": [], "coverage_state": "out_of_scope_for_input", "disease_hits": []}
     records: list[dict[str, Any]] = []
     hits: list[dict[str, Any]] = []
-    statuses: list[str] = []
+    unavailable: list[dict[str, Any]] = []
     coverage_state = "in_scope_empty"
     # The entries that name the trait are read by id; a trait with none is searched by its wording.
     lookups = [{"disease": hit["name"], "disease_id": hit["id"]} for hit in trait_entries] or [
@@ -270,14 +268,15 @@ def _combined_clinical_drug_target_records(
             fetch_opentargets_graphql=fetch_graphql,
             limit=limit,
         )
-        statuses.append(str(result.get("status") or ""))
+        unavailable.extend(result["source_coverage"]["sources_consulted_but_unavailable"])
         if result.get("coverage_state") == "data_returned":
             coverage_state = "data_returned"
         records.extend(record for record in result.get("source_records", []) if isinstance(record, dict))
         hits.extend(hit for hit in result.get("disease_hits", []) if isinstance(hit, dict))
-    status = "completed" if records else ("source_unavailable" if "source_unavailable" in statuses else "no_clinical_drug_targets")
+    status = "completed" if records else ("source_unavailable" if unavailable else "no_clinical_drug_targets")
     return {
         "status": status,
+        "unavailable": _dedupe_dicts(unavailable, ("source", "error")),
         "source_records": _dedupe_by_key(records, ("record_id", "gene", "condition")),
         "coverage_state": coverage_state,
         "disease_hits": _dedupe_dicts(hits, ("id", "name")),
@@ -319,8 +318,8 @@ def _retrieve_opentargets_trait_targets(
                 """,
                 {"efoId": hit["id"], "size": min(max(1, int(limit or TARGET_DEPTH.value())), 500)},
             )
-            disease = (association_payload.get("data") or {}).get("disease") or {}
-            rows = ((disease.get("associatedTargets") or {}).get("rows") or []) if isinstance(disease, dict) else []
+            disease = association_payload["data"]["disease"]
+            rows = disease_rows(disease, hit["id"], "associatedTargets")
             for row in rows:
                 target = row.get("target") if isinstance(row, dict) else {}
                 symbol = _clean_text((target or {}).get("approvedSymbol")).upper()
@@ -372,7 +371,7 @@ def _retrieve_opentargets_trait_targets(
             "error": None,
         }
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
-        return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc)}
+        return {"status": "unavailable", "records": [], "disease_hits": [], "error": str(exc) or type(exc).__name__}
 
 
 def _trait_entries(fetch: Any, trait: str) -> list[dict[str, Any]]:
@@ -600,6 +599,8 @@ def _compact_trait_causal_records(records: list[dict[str, Any]], *, limit: int =
 
 
 def _trait_gene_records_warnings(status: str) -> list[str]:
+    if status == "source_unavailable":
+        return ["source_unavailable:retry_trait_gene_retrieval"]
     if status == "trait_gene_records_found":
         return ["trait_gene_records_found:inspect_evidence_regimes"]
     return ["no_native_trait_gene_records:causal_gene_evidence_not_returned"]
