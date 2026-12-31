@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from ...runtime.parameters.evidence import EXPANSION_WEIGHT
+
 from ...runtime.external import utc_now
 from ...runtime.handoff import evidence_context
 from ...runtime.paths import shared_evidence_db_path
@@ -211,37 +211,36 @@ def search_research_findings(
     params.extend(bound)
     with connect_evidence(evidence_db, attach_clinvar=False) as connection:
         _ensure_schema(connection)
-        rows = [
-            _public_research_record(dict(row))
-            for row in connection.execute(
-                f"""
-                select finding_id, target_type, target_id, chrom, pos, ref, alt, gene,
-                       drug, condition, topic, genome_build, research_scope, source_title, source_url,
-                       source_type, source_published_at, source_accessed_at, searched_query,
-                       finding_text, finding_summary, finding_type, captured_by, captured_at, raw_json
-                from research_findings
-                {f"where {' and '.join(where_parts)}" if where_parts else ""}
-                order by source_accessed_at desc, captured_at desc, source_title
-                """,
-                params,
-            )
-        ]
-    documents = [_research_retrieval_document(record) for record in rows]
-    retrieval_queries = _research_retrieval_queries(query=query, semantic=semantic)
+        rows = connection.execute(
+            f"""
+            select finding_id, target_type, target_id, chrom, pos, ref, alt, gene,
+                   drug, condition, topic, genome_build, research_scope, source_title, source_url,
+                   source_type, source_published_at, source_accessed_at, searched_query,
+                   finding_text, finding_summary, finding_type, captured_by, captured_at, raw_json
+            from research_findings
+            where {" and ".join(where_parts)}
+            order by source_accessed_at desc, captured_at desc, source_title
+            """,
+            params,
+        )
+        columns = [column[0] for column in rows.description]
+        documents = [_research_retrieval_document(dict(zip(columns, row, strict=True))) for row in rows]
+    expansions = retrieval_semantic.host_queries(semantic)
     search_result = retrieval_hybrid.search(
         documents=documents,
-        queries=retrieval_queries,
+        queries=retrieval_semantic.text_queries(query, semantic.raw_query) + expansions,
         field_weights={
             "target": 4.0,
             "source": 2.0,
             "finding": 3.0,
             "metadata": 1.0,
         },
-        limit=len(documents) if semantic.has_hints else limit,
+        limit=limit,
     )
-    hits = search_result["hits"]
-    selected = [hit.payload for hit in hits[:limit]]
-    semantic_usage = _research_semantic_usage(semantic, hits=hits, query=query)
+    selected = [_public_research_record(hit.payload) for hit in search_result["hits"]]
+    semantic_usage = _research_semantic_usage(
+        semantic, query=query, documents=documents, expansions=expansions, samples=search_result.get("stream_samples", {}),
+    )
     return {
         "query": {
             "source": "research_findings",
@@ -266,72 +265,55 @@ def search_research_findings(
 
 
 def _research_retrieval_document(record: dict[str, Any]) -> retrieval_hybrid.RetrievalDocument:
-    target = record.get("target") if isinstance(record.get("target"), dict) else {}
-    source = record.get("source") if isinstance(record.get("source"), dict) else {}
-    finding = record.get("finding") if isinstance(record.get("finding"), dict) else {}
+    # Rank the scoped rows directly. Only the returned page needs the citation and verification JSON.
+    scope = record["research_scope"] or "shared"
+    finding_id = record["finding_id"] or _record_digest(_public_research_record(record))
     fields = {
-        "target": " ".join(str(value or "") for value in target.values()),
-        "source": " ".join(str(source.get(key) or "") for key in ("title", "url", "type")),
-        "finding": " ".join(str(finding.get(key) or "") for key in ("type", "text", "summary")),
-        "metadata": " ".join(str(record.get(key) or "") for key in ("captured_by", "captured_at")),
+        "target": " ".join(str(record[key] or "") for key in (
+            "target_type", "target_id", "chrom", "pos", "ref", "alt", "gene", "drug", "condition", "topic", "genome_build",
+        )),
+        "source": " ".join(str(record[key] or "") for key in ("source_title", "source_url", "source_type")),
+        "finding": " ".join(str(record[key] or "") for key in ("finding_type", "finding_text", "finding_summary")),
+        "metadata": " ".join(str(record[key] or "") for key in ("captured_by", "captured_at")),
     }
     return retrieval_hybrid.RetrievalDocument(
         # A linked shared citation and a private note can have the same local ID.
-        doc_id=json.dumps([record["scope"], record.get("finding_id") or _record_digest(record)]),
+        doc_id=json.dumps([scope, finding_id]),
         fields=fields,
         payload=record,
-        facets={
-            "target_type": [str(target.get("type") or record.get("target_type") or "")],
-            "scope": [record["scope"]],
-        },
     )
-
-
-def _research_retrieval_queries(*, query: str, semantic: retrieval_semantic.SemanticContext) -> list[retrieval_hybrid.RetrievalQuery]:
-    queries: list[retrieval_hybrid.RetrievalQuery] = []
-    if query:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=query, stream="query", weight=1.0))
-    if semantic.raw_query and semantic.raw_query != query:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
-    for index, text in enumerate(retrieval_semantic.search_terms(semantic), start=1):
-        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=f"semantic:host_term:{index}", weight=EXPANSION_WEIGHT.value()))
-    return queries
 
 
 def _research_semantic_usage(
     semantic: retrieval_semantic.SemanticContext,
     *,
-    hits: list[retrieval_hybrid.RetrievalHit],
     query: str,
+    documents: list[retrieval_hybrid.RetrievalDocument],
+    expansions: list[retrieval_hybrid.RetrievalQuery],
+    samples: dict[str, list[str]],
 ) -> dict[str, Any]:
-    term_matches: list[dict[str, Any]] = []
-    term_misses: list[dict[str, Any]] = []
-    terms = retrieval_semantic.search_terms(semantic)
-    for index, text in enumerate(terms, start=1):
-        stream = f"semantic:host_term:{index}"
-        matched = [
-            {"finding_id": hit.payload["finding_id"], "scope": hit.payload["scope"]} for hit in hits
-            if any(str(detail.get("stream") or "") == stream for detail in hit.streams)
-        ]
+    sampled = {doc_id for ids in samples.values() for doc_id in ids}
+    records = {
+        doc.doc_id: {"finding_id": doc.payload["finding_id"], "scope": doc.payload["research_scope"] or "shared"}
+        for doc in documents if doc.doc_id in sampled
+    } if sampled else {}
+    term_matches = []
+    for term in expansions:
+        matched = [records[doc_id] for doc_id in samples.get(term.stream, [])]
         if matched:
-            term_matches.append(
-                {
-                    "text": text,
-                    "status": "hit",
-                    "match_type": "matched_stored_reviewed_research_fields",
-                    "matched_record_ids": [r["finding_id"] for r in matched[:5]],
-                    "matched_records": matched[:5],
-                }
-            )
-        else:
-            term_misses.append({"text": text, "status": "miss"})
+            term_matches.append({
+                "text": term.text,
+                "status": "hit",
+                "match_type": "matched_stored_reviewed_research_fields",
+                "matched_record_ids": [r["finding_id"] for r in matched],
+                "matched_records": matched,
+            })
     return retrieval_semantic.term_usage_payload(
         semantic,
         term_matches=term_matches,
-        term_misses=term_misses,
         streams=retrieval_semantic.retrieval_streams(
             raw_query=semantic.raw_query or query,
-            host_terms=terms,
+            host_terms=[term.text for term in expansions],
         ),
     )
 
@@ -579,7 +561,7 @@ def _public_research_record(record: dict[str, Any]) -> dict[str, Any]:
         "published_at": record.get("source_published_at"),
         "accessed_at": record["source_accessed_at"],
     }
-    source.update(_public_research_source_extras(record.get("raw_json")))
+    source.update(_public_research_source_extras(raw))
     return {
         "finding_id": record["finding_id"],
         "target": {
@@ -618,8 +600,7 @@ def _public_research_verification_extras(raw: dict[str, Any]) -> dict[str, Any]:
     return extras
 
 
-def _public_research_source_extras(raw_json: object) -> dict[str, Any]:
-    raw = _json_object(raw_json)
+def _public_research_source_extras(raw: dict[str, Any]) -> dict[str, Any]:
     source = raw.get("source") if isinstance(raw.get("source"), dict) else {}
     extras: dict[str, Any] = {}
     for key in (

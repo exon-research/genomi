@@ -170,6 +170,38 @@ class ExternalResearchContextTests(EvidenceImportTestBase):
                 {item["text"] for item in semantic_search["semantic_context"]["term_matches"]},
             )
 
+    def test_search_returns_complete_citations_but_matches_only_reviewed_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "evidence.sqlite"
+            citation = {
+                "target": {"type": "topic", "topic": "slate"},
+                "source": {
+                    "title": "Bulletin",
+                    "url": "https://example.test/archive",
+                    "type": "periodical",
+                    "artifact_metadata": {"label": "amber"},
+                },
+                "finding": {"type": "review", "text": "Granite", "summary": "Bedrock"},
+                "captured_by": "editor",
+                "searched_query": "pine",
+                "verified_fields": ["summary"],
+                "support_spans": [{"text": "cobalt"}],
+                "verification_status": "verified",
+            }
+            record_research_findings(db, citation)
+            searchable = ["slate", "bulletin", "archive", "periodical", "review", "bedrock", "editor"]
+            extra = ["amber", "pine", "cobalt", "verified"]
+            result = search_research_findings(
+                db, "granite", semantic_context={"host_expansions": searchable + extra},
+            )
+            usage = result["semantic_context"]
+            self.assertEqual([m["text"] for m in usage["term_matches"]], searchable)
+            self.assertEqual([m["text"] for m in usage["term_misses"]], extra)
+            record, = result["records"]
+            self.assertEqual(record["source"]["artifact_metadata"], {"label": "amber"})
+            for key in ("searched_query", "verified_fields", "support_spans", "verification_status"):
+                self.assertEqual(record[key], citation[key])
+
     def test_source_catalog_exposes_more_databases_and_storage_contract(self) -> None:
         catalog = evidence_source_catalog(target_type="drug")
         source_ids = {source["source_id"] for source in catalog["sources"]}
