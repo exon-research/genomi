@@ -8,7 +8,7 @@ from genomi.capabilities.gwas.gwas.phenotype_match import _phenotype_match
 from genomi.capabilities.gwas.gwas.ranking import _pvalue_support_level
 from genomi.operations import OPERATIONS, OperationError, call_operation
 from genomi.operations.registry.table import get_operation
-from genomi.retrieval.hybrid import RetrievalDocument, _fuse_streams
+from genomi.retrieval.hybrid import RetrievalDocument, RetrievalQuery, search
 from genomi.runtime.research_parameters import declared_controls, parameter_groups, research_parameters
 
 
@@ -105,13 +105,18 @@ def test_feature_overlap_is_inclusive_for_bed_and_gtf(tmp_path):
 
 
 def test_search_fusion_records_effect_of_rank_constant():
-    docs = [RetrievalDocument("one", {}, {})]
-    stream = [{"ranked": [{"doc_id": "one", "rank": 2}]}]
+    def second_hit():
+        return search(
+            documents=[RetrievalDocument(name, {"title": "example"}, {}) for name in ("one", "two")],
+            queries=[RetrievalQuery("example", "query")],
+            field_weights={"title": 1.0},
+        )["hits"][1]
+
     for op in ("journal.search_entries", "research.search"):
         with scoped(op, rank_fusion_constant=8):
-            hit, = _fuse_streams(docs, stream, limit=1)
+            hit = second_hit()
             assert hit.score == hit.streams[0]["rrf_contribution"] == 0.1
-    assert _fuse_streams(docs, stream, limit=1)[0].score == 1 / 62
+    assert second_hit().score == 1 / 62
 
 
 @pytest.mark.parametrize("operation", ["gwas.compare_gene_associations", "gwas.compare_variant_associations"])

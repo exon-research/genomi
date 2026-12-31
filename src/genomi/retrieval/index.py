@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from ..runtime.external import utc_now
 from ..runtime.paths import genomi_data_root
 from ..runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS, connect_sqlite
 from . import hybrid
+from ._snapshot import IndexSnapshot, empty_search, json_loads
 
 JsonObject = dict[str, Any]
 PUBLIC_INDEX_DIR = ("indexes", "public")
@@ -34,7 +36,7 @@ def refresh_index(
     provenance: Mapping[str, Any] | None = None,
 ) -> JsonObject:
     docs = list(documents)
-    fields = _field_order(docs, field_weights)
+    fields = hybrid.field_order((doc.fields for doc in docs), field_weights)
     db_path = Path(path).expanduser()
     with connect_sqlite(
         db_path,
@@ -111,69 +113,21 @@ def search_index(
     limit: int = 20,
 ) -> JsonObject:
     db_path = Path(path).expanduser()
-    docs = load_documents(db_path)
-    if not docs:
-        return {
-            "hits": [],
-            "diagnostics": {
-                "model": "persistent_sqlite_fts5_bm25_rrf_v1",
-                "index_path": str(db_path),
-                "stream_count": 0,
-                "candidate_count": 0,
-                "matched_count": 0,
-                "fts5": None,
-            },
-        }
-    metadata = read_metadata(db_path)
-    weights = field_weights or metadata.get("field_weights") or {}
-    filtered = _filter_documents_by_facets(docs, required_facets or {})
-    query_list = [query for query in queries if query.text and query.text.strip() and query.weight > 0]
-    if not query_list:
-        return hybrid.search(
-            documents=filtered,
-            queries=[],
-            field_weights=weights,
-            required_facets=None,
-            limit=limit,
+    if not db_path.exists():
+        return empty_search(db_path)
+    with open_index(db_path) as snapshot:
+        return snapshot.search(
+            queries=queries, field_weights=field_weights, required_facets=required_facets, limit=limit,
         )
 
-    try:
-        streams = _fts5_streams(db_path, query_list, weights, filtered)
-        fts5_available = True
-    except sqlite3.Error:
-        streams = []
-        fts5_available = False
-    if not streams:
-        fallback = hybrid.search(
-            documents=filtered,
-            queries=query_list,
-            field_weights=weights,
-            required_facets=None,
-            limit=limit,
-        )
-        diagnostics = dict(fallback["diagnostics"])
-        diagnostics["index_path"] = str(db_path)
-        diagnostics["persistent_index"] = True
-        return {"hits": fallback["hits"], "diagnostics": diagnostics}
-    hits = hybrid.fuse_streams(filtered, streams, limit=max(1, int(limit or 20)))
-    matched_ids = {
-        str(item.get("doc_id") or "")
-        for stream in streams
-        for item in stream.get("ranked") or []
-        if item.get("doc_id")
-    }
-    return {
-        "hits": hits,
-        "diagnostics": {
-            "model": "persistent_sqlite_fts5_bm25_rrf_v1",
-            "index_path": str(db_path),
-            "stream_count": len(streams),
-            "candidate_count": len(filtered),
-            "matched_count": len(matched_ids),
-            "fts5": fts5_available,
-            "persistent_index": True,
-        },
-    }
+
+@contextmanager
+def open_index(path: str | Path) -> Iterator[IndexSnapshot]:
+    db_path = Path(path).expanduser()
+    with connect_sqlite(db_path, row_factory=False) as connection:
+        connection.execute("begin")
+        _ensure_read_schema(connection)
+        yield IndexSnapshot(connection, db_path, _read_metadata(connection))
 
 
 def load_documents(path: str | Path) -> list[hybrid.RetrievalDocument]:
@@ -182,17 +136,21 @@ def load_documents(path: str | Path) -> list[hybrid.RetrievalDocument]:
         return []
     with connect_sqlite(db_path) as connection:
         _ensure_read_schema(connection)
-        rows = connection.execute(
-            "select doc_id, payload_json, fields_json, facets_json from retrieval_documents order by rowid"
-        ).fetchall()
+        return _read_documents(connection)
+
+
+def _read_documents(connection: sqlite3.Connection) -> list[hybrid.RetrievalDocument]:
+    rows = connection.execute(
+        "select doc_id, payload_json, fields_json, facets_json from retrieval_documents order by rowid"
+    )
     return [
         hybrid.RetrievalDocument(
-            doc_id=str(row["doc_id"]),
-            fields=_json_loads(row["fields_json"], {}),
-            payload=_json_loads(row["payload_json"], {}),
-            facets=_json_loads(row["facets_json"], {}),
+            doc_id=str(doc_id),
+            fields=json_loads(fields, {}),
+            payload=json_loads(payload, {}),
+            facets=json_loads(facets, {}),
         )
-        for row in rows
+        for doc_id, payload, fields, facets in rows
     ]
 
 
@@ -202,8 +160,12 @@ def read_metadata(path: str | Path) -> JsonObject:
         return {}
     with connect_sqlite(db_path) as connection:
         _ensure_read_schema(connection)
-        rows = connection.execute("select key, value_json from retrieval_metadata").fetchall()
-    return {str(row["key"]): _json_loads(row["value_json"], None) for row in rows}
+        return _read_metadata(connection)
+
+
+def _read_metadata(connection: sqlite3.Connection) -> JsonObject:
+    rows = connection.execute("select key, value_json from retrieval_metadata")
+    return {str(key): json_loads(value, None) for key, value in rows}
 
 
 def list_index_files(root: str | Path | None = None) -> list[JsonObject]:
@@ -257,85 +219,6 @@ def _ensure_read_schema(connection: sqlite3.Connection) -> None:
         raise sqlite3.OperationalError("not a Genomi retrieval index")
 
 
-def _fts5_streams(
-    path: Path,
-    queries: list[hybrid.RetrievalQuery],
-    field_weights: Mapping[str, float],
-    documents: list[hybrid.RetrievalDocument],
-) -> list[JsonObject]:
-    if not documents:
-        return []
-    metadata = read_metadata(path)
-    fields = [str(field) for field in metadata.get("fields") or _field_order(documents, field_weights)]
-    allowed_rowids = {doc.doc_id for doc in documents}
-    doc_id_by_rowid: dict[int, str] = {}
-    with connect_sqlite(path) as connection:
-        _ensure_read_schema(connection)
-        for row in connection.execute("select rowid, doc_id from retrieval_documents"):
-            if row["doc_id"] in allowed_rowids:
-                doc_id_by_rowid[int(row["rowid"])] = str(row["doc_id"])
-        rank_args = ", ".join(str(float(field_weights.get(field, 1.0))) for field in fields)
-        streams: list[JsonObject] = []
-        for query in queries:
-            fts_query = hybrid.fts_query(query.text)
-            if not fts_query:
-                continue
-            if rank_args:
-                rows = connection.execute(
-                    f"select rowid, bm25(retrieval_fts, {rank_args}) as rank from retrieval_fts where retrieval_fts match ? order by rank, rowid",
-                    (fts_query,),
-                )
-            else:
-                rows = connection.execute(
-                    "select rowid, bm25(retrieval_fts) as rank from retrieval_fts where retrieval_fts match ? order by rank, rowid",
-                    (fts_query,),
-                )
-            ranked = []
-            for row in rows:
-                doc_id = doc_id_by_rowid.get(int(row["rowid"]))
-                if not doc_id:
-                    continue
-                ranked.append({"doc_id": doc_id, "rank": len(ranked) + 1, "raw_score": -float(row["rank"])})
-            if ranked:
-                streams.append({"stream": query.stream, "weight": query.weight, "ranked": ranked})
-        return streams
-
-
-def _filter_documents_by_facets(
-    documents: list[hybrid.RetrievalDocument],
-    required_facets: Mapping[str, Sequence[str]],
-) -> list[hybrid.RetrievalDocument]:
-    if not required_facets:
-        return documents
-    selected: list[hybrid.RetrievalDocument] = []
-    for doc in documents:
-        doc_facets = doc.facets or {}
-        keep = True
-        for key, required_values in required_facets.items():
-            required = {_normalize_facet(value) for value in required_values if _normalize_facet(value)}
-            if not required:
-                continue
-            observed = {_normalize_facet(value) for value in doc_facets.get(key, ()) if _normalize_facet(value)}
-            if not observed & required:
-                keep = False
-                break
-        if keep:
-            selected.append(doc)
-    return selected
-
-
-def _field_order(documents: list[hybrid.RetrievalDocument], field_weights: Mapping[str, float]) -> list[str]:
-    fields: list[str] = []
-    for field in field_weights:
-        if field not in fields:
-            fields.append(str(field))
-    for doc in documents:
-        for field in doc.fields:
-            if field not in fields:
-                fields.append(str(field))
-    return fields
-
-
 def _index_record(path: Path, metadata: JsonObject, *, default_scope: str) -> JsonObject:
     return {
         "index_path": str(path),
@@ -356,16 +239,3 @@ def _safe_source_name(source: str) -> str:
 
 def _quote_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
-
-
-def _normalize_facet(value: object) -> str:
-    return str(value or "").strip().upper().replace(":", "_")
-
-
-def _json_loads(value: object, default: Any) -> Any:
-    if not isinstance(value, str) or not value:
-        return default
-    try:
-        return json.loads(value)
-    except json.JSONDecodeError:
-        return default

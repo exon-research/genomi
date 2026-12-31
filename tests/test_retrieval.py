@@ -140,3 +140,76 @@ def test_failed_refresh_keeps_the_complete_previous_catalog(tmp_path):
     result = index.search_index(path, queries=[RetrievalQuery("original", "query")])
     assert [hit.doc_id for hit in result["hits"]] == ["first", "second"]
     assert result["diagnostics"]["fts5"] is True
+
+
+def test_search_reads_one_snapshot_during_refresh(tmp_path):
+    path = tmp_path / "catalog.sqlite"
+
+    def publish(titles):
+        index.refresh_index(
+            path, source="catalog", scope="public", field_weights={"title": 1},
+            documents=[
+                RetrievalDocument(str(i), {"title": title}, {"name": title})
+                for i, title in enumerate(titles)
+            ],
+        )
+
+    query = RetrievalQuery("first", "title")
+
+    def queries():
+        publish(["second", "first"])
+        yield query
+
+    publish(["first", "second"])
+    (before,) = index.search_index(path, queries=queries())["hits"]
+    (after,) = index.search_index(path, queries=[query])["hits"]
+    assert (before.doc_id, before.payload) == ("0", {"name": "first"})
+    assert (after.doc_id, after.payload) == ("1", {"name": "first"})
+
+
+def test_equivalent_queries_keep_both_weights_and_tied_rows_in_input_order():
+    result = hybrid.search(
+        documents=[
+            RetrievalDocument("b", {"body": "cafe"}, {}),
+            RetrievalDocument("z", {'source "title"': "café"}, {}),
+            RetrievalDocument("a", {'source "title"': "cafe"}, {}),
+        ],
+        queries=[
+            RetrievalQuery("CAFES", "query"),
+            RetrievalQuery("absent", "missing"),
+            RetrievalQuery("cafe", "host", 0.25),
+        ],
+        field_weights={'source "title"': 2.0, "body": 0.5},
+        limit=2,
+    )
+    assert [hit.doc_id for hit in result["hits"]] == ["z", "a"]
+    assert result["diagnostics"] == {
+        "model": "hybrid_bm25_rrf_v1",
+        "stream_count": 2,
+        "candidate_count": 3,
+        "matched_count": 3,
+        "fts5": True,
+    }
+    for rank, hit in enumerate(result["hits"], start=1):
+        host, query = hit.streams
+        assert (host["stream"], query["stream"]) == ("host", "query")
+        assert host["rank"] == query["rank"] == rank
+        assert host["raw_score"] == query["raw_score"] > 0
+        assert host["rrf_contribution"] == 0.25 * query["rrf_contribution"]
+        assert hit.score == host["rrf_contribution"] + query["rrf_contribution"]
+
+
+def test_supplied_rank_gaps_survive_restriction_to_catalog_members():
+    documents = [RetrievalDocument("listed", {}, {"item": 1})]
+    streams = [
+        {"stream": "catalog", "ranked": [
+            {"doc_id": "external", "rank": 1, "raw_score": 10},
+            {"doc_id": "listed", "rank": 7, "raw_score": 2.5},
+        ]},
+        {"stream": "annotation", "weight": 0.5, "ranked": [
+            {"doc_id": "listed", "rank": 17, "raw_score": 0.4},
+        ]},
+    ]
+    hit, = hybrid.fuse_streams(documents, streams, limit=1)
+    assert (hit.payload, hit.score) == ({"item": 1}, 1 / 67 + 0.5 / 77)
+    assert [(stream["stream"], stream["rank"]) for stream in hit.streams] == [("annotation", 17), ("catalog", 7)]
