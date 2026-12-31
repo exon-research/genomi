@@ -258,20 +258,16 @@ def _looks_like_gvcf_lines(lines: list[str]) -> bool:
 
     GATK's ``##GVCFBlock`` header lines remain a reliable gVCF-only signal.
     """
-    data_records_seen = 0
     for line in lines:
         if line.startswith("#"):
-            if "GVCFBLOCK" in line.upper():
+            if re.match(r"##GVCFBlock(?:[0-9]+-[0-9]+)?=", line, re.IGNORECASE):
                 return True
             continue
-        if data_records_seen >= 200:
-            break
-        fields = line.split("\t")
+        fields = line.split("\t", 5)
         if len(fields) >= 5:
             alts = fields[4].upper().split(",")
             if "<NON_REF>" in alts or "<*>" in alts:
                 return True
-        data_records_seen += 1
     return False
 
 

@@ -127,6 +127,14 @@ class GvcfDiscriminationTests(unittest.TestCase):
         )
         self.assertEqual(self._detect(body), "gvcf")
 
+    def test_gvcfblock_text_in_sample_name_or_description_is_plain_vcf(self) -> None:
+        for body in (
+            _PLAIN_VCF_TXT.replace("SAMPLE", "GVCFBlock1"),
+            _PLAIN_VCF_TXT.replace("#CHROM", "##source=GVCFBlock filter\n#CHROM"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self._detect(body), "vcf")
+
     def test_gvcfblock_header_is_gvcf(self) -> None:
         body = (
             "##fileformat=VCFv4.2\n"

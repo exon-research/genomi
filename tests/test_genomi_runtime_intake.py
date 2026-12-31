@@ -134,7 +134,7 @@ class GenomiRuntimeVcfIntakeTests(GenomiRuntimeTestCase):
                     handle.write('##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n')
                     handle.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE1\n")
                     for pos in range(1, 4001):
-                        if pos % 400 == 0:
+                        if pos <= 250 or pos % 400 == 0:
                             handle.write(f"1\t{pos}\trs{pos}\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:42:99\n")
                         else:
                             handle.write(f"1\t{pos}\t.\tA\t<NON_REF>\t.\tPASS\tEND={pos}\tGT:DP:GQ\t0/0:35:50\n")
