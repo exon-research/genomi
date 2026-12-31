@@ -124,6 +124,27 @@ class PharmCATResultTests(unittest.TestCase):
         self.assertEqual([p["target"]["gene"] for p in result["record_research_payloads"]], ["ALPHA,BETA"])
         self.assertEqual(result["artifacts"]["report_json"]["recommendations"]["record_count"], 2)
 
+    def test_report_limit_counts_only_usable_annotations(self):
+        for count, truncated in ((1, False), (100, False), (101, True)):
+            with self.subTest(count=count):
+                annotations = [
+                    {
+                        "drugRecommendation": f"annotation {i}",
+                        "genotypes": [{"diplotypes": [{"gene": "TEST", "label": "*1/*2"}]}],
+                    }
+                    for i in range(count)
+                ]
+                annotations.insert(0, {"drugRecommendation": "<p>&nbsp;</p>", "implications": ["  "]})
+                path = self.write("x.report.json", {
+                    "drugs": {"group": {"example": {"guidelines": [{"annotations": annotations}]}}},
+                })
+                result = import_pharmcat_artifacts(report_json=path)
+                report = result["artifacts"]["report_json"]["recommendations"]
+                self.assertEqual((report["record_count"], report["truncated"]), (min(count, 100), truncated))
+                self.assertEqual(result["sample_pgx_matrix"]["ambiguous_genes"], ["TEST"] if truncated else [])
+                targets = result["medication_review_targets"]["targets"]
+                self.assertEqual({target["gene"] for target in targets}, set() if truncated else {"TEST"})
+
     def test_selects_one_exact_basename_or_returns_an_unresolved_selection(self):
         for name, label in (("source", "*1/*3"), ("source.rep", "*2/*2")):
             self.write(f"{name}.report.tsv", f"Gene\tSource Diplotype\nTEST\t{label}\n")

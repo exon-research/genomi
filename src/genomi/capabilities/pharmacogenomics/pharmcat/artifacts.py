@@ -276,7 +276,10 @@ def _summarize_json(path: Path, *, max_recommendations: int = 100) -> JsonObject
     except (OSError, json.JSONDecodeError) as exc:
         return {"available": False, "path": str(path), "artifact": _artifact_fingerprint(path, "report_json"), "error": str(exc)}
     if isinstance(value, dict):
-        recommendations = _extract_report_recommendations(value, max_recommendations=max_recommendations)
+        recommendations = _extract_report_recommendations(value, max_recommendations=max_recommendations + 1)
+        truncated = len(recommendations) > max_recommendations
+        if truncated:
+            recommendations.pop()
         return {
             "available": True,
             "path": str(path.expanduser().resolve(strict=False)),
@@ -286,7 +289,7 @@ def _summarize_json(path: Path, *, max_recommendations: int = 100) -> JsonObject
             "recommendations": {
                 "record_count": len(recommendations),
                 "records": recommendations,
-                "truncated": _report_recommendation_count(value) > len(recommendations),
+                "truncated": truncated,
             },
         }
     if isinstance(value, list):
@@ -498,24 +501,6 @@ def _extract_report_recommendations(value: JsonObject, *, max_recommendations: i
                     if len(records) >= max_recommendations:
                         return records
     return records
-
-
-def _report_recommendation_count(value: JsonObject) -> int:
-    drugs = value.get("drugs")
-    if not isinstance(drugs, dict):
-        return 0
-    count = 0
-    for drug_map in drugs.values():
-        if not isinstance(drug_map, dict):
-            continue
-        for drug_record in drug_map.values():
-            if not isinstance(drug_record, dict):
-                continue
-            for guideline in _as_dicts(drug_record.get("guidelines")):
-                for annotation in _as_dicts(guideline.get("annotations")):
-                    if annotation.get("drugRecommendation") or annotation.get("implications"):
-                        count += 1
-    return count
 
 
 def _genes_from_genotypes(value: object) -> list[str]:

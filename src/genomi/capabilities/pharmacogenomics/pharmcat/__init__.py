@@ -72,7 +72,6 @@ from .artifacts import (  # noqa: F401
     _parse_calls_only_tsv,
     _phenotype_diplotype_summaries,
     _report_metadata,
-    _report_recommendation_count,
     _summarize_json,
     _summarize_match_json,
     _summarize_missing_pgx_vcf,
