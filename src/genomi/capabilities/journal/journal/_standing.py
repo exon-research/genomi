@@ -126,7 +126,7 @@ def _entry_operations(
     connection: sqlite3.Connection, entry_id: str, *, genomi: bool, require_revision: bool = False,
 ) -> set[str]:
     """Retain historical attribution. A new claim needs a verifiable revision for private results."""
-    from ._links import _include_private_evidence
+    from ._links import JournalReadAccess
 
     eligible = """
         and not exists (
@@ -137,7 +137,7 @@ def _entry_operations(
         row["operation"]
         for row in connection.execute(
             "select distinct operation, input_digest, output_digest from journal_evidence_links l where entry_id = ?" + eligible,
-            (entry_id, not _include_private_evidence()) if require_revision else (entry_id,),
+            (entry_id, JournalReadAccess().agi_record is None) if require_revision else (entry_id,),
         )
         if identifies_genomi_result(dict(row)) is genomi
     }

@@ -6,12 +6,11 @@ import json
 import sqlite3
 
 from ....retrieval import hybrid as retrieval_hybrid
-from ....runtime import context as runtime_context
 from ._constants import (
     JournalError,
     JsonObject,
 )
-from ._links import _include_private_evidence, _link_response
+from ._links import JournalReadAccess, _link_response
 from ._snapshots import JournalSnapshots
 from ._standing import entry_standing
 from ._store import (
@@ -25,22 +24,25 @@ from ._store import (
 from ._values import _json_loads, _row_dict
 
 
-def _all_matching_entries(scope: str | None, *, include_private_evidence: bool | None = None) -> list[JsonObject]:
-    include_private = _include_private_evidence() if include_private_evidence is None else include_private_evidence
+def _all_matching_entries(
+    scope: str | None, *, access: JournalReadAccess, include_private_evidence: bool = True,
+) -> list[JsonObject]:
     entries: list[JsonObject] = []
     for selected_scope in _selected_scopes(scope):
         path = journal_db_path(selected_scope)
         if not path.exists():
             continue
         with _connect(path) as connection:
+            access.require_current()
+            agi_record = access.agi_record
             _init_schema(connection)
-            current = _current_agi_snapshots(connection, selected_scope)
+            current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
             for row in _notebook_entry_rows(connection, selected_scope):
                 entries.append(
                     _hydrate_entry(
                         connection,
                         row["entry_id"],
-                        include_private_evidence=include_private,
+                        agi_record=agi_record if include_private_evidence else None,
                         current_agi_snapshots=current,
                     )
                 )
@@ -52,7 +54,7 @@ def _hydrate_entry(
     connection: sqlite3.Connection,
     entry_id: str,
     *,
-    include_private_evidence: bool,
+    agi_record: JsonObject | None,
     current_agi_snapshots: JournalSnapshots | None = None,
 ) -> JsonObject:
     row = connection.execute(
@@ -67,15 +69,11 @@ def _hydrate_entry(
     if row is None:
         raise JournalError("not_found", f"Journal entry not found: {entry_id}")
     entry = _row_dict(row)
-    approved_genome = runtime_context.active_accessible_agi_record() if include_private_evidence else None
     links = [
         _link_response(
             _row_dict(link_row),
-            include_private_evidence=include_private_evidence
-            and (
-                entry["scope"] == "genome"
-                or (approved_genome is not None and link_row["agi_id"] == approved_genome.get("agi_id"))
-            ),
+            include_private_evidence=agi_record is not None
+            and agi_record["agi_id"] == (entry["scope_id"] if entry["scope"] == "genome" else link_row["agi_id"]),
         )
         for link_row in connection.execute(
             """
@@ -116,7 +114,7 @@ def _hydrate_entry(
             connection,
             entry_id,
             current_agi_snapshots=(
-                _current_agi_snapshots(connection, entry["scope"])
+                _current_agi_snapshots(connection, entry["scope"], agi_record=agi_record)
                 if current_agi_snapshots is None
                 else current_agi_snapshots
             ),

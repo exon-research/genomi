@@ -23,7 +23,7 @@ from ._entries import (
     _memory_type,
 )
 from ._links import (
-    _include_private_evidence,
+    JournalReadAccess,
     _is_private_evidence_link,
     _most_used_evidence_sources,
 )
@@ -67,21 +67,24 @@ def search_entries(
     exact = (text or "").strip().lower()
     entry_id = exact if not semantic.has_hints and re.fullmatch(r"entry_[a-f0-9]{32}", exact) else None
     filter_tokens = [] if semantic.has_hints or entry_id else _tokens(text or "")
+    access = JournalReadAccess()
+    agi_record = access.agi_record
     entries: list[JsonObject] = []
     for selected_scope in selected_scopes:
         path = journal_db_path(selected_scope)
         if not path.exists():
             continue
         with _connect(path) as connection:
+            access.require_current()
             _init_schema(connection)
-            current = _current_agi_snapshots(connection, selected_scope)
+            current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
             for row in _notebook_entry_rows(connection, selected_scope):
                 if entry_id and row["entry_id"] != entry_id:
                     continue
                 entry = _hydrate_entry(
                     connection,
                     row["entry_id"],
-                    include_private_evidence=_include_private_evidence(),
+                    agi_record=agi_record,
                     current_agi_snapshots=current,
                 )
                 if _entry_matches(
@@ -98,21 +101,20 @@ def search_entries(
     selected_limit = max(1, int(limit or 25))
     total_matches = len(entries)
     retrieval_payload: JsonObject | None = None
-    semantic_usage = retrieval_semantic.term_usage_payload(
-        semantic,
-        streams=retrieval_semantic.retrieval_streams(
-            raw_query=semantic.raw_query or text,
-            host_terms=retrieval_semantic.search_terms(semantic),
-            private_metadata=_include_private_evidence(),
-        ),
+    streams = retrieval_semantic.retrieval_streams(
+        raw_query=semantic.raw_query or text,
+        host_terms=retrieval_semantic.search_terms(semantic),
+        private_metadata=agi_record is not None,
     )
     if semantic.has_hints:
-        semantic_entries = _semantic_journal_entries(entries, text=text, semantic=semantic)
+        semantic_entries = _semantic_journal_entries(entries, text=text, semantic=semantic, streams=streams)
         entries = semantic_entries["entries"]
         retrieval_payload = semantic_entries["retrieval"]
         total_matches = int(retrieval_payload["matched_count"])
         semantic_usage = semantic_entries["semantic_context"]
-    return {
+    else:
+        semantic_usage = retrieval_semantic.term_usage_payload(semantic, streams=streams)
+    result = {
         "status": "completed",
         "query": {
             "scope": scope_label(scope),
@@ -129,6 +131,8 @@ def search_entries(
         **({"retrieval": retrieval_payload} if retrieval_payload is not None else {}),
         "semantic_context": semantic_usage,
     }
+    access.require_current()
+    return result
 
 
 def summarize_notebook(
@@ -140,9 +144,10 @@ def summarize_notebook(
 ) -> JsonObject:
     requested_tags = sorted(set(_normalize_tags(tags)))
     requested_target = _normalize_target(target) if target not in (None, "") else None
+    access = JournalReadAccess()
     entries = [
         entry
-        for entry in _all_matching_entries(scope)
+        for entry in _all_matching_entries(scope, access=access)
         if _entry_matches(entry, entry_type=None, tags=requested_tags, target=requested_target, tokens=[])
     ]
     selected_limit = max(1, int(limit or 8))
@@ -167,7 +172,7 @@ def summarize_notebook(
             )
             listed["entry_count"] += 1
             listed["latest_entry_at"] = max(listed["latest_entry_at"], entry["created_at"])
-    return {
+    result = {
         "status": "completed",
         "scope": scope_label(scope),
         **({"target": requested_target} if requested_target is not None else {}),
@@ -198,15 +203,19 @@ def summarize_notebook(
             "most_used_evidence_sources": _most_used_evidence_sources(entries, selected_limit),
         },
     }
+    access.require_current()
+    return result
 
 
 def export_memory_artifact(*, scope: str | None = None, include_private_evidence: bool = False) -> JsonObject:
-    if include_private_evidence and not _include_private_evidence():
+    access = JournalReadAccess()
+    agi_record = access.agi_record
+    if include_private_evidence and agi_record is None:
         raise JournalError(
             "active_genome_index_approval_required",
             "Explicit Active Genome Index access approval is required before exporting private evidence links.",
         )
-    entries = _all_matching_entries(scope, include_private_evidence=include_private_evidence)
+    entries = _all_matching_entries(scope, access=access, include_private_evidence=include_private_evidence)
     memories = []
     private_omitted = 0
     for entry in entries:
@@ -246,7 +255,7 @@ def export_memory_artifact(*, scope: str | None = None, include_private_evidence
                 },
             }
         )
-    return {
+    result = {
         "status": "completed",
         "format": "memos-compatible-json",
         "generated_at": _now(),
@@ -257,6 +266,8 @@ def export_memory_artifact(*, scope: str | None = None, include_private_evidence
         },
         "memories": memories,
     }
+    access.require_current()
+    return result
 
 
 def journal_inventory() -> JsonObject:
@@ -277,6 +288,7 @@ def _semantic_journal_entries(
     *,
     text: str | None,
     semantic: retrieval_semantic.SemanticContext,
+    streams: list[JsonObject],
 ) -> JsonObject:
     documents = [_journal_retrieval_document(entry) for entry in entries]
     queries: list[retrieval_hybrid.RetrievalQuery] = []
@@ -313,20 +325,12 @@ def _semantic_journal_entries(
         "entries": [hit.payload for hit in result["hits"]],
         "retrieval": {
             **result["diagnostics"],
-            "retrieval_streams": retrieval_semantic.retrieval_streams(
-                raw_query=semantic.raw_query or text,
-                host_terms=terms,
-                private_metadata=_include_private_evidence(),
-            ),
+            "retrieval_streams": streams,
         },
         "semantic_context": retrieval_semantic.term_usage_payload(
             semantic,
             term_matches=term_matches,
             term_misses=term_misses,
-            streams=retrieval_semantic.retrieval_streams(
-                raw_query=semantic.raw_query or text,
-                host_terms=terms,
-                private_metadata=_include_private_evidence(),
-            ),
+            streams=streams,
         ),
     }

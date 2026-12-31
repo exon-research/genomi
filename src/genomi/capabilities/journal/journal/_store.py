@@ -220,23 +220,21 @@ def _locate_entry(entry_id: str, *, scope: str | None = None) -> tuple[str, Path
     return None
 
 
-def _current_agi_snapshots(connection: sqlite3.Connection, scope: str) -> JournalSnapshots:
+def _current_agi_snapshots(
+    connection: sqlite3.Connection, scope: str, *, agi_record: JsonObject | None,
+) -> JournalSnapshots:
     """Read the approved genome's revision relationships once per notebook."""
-    from ._links import _include_private_evidence
-
     if scope not in ("genome", "session"):
         return JournalSnapshots()
-    has_access = _include_private_evidence()
     if scope == "genome":
         approved = _approved_genome()
         scope_id = str(approved["agi_id"])
         snapshots = current_snapshots(connection, approved)
     else:
-        approved = runtime_context.active_accessible_agi_record() if has_access else None
         scope_id = _scope_id(scope)
-        snapshots = session_snapshots(connection, scope_id, approved)
-    if approved and has_access:
-        return replace(snapshots, clinvar_review=clinvar_reviewer(connection, approved, scope, scope_id))
+        snapshots = session_snapshots(connection, scope_id, agi_record)
+    if agi_record is not None and (scope == "session" or scope_id == agi_record["agi_id"]):
+        return replace(snapshots, clinvar_review=clinvar_reviewer(connection, agi_record, scope, scope_id))
     return snapshots
 
 

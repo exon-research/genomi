@@ -16,8 +16,8 @@ from ._entries import (
 )
 from ._links import (
     LINK_WORDED_FIELDS,
+    JournalReadAccess,
     _assert_links_allowed,
-    _include_private_evidence,
     _insert_link,
     _normalize_link,
 )
@@ -157,10 +157,13 @@ def append_entry(
         # One writer at a time decides whether this key or this notebook already exists.
         connection.execute("begin immediate")
         notebook = _ensure_notebook(connection, selected_scope)
-        current = _current_agi_snapshots(connection, selected_scope)
+        access = JournalReadAccess()
+        agi_record = access.agi_record
+        current = _current_agi_snapshots(connection, selected_scope, agi_record=agi_record)
         recorded = entry_recorded_under_key(connection, notebook["notebook_id"], key, request_sha256) if key else None
         if recorded is not None:
-            entry = _hydrate_entry(connection, recorded, include_private_evidence=_include_private_evidence())
+            entry = _hydrate_entry(connection, recorded, agi_record=agi_record, current_agi_snapshots=current)
+            access.require_current()
             return {
                 "status": "completed",
                 "journal_scope": selected_scope,
@@ -254,8 +257,9 @@ def append_entry(
         if key:
             record_entry_key(connection, notebook["notebook_id"], key, request_sha256, entry_id)
         entry = _hydrate_entry(
-            connection, entry_id, include_private_evidence=_include_private_evidence(), current_agi_snapshots=current,
+            connection, entry_id, agi_record=agi_record, current_agi_snapshots=current,
         )
+        access.require_current()
 
     return {
         "status": "completed",
@@ -295,6 +299,7 @@ def _append_to_existing_entry(
     with _connect(path) as connection:
         _init_schema(connection)
         connection.execute("begin immediate")
+        access = JournalReadAccess()
         if selected_scope == "genome":
             amended = connection.execute(
                 "select entry_type from journal_entries where entry_id = ?", (entry_id,)
@@ -304,7 +309,10 @@ def _append_to_existing_entry(
                 "observation" if amended["entry_type"] == "clinician_question" else amended["entry_type"],
                 [_optional_text(amendment_content), _optional_text(rationale), *_host_written_fields(None, None, None, evidence_links)],
                 rests_on_genomi_evidence=any(identifies_genomi_result(link) for link in evidence_links)
-                or rest_on_genomi_evidence(connection, [entry_id], current=_current_agi_snapshots(connection, selected_scope)),
+                or rest_on_genomi_evidence(
+                    connection, [entry_id],
+                    current=_current_agi_snapshots(connection, selected_scope, agi_record=access.agi_record),
+                ),
             )
         if has_amendment:
             amendment_id = _new_id("amendment")
@@ -333,7 +341,8 @@ def _append_to_existing_entry(
         for link in evidence_links:
             _insert_link(connection, entry_id, link, now)
         connection.execute("update journal_entries set updated_at = ? where entry_id = ?", (now, entry_id))
-        entry = _hydrate_entry(connection, entry_id, include_private_evidence=_include_private_evidence())
+        entry = _hydrate_entry(connection, entry_id, agi_record=access.agi_record)
+        access.require_current()
         notebook = _notebook_for_entry(connection, entry_id)
     result: JsonObject = {
         "status": "completed",

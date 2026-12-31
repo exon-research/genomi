@@ -696,6 +696,51 @@ class JournalTests(unittest.TestCase):
             )
             self.assertEqual([m["text"] for m in terms["term_misses"]], ["warfarin"])
 
+    def test_expansion_ids_follow_fused_order_across_the_page_limit(self) -> None:
+        def note(content: str) -> str:
+            return call_operation("journal.append_entry", {
+                "entry_type": "protocol_note", "content": content,
+            })["entry"]["entry_id"]
+
+        both = note("clopidogrel aspirin " + "note " * 6)
+        aspirin_only = [note("aspirin " * n + "note " * (8 - n)) for n in range(2, 8)]
+        result = call_operation("journal.search_entries", {
+            "text": "clopidogrel", "limit": 1,
+            "semantic_context": {"raw_query": "clopidogrel", "host_expansions": ["aspirin"]},
+        })
+
+        self.assertEqual([entry["entry_id"] for entry in result["entries"]], [both])
+        self.assertEqual(result["total_matches"], 7)
+        term, = result["semantic_context"]["term_matches"]
+        self.assertEqual(term["matched_entry_ids"], [both, *aspirin_only[::-1][:4]])
+
+    def test_semantic_search_only_matches_evidence_visible_in_the_selected_notebook(self) -> None:
+        self.approve_agi_access()
+        original = call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "observation", "content": "First reading.",
+            "evidence_links": [ran("active_genome_index.classify_genotype_support", "markerlabel")],
+        })["entry"]
+        replacement = call_operation("journal.append_entry", {
+            "scope": "session", "entry_type": "observation", "content": "Updated result.",
+            "supersedes_entry_id": original["entry_id"],
+        })["entry"]
+        call_operation("journal.append_entry", {
+            "scope": "project", "entry_type": "plan", "content": "Review markerlabel.",
+        })
+
+        params = {"scope": "session", "semantic_context": {"raw_query": "reading", "host_expansions": ["markerlabel"]}}
+        visible = call_operation("journal.search_entries", params)
+        hit, = visible["semantic_context"]["term_matches"]
+        self.assertEqual(hit["matched_entry_ids"], [original["entry_id"]])
+
+        call_operation("active_genome_index.revoke_access")
+        restricted = call_operation("journal.search_entries", params)
+        self.assertEqual(restricted["semantic_context"]["term_misses"], [{"text": "markerlabel", "status": "miss"}])
+        earlier, = restricted["entries"]
+        self.assertEqual(earlier["entry_id"], original["entry_id"])
+        self.assertEqual(earlier["superseded_by"], replacement["entry_id"])
+        self.assertTrue(earlier["evidence_links"][0]["private_evidence_omitted"])
+
     def test_a_claim_is_recorded_as_supported_only_on_genomi_evidence_or_cited_entries(self) -> None:
         claim = {"scope": "session", "entry_type": "decision", "content": "Gene A is the lead.", "decision_status": "supported"}
         for links in ([], [{"operation": "host.ran_a_model", "evidence_id": "run-1"}], [ran("host.ran_a_model")]):

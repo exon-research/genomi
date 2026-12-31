@@ -7,6 +7,7 @@ import sqlite3
 from collections import Counter
 
 from ....runtime import context as runtime_context
+from ....runtime.context.session_calls import approved_call_scope
 from ._constants import (
     PRIVATE_OPERATION_PREFIXES,
     PRIVATE_OPERATIONS,
@@ -26,20 +27,29 @@ from ._values import (
 )
 
 
-def _include_private_evidence() -> bool:
-    """Whether this session may see evidence read from the genome.
+class JournalReadAccess:
+    """Bind a notebook read to the same genome revision and allowed targets through delivery."""
 
-    An approval limited to named genes and variants keeps earlier genome evidence out of view.
-    """
-    from ....runtime.context import agi_access
+    def __init__(self) -> None:
+        with runtime_context.context_authority_lock():
+            self._scope = approved_call_scope()
+            self.agi_record = (
+                runtime_context.active_accessible_agi_record()
+                if self._scope is not None and self._scope.read_targets_digest is None
+                else None
+            )
 
-    return runtime_context.agi_access_approved() and agi_access.session_read_targets() is None
+    def require_current(self) -> None:
+        with runtime_context.context_authority_lock():
+            if self._scope != approved_call_scope():
+                raise JournalError(
+                    "active_genome_index_snapshot_changed",
+                    "Genome approval changed during this journal read.",
+                )
 
 
 def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str) -> None:
     if link.get("read_agi_snapshot_id"):
-        from ....runtime.context.session_calls import approved_call_scope
-
         scope = (link["read_agi_id"], link["read_agi_snapshot_id"], link.get("read_targets_digest"))
         if scope != approved_call_scope():
             raise JournalError(
