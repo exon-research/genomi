@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 from ...runtime import context as runtime_context
@@ -23,7 +24,6 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     include_private = _bool(params, "include_private_metadata", False)
     source_filter = _optional_str(params, "source")
     limit = _int(params, "limit", 20)
-    indexes = [(path, "public") for path in retrieval_index.public_index_paths()]
 
     private_search_status: JsonObject = {"status": "not_requested"}
     approved = None
@@ -41,7 +41,6 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
 
             require_job_revision(active)
             approved = (active, grant)
-            indexes.append((_refresh_active_metadata_index(active), _PRIVATE_SCOPE))
             private_search_status = {"status": "included"}
 
     expansions = retrieval_semantic.host_queries(semantic)
@@ -49,14 +48,7 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     matches: dict[str, list[JsonObject]] = {term.stream: [] for term in expansions}
     searched: list[JsonObject] = []
     page_size = max(1, limit or 20)
-    for path, scope in indexes:
-        with retrieval_index.open_index(path) as snapshot:
-            item = snapshot.describe(default_scope=scope)
-            if scope == "public" and source_filter and item["source"] != source_filter:
-                continue
-            if scope == _PRIVATE_SCOPE and approved is not None:
-                _require_metadata_access(approved, item["provenance"])
-            result = snapshot.search(queries=queries, limit=page_size)
+    for item, result in _search_catalogs(queries, page_size, source_filter, approved):
         source = {"source": item["source"], "scope": item["scope"]}
         for stream, ids in result.get("stream_samples", {}).items():
             records = matches[stream]
@@ -104,6 +96,37 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     }
 
 
+def _search_catalogs(
+    queries: list[retrieval_hybrid.RetrievalQuery],
+    limit: int,
+    source_filter: str | None,
+    approved: tuple[JsonObject, JsonObject] | None,
+) -> Iterator[tuple[JsonObject, JsonObject]]:
+    for path in retrieval_index.public_index_paths():
+        with retrieval_index.open_index(path) as snapshot:
+            item = snapshot.describe()
+            if source_filter and item["source"] != source_filter:
+                continue
+            result = snapshot.search(queries=queries, limit=limit)
+        yield item, result
+    if approved is None:
+        return
+
+    # An older publisher can finish last even when the underlying genome revision is unchanged.
+    for _ in range(2):
+        _require_metadata_access(approved)
+        path, expected = _refresh_active_metadata_index(approved[0])
+        with retrieval_index.open_index(path) as snapshot:
+            item = snapshot.describe(default_scope=_PRIVATE_SCOPE)
+            _require_metadata_access(approved, item["provenance"])
+            if snapshot.document_count != 1 or snapshot.documents() != [expected]:
+                continue
+            result = snapshot.search(queries=queries, limit=limit)
+        yield item, result
+        return
+    raise OperationError("active_genome_index_snapshot_changed", "The metadata changed during publication.")
+
+
 def _metadata_access() -> tuple[JsonObject | None, JsonObject]:
     with runtime_context.context_authority_lock():
         context = runtime_context.load_context()
@@ -127,7 +150,7 @@ def _require_metadata_access(approved: tuple[JsonObject, JsonObject], provenance
         raise OperationError("active_genome_index_snapshot_changed", "The metadata index changed.")
 
 
-def _refresh_active_metadata_index(active: JsonObject) -> Path:
+def _refresh_active_metadata_index(active: JsonObject) -> tuple[Path, retrieval_hybrid.RetrievalDocument]:
     evidence_dir = active.get("evidence_dir")
     if not evidence_dir:
         raise OperationError("missing_context", "Active Genome Index metadata is missing evidence_dir.")
@@ -185,4 +208,4 @@ def _refresh_active_metadata_index(active: JsonObject) -> Path:
             "privacy_boundary": "metadata_only_no_genotype_truth_claims",
         },
     )
-    return path
+    return path, doc

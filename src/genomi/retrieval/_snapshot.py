@@ -34,6 +34,20 @@ class IndexSnapshot:
     def describe(self, *, default_scope: str = "public") -> JsonObject:
         return index_record(self.path, self.metadata, default_scope=default_scope)
 
+    def documents(self) -> list[hybrid.RetrievalDocument]:
+        rows = self.connection.execute(
+            "select doc_id, payload_json, fields_json, facets_json from retrieval_documents order by rowid"
+        )
+        return [
+            hybrid.RetrievalDocument(
+                doc_id=str(doc_id),
+                fields=json_loads(fields, {}),
+                payload=json_loads(payload, {}),
+                facets=json_loads(facets, {}),
+            )
+            for doc_id, payload, fields, facets in rows
+        ]
+
     def search(
         self,
         *,

@@ -13,7 +13,7 @@ from ..runtime.external import utc_now
 from ..runtime.paths import genomi_data_root
 from ..runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS, connect_sqlite
 from . import hybrid
-from ._snapshot import IndexSnapshot, empty_search, index_record, json_loads
+from ._snapshot import IndexSnapshot, empty_search, index_record
 
 JsonObject = dict[str, Any]
 PUBLIC_INDEX_DIR = ("indexes", "public")
@@ -153,24 +153,8 @@ def load_documents(path: str | Path) -> list[hybrid.RetrievalDocument]:
     db_path = Path(path).expanduser()
     if not db_path.exists():
         return []
-    with connect_sqlite(db_path) as connection:
-        _ensure_read_schema(connection)
-        return _read_documents(connection)
-
-
-def _read_documents(connection: sqlite3.Connection) -> list[hybrid.RetrievalDocument]:
-    rows = connection.execute(
-        "select doc_id, payload_json, fields_json, facets_json from retrieval_documents order by rowid"
-    )
-    return [
-        hybrid.RetrievalDocument(
-            doc_id=str(doc_id),
-            fields=json_loads(fields, {}),
-            payload=json_loads(payload, {}),
-            facets=json_loads(facets, {}),
-        )
-        for doc_id, payload, fields, facets in rows
-    ]
+    with open_index(db_path) as snapshot:
+        return snapshot.documents()
 
 
 def read_metadata(path: str | Path) -> JsonObject:

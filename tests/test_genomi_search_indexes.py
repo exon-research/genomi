@@ -58,6 +58,32 @@ class SearchIndexesTests(GenomiRuntimeTestCase):
         page, = call_operation("genomi.search_indexes", params)["search_results"]
         self.assertEqual(page["hits"][0]["doc_id"], active["agi_id"])
 
+    def test_late_metadata_writer_cannot_replace_the_current_status_for_one_revision(self) -> None:
+        self._approve_metadata()
+        active = runtime_context.active_agi_record()
+        publish = index.refresh_index
+        previous = {}
+
+        def capture(path, **kwargs):
+            previous.update(kwargs)
+            return publish(path, **kwargs)
+
+        params = {"query": "GRCh38", "include_private_metadata": True}
+        with patch.object(index, "refresh_index", capture):
+            call_operation("genomi.search_indexes", params)
+        runtime_context.save_agi_to_registry({**active, "status": "available"})
+
+        def finish_earlier_write(path, **kwargs):
+            current = publish(path, **kwargs)
+            if previous:
+                publish(path, **previous)
+                previous.clear()
+            return current
+
+        with patch.object(index, "refresh_index", finish_earlier_write):
+            page, = call_operation("genomi.search_indexes", params)["search_results"]
+        self.assertEqual(page["hits"][0]["metadata"]["status"], "available")
+
     def test_catalog_identity_and_hits_share_the_same_published_revision(self) -> None:
         path = index.public_index_path("part")
 
