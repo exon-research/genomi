@@ -140,15 +140,27 @@ def search(
             },
         }
 
-    streams = _fts5_streams(docs, query_list, field_weights)
+    return _rank_documents(
+        docs, query_list, field_weights,
+        limit=limit,
+        payloads=lambda ids: {doc.doc_id: doc.payload for doc in docs} if ids else {},
+    )
+
+
+def _rank_documents(
+    docs: list[RetrievalDocument],
+    query_list: list[RetrievalQuery],
+    field_weights: Mapping[str, float],
+    *,
+    limit: int,
+    payloads: Callable[[list[str]], Mapping[str, JsonObject]],
+    verify_miss: bool = False,
+) -> dict[str, Any]:
+    streams = _fts5_streams(docs, query_list, field_weights, verify_miss=verify_miss)
     available = streams is not None
     if streams is None:
         streams = _python_bm25_streams(docs, query_list, field_weights)
-    page = rank_streams(
-        streams,
-        limit=max(1, int(limit or 20)),
-        payloads=lambda ids: {doc.doc_id: doc.payload for doc in docs} if ids else {},
-    )
+    page = rank_streams(streams, limit=max(1, int(limit or 20)), payloads=payloads)
     return page.result({
         "model": "hybrid_bm25_rrf_v1",
         "stream_count": len(streams),
@@ -190,10 +202,36 @@ def match_streams(
     return streams
 
 
+def _can_skip_fts5_inserts(documents: list[RetrievalDocument], queries: list[RetrievalQuery]) -> bool:
+    # On ASCII text unicode61 only folds case. Every match needs at least
+    # the start of an original word or its stem, including prefix queries.
+    prefixes = set()
+    for query in queries:
+        if not query.text.isascii():
+            return False
+        for word, stem in _word_stems(query.text):
+            prefixes.update((word[:4], stem[:4]))
+            if len(prefixes) > 8:  # Repeated scans cost more than indexing long queries.
+                return False
+    for doc in documents:
+        if not isinstance(doc.fields, dict):
+            return False
+        for value in doc.fields.values():
+            if not isinstance(value, str) or not value.isascii():
+                return False
+            text = value.lower()
+            for prefix in prefixes:
+                if prefix in text:
+                    return False
+    return True
+
+
 def _fts5_streams(
     documents: list[RetrievalDocument],
     queries: list[RetrievalQuery],
     field_weights: Mapping[str, float],
+    *,
+    verify_miss: bool,
 ) -> list[RankedStream] | None:
     if not documents:
         return []
@@ -207,12 +245,14 @@ def _fts5_streams(
             connection.execute(
                 f"CREATE VIRTUAL TABLE docs USING fts5({columns}, content='', tokenize='unicode61 remove_diacritics 2')"
             )
+            # Still prepare the INSERT and run MATCH so SQLite errors take the same fallback.
+            rows = () if verify_miss and _can_skip_fts5_inserts(documents, queries) else documents
             placeholders = ", ".join("?" for _ in fields)
             connection.executemany(
                 f"INSERT INTO docs(rowid, {columns}) VALUES (?, {placeholders})",
                 (
                     [rowid, *[str(doc.fields.get(field) or "") for field in fields]]
-                    for rowid, doc in enumerate(documents, start=1)
+                    for rowid, doc in enumerate(rows, start=1)
                 ),
             )
             rank_args = ", ".join(str(float(field_weights.get(field, 1.0))) for field in fields)

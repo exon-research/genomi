@@ -55,20 +55,12 @@ class IndexSnapshot:
         except sqlite3.Error as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
                 raise
-            streams = []
+            streams = None
         if not streams:
-            fallback = hybrid.search(
-                documents=self._search_documents(candidates),
-                queries=query_list,
-                field_weights=weights,
-                limit=page_size,
+            fallback = hybrid._rank_documents(
+                self._search_documents(candidates), query_list, weights,
+                limit=page_size, payloads=self._payloads, verify_miss=streams is not None,
             )
-            hits = fallback["hits"]
-            payloads = self._payloads([hit.doc_id for hit in hits])
-            fallback["hits"] = [
-                hybrid.RetrievalHit(hit.doc_id, payloads[hit.doc_id], hit.score, hit.streams)
-                for hit in hits
-            ]
             fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
             return fallback
 

@@ -121,6 +121,39 @@ def test_search_matches_original_and_stem_even_if_full_text_index_needs_rebuildi
     assert result["diagnostics"]["matched_count"] == 2
 
 
+@pytest.mark.parametrize(("fields", "query"), [
+    ('{"title":"CITY"}', "cities"),
+    ('{"title":"cities"}', "cities"),
+    ('{"title":"café"}', "cafe"),
+    (r'{"title":"f\u006frest"}', "forests"),
+    ('{"title":["FOREST"]}', "forest"),
+    ('{"title":123}', "123"),
+    ('{"other":"Treetops"}', "tree"),
+])
+def test_filtered_search_recovers_stale_fields_and_samples_beyond_the_page(tmp_path, fields, query):
+    selected = {"kind": ["selected"]}
+    path = build_index(tmp_path, [
+        RetrievalDocument("outside", {"title": query}, {}),
+        RetrievalDocument("z", {"title": "old"}, {"name": "first"}, selected),
+        RetrievalDocument("a", {"title": "old"}, {"name": "second"}, selected),
+        RetrievalDocument("b", {"title": "other"}, {}, selected),
+    ])
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("update retrieval_documents set fields_json = ? where doc_id in ('z', 'a')", (fields,))
+
+    result = index.search_index(
+        path, queries=[RetrievalQuery(query, "raw", sample_size=2)], required_facets=selected, limit=1,
+    )
+    hit, = result["hits"]
+    assert (hit.doc_id, hit.payload, hit.score) == ("z", {"name": "first"}, 1 / 61)
+    assert hit.streams == ({"stream": "raw", "rank": 1, "raw_score": 1e-6, "rrf_contribution": 1 / 61},)
+    assert result["stream_samples"] == {"raw": ["z", "a"]}
+    assert result["diagnostics"] == {
+        "model": "hybrid_bm25_rrf_v1", "index_path": str(path), "persistent_index": True,
+        "candidate_count": 3, "matched_count": 2, "stream_count": 1, "fts5": True,
+    }
+
+
 def test_failed_refresh_keeps_the_complete_previous_catalog(tmp_path):
     original = [
         RetrievalDocument("first", {"title": "original"}, {"version": 1}, {"tags": ["a"]}),
