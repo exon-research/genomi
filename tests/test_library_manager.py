@@ -3,13 +3,16 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import tarfile
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
 
+from genomi.capabilities.ancestry import reference_panels
 from genomi.runtime.libraries import manager, registry
+from tests.support.capabilities.ancestry_panel import write_synthetic_panel
 
 
 def _seed(root: Path, library_id: str) -> None:
@@ -205,6 +208,64 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_applicable")
         self.assertFalse(result["tool_will_work"])
         self.assertIn("linux x86_64 only", result["reason"])
+
+
+class AncestryInstallTests(unittest.TestCase):
+    library = "ancestry-1000g-30x-grch38"
+
+    def setUp(self) -> None:
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.root = Path(home.name)
+        self.source = self.root / "source"
+        write_synthetic_panel(
+            self.source, samples=[{"sample_id": "S1"}, {"sample_id": "S2"}],
+            markers=[{"chrom": "1", "pos": 101, "ref": "A", "alt": "C"}],
+            genotype_rows=[[0, 2]], component_count=1,
+        )
+        self.paths = reference_panels.panel_paths(root=self.root)
+
+    def install_panel(self) -> str:
+        result, = manager.install(self.library, root=self.root, ancestry_panel_dir=self.source)
+        return result["status"]
+
+    def test_retry_repairs_manifest_only_install(self) -> None:
+        self.paths["panel_dir"].mkdir(parents=True)
+        self.paths["manifest"].write_text("{}")
+        self.assertEqual(manager.status(self.library, root=self.root)["status"], "not_installed")
+        self.assertEqual(self.install_panel(), "completed")
+        self.assertEqual(manager.ensure(self.library, root=self.root)["status"], "available")
+        self.assertEqual(reference_panels.load_panel(root=self.root)["marker_ids"], ["1:101:A:C"])
+        self.assertEqual(self.install_panel(), "cached")
+
+    def test_retry_repairs_inconsistent_tables(self) -> None:
+        self.install_panel()
+        self.paths["reference_scores"].write_text("sample_id\tPC1\nS1\t1.0\n")
+        self.assertEqual(self.install_panel(), "completed")
+        samples = reference_panels.load_panel(root=self.root)["samples"]
+        self.assertEqual([row["sample_id"] for row in samples], ["S1", "S2"])
+
+    def test_archive_repair_preserves_unrelated_files(self) -> None:
+        self.paths["panel_dir"].mkdir(parents=True)
+        notes = self.paths["panel_dir"] / "notes.txt"
+        notes.write_text("local notes")
+        archive = self.root / "panel.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(self.source, arcname="panel")
+        result = manager.refresh(self.library, root=self.root, ancestry_panel_url=archive.as_uri())
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(reference_panels.load_panel(root=self.root)["marker_ids"], ["1:101:A:C"])
+        self.assertEqual(notes.read_text(), "local notes")
+
+    def test_incomplete_archive_leaves_installed_panel_intact(self) -> None:
+        self.install_panel()
+        original = reference_panels.load_panel(root=self.root)
+        archive = self.root / "partial.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(self.paths["panel_stats"], arcname="panel/manifest.json")
+        with self.assertRaises(FileNotFoundError):
+            manager.refresh(self.library, root=self.root, force=True, ancestry_panel_url=archive.as_uri())
+        self.assertEqual(reference_panels.load_panel(root=self.root), original)
 
 
 class RefreshTests(unittest.TestCase):

@@ -920,40 +920,48 @@ def _refresh_pinned_binary(spec: LibrarySpec, url: str, required: list[Path], *,
 def _refresh_pinned_panel(
     spec: LibrarySpec, url: str, *, force: bool, root: str | Path | None, **overrides: Any
 ) -> dict[str, Any]:
-    target_dir = _resolve(spec.targets[0], root)
-    panel_manifest = target_dir / "manifest.json"
-    if panel_manifest.exists() and not force:
-        return {"status": "cached", "library": spec.id, "manifest_path": str(panel_manifest)}
+    from ...capabilities.ancestry import reference_panels
 
-    # A locally-built or mirrored panel can be supplied instead of the pinned
-    # release: a directory is copied verbatim; an override URL is fetched (still
-    # verified against the pinned checksum unless the URL itself is overridden).
-    prebuilt_dir = overrides.get("ancestry_panel_dir")
-    if prebuilt_dir:
-        source_dir = Path(prebuilt_dir).expanduser()
-        missing = [rel.name for rel in spec.required_paths if not (source_dir / rel.name).exists()]
-        if not source_dir.is_dir() or missing:
-            return {"status": "manual_source_required", "library": spec.id, "reason": f"ancestry panel dir missing files: {missing or source_dir}"}
-        import shutil
+    target = _resolve(spec.targets[0], root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    manifest = target / reference_panels.MANIFEST_NAME
+    receipt = {"library": spec.id, "manifest_path": str(manifest)}
+    with transforms.file_lock(target.with_suffix(".lock")):
+        if not force:
+            try:
+                reference_panels.read_panel_tables("GRCh38", root)
+            except (FileNotFoundError, reference_panels.PanelIntegrityError):
+                pass
+            else:
+                return {**receipt, "status": "cached"}
 
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for rel in spec.required_paths:
-            shutil.copyfile(source_dir / rel.name, target_dir / rel.name)
-        return {"status": "completed", "library": spec.id, "manifest_path": str(panel_manifest), "source": str(source_dir)}
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / spec.targets[0]
+            if prebuilt := overrides.get("ancestry_panel_dir"):
+                source = Path(prebuilt).expanduser()
+                missing = [rel.name for rel in spec.required_paths if not (source / rel.name).is_file()]
+                if missing:
+                    return {"status": "manual_source_required", "library": spec.id,
+                            "reason": f"ancestry panel dir missing files: {missing}"}
+                staged.mkdir(parents=True)
+                for rel in spec.required_paths:
+                    shutil.copyfile(source / rel.name, staged / rel.name)
+            else:
+                source = overrides.get("ancestry_panel_url") or url
+                tarball = Path(tmp) / "release.tar"
+                source_fetch.download(source, tarball, user_agent=_user_agent(spec))
+                if spec.source.sha256 and source == url:
+                    transforms.verify_sha256(tarball, spec.source.sha256)
+                transforms.extract_flat_tarball(tarball, staged, compression=_tar_compression(source))
 
-    override_url = overrides.get("ancestry_panel_url")
-    fetch_url = override_url or url
-    target_dir.mkdir(parents=True, exist_ok=True)
-    tarball = target_dir.with_name(target_dir.name + ".tarball.partial")
-    try:
-        source_fetch.download(fetch_url, tarball, user_agent=_user_agent(spec))
-        if spec.source.sha256 and not override_url:
-            transforms.verify_sha256(tarball, spec.source.sha256)
-        transforms.extract_flat_tarball(tarball, target_dir, compression=_tar_compression(fetch_url))
-    finally:
-        if tarball.exists():
-            tarball.unlink()
-    return {"status": "completed", "library": spec.id, "manifest_path": str(panel_manifest), "source": fetch_url}
+            reference_panels.read_panel_tables("GRCh38", tmp)
+            target.mkdir(exist_ok=True)
+            manifest.unlink(missing_ok=True)
+            for rel in spec.required_paths:
+                if rel.name != manifest.name:
+                    (staged / rel.name).replace(target / rel.name)
+            (staged / manifest.name).replace(manifest)
+    return {**receipt, "status": "completed", "source": str(source)}
 
 
 def _refresh_derived(spec: LibrarySpec, *, force: bool, root: str | Path | None) -> dict[str, Any]:
