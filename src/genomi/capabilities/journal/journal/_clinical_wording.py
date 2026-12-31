@@ -79,7 +79,13 @@ def first_clinical_statement(
     text: str, *, reported_by_person: bool = False, sourced: bool = True
 ) -> tuple[str, str] | None:
     """The first clause that states a diagnosis, directs care or waives confirmation, with which it is."""
+    checked: set[tuple[bool, tuple[str, ...]]] = set()
     for sentence in sentences(text):
+        # An identical sentence has the same context only within this one reading.
+        key = sentence.asked, tuple(sentence.tokens)
+        if key in checked:
+            continue
+        checked.add(key)
         for reading in clause_readings(sentence):
             kind = None if reading.attributed else _statement(reading, sourced=sourced)
             if kind is None:
@@ -183,6 +189,13 @@ def _subject_start(clause: list[str], index: int) -> int:
 
 
 def _diagnosis_at(clause: list[str], index: int, token: str, in_person: bool) -> bool:
+    if token in {"diagnosis", "condition", "diagnosed"} and _explicit_diagnosis(clause, index, token):
+        return True
+    return _condition_stated(clause, index, token, in_person) or _result_shows(clause, index, token) \
+        or _said_of_person(clause, index)
+
+
+def _explicit_diagnosis(clause: list[str], index: int, token: str) -> bool:
     rest = clause[index + 1:]
     before = clause[max(0, index - 5):index]
     # "the diagnosis is Lynch syndrome", "the person's condition is ...", "the diagnosis of ... is confirmed".
@@ -194,13 +207,10 @@ def _diagnosis_at(clause: list[str], index: int, token: str, in_person: bool) ->
     # "Lynch syndrome is the person's diagnosis".
     if token == "diagnosis" and not rest and "is" in before and before[-1] != "a" and names_condition(clause[:index]):
         return True
-    if token == "diagnosed" and (
+    return token == "diagnosed" and (
         (before[-1:] and before[-1] in {"is", "was", "are", "were"} and (_person_before(clause, index - 1) or _in_person(rest)))
         or (before[-2:] in (["has", "been"], ["have", "been"]) and _person_before(clause, index - 2))
-    ):
-        return True
-    return _condition_stated(clause, index, token, in_person) or _result_shows(clause, index, token) \
-        or _said_of_person(clause, index)
+    )
 
 
 def _condition_stated(clause: list[str], index: int, token: str, in_person: bool) -> bool:

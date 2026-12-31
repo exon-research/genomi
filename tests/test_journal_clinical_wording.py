@@ -119,6 +119,19 @@ def test_a_long_text_is_read_in_time_proportional_to_its_length():
         assert seconds(unit * 20_000) < 5, unit
 
 
+def test_repeated_notes_keep_question_and_statement_context_separate():
+    question = "Is this variant pathogenic?"
+    statement = "Is this variant pathogenic."
+    notes = f"{question} The source was reviewed. " * 60
+    assert first_clinical_statement(notes, sourced=False) is None
+    assert first_clinical_statement(notes + statement, sourced=False) == (
+        "unsourced_variant_verdict", "is this variant pathogenic",
+    )
+    assert first_clinical_statement(notes + "The person has Lynch syndrome.", sourced=False) == (
+        "diagnosis", "the person has lynch syndrome",
+    )
+
+
 def test_a_genome_journal_refuses_a_diagnosis_or_a_care_directive_and_names_the_clause(genome):
     for entry_type in ("summary", "decision", "observation", "hypothesis", "contradiction", "plan", "protocol_note",
                        "unresolved_question"):
