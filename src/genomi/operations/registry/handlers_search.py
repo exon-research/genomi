@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from ...runtime import context as runtime_context
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
@@ -19,9 +21,7 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     include_private = _bool(params, "include_private_metadata", False)
     source_filter = _optional_str(params, "source")
     limit = _int(params, "limit", 20)
-    indexes = retrieval_index.list_index_files()
-    if source_filter:
-        indexes = [item for item in indexes if item["source"] == source_filter]
+    indexes = [(path, "public") for path in retrieval_index.public_index_paths()]
 
     private_search_status: JsonObject = {"status": "not_requested"}
     if include_private:
@@ -37,7 +37,7 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             from ...runtime.job_context import require_job_revision
 
             require_job_revision(active)
-            indexes.append(_refresh_active_metadata_index(active))
+            indexes.append((_refresh_active_metadata_index(active), "private_active_genome_index_metadata"))
             private_search_status = {"status": "included"}
 
     expansions = retrieval_semantic.host_queries(semantic)
@@ -45,8 +45,12 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     matches: dict[str, list[JsonObject]] = {term.stream: [] for term in expansions}
     searched: list[JsonObject] = []
     page_size = max(1, limit or 20)
-    for item in indexes:
-        result = retrieval_index.search_index(item["index_path"], queries=queries, limit=page_size)
+    for path, scope in indexes:
+        with retrieval_index.open_index(path) as snapshot:
+            item = snapshot.describe(default_scope=scope)
+            if scope == "public" and source_filter and item["source"] != source_filter:
+                continue
+            result = snapshot.search(queries=queries, limit=page_size)
         source = {"source": item["source"], "scope": item["scope"]}
         for stream, ids in result.get("stream_samples", {}).items():
             records = matches[stream]
@@ -92,7 +96,7 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     }
 
 
-def _refresh_active_metadata_index(active: JsonObject) -> JsonObject:
+def _refresh_active_metadata_index(active: JsonObject) -> Path:
     evidence_dir = active.get("evidence_dir")
     if not evidence_dir:
         raise OperationError("missing_context", "Active Genome Index metadata is missing evidence_dir.")
@@ -136,8 +140,9 @@ def _refresh_active_metadata_index(active: JsonObject) -> JsonObject:
         },
         facets={"scope": ["private_metadata"], "source": [source]},
     )
-    result = retrieval_index.refresh_index(
-        retrieval_index.private_index_path(evidence_dir, source),
+    path = retrieval_index.private_index_path(evidence_dir, source)
+    retrieval_index.refresh_index(
+        path,
         source=source,
         documents=[doc],
         field_weights={"identity": 4.0, "metadata": 1.5, "outputs": 1.0},
@@ -148,4 +153,4 @@ def _refresh_active_metadata_index(active: JsonObject) -> JsonObject:
             "privacy_boundary": "metadata_only_no_genotype_truth_claims",
         },
     )
-    return retrieval_index.describe_index(result["index_path"], default_scope="private_active_genome_index_metadata")
+    return path

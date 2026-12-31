@@ -28,6 +28,9 @@ class IndexSnapshot:
     def document_count(self) -> int:
         return self.connection.execute("select count(*) from retrieval_documents").fetchone()[0]
 
+    def describe(self, *, default_scope: str = "public") -> JsonObject:
+        return index_record(self.path, self.metadata, default_scope=default_scope)
+
     def search(
         self,
         *,
@@ -167,6 +170,18 @@ class IndexSnapshot:
             )
             payloads.update((doc_id, json_loads(payload, {})) for doc_id, payload in rows)
         return payloads
+
+
+def index_record(path: Path, metadata: JsonObject, *, default_scope: str) -> JsonObject:
+    return {
+        "index_path": str(path),
+        "exists": path.exists(),
+        "source": metadata.get("source") or path.stem,
+        "scope": metadata.get("scope") or default_scope,
+        "document_count": metadata.get("document_count", 0),
+        "generated_at": metadata.get("generated_at"),
+        "provenance": metadata.get("provenance") or {},
+    }
 
 
 def empty_search(db_path: Path) -> JsonObject:

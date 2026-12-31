@@ -13,7 +13,7 @@ from ..runtime.external import utc_now
 from ..runtime.paths import genomi_data_root
 from ..runtime.sqlite_support import LONG_WRITE_BUSY_TIMEOUT_SECONDS, connect_sqlite
 from . import hybrid
-from ._snapshot import IndexSnapshot, empty_search, json_loads
+from ._snapshot import IndexSnapshot, empty_search, index_record, json_loads
 
 JsonObject = dict[str, Any]
 PUBLIC_INDEX_DIR = ("indexes", "public")
@@ -181,19 +181,18 @@ def read_metadata(path: str | Path) -> JsonObject:
         return snapshot.metadata
 
 
-def list_index_files(root: str | Path | None = None) -> list[JsonObject]:
+def public_index_paths(root: str | Path | None = None) -> list[Path]:
     base = genomi_data_root(root).joinpath(*PUBLIC_INDEX_DIR)
-    records: list[JsonObject] = []
-    if base.exists():
-        for path in sorted(base.glob("*.sqlite")):
-            metadata = read_metadata(path)
-            records.append(_index_record(path, metadata, default_scope="public"))
-    return records
+    return sorted(base.glob("*.sqlite"))
+
+
+def list_index_files(root: str | Path | None = None) -> list[JsonObject]:
+    return [describe_index(path) for path in public_index_paths(root)]
 
 
 def describe_index(path: str | Path, *, default_scope: str = "public") -> JsonObject:
     db_path = Path(path).expanduser()
-    return _index_record(db_path, read_metadata(db_path), default_scope=default_scope)
+    return index_record(db_path, read_metadata(db_path), default_scope=default_scope)
 
 
 def _reset_schema(connection: sqlite3.Connection, columns: str) -> None:
@@ -230,18 +229,6 @@ def _ensure_read_schema(connection: sqlite3.Connection) -> None:
     ).fetchone()
     if row is None:
         raise sqlite3.OperationalError("not a Genomi retrieval index")
-
-
-def _index_record(path: Path, metadata: JsonObject, *, default_scope: str) -> JsonObject:
-    return {
-        "index_path": str(path),
-        "exists": path.exists(),
-        "source": metadata.get("source") or path.stem,
-        "scope": metadata.get("scope") or default_scope,
-        "document_count": metadata.get("document_count", 0),
-        "generated_at": metadata.get("generated_at"),
-        "provenance": metadata.get("provenance") or {},
-    }
 
 
 def _safe_source_name(source: str) -> str:

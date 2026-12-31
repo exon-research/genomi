@@ -1,5 +1,6 @@
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
+from unittest.mock import patch
 
 from genomi.operations import call_operation
 from genomi.retrieval import hybrid, index
@@ -8,6 +9,35 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
 class SearchIndexesTests(GenomiRuntimeTestCase):
+    def test_catalog_identity_and_hits_share_the_same_published_revision(self) -> None:
+        path = index.public_index_path("part")
+
+        def publish(source):
+            index.refresh_index(
+                path, source=source, scope="public", field_weights={"title": 1},
+                documents=[hybrid.RetrievalDocument(source, {"title": "pine"}, {"source": source})],
+            )
+
+        publish("forest")
+        open_index = index.open_index
+
+        @contextmanager
+        def publish_while_reading(path):
+            with open_index(path) as snapshot:
+                publish("nursery")
+                yield snapshot
+
+        params = {"source": "forest", "query": "pine", "semantic_context": {"host_expansions": ["pine"]}}
+        with patch.object(index, "open_index", publish_while_reading):
+            result = call_operation("genomi.search_indexes", params)
+        page, = result["search_results"]
+        hit, = page["hits"]
+        term, = result["semantic_context"]["term_matches"]
+        record, = term["matched_records"]
+        self.assertEqual((page["source"], hit["metadata"], record["doc_id"]), ("forest", {"source": "forest"}, "forest"))
+        current = call_operation("genomi.search_indexes", {**params, "source": "nursery"})
+        self.assertEqual(current["search_results"][0]["hits"][0]["doc_id"], "nursery")
+
     def test_source_filter_uses_catalog_identity_and_all_current_rows(self) -> None:
         for filename in ("part1", "part2"):
             path = index.public_index_path(filename)
