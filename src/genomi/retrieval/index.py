@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -38,25 +40,52 @@ def refresh_index(
     docs = list(documents)
     fields = hybrid.field_order((doc.fields for doc in docs), field_weights)
     db_path = Path(path).expanduser()
+    generated_at = utc_now()
+    metadata = {
+        "source": source,
+        "scope": scope,
+        "field_weights": {str(key): float(value) for key, value in field_weights.items()},
+        "fields": fields,
+        "document_count": len(docs),
+        "generated_at": generated_at,
+        "provenance": dict(provenance or {}),
+    }
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if db_path.exists():
+        _write_index(db_path, docs, metadata)
+    else:
+        with tempfile.TemporaryDirectory(dir=db_path.parent) as staging:
+            pending = Path(staging) / "index"
+            _write_index(pending, docs, metadata)
+            try:
+                os.link(pending, db_path)
+            except FileExistsError:
+                # A concurrent creator published first. Join its WAL instead of replacing the file.
+                _write_index(db_path, docs, metadata)
+    return {
+        "status": "completed",
+        "index_path": str(db_path),
+        "source": source,
+        "scope": scope,
+        "document_count": len(docs),
+        "field_count": len(fields),
+        "generated_at": generated_at,
+        "provenance": metadata["provenance"],
+    }
+
+
+def _write_index(
+    db_path: Path, docs: list[hybrid.RetrievalDocument], metadata: JsonObject,
+) -> None:
+    fields = metadata["fields"]
     with connect_sqlite(
         db_path,
         timeout_seconds=LONG_WRITE_BUSY_TIMEOUT_SECONDS,
-        create_parent=True,
         wal=True,
         foreign_keys=False,
     ) as connection:
         columns = ", ".join(_quote_identifier(field) for field in fields)
         _reset_schema(connection, columns)
-        generated_at = utc_now()
-        metadata = {
-            "source": source,
-            "scope": scope,
-            "field_weights": {str(key): float(value) for key, value in field_weights.items()},
-            "fields": fields,
-            "document_count": len(docs),
-            "generated_at": generated_at,
-            "provenance": dict(provenance or {}),
-        }
         encode = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode
         metadata_json = {key: encode(value) for key, value in metadata.items()}
         connection.executemany(
@@ -92,16 +121,6 @@ def refresh_index(
                     for rowid, doc in enumerate(docs, start=1)
                 ),
             )
-    return {
-        "status": "completed",
-        "index_path": str(db_path),
-        "source": source,
-        "scope": scope,
-        "document_count": len(docs),
-        "field_count": len(fields),
-        "generated_at": generated_at,
-        "provenance": metadata["provenance"],
-    }
 
 
 def search_index(
@@ -127,7 +146,7 @@ def open_index(path: str | Path) -> Iterator[IndexSnapshot]:
     with connect_sqlite(db_path, row_factory=False) as connection:
         connection.execute("begin")
         _ensure_read_schema(connection)
-        yield IndexSnapshot(connection, db_path, _read_metadata(connection))
+        yield IndexSnapshot(connection, db_path)
 
 
 def load_documents(path: str | Path) -> list[hybrid.RetrievalDocument]:
@@ -158,14 +177,8 @@ def read_metadata(path: str | Path) -> JsonObject:
     db_path = Path(path).expanduser()
     if not db_path.exists():
         return {}
-    with connect_sqlite(db_path) as connection:
-        _ensure_read_schema(connection)
-        return _read_metadata(connection)
-
-
-def _read_metadata(connection: sqlite3.Connection) -> JsonObject:
-    rows = connection.execute("select key, value_json from retrieval_metadata")
-    return {str(key): json_loads(value, None) for key, value in rows}
+    with open_index(db_path) as snapshot:
+        return snapshot.metadata
 
 
 def list_index_files(root: str | Path | None = None) -> list[JsonObject]:

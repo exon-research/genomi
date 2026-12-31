@@ -18,7 +18,11 @@ JsonObject = dict[str, Any]
 class IndexSnapshot:
     connection: sqlite3.Connection
     path: Path
-    metadata: JsonObject
+
+    @cached_property
+    def metadata(self) -> JsonObject:
+        rows = self.connection.execute("select key, value_json from retrieval_metadata")
+        return {str(key): json_loads(value, None) for key, value in rows}
 
     @cached_property
     def document_count(self) -> int:
