@@ -4,11 +4,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from ..runtime.parameters.evidence import EXPANSION_WEIGHT
+from .hybrid import RetrievalQuery
+
 JsonObject = dict[str, Any]
 
 MAX_EXPANSIONS = 12
 MAX_ENTITIES = 12
 MAX_TEXT_LENGTH = 160
+TERM_SAMPLE_SIZE = 5
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,25 @@ def search_terms(context: SemanticContext, *, entity_types: Iterable[str] | None
             continue
         _append_unique(texts, str(entity.get("text") or ""))
     return texts
+
+
+def text_queries(text: str | None, raw_query: str | None) -> list[RetrievalQuery]:
+    queries = []
+    if text:
+        queries.append(RetrievalQuery(text, "query"))
+    if raw_query and raw_query != text:
+        queries.append(RetrievalQuery(raw_query, "semantic:raw_query"))
+    return queries
+
+
+def host_queries(
+    context: SemanticContext, *, entity_types: Iterable[str] | None = None,
+) -> list[RetrievalQuery]:
+    terms = search_terms(context, entity_types=entity_types)
+    return [
+        RetrievalQuery(text, f"semantic:host_term:{i}", EXPANSION_WEIGHT.value(), sample_size=TERM_SAMPLE_SIZE)
+        for i, text in enumerate(terms, 1)
+    ]
 
 
 def entity_texts(context: SemanticContext, *entity_types: str) -> list[str]:

@@ -65,6 +65,7 @@ class RetrievalQuery:
     text: str
     stream: str
     weight: float = 1.0
+    sample_size: int = 0
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,19 @@ class RetrievalHit:
     payload: JsonObject
     score: float
     streams: tuple[JsonObject, ...]
+
+
+@dataclass(frozen=True)
+class RankedPage:
+    hits: list[RetrievalHit]
+    matched_count: int
+    stream_samples: dict[str, list[str]]
+
+    def result(self, diagnostics: JsonObject) -> JsonObject:
+        result = {"hits": self.hits, "diagnostics": diagnostics}
+        if self.stream_samples:
+            result["stream_samples"] = self.stream_samples
+        return result
 
 
 @dataclass(frozen=True)
@@ -130,21 +144,18 @@ def search(
     available = streams is not None
     if streams is None:
         streams = _python_bm25_streams(docs, query_list, field_weights)
-    hits, matched_count = rank_streams(
+    page = rank_streams(
         streams,
         limit=max(1, int(limit or 20)),
         payloads=lambda ids: {doc.doc_id: doc.payload for doc in docs} if ids else {},
     )
-    return {
-        "hits": hits,
-        "diagnostics": {
-            "model": "hybrid_bm25_rrf_v1",
-            "stream_count": len(streams),
-            "candidate_count": len(docs),
-            "matched_count": matched_count,
-            "fts5": available,
-        },
-    }
+    return page.result({
+        "model": "hybrid_bm25_rrf_v1",
+        "stream_count": len(streams),
+        "candidate_count": len(docs),
+        "matched_count": page.matched_count,
+        "fts5": available,
+    })
 
 
 def facet_filters(required: Mapping[str, Sequence[str]] | None) -> dict[str, set[str]]:
@@ -279,8 +290,7 @@ def fuse_streams(documents: list[RetrievalDocument], streams: list[JsonObject], 
                 rows.append((doc_id, item.get("raw_score")))
                 ranks.append(int(item.get("rank") or 10**9))
         selected.append(RankedStream(query, rows, ranks))
-    hits, _ = rank_streams(selected, limit=limit, payloads=lambda ids: by_id)
-    return hits
+    return rank_streams(selected, limit=limit, payloads=lambda ids: by_id).hits
 
 
 def rank_streams(
@@ -288,7 +298,7 @@ def rank_streams(
     *,
     limit: int,
     payloads: Callable[[list[str]], Mapping[str, JsonObject]],
-) -> tuple[list[RetrievalHit], int]:
+) -> RankedPage:
     constant = RANK_CONSTANT.value()
     scores: dict[str, float] = {}
     for stream in streams:
@@ -304,9 +314,13 @@ def rank_streams(
         ranked_ids = sorted(scores, key=order)[:limit]
     else:
         ranked_ids = heapq.nsmallest(limit, scores, key=order)
+    samples = {}
     details: dict[str, list[JsonObject]] = {doc_id: [] for doc_id in ranked_ids}
     for stream in streams:
         name = str(stream.query.stream or "retrieval")
+        if stream.query.sample_size:
+            ids = dict.fromkeys(doc_id for doc_id, _ in stream.rows)
+            samples[name] = heapq.nsmallest(stream.query.sample_size, ids, key=order)
         weight = float(stream.query.weight)
         for rank, (doc_id, raw_score) in stream.ranked_rows():
             if doc_id in details:
@@ -322,7 +336,7 @@ def rank_streams(
         RetrievalHit(doc_id, by_id[doc_id], scores[doc_id], tuple(sorted(details[doc_id], key=lambda item: item["stream"])))
         for doc_id in ranked_ids
     ]
-    return hits, len(scores) - ("" in scores)
+    return RankedPage(hits, len(scores) - ("" in scores), samples)
 
 
 def field_order(fields: Iterable[Mapping[str, str]], field_weights: Mapping[str, float]) -> list[str]:

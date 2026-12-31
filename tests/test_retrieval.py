@@ -225,3 +225,24 @@ def test_single_stream_counts_all_matches_and_preserves_fused_ties(tmp_path, wei
     hit, = result["hits"]
     assert result["diagnostics"]["matched_count"] == 102
     assert (hit.doc_id, hit.payload, hit.streams[0]["rank"]) == (winner, {"key": winner}, rank)
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+def test_stream_samples_include_fully_ranked_matches_outside_the_page(tmp_path, backend):
+    documents = [
+        *(RetrievalDocument(str(i), {"title": "seed"}, {}) for i in range(7)),
+        RetrievalDocument("combined", {"title": "seed tree"}, {}),
+    ]
+    expansion = RetrievalQuery("seed", "expansion", 0.5, sample_size=3)
+    result = search_catalog(tmp_path, backend, documents, queries=[expansion], limit=1)
+    assert len(result["hits"]) == 1
+    assert result["diagnostics"]["matched_count"] == 8
+    assert result["stream_samples"] == {"expansion": ["0", "1", "2"]}
+
+    result = search_catalog(
+        tmp_path, backend, documents, queries=[expansion, RetrievalQuery("tree", "raw")], limit=1,
+    )
+    hit, = result["hits"]
+    assert hit.doc_id == "combined"
+    assert result["stream_samples"] == {"expansion": ["combined", "0", "1"]}
+    assert result["diagnostics"]["matched_count"] == 8

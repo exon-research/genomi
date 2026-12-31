@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ...runtime.parameters.evidence import EXPANSION_WEIGHT
 from ...runtime import context as runtime_context
 from ...runtime import host_response, host_skills, skill_assets
 from ...runtime.libraries import manager as library_manager
@@ -655,25 +654,18 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             indexes.append(_refresh_active_metadata_index(active))
             private_search_status = {"status": "included"}
 
-    host_terms = {
-        f"semantic:host_term:{i}": term
-        for i, term in enumerate(retrieval_semantic.search_terms(semantic), start=1)
-    }
-    queries = _metadata_retrieval_queries(query, semantic.raw_query, host_terms)
-    matches: dict[str, list[JsonObject]] = {stream: [] for stream in host_terms}
+    expansions = retrieval_semantic.host_queries(semantic)
+    queries = retrieval_semantic.text_queries(query, semantic.raw_query) + expansions
+    matches: dict[str, list[JsonObject]] = {term.stream: [] for term in expansions}
     searched: list[JsonObject] = []
     page_size = max(1, limit or 20)
     for item in indexes:
-        result = retrieval_index.search_index(
-            item["index_path"], queries=queries, limit=item["document_count"] if host_terms else page_size,
-        )
+        result = retrieval_index.search_index(item["index_path"], queries=queries, limit=page_size)
         source = {"source": item["source"], "scope": item["scope"]}
-        if host_terms:
-            for hit in result["hits"]:
-                for detail in hit.streams:
-                    records = matches.get(detail["stream"])
-                    if records is not None and len(records) < 5:
-                        records.append({**source, "doc_id": hit.doc_id})
+        for stream, ids in result.get("stream_samples", {}).items():
+            records = matches[stream]
+            remaining = retrieval_semantic.TERM_SAMPLE_SIZE - len(records)
+            records.extend({**source, "doc_id": doc_id} for doc_id in ids[:remaining])
         searched.append({
             **source,
             "index_path": item["index_path"],
@@ -685,7 +677,7 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
                     "streams": list(hit.streams),
                     "metadata": hit.payload,
                 }
-                for hit in result["hits"][:page_size]
+                for hit in result["hits"]
             ],
         })
 
@@ -702,29 +694,16 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
         "semantic_context": retrieval_semantic.term_usage_payload(
             semantic,
             term_matches=[
-                {"text": host_terms[stream], "match_type": "matched_index_metadata", "matched_records": records}
-                for stream, records in matches.items() if records
+                {"text": term.text, "match_type": "matched_index_metadata", "matched_records": matches[term.stream]}
+                for term in expansions if matches[term.stream]
             ],
             streams=retrieval_semantic.retrieval_streams(
                 raw_query=semantic.raw_query or query,
-                host_terms=host_terms.values(),
+                host_terms=[term.text for term in expansions],
                 private_metadata=include_private,
             ),
         ),
     }
-
-
-def _metadata_retrieval_queries(
-    query: str | None, raw_query: str | None, host_terms: dict[str, str],
-) -> list[retrieval_hybrid.RetrievalQuery]:
-    queries: list[retrieval_hybrid.RetrievalQuery] = []
-    if query:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=query, stream="query", weight=1.0))
-    if raw_query and raw_query != query:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=raw_query, stream="semantic:raw_query", weight=1.0))
-    for stream, text in host_terms.items():
-        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=stream, weight=EXPANSION_WEIGHT.value()))
-    return queries
 
 
 def _refresh_active_metadata_index(active: JsonObject) -> JsonObject:

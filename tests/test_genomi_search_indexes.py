@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 from genomi.operations import call_operation
 from genomi.retrieval import hybrid, index
@@ -7,6 +8,26 @@ from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
 class SearchIndexesTests(GenomiRuntimeTestCase):
+    def test_source_filter_uses_catalog_identity_and_all_current_rows(self) -> None:
+        for filename in ("part1", "part2"):
+            path = index.public_index_path(filename)
+            index.refresh_index(
+                path, source="forest", scope="public", field_weights={"title": 1},
+                documents=[
+                    hybrid.RetrievalDocument("first", {"title": "pine"}, {}),
+                    hybrid.RetrievalDocument(filename, {"title": "maple"}, {}),
+                ],
+            )
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("update retrieval_metadata set value_json='1' where key='document_count'")
+        result = call_operation("genomi.search_indexes", {
+            "source": "forest", "query": "pine", "limit": 1,
+            "semantic_context": {"raw_query": "pine", "host_expansions": ["maple"]},
+        })
+        self.assertEqual([page["retrieval"]["matched_count"] for page in result["search_results"]], [2, 2])
+        term, = result["semantic_context"]["term_matches"]
+        self.assertEqual([record["doc_id"] for record in term["matched_records"]], ["part1", "part2"])
+
     def test_failed_first_publication_does_not_block_other_catalogs(self) -> None:
         doc = hybrid.RetrievalDocument("one", {"title": "forest"}, {"name": "forest"})
 

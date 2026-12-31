@@ -69,19 +69,16 @@ class IndexSnapshot:
             fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
             return fallback
 
-        hits, matched = hybrid.rank_streams(streams, limit=page_size, payloads=self._payloads)
-        return {
-            "hits": hits,
-            "diagnostics": {
-                "model": "persistent_sqlite_fts5_bm25_rrf_v1",
-                "index_path": str(self.path),
-                "stream_count": len(streams),
-                "candidate_count": count,
-                "matched_count": matched if total is None else total,
-                "fts5": True,
-                "persistent_index": True,
-            },
-        }
+        page = hybrid.rank_streams(streams, limit=page_size, payloads=self._payloads)
+        return page.result({
+            "model": "persistent_sqlite_fts5_bm25_rrf_v1",
+            "index_path": str(self.path),
+            "stream_count": len(streams),
+            "candidate_count": count,
+            "matched_count": page.matched_count if total is None else total,
+            "fts5": True,
+            "persistent_index": True,
+        })
 
     def _browse(self, candidates: list[str] | None, count: int, limit: int) -> JsonObject:
         if candidates is None:
@@ -142,6 +139,7 @@ class IndexSnapshot:
         size = -1
         if len(queries) == 1 and allowed is None and page_size < self.document_count:
             # A single stream preserves rank order unless scores tie at the page boundary.
+            page_size = min(self.document_count, max(page_size, queries[0].sample_size))
             denominator = RANK_CONSTANT.value() + page_size
             weight = float(queries[0].weight)
             if weight * (1.0 / denominator) > weight * (1.0 / (denominator + 1)):
