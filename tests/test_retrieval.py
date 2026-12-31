@@ -213,3 +213,15 @@ def test_supplied_rank_gaps_survive_restriction_to_catalog_members():
     hit, = hybrid.fuse_streams(documents, streams, limit=1)
     assert (hit.payload, hit.score) == ({"item": 1}, 1 / 67 + 0.5 / 77)
     assert [(stream["stream"], stream["rank"]) for stream in hit.streams] == [("annotation", 17), ("catalog", 7)]
+
+
+@pytest.mark.parametrize("weight, winner, rank", [(1.0, "z", 1), (5e-324, "a", 102)])
+def test_single_stream_counts_all_matches_and_preserves_fused_ties(tmp_path, weight, winner, rank):
+    path = build_index(tmp_path, [
+        RetrievalDocument(key, {"title": "record"}, {"key": key})
+        for key in ("z", *(f"item-{i}" for i in range(100)), "a")
+    ])
+    result = index.search_index(path, queries=[RetrievalQuery("record", "raw", weight)], limit=1)
+    hit, = result["hits"]
+    assert result["diagnostics"]["matched_count"] == 102
+    assert (hit.doc_id, hit.payload, hit.streams[0]["rank"]) == (winner, {"key": winner}, rank)
