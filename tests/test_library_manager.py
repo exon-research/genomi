@@ -210,6 +210,14 @@ class EnsureTests(unittest.TestCase):
         self.assertIn("linux x86_64 only", result["reason"])
 
 
+def _write_panel(path: Path) -> None:
+    write_synthetic_panel(
+        path, samples=[{"sample_id": "S1"}, {"sample_id": "S2"}],
+        markers=[{"chrom": "1", "pos": 101, "ref": "A", "alt": "C"}],
+        genotype_rows=[[0, 2]], component_count=1,
+    )
+
+
 class AncestryInstallTests(unittest.TestCase):
     library = "ancestry-1000g-30x-grch38"
 
@@ -218,11 +226,7 @@ class AncestryInstallTests(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.root = Path(home.name)
         self.source = self.root / "source"
-        write_synthetic_panel(
-            self.source, samples=[{"sample_id": "S1"}, {"sample_id": "S2"}],
-            markers=[{"chrom": "1", "pos": 101, "ref": "A", "alt": "C"}],
-            genotype_rows=[[0, 2]], component_count=1,
-        )
+        _write_panel(self.source)
         self.paths = reference_panels.panel_paths(root=self.root)
 
     def install_panel(self) -> str:
@@ -241,7 +245,11 @@ class AncestryInstallTests(unittest.TestCase):
     def test_retry_repairs_inconsistent_tables(self) -> None:
         self.install_panel()
         self.paths["reference_scores"].write_text("sample_id\tPC1\nS1\t1.0\n")
+        blocked = manager.ensure(self.library, root=self.root)
+        self.assertEqual(blocked["status"], "requires_library_install")
+        self.assertEqual(blocked["missing_library"]["status"], "invalid_install")
         self.assertEqual(self.install_panel(), "completed")
+        self.assertEqual(manager.ensure(self.library, root=self.root)["status"], "available")
         samples = reference_panels.load_panel(root=self.root)["samples"]
         self.assertEqual([row["sample_id"] for row in samples], ["S1", "S2"])
 
@@ -390,7 +398,7 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(result["output"], str(output))
 
     def test_refresh_derived_ancestry_panel_passes_root_to_builder(self) -> None:
-        _seed(self.root, "ancestry-1000g-30x-grch38")
+        _write_panel(reference_panels.panel_dir(root=self.root))
         _seed(self.root, "liftover-chains")
         with mock.patch(
             "genomi.capabilities.ancestry.panel_build.build_grch37_panel_from_grch38",

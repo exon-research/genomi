@@ -219,6 +219,24 @@ class AncestryCapabilityTests(unittest.TestCase):
         self.assertEqual(result["sample_qc"]["projection_rank"], 1)
         self.assertIsNone(result["pca_projection"])
 
+    def test_panel_inventory_reports_broken_tables_until_repaired(self) -> None:
+        for build in ancestry_policy.SUPPORTED_BUILDS:
+            self._install_synthetic_panel(marker_count=8, genome_build=build)
+            paths = reference_panels.panel_paths(build)
+            for name, content in (("samples", "incomplete"), ("manifest", "[]"), ("panel_stats", "{")):
+                with self.subTest(build=build, file=name):
+                    original = paths[name].read_text()
+                    try:
+                        paths[name].write_text(content)
+                        inventory = call_operation("ancestry.list_reference_panels")
+                        panel = next(p for p in inventory["panels"] if p["genome_build"] == build)
+                        self.assertEqual((panel["status"], panel["installed"], panel["marker_count"]),
+                                         ("invalid_install", False, None))
+                    finally:
+                        paths[name].write_text(original)
+        inventory = call_operation("ancestry.list_reference_panels")
+        self.assertEqual(inventory["summary"]["installed_count"], len(ancestry_policy.SUPPORTED_BUILDS))
+
     def test_panel_counts_keys_and_component_labels_must_agree(self) -> None:
         markers = self._install_synthetic_panel(marker_count=8)
         self._write_indexed_vcf("sample.vcf", markers, usable_count=8)

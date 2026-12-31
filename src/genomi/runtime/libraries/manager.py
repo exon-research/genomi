@@ -383,6 +383,23 @@ def load_prs_reference_genotypes(
 # --------------------------------------------------------------------------- #
 # status / inventory
 # --------------------------------------------------------------------------- #
+def _valid_install(spec: LibrarySpec, required: list[Path], root: str | Path | None) -> bool:
+    if _is_binary_release(spec):
+        return _all_executable(required)
+    if spec.id == registry.AVI_ID:
+        from .avi_install import valid_install
+
+        return valid_install(required[0])
+    from ...capabilities.ancestry import policy
+
+    for panel in policy.PANELS:
+        if spec.id == panel.library:
+            from ...capabilities.ancestry.reference_panels import panel_installed
+
+            return panel_installed(panel.genome_build, root)
+    return True
+
+
 def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]:
     """Installed/missing state for a library, in the shape envelope + callers read."""
     spec = registry.get(library_id)
@@ -427,12 +444,6 @@ def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]
                     "required_paths": paths, "existing_paths": paths, "missing_paths": []}
     existing = [path for path in required if path.exists()]
     missing = [path for path in required if not path.exists()]
-    if spec.id == registry.AVI_ID and not missing:
-        from .avi_install import valid_install
-
-        if not valid_install(required[0]):
-            return {**base, "installed": False, "status": "invalid_install",
-                    "required_paths": [str(required[0])], "existing_paths": [str(required[0])], "missing_paths": []}
     platform_reason = _platform_skip_reason(spec)
     if platform_reason:
         return {
@@ -444,7 +455,7 @@ def status(library_id: str, *, root: str | Path | None = None) -> dict[str, Any]
             "existing_paths": [str(path) for path in existing],
             "missing_paths": [str(path) for path in missing],
         }
-    if not missing and _is_binary_release(spec) and not _all_executable(required):
+    if not missing and not _valid_install(spec, required, root):
         paths = [str(path) for path in required]
         return {**base, "installed": False, "status": "invalid_install",
                 "required_paths": paths, "existing_paths": paths, "missing_paths": []}
@@ -927,13 +938,8 @@ def _refresh_pinned_panel(
     manifest = target / reference_panels.MANIFEST_NAME
     receipt = {"library": spec.id, "manifest_path": str(manifest)}
     with transforms.file_lock(target.with_suffix(".lock")):
-        if not force:
-            try:
-                reference_panels.read_panel_tables("GRCh38", root)
-            except (FileNotFoundError, reference_panels.PanelIntegrityError):
-                pass
-            else:
-                return {**receipt, "status": "cached"}
+        if not force and reference_panels.panel_installed("GRCh38", root):
+            return {**receipt, "status": "cached"}
 
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             staged = Path(tmp) / spec.targets[0]

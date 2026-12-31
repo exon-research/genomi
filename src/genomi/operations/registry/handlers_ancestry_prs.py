@@ -136,11 +136,15 @@ def _nutrigenomics_retrieve_variant_records(params: JsonObject) -> JsonObject:
 
 
 def _ancestry_missing_library(operation: str, intent: str, genome_build: str) -> JsonObject | None:
+    # The projection reader validates the tables and reports invalid_reference_panel.
+    try:
+        ancestry_reference_panels.require_panel_installed(genome_build)
+    except FileNotFoundError:
+        pass
+    else:
+        return None
     panel_policy = ancestry_policy.panel_for_build(genome_build)
     library = panel_policy.library
-    status = library_manager.status(library)
-    if status["installed"]:
-        return None
     request = library_manager.missing_request(
         library,
         intent=intent,

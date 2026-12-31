@@ -58,11 +58,11 @@ def panel_paths(
 
 
 def panel_installed(genome_build: str = "GRCh38", root: str | Path | None = None) -> bool:
-    return all(
-        path.exists()
-        for name, path in panel_paths(genome_build, root).items()
-        if name != "panel_dir"
-    )
+    try:
+        read_panel_tables(genome_build, root)
+    except (OSError, PanelIntegrityError):
+        return False
+    return True
 
 
 def list_reference_panels() -> JsonObject:
@@ -79,7 +79,7 @@ def list_reference_panels() -> JsonObject:
         status = manager.status(library)
         paths = panel_paths(build)
         manifest = _read_json(paths["manifest"]) if status["installed"] else None
-        stats = _read_json(paths["panel_stats"]) if paths["panel_stats"].exists() else {}
+        stats = _read_json(paths["panel_stats"]) if status["installed"] else {}
         installed = bool(status["installed"])
         if installed:
             installed_count += 1
@@ -179,10 +179,10 @@ def _first_int(*sources: object) -> int | None:
 
 
 def _read_json(path: Path) -> JsonObject:
-    if not path.exists():
-        return {}
     value = json.loads(path.read_text(encoding="utf-8"))
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        raise ValueError(f"expected a JSON object in {path.name}")
+    return value
 
 
 @dataclass
