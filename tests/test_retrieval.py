@@ -116,6 +116,16 @@ def test_blank_queries_browse_filtered_catalog_in_source_order(tmp_path):
     }
 
 
+def test_ranked_page_joins_payloads_across_sqlite_parameter_batches(tmp_path):
+    ids = ["k", "b", "r", "a", "z", "c"]
+    path = build_index(tmp_path, [RetrievalDocument(key, {"title": "oak"}, {"name": key}) for key in ids])
+    with index.open_index(path) as snapshot:
+        snapshot.connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 2)
+        result = snapshot.search(queries=[RetrievalQuery("oak", "raw")], limit=5)
+    assert result["diagnostics"]["matched_count"] == len(ids)
+    assert [(hit.doc_id, hit.payload["name"]) for hit in result["hits"]] == [(key, key) for key in ids[:5]]
+
+
 @pytest.mark.parametrize("titles", [[], ["oak", "ash"]])
 def test_no_hits_report_the_size_of_the_searched_catalog(tmp_path, titles):
     path = build_index(tmp_path, [RetrievalDocument(title, {"title": title}, {}) for title in titles])
@@ -124,6 +134,44 @@ def test_no_hits_report_the_size_of_the_searched_catalog(tmp_path, titles):
     assert result["diagnostics"]["candidate_count"] == len(titles)
     assert result["diagnostics"]["matched_count"] == 0
     assert result["diagnostics"]["stream_count"] == 0
+
+
+def test_empty_lexical_probe_replays_all_selected_fields_when_python_stems_can_match(tmp_path):
+    selected = {"group": ["included"]}
+    path = build_index(tmp_path, [
+        RetrievalDocument("other", {"title": "body"}, {}),
+        RetrievalDocument("z", {"title": "bodies"}, {"rank": 2}, selected),
+        RetrievalDocument("a", {"title": "bodies"}, {"rank": 1}, selected),
+        RetrievalDocument("plain", {"title": "report"}, {}, selected),
+    ])
+    params = dict(queries=[RetrievalQuery("body", "raw", sample_size=2)], required_facets=selected, limit=1)
+    lexical = index.search_index(path, **params)
+    assert lexical["diagnostics"]["fts5"] is True
+    assert lexical["diagnostics"]["matched_count"] == 0
+    with patch.object(hybrid, "connect_sqlite", side_effect=sqlite3.OperationalError("unavailable")):
+        replayed = index.search_index(path, **params)
+    assert replayed["diagnostics"]["fts5"] is False
+    assert replayed["diagnostics"]["candidate_count"] == 3
+    assert replayed["diagnostics"]["matched_count"] == 2
+    assert replayed["stream_samples"] == {"raw": ["a", "z"]}
+    assert [hit.payload for hit in replayed["hits"]] == [{"rank": 1}]
+
+
+def test_cancelled_fts_query_propagates_the_sqlite_interrupt(monkeypatch):
+    connect = hybrid.connect_sqlite
+
+    def interrupt(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_progress_handler(lambda: 1, 1)
+        return connection
+
+    monkeypatch.setattr(hybrid, "connect_sqlite", interrupt)
+    with pytest.raises(sqlite3.OperationalError) as error:
+        hybrid.search(
+            documents=[RetrievalDocument("record", {"title": "body"}, {})],
+            queries=[RetrievalQuery("body", "raw")], field_weights={"title": 1},
+        )
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT
 
 
 @pytest.mark.parametrize("fts", ["ready", "missing", "stale"])

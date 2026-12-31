@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -93,9 +94,16 @@ class IndexSnapshot:
                 streams = None
             # A whole-word expansion must not mask an empty FTS index that needs recovery.
             if not streams:
-                fallback = hybrid._rank_documents(
-                    self._search_documents(candidates), query_list, weights,
-                    limit=page_size, payloads=self._payloads, verify_miss=streams is not None,
+                # Document IDs are unique. Replay the selected fields in row order without decoding them twice.
+                projection = dict(self._search_fields(candidates))
+                corpus = hybrid.RetrievalCorpus(
+                    size=count,
+                    fields=projection.items,
+                    doc_id_at=tuple(projection).__getitem__,
+                    payloads=self._payloads,
+                )
+                fallback = hybrid.rank_corpus(
+                    corpus, query_list, weights, limit=page_size, verify_miss=streams is not None,
                 )
                 fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
                 return fallback
@@ -155,14 +163,16 @@ class IndexSnapshot:
         finally:
             self._facet_lookup.reset(token)
 
-    def _search_documents(self, candidates: dict[int, str] | None) -> list[hybrid.RetrievalDocument]:
-        return [hybrid.RetrievalDocument(key, fields, {}) for key, fields in self._search_fields(candidates)]
-
     def _search_fields(
         self, candidates: dict[int, str] | None, *, non_ascii_only: bool = False,
     ) -> Iterator[tuple[str, Mapping[str, str]]]:
         if candidates == {}:
             return
+
+        @lru_cache
+        def short_fields(raw: str) -> Mapping[str, str]:
+            return json_loads(raw, {})
+
         where = " where facet_lookup(rowid)" if candidates is not None else ""
         with self._using_facets(candidates.__contains__ if candidates is not None else None):
             rows = self.connection.execute(f"select doc_id, fields_json from retrieval_documents{where} order by rowid")
@@ -170,7 +180,8 @@ class IndexSnapshot:
                 # JSON can store Unicode literally or in escapes. ASCII rows contribute zero word length.
                 if non_ascii_only and isinstance(fields, str) and fields.isascii() and "\\u" not in fields:
                     continue
-                yield doc_id, json_loads(fields, {})
+                short = isinstance(fields, str) and len(fields) <= 256
+                yield doc_id, short_fields(fields) if short else json_loads(fields, {})
 
     def _fts5_streams(
         self,
@@ -223,11 +234,11 @@ class IndexSnapshot:
                 total = self.connection.execute("select count(*) " + matches, (expression,)).fetchone()[0]
         return streams, total
 
-    def _payloads(self, ids: list[str]) -> dict[str, JsonObject]:
+    def _payloads(self, ids: Set[str]) -> dict[str, JsonObject]:
         payloads = {}
         size = self.connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
-        for start in range(0, len(ids), size):
-            batch = ids[start:start + size]
+        remaining = iter(ids)
+        while batch := tuple(islice(remaining, size)):
             placeholders = ",".join("?" for _ in batch)
             rows = self.connection.execute(
                 f"select doc_id, payload_json from retrieval_documents where doc_id in ({placeholders})", batch,

@@ -5,6 +5,7 @@ import math
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Set
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -14,6 +15,7 @@ from ..runtime.sqlite_support import connect_sqlite
 
 JsonObject = dict[str, Any]
 DocumentFields = Iterable[tuple[str, Mapping[str, str]]]
+PagePayloads = Callable[[Set[str]], Mapping[str, JsonObject]]
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 JOIN_CONTROLS = "\u200c\u200d"
@@ -62,6 +64,16 @@ class RetrievalDocument:
     fields: Mapping[str, str]
     payload: JsonObject
     facets: Mapping[str, Sequence[str]] | None = None
+
+
+@dataclass(frozen=True)
+class RetrievalCorpus:
+    """Selected fields can be replayed from the same snapshot for another ranking engine."""
+
+    size: int
+    fields: Callable[[], DocumentFields]
+    doc_id_at: Callable[[int], str]
+    payloads: PagePayloads
 
 
 @dataclass(frozen=True)
@@ -164,38 +176,42 @@ def search(
             },
         }
 
-    return _rank_documents(
-        docs, query_list, field_weights,
-        limit=limit,
-        payloads=lambda ids: {doc.doc_id: doc.payload for doc in docs} if ids else {},
+    def page_payloads(ids: Set[str]) -> Mapping[str, JsonObject]:
+        if not ids:
+            return {}
+        return {doc.doc_id: doc.payload for doc in docs if doc.doc_id in ids}
+
+    corpus = RetrievalCorpus(
+        size=len(docs),
+        fields=lambda: ((doc.doc_id, doc.fields) for doc in docs),
+        doc_id_at=lambda index: docs[index].doc_id,
+        payloads=page_payloads,
     )
+    return rank_corpus(corpus, query_list, field_weights, limit=limit)
 
 
-def _rank_documents(
-    docs: list[RetrievalDocument],
+def rank_corpus(
+    corpus: RetrievalCorpus,
     query_list: list[RetrievalQuery],
     field_weights: Mapping[str, float],
     *,
     limit: int,
-    payloads: Callable[[list[str]], Mapping[str, JsonObject]],
     verify_miss: bool = False,
 ) -> dict[str, Any]:
     whole = whole_word_queries(query_list)
     only_whole = bool(whole) and all(query in whole for query in query_list)
-    streams = None if only_whole else _fts5_streams(docs, query_list, field_weights, verify_miss=verify_miss)
+    streams = None if only_whole else _fts5_streams(corpus, query_list, field_weights, verify_miss=verify_miss)
     available = streams is not None
     if streams is None:
         standard = {query: terms for query in query_list if (terms := tokenize(query.text))}
-        fields = ((doc.doc_id, doc.fields) for doc in docs)
-        streams = _rank_terms(fields, standard, field_weights, tokenize, corpus_size=len(docs)) if standard else []
+        streams = _rank_terms(corpus.fields(), standard, field_weights, tokenize, corpus_size=corpus.size) if standard else []
     if whole or not available:
-        fields = ((doc.doc_id, doc.fields) for doc in docs)
-        streams = merge_word_streams(query_list, streams, fields, whole, field_weights, corpus_size=len(docs))
-    page = rank_streams(streams, limit=max(1, int(limit or 20)), payloads=payloads)
+        streams = merge_word_streams(query_list, streams, corpus.fields(), whole, field_weights, corpus_size=corpus.size)
+    page = rank_streams(streams, limit=max(1, int(limit or 20)), payloads=corpus.payloads)
     return page.result({
         "model": "hybrid_bm25_rrf_v1",
         "stream_count": len(streams),
-        "candidate_count": len(docs),
+        "candidate_count": corpus.size,
         "matched_count": page.matched_count,
         "fts5": available,
     })
@@ -233,7 +249,7 @@ def match_streams(
     return streams
 
 
-def _can_skip_fts5_inserts(documents: list[RetrievalDocument], queries: list[RetrievalQuery]) -> bool:
+def _can_skip_fts5_inserts(documents: DocumentFields, queries: list[RetrievalQuery]) -> bool:
     # On ASCII text unicode61 only folds case. Every match needs at least
     # the start of an original word or its stem, including prefix queries.
     prefixes = set()
@@ -244,10 +260,10 @@ def _can_skip_fts5_inserts(documents: list[RetrievalDocument], queries: list[Ret
             prefixes.update((word[:4], stem[:4]))
             if len(prefixes) > 8:  # Repeated scans cost more than indexing long queries.
                 return False
-    for doc in documents:
-        if not isinstance(doc.fields, dict):
+    for _, fields in documents:
+        if not isinstance(fields, dict):
             return False
-        for value in doc.fields.values():
+        for value in fields.values():
             if not isinstance(value, str) or not value.isascii():
                 return False
             text = value.lower()
@@ -258,15 +274,15 @@ def _can_skip_fts5_inserts(documents: list[RetrievalDocument], queries: list[Ret
 
 
 def _fts5_streams(
-    documents: list[RetrievalDocument],
+    corpus: RetrievalCorpus,
     queries: list[RetrievalQuery],
     field_weights: Mapping[str, float],
     *,
     verify_miss: bool,
 ) -> list[RankedStream] | None:
-    if not documents:
+    if not corpus.size:
         return []
-    fields = field_order((doc.fields for doc in documents), field_weights)
+    fields = field_order((values for _, values in corpus.fields()), field_weights)
     if not fields:
         return None
 
@@ -277,13 +293,14 @@ def _fts5_streams(
                 f"CREATE VIRTUAL TABLE docs USING fts5({columns}, content='', tokenize='unicode61 remove_diacritics 2')"
             )
             # Still prepare the INSERT and run MATCH so SQLite errors take the same fallback.
-            rows = () if verify_miss and _can_skip_fts5_inserts(documents, queries) else documents
+            skip = verify_miss and _can_skip_fts5_inserts(corpus.fields(), queries)
+            records = () if skip else corpus.fields()
             placeholders = ", ".join("?" for _ in fields)
             connection.executemany(
                 f"INSERT INTO docs(rowid, {columns}) VALUES (?, {placeholders})",
                 (
-                    [rowid, *[str(doc.fields.get(field) or "") for field in fields]]
-                    for rowid, doc in enumerate(rows, start=1)
+                    [rowid, *[str(values.get(field) or "") for field in fields]]
+                    for rowid, (_, values) in enumerate(records, start=1)
                 ),
             )
             rank_args = ", ".join(str(float(field_weights.get(field, 1.0))) for field in fields)
@@ -293,10 +310,12 @@ def _fts5_streams(
                     f"SELECT rowid, bm25(docs, {rank_args}) AS rank FROM docs WHERE docs MATCH ? ORDER BY rank, rowid",
                     (expression,),
                 )
-                return [(documents[rowid - 1].doc_id, -raw_score) for rowid, raw_score in rows]
+                return [(corpus.doc_id_at(rowid - 1), -raw_score) for rowid, raw_score in rows]
 
             return match_streams(queries, fetch)
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+            raise
         return None
 
 
@@ -407,7 +426,7 @@ def rank_streams(
     streams: Sequence[RankedStream],
     *,
     limit: int,
-    payloads: Callable[[list[str]], Mapping[str, JsonObject]],
+    payloads: PagePayloads,
 ) -> RankedPage:
     constant = RANK_CONSTANT.value()
     scores: dict[str, float] = {}
@@ -441,7 +460,7 @@ def rank_streams(
                     "rrf_contribution": weight * (1.0 / (constant + rank)),
                 })
 
-    by_id = payloads(ranked_ids)
+    by_id = payloads(details.keys())
     hits = [
         RetrievalHit(doc_id, by_id[doc_id], scores[doc_id], tuple(sorted(details[doc_id], key=lambda item: item["stream"])))
         for doc_id in ranked_ids
