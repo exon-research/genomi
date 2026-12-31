@@ -256,6 +256,43 @@ class AnalyticalGroundingTests(unittest.TestCase):
         self.assertEqual(result["status"], "no_canonical_markers")
         self.assertNotIn("markers", result)
 
+    def test_marker_table_delimiter_comes_from_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, content in (
+                ("markers.tsv", "cell_type\tgene_symbol\treference\nexample\tTAG1\ta,b,c,d,e,f,g\n"),
+                ("markers.csv", '\ufeff"cell_type",gene_symbol,reference\nexample,TAG1,"a,b,c,d,e,f,g"\n'),
+                ("tabs.csv", 'cell_type,gene_symbol,reference,"source\tnote"\nexample,TAG1,"a,b,c,d,e,f,g",foo\n'),
+                ("lines.csv", 'cell_type,gene_symbol,reference,"source\nnote"\nexample,TAG1,"a,b,c,d,e,f,g",foo\n'),
+            ):
+                with self.subTest(name=name):
+                    table = Path(tmp) / name
+                    table.write_text(content, encoding="utf-8")
+                    result = analytical_grounding.retrieve_canonical_markers(
+                        cell_type_id_or_name="example", source="cellmarker", marker_table=table,
+                    )
+                    self.assertEqual(result["coverage_state"], "data_returned")
+                    self.assertEqual(result["markers"][0]["gene_symbol"], "TAG1")
+                    self.assertEqual(result["markers"][0]["source_evidence"]["reference"], "a,b,c,d,e,f,g")
+
+    def test_invalid_marker_table_reports_unavailable_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            table = Path(tmp) / "markers.csv"
+            for content in (
+                "label,value\nexample,TAG1\n",
+                'cell_type,gene_symbol\nexample,"TAG1\n',
+                "cell_type,gene_symbol\nexample,TAG1,extra\n",
+                "cell_type,gene_symbol\nexample\n",
+                "cell_type,gene_symbol,gene_symbol\nexample,TAG1,TAG2\n",
+                "cell_type,gene_symbol,GENE_SYMBOL\nexample,TAG1,TAG2\n",
+            ):
+                with self.subTest(content=content):
+                    table.write_text(content, encoding="utf-8")
+                    result = analytical_grounding.retrieve_canonical_markers(
+                        cell_type_id_or_name="example", source="cellmarker", marker_table=table,
+                    )
+                    self.assertEqual(result["coverage_state"], "source_unavailable")
+                    self.assertEqual(result["status"], "source_unavailable")
+
     def test_cellmarker_table_prefers_cell_name_and_gene_symbol_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             table = Path(tmp) / "cellmarker.tsv"

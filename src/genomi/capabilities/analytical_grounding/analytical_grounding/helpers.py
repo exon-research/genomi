@@ -73,12 +73,25 @@ def _parse_gmt(text: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _read_marker_table(path: Path) -> list[dict[str, str]]:
+def _read_marker_table(path: Path, source_key: str) -> list[dict[str, str]]:
     with _open_text(path) as handle:
-        sample = handle.read(4096)
-        handle.seek(0)
-        delimiter = "\t" if sample.count("\t") >= sample.count(",") else ","
-        return [dict(row) for row in csv.DictReader(handle, delimiter=delimiter)]
+        for delimiter in ("\t", ","):
+            handle.seek(0)
+            rows = csv.reader(handle, delimiter=delimiter, strict=True)
+            try:
+                fields = [name.strip() for name in next(rows, ())]
+            except csv.Error:
+                continue
+            columns = {name: name for name in fields}
+            if not (_table_cell_type_value(columns, source_key) and _table_gene_value(columns, source_key)):
+                continue
+            if len({name.casefold() for name in fields}) != len(fields):
+                raise ValueError("Duplicate marker table columns")
+            try:
+                return [dict(zip(fields, row, strict=True)) for row in rows if row]
+            except csv.Error as exc:
+                raise ValueError("Invalid marker table format") from exc
+    raise ValueError("Invalid marker table columns")
 
 
 def _table_cell_type_value(row: dict[str, Any], source_key: str) -> str:
@@ -223,8 +236,8 @@ def _read_marker_table_text(path: Path) -> str:
 
 def _open_text(path: Path):
     if str(path).endswith(".gz"):
-        return gzip.open(path, "rt", encoding="utf-8", newline="")
-    return path.open("r", encoding="utf-8", newline="")
+        return gzip.open(path, "rt", encoding="utf-8-sig", newline="")
+    return path.open("r", encoding="utf-8-sig", newline="")
 
 
 def _first_present(row: dict[str, Any], keys: list[str]) -> str:

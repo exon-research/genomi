@@ -80,7 +80,7 @@ def _retrieve_table_cell_type_markers(
     marker_table: Path,
     limit: int,
 ) -> dict[str, Any]:
-    rows = _read_marker_table(marker_table)
+    rows = _read_marker_table(marker_table, source_key)
     target_norm = _normalise_label(target)
     candidates: list[dict[str, str]] = []
     markers: list[dict[str, Any]] = []
