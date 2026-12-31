@@ -511,7 +511,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
         result = self._screen()
 
         self.assertEqual(result["coverage_state"], "data_returned")
-        self.assertEqual([finding["row_id"] for finding in result["findings"]], ["17-43045712-C-T"])
+        self.assertEqual([finding["row_id"] for finding in result["findings"]], ["BRCA1:17-43045712-C-T"])
         finding = result["findings"][0]
         self.assertEqual(finding["gene"], "BRCA1")
         self.assertEqual(finding["list_condition"], "Hereditary breast and/or ovarian cancer")
@@ -528,7 +528,7 @@ class SecondaryFindingsScreenTests(RareVariantTestCase):
                 "listed_clinvar_variant_count": 2,
                 "assessed_variant_count": 2,
                 "not_assessed_variant_count": 0,
-                "observed_variant_row_ids": ["17-43045712-C-T"],
+                "observed_variant_row_ids": ["BRCA1:17-43045712-C-T"],
             },
         )
         # One BRCA2 site sits in a confident reference block, the other in a low-quality one.

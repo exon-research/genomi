@@ -331,7 +331,7 @@ def screen_secondary_findings(
 def _finding(match: JsonObject, definition: JsonObject, genotype: JsonObject) -> JsonObject:
     identity = observed.variant_identity(match)
     finding: JsonObject = {
-        "row_id": observed.row_id(identity),
+        "row_id": f"{definition['gene']}:{observed.row_id(identity)}",
         "gene": definition["gene"],
         "list_condition": definition["condition"],
         "inheritance": definition["inheritance"],

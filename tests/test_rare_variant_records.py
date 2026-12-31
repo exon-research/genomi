@@ -250,6 +250,11 @@ class RareVariantRecordTests(RareVariantTestCase):
                  ("MUTYH", "14", "rs104", ["missense_variant"]),
                  ("TTN", "12", "rs102", ["frameshift_variant"])],
             )
+            by_id = {row["row_id"]: row for row in result["findings"]}
+            for gene, expected_id in (("MUTYH", "14"), ("TTN", "12")):
+                row_id, = _gene(result, gene)["observed_variant_row_ids"]
+                self.assertEqual(by_id[row_id]["clinvar"]["clinvar_id"], expected_id)
+            self.assertEqual(len({row["row_id"] for row in result["unresolved_matches"]}), 2)
             self.assertEqual(result["findings"][1]["screen_copy_fit"], "single_copy_below_requirement")
             self.assertEqual(
                 [(r["gene"], r["clinvar"]["clinvar_id"], r["reason"]) for r in result["unresolved_matches"]],
@@ -405,8 +410,9 @@ class RareVariantRecordTests(RareVariantTestCase):
         self.assertEqual(coverage["variant_alleles_with_a_clinvar_record"], 1)
         screen = call_operation(SCREEN, {"db": str(db)})
         finding, = screen["findings"]
+        self.assertEqual(candidate["row_id"], "chr1-50-A-G")
+        self.assertEqual(finding["row_id"], "MUTYH:chr1-50-A-G")
         for row in (candidate, finding):
-            self.assertEqual(row["row_id"], "chr1-50-A-G")
             self.assertEqual(row["variant"]["genome_build"], "GRCh38")
             self.assertEqual(row["variant"]["rsid"], "rs102")
             self.assertEqual(row["clinvar"]["clinvar_id"], "12")

@@ -140,7 +140,7 @@ class RareVariantAssessmentTests(RareVariantTestCase):
         self.assertEqual(gene["assessed_variant_count"], 2)
         self.assertEqual(gene["not_assessed_reasons"], {"array_does_not_assay_this_allele": 3})
         only, = screen["findings"]
-        self.assertEqual(only["row_id"], "1-500-A-G")
+        self.assertEqual(only["row_id"], "MUTYH:1-500-A-G")
         self.assertEqual(only["screen_copy_fit"], "single_copy_below_requirement")
         triage = call_operation(TRIAGE, {})
         coverage = triage["evidence_envelope"]["coverage"]
