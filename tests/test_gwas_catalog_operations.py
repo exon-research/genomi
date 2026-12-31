@@ -159,7 +159,8 @@ def test_nested_trait_error_does_not_turn_an_empty_fallback_into_an_unmatched_ge
     assert result["unmatched_candidates"] == []
 
 
-def test_catalog_json_pages_follow_counts_and_keep_the_reported_pvalue() -> None:
+@pytest.mark.parametrize("page_counts", [{"total_pages": 2}, {}])
+def test_catalog_json_pages_follow_counts_and_keep_the_reported_pvalue(page_counts) -> None:
     requests = []
 
     def fetch(url, **kwargs):
@@ -170,13 +171,29 @@ def test_catalog_json_pages_follow_counts_and_keep_the_reported_pvalue() -> None
         row = {**_HIT, "p_value": 3.02e-18, "pvalue_mantissa": 3, "pvalue_exponent": -18}
         if not number:
             row = {**_HIT, "association_id": 11, "reported_trait": ["weight"], "efo_traits": []}
-        return {"content": [row], "page": {"size": 1, "total_elements": 2, "total_pages": 2, "number": number}}
+        return {"content": [row], "page": {"size": 1, "total_elements": 2, "number": number, **page_counts}}
 
     with patch.object(compare, "_fetch_json", side_effect=fetch):
         result = call_operation("gwas.compare_variant_associations", {"phenotype": "height", "variants": ["rs123"]})
     assert result["errors"] == []
     assert result["top_association"]["pvalue"] == 3.02e-18
     assert any("page=1" in url for url in requests)
+
+
+def test_changing_catalog_totals_cannot_establish_a_clean_negative() -> None:
+    def fetch(url, **kwargs):
+        if "/efo-traits?" in url:
+            return {"_embedded": {"efo_traits": []}}
+        number = int(parse_qs(urlsplit(url).query).get("page", ["0"])[0])
+        row = {**_HIT, "association_id": 10 + number, "reported_trait": ["weight"], "efo_traits": []}
+        total = 2 if number == 0 else 3
+        return _page(row, totalElements=total, totalPages=total, size=1, number=number)
+
+    with patch.object(compare, "_fetch_json", side_effect=fetch):
+        result = call_operation("gwas.compare_variant_associations", {"phenotype": "height", "variants": ["rs123"]})
+    assert result["coverage_state"] == "source_unavailable"
+    assert result["unmatched_candidates"] == []
+    assert result["errors"][0]["variant"] == "rs123"
 
 
 def test_catalog_json_trait_search_and_gene_results() -> None:

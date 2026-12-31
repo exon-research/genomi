@@ -17,6 +17,10 @@ from .catalog_rows import catalog_error, usable_catalog_row
 _FULL_READ_PAGE_LIMIT = 50
 
 
+def _page_count(total: int, size: int) -> int:
+    return (total + size - 1) // size if size else 0
+
+
 def _complete_page(page: dict[str, int], count: int, *, page_size: int, number: int) -> bool:
     """Check the requested slice, including a bounded first page of a larger collection."""
     size = page.get("size", page_size)
@@ -28,7 +32,7 @@ def _complete_page(page: dict[str, int], count: int, *, page_size: int, number: 
         return pages is None or (pages == 1 and number == 0) or (pages == 0 and not count)
     if total == 0:
         return number == 0 and not count and pages in (None, 0, 1)
-    if not size or (pages is not None and pages != (total + size - 1) // size):
+    if not size or (pages is not None and pages != _page_count(total, size)):
         return False
     return count > 0 and count == min(size, total - number * size)
 
@@ -233,9 +237,14 @@ def read_variant_associations(
         for trait_id in trait_ids():
             read(f"{first_url}&efo_id={quote(trait_id)}&show_child_trait=true")
         if not any(matches_phenotype(association) for association in by_id.values()):
-            for number in range(1, min(page.get("totalPages", 0), _FULL_READ_PAGE_LIMIT)):
-                read(f"{first_url}&page={number}", number)
-            if page.get("totalPages", 0) > _FULL_READ_PAGE_LIMIT:
+            size = page.get("size", page_size)
+            pages = page.get("totalPages", _page_count(catalog_count, size))
+            inconsistent = False
+            for number in range(1, min(pages, _FULL_READ_PAGE_LIMIT)):
+                current = read(f"{first_url}&page={number}", number)
+                if current.get("totalElements", catalog_count) != catalog_count or current.get("size", size) != size:
+                    inconsistent = True
+            if pages > _FULL_READ_PAGE_LIMIT:
                 errors.append(
                     {
                         "variant": rsid,
@@ -243,7 +252,7 @@ def read_variant_associations(
                         "error": f"association list exceeds {_FULL_READ_PAGE_LIMIT} requests; read in part",
                     }
                 )
-            elif len(by_id) < catalog_count:
+            elif inconsistent or len(by_id) != catalog_count:
                 errors.append({"variant": rsid, "url": first_url, "error": "incomplete_association_list"})
     return {
         "queried_url": first_url,
