@@ -19,6 +19,8 @@ from .score_builds import SUPPORTED_GENOME_BUILDS, normalize_build
 JsonObject = dict[str, Any]
 USER_AGENT = "Genomi PRS/0.1"
 DEFAULT_LIMIT = 20
+PGS_ID_COLUMN = "Polygenic Score (PGS) ID"
+PGS_ID_RE = re.compile(r"PGS[0-9]{6}")
 TRAIT_ID_RE = re.compile(r"EFO[:_][0-9]+", re.I)
 PRS_FIELD_WEIGHTS = {
     "identity": 5.0,
@@ -39,6 +41,11 @@ class SourceUnavailable(RuntimeError):
         self.message = message
 
 
+class InvalidScoreMetadata(SourceUnavailable):
+    def __init__(self) -> None:
+        super().__init__(source_context.PGS_CATALOG_METADATA_CSV, "invalid_catalog_score_metadata")
+
+
 class ScoreMetadataUnavailable(RuntimeError):
     def __init__(self, payload: JsonObject):
         super().__init__(str(payload.get("status") or "score metadata unavailable"))
@@ -46,7 +53,7 @@ class ScoreMetadataUnavailable(RuntimeError):
 
 
 def is_catalog_id(value: str) -> bool:
-    return re.fullmatch(r"PGS[0-9]{6}", value) is not None
+    return PGS_ID_RE.fullmatch(value) is not None
 
 
 def normalize_pgs_id(value: str | None) -> str:
@@ -120,6 +127,8 @@ def search_scores(
 
     try:
         rows = _fetch_score_metadata_rows()
+    except InvalidScoreMetadata as exc:
+        return _source_unavailable(exc)
     except ScoreMetadataUnavailable as exc:
         return exc.payload
     except SourceUnavailable as exc:
@@ -333,7 +342,7 @@ def _search_score_rows(
 
 
 def _retrieval_document_from_row(row: JsonObject) -> retrieval_hybrid.RetrievalDocument:
-    pgs_id = str(row.get("Polygenic Score (PGS) ID") or "")
+    pgs_id = str(row.get(PGS_ID_COLUMN) or "")
     mapped_trait_ids = _extract_trait_ids(row.get("Mapped Trait(s) (EFO ID)"))
     fields = {
         "identity": " ".join([pgs_id, str(row.get("PGS Publication (PGP) ID") or "")]),
@@ -539,7 +548,7 @@ def _sample_sets(samples: object) -> list[JsonObject] | None:
 
 def _score_summary_from_csv(row: JsonObject) -> JsonObject:
     return {
-        "pgs_id": row.get("Polygenic Score (PGS) ID"),
+        "pgs_id": row.get(PGS_ID_COLUMN),
         "name": row.get("PGS Name"),
         "reported_trait": row.get("Reported Trait"),
         "mapped_trait_labels": row.get("Mapped Trait(s) (EFO label)"),
@@ -593,8 +602,25 @@ def _fetch_score_metadata_rows() -> list[JsonObject]:
         )
     path = Path(str(paths[0]))
     try:
-        with path.open(encoding="utf-8") as handle:
-            return list(csv.DictReader(handle))
+        with path.open(encoding="utf-8-sig") as handle:
+            reader = csv.reader(handle, strict=True)
+            columns = next(reader, [])
+            if PGS_ID_COLUMN not in columns or len(set(columns)) != len(columns):
+                raise InvalidScoreMetadata()
+            seen: set[str] = set()
+            rows = []
+            for fields in reader:
+                if not fields:
+                    continue
+                row = dict(zip(columns, fields, strict=True))
+                score_id = row[PGS_ID_COLUMN]
+                if not is_catalog_id(score_id) or score_id in seen:
+                    raise InvalidScoreMetadata()
+                seen.add(score_id)
+                rows.append(row)
+            return rows
+    except (csv.Error, ValueError) as exc:
+        raise InvalidScoreMetadata() from exc
     except OSError as exc:
         raise SourceUnavailable(source_context.PGS_CATALOG_METADATA_CSV, str(exc)) from exc
 

@@ -90,3 +90,54 @@ class CatalogSearchTests(PolygenicScoreTestBase):
         blocked = call_operation("prs.search_scores", {"query": "alpha"})
         self.assertEqual(blocked["status"], "source_unavailable")
         self.assertEqual(blocked["results"], [])
+
+    def test_bom_catalog_preserves_quoted_fields_and_off_page_phenotype_samples(self) -> None:
+        self.catalog.write_text(
+            self.header
+            + 'PGS900010,alpha,EFO_1,"Étude, première\r\npartie"\n\n'
+            + "".join(f"PGS90000{i},beta,EFO_1,terms\n" for i in range(6)),
+            encoding="utf-8-sig",
+        )
+        params = {
+            "query": "alpha", "limit": 1,
+            "semantic_context": {
+                "raw_query": "alpha",
+                "host_entities": [{"text": "BETA", "type": "gene"}, {"text": "beta", "type": "phenotype"}],
+            },
+        }
+        result = call_operation("prs.search_scores", params)
+        self.assertEqual(result["summary"], {"matched_count": 7, "returned_count": 1})
+        score, = result["results"]
+        self.assertEqual((score["pgs_id"], score["license_terms"]), ("PGS900010", "Étude, première\npartie"))
+        match, = result["semantic_context"]["term_matches"]
+        self.assertEqual(match["text"], "beta")
+        self.assertEqual(match["matched_record_ids"], [f"PGS90000{i}" for i in range(5)])
+
+    def test_malformed_catalog_is_unavailable_and_keeps_the_last_public_index(self) -> None:
+        original = "PGS900001,alpha,EFO_1,terms A\n"
+        self.catalog.write_text(self.header + original)
+        call_operation("prs.search_scores", {"query": "alpha"})
+        header = self.header.encode()
+        row = b"PGS900002,beta,EFO_1,terms B\n"
+        for problem, contents in {
+            "empty file": b"",
+            "missing ID column": b"Reported Trait\nbeta\n",
+            "duplicate columns": header.rstrip() + b",Reported Trait\n",
+            "missing ID": header + b",beta,EFO_1,terms B\n",
+            "invalid ID": header + b"local,beta,EFO_1,terms B\n",
+            "duplicate ID": header + row + row,
+            "short row": header + b"PGS900002,beta\n",
+            "long row": header + row.rstrip() + b",extra\n",
+            "unclosed quote": header + b'PGS900002,beta,EFO_1,"broken',
+            "invalid UTF-8": header + row + b"\xff",
+        }.items():
+            with self.subTest(problem=problem):
+                self.catalog.write_bytes(contents)
+                result = call_operation("prs.search_scores", {"query": "beta"})
+                self.assertEqual(result["status"], "source_unavailable")
+                self.assertEqual(result["source_status"]["error"], "invalid_catalog_score_metadata")
+                self.assertEqual(result["evidence_envelope"]["answer_readiness"], "cannot_answer_yet")
+                self.assertEqual(result["results"], [])
+        public = call_operation("genomi.search_indexes", {"source": "pgs_scores", "query": "alpha"})
+        page, = public["search_results"]
+        self.assertEqual([hit["doc_id"] for hit in page["hits"]], ["PGS900001"])
