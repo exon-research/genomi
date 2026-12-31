@@ -80,6 +80,11 @@ class IndexSnapshot:
             fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
             return fallback
 
+        # A whole-word expansion must not mask an empty FTS index that needs recovery.
+        if whole := hybrid.whole_word_queries(query_list):
+            streams = hybrid.merge_word_streams(
+                query_list, streams, self._search_documents(candidates), whole, weights,
+            )
         page = hybrid.rank_streams(streams, limit=page_size, payloads=self._payloads)
         return page.result({
             "model": "persistent_sqlite_fts5_bm25_rrf_v1",

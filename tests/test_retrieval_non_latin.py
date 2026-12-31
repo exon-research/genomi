@@ -1,13 +1,43 @@
 """Whole non-Latin terms can reach the same records as English queries."""
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
 from genomi.operations import call_operation
-from genomi.retrieval import hybrid
+from genomi.retrieval import hybrid, index
 from genomi.retrieval.hybrid import RetrievalDocument, RetrievalQuery
-from tests.test_retrieval import search_catalog
+from tests.test_retrieval import build_index, search_catalog
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+def test_combining_marks_distinguish_words_before_the_page_is_selected(tmp_path, backend):
+    documents = [
+        RetrievalDocument(str(i), {"title": word}, {"word": word})
+        for i, word in enumerate(["दाल", "दिल", "द ल", "दिल्ली", "दील"])
+    ]
+    result = search_catalog(
+        tmp_path, backend, documents, queries=[RetrievalQuery("दिल", "term", sample_size=5)], limit=1,
+    )
+    assert result["diagnostics"]["matched_count"] == 1
+    assert [hit.payload["word"] for hit in result["hits"]] == ["दिल"]
+    assert result["stream_samples"] == {"term": ["1"]}
+
+
+def test_whole_words_preserve_recovery_of_missing_index_terms(tmp_path):
+    path = build_index(tmp_path, [
+        RetrievalDocument("a", {"title": "aspirin"}, {}),
+        RetrievalDocument("b", {"title": "糖尿病"}, {}),
+    ])
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("update retrieval_fts set title='outdated' where rowid=1")
+    result = index.search_index(path, queries=[
+        RetrievalQuery("aspirin", "raw"), RetrievalQuery("糖尿病", "expanded", 0.7, sample_size=5),
+    ], limit=1)
+    assert result["diagnostics"]["matched_count"] == 2
+    assert [hit.doc_id for hit in result["hits"]] == ["a"]
+    assert result["stream_samples"] == {"expanded": ["b"]}
 
 
 @pytest.mark.parametrize("backend", ["persistent", "memory", "python"])

@@ -175,10 +175,15 @@ def _rank_documents(
     payloads: Callable[[list[str]], Mapping[str, JsonObject]],
     verify_miss: bool = False,
 ) -> dict[str, Any]:
-    streams = _fts5_streams(docs, query_list, field_weights, verify_miss=verify_miss)
+    whole = whole_word_queries(query_list)
+    only_whole = bool(whole) and all(query in whole for query in query_list)
+    streams = None if only_whole else _fts5_streams(docs, query_list, field_weights, verify_miss=verify_miss)
     available = streams is not None
     if streams is None:
-        streams = _python_bm25_streams(docs, query_list, field_weights)
+        standard = {query: terms for query in query_list if (terms := tokenize(query.text))}
+        streams = _rank_terms(docs, standard, field_weights, tokenize) if standard else []
+    if whole or not available:
+        streams = merge_word_streams(query_list, streams, docs, whole, field_weights)
     page = rank_streams(streams, limit=max(1, int(limit or 20)), payloads=payloads)
     return page.result({
         "model": "hybrid_bm25_rrf_v1",
@@ -288,23 +293,24 @@ def _fts5_streams(
         return None
 
 
-def _python_bm25_streams(
-    documents: list[RetrievalDocument],
-    queries: list[RetrievalQuery],
+def whole_word_queries(queries: list[RetrievalQuery]) -> dict[RetrievalQuery, list[str]]:
+    # unicode61 can split a word at a combining mark even inside a quoted phrase.
+    return {
+        query: terms for query in queries
+        if not query.text.isascii() and not tokenize(query.text) and (terms := _non_latin_words(query.text))
+    }
+
+
+def merge_word_streams(
+    queries: list[RetrievalQuery], streams: list[RankedStream], documents: list[RetrievalDocument],
+    whole: Mapping[RetrievalQuery, list[str]],
     field_weights: Mapping[str, float],
 ) -> list[RankedStream]:
-    # Keep document lengths for English ranking independent of non-Latin query streams.
-    standard, non_latin = {}, {}
-    for query in queries:
-        if terms := tokenize(query.text):
-            standard[query] = terms
-        elif terms := _non_latin_words(query.text):
-            non_latin[query] = terms
-    ranked = {}
-    for batch, words in ((standard, tokenize), (non_latin, _non_latin_words)):
-        if batch:
-            for stream in _rank_terms(documents, batch, field_weights, words):
-                ranked[stream.query] = stream
+    # Reassemble in request order, including repeated queries, before reciprocal rank fusion.
+    ranked = {stream.query: stream for stream in streams}
+    if whole:
+        for stream in _rank_terms(documents, whole, field_weights, _non_latin_words):
+            ranked[stream.query] = stream
     return [ranked[query] for query in queries if query in ranked]
 
 
@@ -433,8 +439,6 @@ def fts_query(text: str) -> str:
         parts.append(f"{stem}*" if prefix else stem)
         if word != stem and not (prefix and word.startswith(stem)):
             parts.append(word)
-    if not parts:
-        parts = [f'"{word}"' for word in _non_latin_words(text)]
     return " OR ".join(dict.fromkeys(parts))
 
 
