@@ -144,7 +144,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
                 result = host_skills.reconcile_host_skill_links(source, parents=[host], force=force)
                 self.assertEqual(result["summary"]["removed_orphaned"], 0)
                 self.assertEqual((host / "genomi-muse" / "SKILL.md").read_text(), "Poppy")
-                self.assertEqual((host / "genomi-local").resolve(), external)
+                self.assertTrue((host / "genomi-local").samefile(external))
                 self.assertTrue((host / "genomi-extension").is_symlink())
 
     def test_old_checkout_capability_links_are_retired_on_upgrade(self) -> None:
@@ -158,7 +158,7 @@ class ReconcileHostSkillLinksTests(unittest.TestCase):
 
             self.assertEqual(result["summary"]["removed_orphaned"], 1)
             self.assertFalse((host / "genomi-former").is_symlink())
-            self.assertEqual((host / "genomi").resolve(), source)
+            self.assertTrue((host / "genomi").samefile(source))
 
     def test_removes_orphaned_genomi_capability_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
