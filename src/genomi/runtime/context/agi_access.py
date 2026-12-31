@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from .agi_inference import infer_agi_record
 from .agi_registry import _find_agi, _find_agi_by_intake_source, require_registered_agi_revision
-from .agi_selection import active_agi_record
+from .agi_selection import _selected_agi_record, active_agi_record
 from .normalize import (
     AGI_ACCESS_KEY,
     AGI_REMOVED_AT_KEY,
@@ -35,7 +35,7 @@ _genome_withheld: ContextVar[bool] = ContextVar("agi_genome_withheld", default=F
 
 @contextmanager
 def genome_withheld():
-    """Run a call as if no genome were approved. Every approval check goes through ``agi_access_status``."""
+    """Run a call as if no genome were approved."""
     token = _genome_withheld.set(True)
     try:
         yield
@@ -182,9 +182,12 @@ def agi_access_approved(
 
 
 def active_accessible_agi_record(context: JsonObject | None = None, root: str | Path | None = None) -> JsonObject | None:
-    state = context if context is not None else load_context(root)
-    active = active_agi_record(state, root=root)
-    if active is not None and agi_access_approved(active, context=state, root=root):
+    # Selection and approval must see the same registered revision, including removals.
+    with context_authority_lock(root):
+        state = context if context is not None else load_context(root)
+        registry = load_registry(root)
+    active = _selected_agi_record(state, registry)
+    if active is not None and _approved_grant(state, str(active.get("agi_id") or ""), root, registry):
         return active
     return None
 
@@ -199,12 +202,8 @@ def agi_access_status(
     target = str(agi_id or "")
     if not target:
         return {**_empty_agi_access_status(None), **_limits_status(state)}
-    grant = _grant(state, target)
-    # An approval is for a registered index. Once that index is removed, nothing is approved,
-    # and an approval from before the removal does not open an index registered again under the same id.
-    registry = load_registry(root) if grant is not None and not _genome_withheld.get() else {}
-    removed_at = (registry.get(AGI_REMOVED_AT_KEY) or {}).get(target) or ""
-    if target in (registry.get("agis") or {}) and str(grant.get("approved_at") or "") > removed_at:
+    grant = _approved_grant(state, target, root)
+    if grant is not None:
         return {
             "agi_id": target,
             "approved": True,
@@ -216,10 +215,20 @@ def agi_access_status(
     return {**_empty_agi_access_status(target), **_limits_status(state)}
 
 
-def _grant(context: JsonObject, agi_id: str) -> JsonObject | None:
-    grants = context.get(AGI_ACCESS_KEY)
-    grant = grants.get(agi_id) if isinstance(grants, dict) else None
-    return grant if isinstance(grant, dict) and bool(grant.get("approved")) else None
+def _approved_grant(
+    state: JsonObject, target: str, root: str | Path | None, registry: JsonObject | None = None,
+) -> JsonObject | None:
+    grants = state.get(AGI_ACCESS_KEY)
+    grant = grants.get(target) if isinstance(grants, dict) else None
+    if not target or not isinstance(grant, dict) or not grant.get("approved") or _genome_withheld.get():
+        return None
+    if registry is None:
+        registry = load_registry(root)
+    # An earlier approval cannot reopen an index registered again under the same id.
+    removed_at = (registry.get(AGI_REMOVED_AT_KEY) or {}).get(target) or ""
+    if target in (registry.get("agis") or {}) and str(grant.get("approved_at") or "") > removed_at:
+        return grant
+    return None
 
 
 def _limits(context: JsonObject) -> JsonObject:
@@ -235,13 +244,13 @@ def _limits_status(context: JsonObject) -> JsonObject:
     }
 
 
-def session_read_targets(root: str | Path | None = None) -> JsonObject | None:
+def session_read_targets(root: str | Path | None = None, *, context: JsonObject | None = None) -> JsonObject | None:
     """The genes and variants this session's genome reads are limited to, whichever genome a call names.
 
     The limit stays until the person's next approval states the limits afresh: selecting,
     parsing, restoring or revoking a genome does not lift it.
     """
-    return _limits(load_context(root)).get("read_targets") or None
+    return _limits(context if context is not None else load_context(root)).get("read_targets") or None
 
 
 def confirms_public_lookups(root: str | Path | None = None) -> bool:

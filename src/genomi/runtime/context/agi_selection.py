@@ -30,7 +30,10 @@ from .storage import (
 
 def active_agi_record(context: JsonObject | None = None, root: str | Path | None = None) -> JsonObject | None:
     state = context if context is not None else load_context(root)
-    registry = load_registry(root)
+    return _selected_agi_record(state, load_registry(root))
+
+
+def _selected_agi_record(state: JsonObject, registry: JsonObject) -> JsonObject | None:
     active_id = state.get("active_agi_id")
     if active_id:
         registry_agi = registry.get("agis", {}).get(str(active_id))

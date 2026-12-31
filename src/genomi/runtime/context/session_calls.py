@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..private_storage import open_private_binary_append
-from .storage import context_authority_lock, context_path
+from .normalize import JsonObject
+from .storage import context_authority_lock, context_path, load_context
 
 # Envelope states of a call that did not look: nothing it returned is a finding.
 _NOT_A_FINDING = frozenset({"not_assessed", "blocked_missing_library", "materialization_incomplete"})
@@ -37,15 +38,24 @@ class AgiCallScope(NamedTuple):
 
 def approved_call_scope() -> AgiCallScope | None:
     """A private result belongs to one immutable revision of an approved genome."""
-    from .agi_access import active_accessible_agi_record, session_read_targets
+    return approved_call_scope_and_record()[0]
 
-    approved = active_accessible_agi_record()
+
+def approved_call_scope_and_record() -> tuple[AgiCallScope | None, JsonObject | None]:
+    """Read the approved revision and its target limits in one authority snapshot."""
+    from . import active_accessible_agi_record
+    from .agi_access import session_read_targets
+
+    with context_authority_lock():
+        context = load_context()
+        approved = active_accessible_agi_record(context)
     if not approved or not approved.get("agi_id") or not approved.get("agi_snapshot_id"):
-        return None
-    targets = session_read_targets()
-    return AgiCallScope(
+        return None, None
+    targets = session_read_targets(context=context)
+    scope = AgiCallScope(
         str(approved["agi_id"]), str(approved["agi_snapshot_id"]), _sha256(targets) if targets else None
     )
+    return scope, approved
 
 
 def call_sha256(operation: str, params: object, agi: AgiCallScope | None = None) -> str:

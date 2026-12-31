@@ -7,7 +7,7 @@ import sqlite3
 from collections import Counter
 
 from ....runtime import context as runtime_context
-from ....runtime.context.session_calls import approved_call_scope
+from ....runtime.context.session_calls import approved_call_scope, approved_call_scope_and_record
 from ._constants import (
     PRIVATE_OPERATION_PREFIXES,
     PRIVATE_OPERATIONS,
@@ -31,21 +31,15 @@ class JournalReadAccess:
     """Bind a notebook read to the same genome revision and allowed targets through delivery."""
 
     def __init__(self) -> None:
-        with runtime_context.context_authority_lock():
-            self._scope = approved_call_scope()
-            self.agi_record = (
-                runtime_context.active_accessible_agi_record()
-                if self._scope is not None and self._scope.read_targets_digest is None
-                else None
-            )
+        self._scope, approved = approved_call_scope_and_record()
+        self.agi_record = approved if self._scope is not None and self._scope.read_targets_digest is None else None
 
     def require_current(self) -> None:
-        with runtime_context.context_authority_lock():
-            if self._scope != approved_call_scope():
-                raise JournalError(
-                    "active_genome_index_snapshot_changed",
-                    "Genome approval changed during this journal read.",
-                )
+        if self._scope != approved_call_scope():
+            raise JournalError(
+                "active_genome_index_snapshot_changed",
+                "Genome approval changed during this journal read.",
+            )
 
 
 def _insert_link(connection: sqlite3.Connection, entry_id: str, link: JsonObject, now: str) -> None:
