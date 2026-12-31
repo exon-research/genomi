@@ -130,7 +130,8 @@ def _frequency_error(ac: int | None, an: int | None, af: float | None, hom: int 
             return "returned an invalid count."
     if ac is not None and an is not None and ac > an:
         return "allele count exceeds the number of alleles."
-    if hom is not None and any(2 * hom > count for count in (ac, an) if count is not None):
+    minimum_copies = 2 * (hom or 0)
+    if minimum_copies > min(count for count in (ac, an, _MAX_COUNT) if count is not None):
         return "homozygote count exceeds the available allele copies."
     if af is None:
         return None
@@ -138,7 +139,7 @@ def _frequency_error(ac: int | None, an: int | None, af: float | None, hom: int 
         return "returned an invalid frequency."
     if an is not None:
         # With AC missing, test whether any integer count could produce AF. Never store an inferred count.
-        copies = ac if ac is not None else max(round(af * an), 2 * (hom or 0))
+        copies = ac if ac is not None else max(round(af * an), minimum_copies)
         if not math.isclose(af, copies / an, rel_tol=_AF_TOLERANCE):
             return "frequency disagrees with the allele counts."
     elif ac and af:
@@ -149,6 +150,11 @@ def _frequency_error(ac: int | None, an: int | None, af: float | None, hom: int 
             return "frequency disagrees with the available counts."
     elif (ac == 0 and af != 0) or (af == 0 and (ac or hom)):
         return "frequency disagrees with the available counts."
+    elif af:
+        # Even with both counts unknown, a positive frequency requires at least one copy.
+        floor = max(1, minimum_copies) / _MAX_COUNT
+        if af < floor and not math.isclose(af, floor, rel_tol=_AF_TOLERANCE):
+            return "frequency disagrees with the available counts."
     return None
 
 

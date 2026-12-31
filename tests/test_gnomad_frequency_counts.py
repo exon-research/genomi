@@ -46,6 +46,9 @@ class GnomadFrequencyCountsTests(EvidenceImportTestBase):
             {"ac": 1, "an": None, "af": 0},
             {"ac": 1, "an": None, "af": 0.4},
             {"ac": 1, "an": None, "af": 5e-324},
+            {"ac": None, "an": None, "af": 1e-21},
+            {"ac": None, "an": None, "af": 1.5e-19, "homozygote_count": 1},
+            {"ac": None, "an": None, "homozygote_count": 2**62},
             {"ac": 0, "an": 0, "af": 0},
             {"ac": 0, "an": 0, "af": 0.02},
             {"ac": 1, "an": 2**63},
@@ -84,6 +87,13 @@ class GnomadFrequencyCountsTests(EvidenceImportTestBase):
                  ("fin", 0.03), ("nfe", None), ("global", genome["af"])],
             )
         self.post.assert_called_once()
+
+    def test_frequency_at_the_count_limit_keeps_both_missing_counts_unknown(self):
+        for hom in (0, 1):
+            frequency = (1 + hom) / (2**63 - 1)
+            result = self.fetch(force=True, exome={"ac": None, "an": None, "af": frequency, "homozygote_count": hom})
+            row, = result["populations"]
+            self.assertEqual((row["allele_count"], row["allele_number"], row["allele_frequency"]), (None, None, frequency))
 
     def test_missing_denominator_stays_unknown_and_requires_a_possible_frequency(self):
         reported = 0.3333333432674408
