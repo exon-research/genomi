@@ -138,6 +138,16 @@ class ResearchOwnerTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
                     call_operation("research.search", params)
                 self.assertEqual(error.exception.code, "invalid_params")
 
+    def test_search_keeps_exact_words_alongside_irregular_and_short_stems(self):
+        words = ("allergies", "allergy", "cats", "cat", "catalog")
+        notes = [note(word, 1, finding_id=f"citation-{index}") for index, word in enumerate(words)]
+        call_operation("research.record", {"db": self.db, "scope": "shared", "payload": notes, "sync_shared": False})
+        for query, stem in (("allergies", "allergy"), ("cats", "cat")):
+            with self.subTest(query=query):
+                result = call_operation("research.search", {"db": self.db, "scope": "shared", "query": query})
+                self.assertEqual(result["retrieval"]["matched_count"], 2)
+                self.assertEqual({row["finding"]["summary"] for row in result["records"]}, {query, stem})
+
     def test_search_counts_and_expansion_hits_cover_the_entire_selected_scope(self):
         self.parse_as(fx.GENOME, "First")
         shared = [note("sunstone", 1, finding_id=f"citation-{index}") for index in range(51)]

@@ -74,14 +74,16 @@ class RetrievalHit:
     streams: tuple[JsonObject, ...]
 
 
-def tokenize(text: object) -> list[str]:
-    terms: list[str] = []
+def _word_stems(text: object) -> Iterable[tuple[str, str]]:
     for match in TOKEN_RE.finditer(str(text or "").casefold()):
-        token = _stem(match.group(0))
-        if len(token) < 2 or token in STOPWORDS:
-            continue
-        terms.append(token)
-    return terms
+        word = match.group(0)
+        stem = _stem(word)
+        if len(stem) >= 2 and stem not in STOPWORDS:
+            yield word, stem
+
+
+def tokenize(text: object) -> list[str]:
+    return [stem for _, stem in _word_stems(text)]
 
 
 def search(
@@ -309,14 +311,13 @@ def _field_order(documents: list[RetrievalDocument], field_weights: Mapping[str,
 
 
 def _fts_query(text: str) -> str:
-    terms = list(dict.fromkeys(tokenize(text)))
     parts: list[str] = []
-    for term in terms:
-        if len(term) >= 4:
-            parts.append(f"{term}*")
-        else:
-            parts.append(term)
-    return " OR ".join(parts)
+    for word, stem in _word_stems(text):
+        prefix = len(stem) >= 4
+        parts.append(f"{stem}*" if prefix else stem)
+        if word != stem and not (prefix and word.startswith(stem)):
+            parts.append(word)
+    return " OR ".join(dict.fromkeys(parts))
 
 
 def _stem(token: str) -> str:

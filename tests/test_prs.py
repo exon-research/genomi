@@ -169,6 +169,25 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
             index = listed["search_results"][0]
             self.assertEqual((index["retrieval"]["matched_count"], len(index["hits"])), (51, 1))
 
+    def test_score_and_index_search_match_the_original_trait_and_its_stem(self) -> None:
+        rows = [
+            self._pgs_metadata_row(
+                pgs_id=f"PGS90000{index}", reported_trait=trait, mapped_trait_labels="", mapped_trait_ids="",
+            )
+            for index, trait in enumerate(["Allergies", "Allergy", "Allergic reactions"])
+        ]
+        with mock.patch.object(prs_pgs_catalog, "_fetch_score_metadata_rows", return_value=rows):
+            scores = call_operation("prs.search_scores", {"query": "allergies"})
+        listed = call_operation("genomi.search_indexes", {"source": "pgs_scores", "query": "allergies"})
+        page, = listed["search_results"]
+        expected = {"PGS900000", "PGS900001"}
+        with self.subTest("catalog"):
+            self.assertEqual(scores["summary"]["matched_count"], 2)
+            self.assertEqual({row["pgs_id"] for row in scores["results"]}, expected)
+        with self.subTest("index"):
+            self.assertEqual(page["retrieval"]["matched_count"], 2)
+            self.assertEqual({row["doc_id"] for row in page["hits"]}, expected)
+
     def test_search_scores_filters_by_efo_trait_id(self) -> None:
         rows = [
             self._pgs_metadata_row(
