@@ -64,6 +64,23 @@ def test_missing_pages_cannot_be_read_as_no_trait_match() -> None:
     assert result["unmatched_candidates"] == []
 
 
+@pytest.mark.parametrize("second_id, expected", [("17", "source_unavailable"), ("18", "in_scope_empty")])
+def test_trait_search_cannot_replace_a_missing_variant_page(second_id, expected) -> None:
+    def fetch(url):
+        if "/efo-traits?" in url:
+            return {"_embedded": {"efo_traits": [{"efo_id": "EFO_0004340", "efo_trait": "height"}]}}
+        filtered = "efo_id=" in url
+        number = int("page=1" in url)
+        association_id = "18" if filtered else ("17", second_id)[number]
+        row = _variant_association("rs123", "weight", 1e-8, "rs123-C", "TEST", "GCST1", association_id)
+        page = {"size": 1, "number": number, "totalElements": 1 if filtered else 2}
+        return {"_embedded": {"associations": [row]}, "page": page}
+
+    result = compare_gwas_variant_evidence("height", ["rs123"], fetch_json=fetch)
+    assert result["coverage_state"] == expected
+    assert result["unmatched_candidates"] == (["rs123"] if expected == "in_scope_empty" else [])
+
+
 def test_gene_comparison_identifies_unread_gene_beside_supported_gene() -> None:
     def fetch(url):
         if "/efo-traits?" in url:

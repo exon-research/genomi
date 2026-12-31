@@ -222,20 +222,24 @@ def read_variant_associations(
 
     first_url = f"{api_base}/associations?rs_id={quote(rsid)}&sort=p_value&direction=asc&size={page_size}"
     by_id: dict[str, dict[str, Any]] = {}
+    unfiltered_ids: set[str] = set()
 
-    def read(url: str, number: int = 0) -> dict[str, int]:
+    def read(url: str, number: int = 0, *, filtered: bool = False) -> dict[str, int]:
         associations, page = _catalog_page(
             url, "associations", fetch=fetch, errors=errors, variant=rsid, page_size=page_size, number=number
         )
         for association in associations:
-            by_id.setdefault(str(association["association_id"]), association)
+            association_id = str(association["association_id"])
+            by_id.setdefault(association_id, association)
+            if not filtered:
+                unfiltered_ids.add(association_id)
         return page
 
     page = read(first_url)
     catalog_count = max(page.get("totalElements", 0), len(by_id))
     if catalog_count > len(by_id):
         for trait_id in trait_ids():
-            read(f"{first_url}&efo_id={quote(trait_id)}&show_child_trait=true")
+            read(f"{first_url}&efo_id={quote(trait_id)}&show_child_trait=true", filtered=True)
         if not any(matches_phenotype(association) for association in by_id.values()):
             size = page.get("size", page_size)
             pages = page.get("totalPages", _page_count(catalog_count, size))
@@ -252,7 +256,7 @@ def read_variant_associations(
                         "error": f"association list exceeds {_FULL_READ_PAGE_LIMIT} requests; read in part",
                     }
                 )
-            elif inconsistent or len(by_id) != catalog_count:
+            elif inconsistent or len(unfiltered_ids) != catalog_count or len(by_id) != catalog_count:
                 errors.append({"variant": rsid, "url": first_url, "error": "incomplete_association_list"})
     return {
         "queried_url": first_url,
