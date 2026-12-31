@@ -85,7 +85,11 @@ def _refusal(fields: JsonObject, *, today: date) -> JsonObject | None:
     if unit not in declared_units:
         return {"refusal_reason": UNIT_NOT_DECLARED_FOR_ANALYTE, "declared_units": declared_units}
     value = fields["value"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
         return {"refusal_reason": VALUE_NOT_A_NUMBER}
     low, high = measurement_catalog.accepted_range(analyte, unit)
     if not low <= value <= high:

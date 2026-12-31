@@ -508,6 +508,14 @@ class RelateMeasurementsTests(GenomiRuntimeTestCase):
         )
         self.assertEqual(result["evidence_envelope"]["observations"]["refused_measurement_count"], 2)
 
+    def test_oversized_integer_is_refused_without_reading_a_genome(self) -> None:
+        value = 10**350
+        result = self._relate(_measurement("ldl_cholesterol", value, "mg/dL"))
+        self.assertEqual(result["status"], "out_of_scope_for_input")
+        row, = result["refused_measurements"]
+        self.assertEqual((row["value"], row["refusal_reason"]), (value, "value_outside_accepted_range"))
+        self.assertEqual(row["accepted_range"], [5, 1000])
+
     def test_only_out_of_scope_measurements_are_refused_without_reading_a_genome(self) -> None:
         result = self._relate(
             _measurement("thyroid_stimulating_hormone", 2.1, "mIU/L"), _measurement("ldl_cholesterol", 3.2, "mg/dL")
