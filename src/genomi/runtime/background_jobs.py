@@ -215,19 +215,15 @@ def wait_for_job(
     started = time.monotonic()
     deadline = started + (background_timeout_seconds() if timeout_seconds is None else max(0.0, timeout_seconds))
     while True:
-        # Short jobs publish their result before the detached interpreter
-        # exits. Watch for atomic replacement without decoding large inputs
-        # more often. Still run the liveness check once per normal poll.
-        identity = _file_identity(path) if time.monotonic() < started + 1.0 else None
+        # Watch for atomic publication throughout the wait, without
+        # decoding large inputs or probing worker liveness more often.
+        identity = _file_identity(path)
         job = read_job(job_path=path)
         now = time.monotonic()
         if job.get("status") in TERMINAL_STATUSES or now >= deadline:
             require_job_context(job)
             return job
         wake = min(deadline, now + POLL_INTERVAL_SECONDS)
-        if identity is None:
-            time.sleep(wake - now)
-            continue
         while now < wake:
             time.sleep(min(0.025, wake - now))
             if _file_identity(path) != identity:

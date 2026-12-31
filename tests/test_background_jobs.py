@@ -152,21 +152,22 @@ class BackgroundJobTests(GenomiRuntimeTestCase):
             "params": {},
         }
         path = background_jobs.jobs_dir() / "short.json"
-        background_jobs.write_job(path, job)
-        elapsed = 0.0
 
         def advance(seconds: float) -> None:
             nonlocal elapsed
             elapsed += seconds
-            if elapsed >= 0.04:
+            if elapsed >= finish_at:
                 background_jobs.write_job(path, {**job, "status": "completed", "result": {"count": 1}})
 
-        with mock.patch.object(background_jobs, "time") as clock:
-            clock.monotonic.side_effect = lambda: elapsed
-            clock.sleep.side_effect = advance
-            pending = background_jobs.wait_for_job("short", timeout_seconds=0.01)
-            self.assertEqual(pending["status"], "queued")
-            self.assertAlmostEqual(elapsed, 0.01)
-            finished = background_jobs.wait_for_job("short", timeout_seconds=1)
-            self.assertEqual(finished["result"], {"count": 1})
-            self.assertLess(elapsed, 0.1)
+        for finish_at in (0.04, 1.04):
+            with self.subTest(finish_at=finish_at), mock.patch.object(background_jobs, "time") as clock:
+                elapsed = 0.0
+                background_jobs.write_job(path, job)
+                clock.monotonic.side_effect = lambda: elapsed
+                clock.sleep.side_effect = advance
+                pending = background_jobs.wait_for_job("short", timeout_seconds=0.01)
+                self.assertEqual(pending["status"], "queued")
+                self.assertAlmostEqual(elapsed, 0.01)
+                finished = background_jobs.wait_for_job("short", timeout_seconds=2)
+                self.assertEqual(finished["result"], {"count": 1})
+                self.assertLess(elapsed - finish_at, 0.06)
