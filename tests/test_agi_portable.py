@@ -153,6 +153,20 @@ def test_no_local_labels_or_paths_and_repeat_restore_is_owner_bound(tmp_path, mo
     assert again["member_count"] == 1
 
 
+def test_restore_through_an_alias_of_the_parent_directory(tmp_path, monkeypatch):
+    saved = _export(_parse(delivery()[0]["path"]))
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    alias = tmp_path / "parent-alias"
+    alias.symlink_to(parent, target_is_directory=True)
+    monkeypatch.setenv("GENOMI_HOME", str(alias / "home"))
+    first = _restore(saved)
+    revision = Path(context.active_accessible_agi_record()["agi_path"])
+    assert revision.is_relative_to(parent.resolve() / "home")
+    assert _restore(saved) == first
+    assert context.active_accessible_agi_record()["agi_snapshot_id"] == first["agi_snapshot_id"]
+
+
 def test_confirmation_selection_integrity_and_destination_exclusivity():
     run = _parse(delivery()[0]["path"])
     target = Path("occupied.agi")

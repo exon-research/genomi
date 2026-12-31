@@ -68,6 +68,8 @@ def _new_record(verified: DetachedSnapshot, home: Path, agi_id: str) -> dict:
 
 
 def register_detached(registry: dict, verified: DetachedSnapshot, home: Path) -> dict:
+    # Revision paths are absolute and resolve parent aliases such as macOS /var.
+    home = ensure_private_directory(home).resolve(strict=True)
     artifact = verified.agi_artifact_sha256
     agi_id = f"{verified.kind}-sha256-{artifact}"
     snapshot = verified.metadata["agi_snapshot_id"]
