@@ -37,48 +37,51 @@ _APIS = {
 # from unrelated field lists cannot combine into an apparent capability.
 _DETAILS = {
     "genomi.VariantWindows": (
-        "Repeat overlapping indexed queries with a bounded in-memory cache. "
-        "Each call yields editable pysam VariantRecord copies in source order.",
+        "genomi.VariantWindows.fetch(contig, start, stop) reuses a bounded in-memory cache for overlapping "
+        "queries and yields editable pysam VariantRecord copies in source order.",
+        "genomi.VariantWindows.close() releases cached records, pending iterators and the open file.",
     ),
     "genomi.Callsets": (
-        "Callsets.decode(records, chrom, pos, end, genome_build=build) takes raw VCF lines and a header "
+        "genomi.Callsets.decode(records, chrom, pos, end, genome_build=build) takes raw VCF lines and a header "
         "or filtered pysam VariantRecord objects from VCF or BCF. Select one sample for inspection "
         "or sequence projection of local haplotypes.",
-        "Callsets.decoder(header, genome_build=build, sample=name) lets you reuse a VCF header "
+        "genomi.Callsets.decoder(header, genome_build=build, sample=name) lets you reuse a VCF header "
         "across windows. Call the returned function with (records, chrom, pos, end).",
-        "Callsets.query(chrom, pos, end) reads a region with allele_counts, raw sample fields, "
+        "genomi.Callsets.query(chrom, pos, end) reads a region with allele_counts, raw sample fields, "
         "mask_overlap and mask_covered_bases for interval coverage.",
-        "Callsets.join_sites(sites) accepts a TSV, sites VCF, mappings or DataFrame. "
+        "genomi.Callsets.join_sites(sites) accepts a TSV, sites VCF, mappings or DataFrame. "
         "Rows include the original sites and overlapping sample records.",
-        "Callsets.base_calls(sites, reference=fasta.fetch) resolves SNV and gVCF reference blocks. "
+        "genomi.Callsets.base_calls(sites, reference=fasta.fetch) resolves SNV and gVCF reference blocks. "
         "Supply fields for extra FORMAT values.",
-        "Callsets.match_alleles(sites, chrom) joins exact ALT sequences to annotations with raw INFO. "
+        "genomi.Callsets.match_alleles(sites, chrom) joins exact ALT sequences to annotations with raw INFO. "
         "Each hit keeps matching sites, records, copies and mask coverage.",
-        "Callsets.iter_alleles(chrom, start, end) streams the union of literal variants by REF and ALT, "
+        "genomi.Callsets.iter_alleles(chrom, start, end) streams the union of literal variants by REF and ALT, "
         "including copy counts, FILTER and FORMAT.",
     ),
     "genomi.LocalChainPair": (
-        "LocalChainPair.map_position requires unique reciprocal liftover. It returns a target contig, "
+        "genomi.LocalChainPair.map_position requires unique reciprocal liftover. It returns a target contig, "
         "position and strand or None. Check the contig before interpreting SNVs.",
+        "genomi.LocalChainPair.contig_length(build, chrom) returns the length declared by the chains "
+        "or None for an absent contig.",
         "Use chain_sha256 to identify both files in the in-memory snapshot.",
     ),
     "genomi.GenotypePanel": (
-        "GenotypePanel.decode(records, genome_build=build) streams filtered pysam VariantRecord objects "
+        "genomi.GenotypePanel.decode(records, genome_build=build) streams filtered pysam VariantRecord objects "
         "from VCF or BCF into NumPy genotype matrices, preserving masked GT as VCF text.",
-        "GenotypePanel.batches(chrom, start, end) streams a region. Each batch has a genotype matrix "
+        "genomi.GenotypePanel.batches(chrom, start, end) streams a region. Each batch has a genotype matrix "
         "batch.gt, sample names, positions batch.pos, REF, ALT, FILTER, INFO, ploidy, called and phased flags.",
-        "GenotypePanel.batches(chrom, packed=True) streams compact genotype matrices. "
+        "genomi.GenotypePanel.batches(chrom, packed=True) streams compact genotype matrices. "
         "batch.calls.unpack(rows) selects GT and phase by row. Uniform 0/1 diploids take two bits per call.",
         "batch.alleles() returns an object array with the shape of batch.gt for multiallelic and mixed "
         "ploidy calls. Missing copies, padding and gVCF placeholders are None.",
         "Batch fields() keeps FORMAT text. numeric_fields('DP', 'AD') returns values and lengths "
         "for read depth and allele depths.",
-        "GenotypePanel.align(panels, chrom, shared=True) joins exact REF and ALT sequences across files. "
+        "genomi.GenotypePanel.align(panels, chrom, shared=True) joins exact REF and ALT sequences across files. "
         "Check match_count and position_count for duplicates. allele_field('AD') selects matched allele depths.",
-        "GenotypePanel.align(panels, chrom, snv_chains=folder) joins GRCh37 and GRCh38 SNVs "
+        "genomi.GenotypePanel.align(panels, chrom, snv_chains=folder) joins GRCh37 and GRCh38 SNVs "
         "by reciprocal liftover using local chains and checks strand. Use join='left' to inspect missing matches.",
-        "GenotypePanel.phase_blocks(chrom) compares phased genotypes using PS and PSL phase sets.",
-        "GenotypePanel.arrays(chrom, workspace=folder) writes temporary memory mapped .npy files "
+        "genomi.GenotypePanel.phase_blocks(chrom) compares phased genotypes using PS and PSL phase sets.",
+        "genomi.GenotypePanel.arrays(chrom, workspace=folder) writes temporary memory mapped .npy files "
         "for dosage, genotypes and selected numeric FORMAT data.",
     ),
     "genomi.project_haplotypes": (
@@ -86,13 +89,13 @@ _DETAILS = {
         "Other overlapping records block projection. Unlinked phase sets may swap independently.",
     ),
     "genomi.GenomeTables": (
-        "GenomeTables.join_sites(sites, genome_build=build) joins a DataFrame, mappings, TSV "
+        "genomi.GenomeTables.join_sites(sites, genome_build=build) joins a DataFrame, mappings, TSV "
         "or eight-column VCF to the active sample records.",
-        "GenomeTables.query_matches(genes=genes, info_fields=tags) selects release-specific "
+        "genomi.GenomeTables.query_matches(genes=genes, info_fields=tags) selects release-specific "
         "ClinVar annotations and INFO tags.",
-        "GenomeTables.match_calls(matches, fields=['AD', 'FT']) links original genotype, "
+        "genomi.GenomeTables.match_calls(matches, fields=['AD', 'FT']) links original genotype, "
         "FILTER and sample fields to matches for a single-sample VCF.",
-        "GenomeTables.check_score_overlap(pgs_id) returns polygenic score terms with overlap evidence.",
+        "genomi.GenomeTables.check_score_overlap(pgs_id) returns polygenic score terms with overlap evidence.",
     ),
 }
 

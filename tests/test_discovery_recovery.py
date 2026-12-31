@@ -272,6 +272,23 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
                 self.assertTrue(set(matches["operation_matches"]).issubset({op.name for op in OPERATIONS}))
         self.assertEqual(find("numpy unexpected_term").get("python_matches", {}), {})
 
+    def test_python_discovery_resolves_public_method_names(self):
+        import genomi
+
+        for name in genomi.__all__:
+            cls = getattr(genomi, name)
+            if not isinstance(cls, type):
+                continue
+            for method in dir(cls):
+                if method.startswith("_") or not callable(getattr(cls, method)):
+                    continue
+                query = f"genomi.{name}.{method}"
+                with self.subTest(query=query):
+                    result = _call("genomi.list_resources", {"tools": {"match": query}}, failed=False)
+                    matches = result["toolset_disclosure"].get("python_matches", {})
+                    self.assertEqual(list(matches), [f"genomi.{name}"])
+                    self.assertIn(f"{name}.{method}", matches[f"genomi.{name}"])
+
     def test_python_method_search_shows_the_matching_evidence_without_scientific_imports(self):
         import subprocess
         import sys
@@ -280,6 +297,7 @@ class DiscoveryRecoveryTests(GenomiRuntimeTestCase):
         import genomi
 
         for query, target, detail in (
+            ("VariantWindows.fetch", "VariantWindows", "VariantWindows.fetch"),
             ("VCF matrix", "GenotypePanel", "batch.gt"),
             ("VCF GT", "GenotypePanel", "p.batches"),
             ("VCF region", "Callsets", "Callsets.query"),
