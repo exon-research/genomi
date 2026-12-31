@@ -52,6 +52,25 @@ def cases(size):
     }
 
 
+def word_cases(size):
+    path = index.public_index_path("words")
+    width = len(str(size))
+    for name, matched in (("word_sparse", size // 100), ("word_dense", size)):
+        start = size - matched
+        documents = (
+            hybrid.RetrievalDocument(
+                str(i).zfill(width), {"title": "糖尿病" if i >= start else f"Study {i}"}, {"id": i},
+            )
+            for i in range(size)
+        )
+        index.refresh_index(path, source="words", documents=documents, field_weights={"title": 1.0}, scope="public")
+
+        def search():
+            return index.search_index(path, queries=[hybrid.RetrievalQuery("糖尿病", "query")], limit=10)
+
+        yield name, (search, matched, range(start, min(start + 10, size)))
+
+
 def check(result, matched, expected):
     if "search_results" in result:
         assert result["status"] == "completed"
@@ -72,10 +91,13 @@ def check(result, matched, expected):
 def measure(run, matched, expected, samples, *, in_process):
     check(run(), matched, expected)
     durations = []
+    cpu_times = []
     for _ in range(samples):
         gc.collect()
         start = time.perf_counter()
+        cpu_start = time.process_time()
         result = run()
+        cpu_times.append(1000 * (time.process_time() - cpu_start))
         durations.append(1000 * (time.perf_counter() - start))
         check(result, matched, expected)
     stats = {
@@ -84,6 +106,7 @@ def measure(run, matched, expected, samples, *, in_process):
         "range_ms": [round(fn(durations), 3) for fn in (min, max)],
     }
     if in_process:
+        stats["median_cpu_ms"] = round(statistics.median(cpu_times), 3)
         gc.collect()
         tracemalloc.start()
         result = run()
@@ -101,7 +124,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.size < 100 or args.samples < 1 or not __debug__:
         parser.error("Use at least 100 documents and 1 sample with assertions enabled.")
-    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, GENOMI_HOME=home):
-        for name, case in cases(args.size).items():
-            stats = measure(*case, args.samples, in_process=name != "mcp")
-            print(json.dumps({"case": name, "size": args.size, **stats}), flush=True)
+    with tempfile.TemporaryDirectory() as home, patch.dict(
+        os.environ, GENOMI_HOME=home, GENOMI_SESSION_ID="retrieval-audit", GENOMI_MCP_BACKGROUND="1",
+    ):
+        os.environ.pop("GENOMI_CONTEXT", None)
+        os.environ.pop("GENOMI_SHARED_EVIDENCE_DB", None)
+        for group in (cases(args.size).items(), word_cases(args.size)):
+            for name, case in group:
+                stats = measure(*case, args.samples, in_process=name != "mcp")
+                print(json.dumps({"case": name, "size": args.size, **stats}), flush=True)
