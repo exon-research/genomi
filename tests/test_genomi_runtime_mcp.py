@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from unittest import mock
@@ -19,6 +21,23 @@ from tests.support.runtime.genomi import (
 
 
 class GenomiRuntimeMcpTests(GenomiRuntimeTestCase):
+    def test_cli_help_and_stdio_ignore_inherited_http_port(self) -> None:
+        env = dict(os.environ, PORT="unset", GENOMI_MCP_TRANSPORT="stdio")
+        command = [sys.executable, "-m", "genomi"]
+        help_text = subprocess.run([*command, "--help"], env=env, text=True, capture_output=True, check=True)
+        self.assertIn("genomi", help_text.stdout)
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        server = subprocess.run([*command, "serve"], env=env, input=ping + "\n", text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(server.stdout), {"jsonrpc": "2.0", "id": 1, "result": {}})
+
+    def test_cli_explicit_http_port_overrides_environment(self) -> None:
+        with mock.patch.dict(os.environ, PORT="unset"), mock.patch("genomi.interfaces.mcp.serve_http", return_value=0) as serve:
+            args = build_parser().parse_args(["serve", "--transport", "http", "--host", "localhost", "--port", "0"])
+            with self.assertRaises(SystemExit) as exit_code:
+                args.func(args)
+            self.assertEqual(exit_code.exception.code, 0)
+            serve.assert_called_once_with(host="localhost", port=0)
+
     def test_mcp_lists_genomi_tools(self) -> None:
         response = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
 

@@ -96,8 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("PORT", os.environ.get("GENOMI_HTTP_PORT", str(mcp.DEFAULT_HTTP_PORT)))),
-        help="HTTP bind port when --transport=http.",
+        help=f"HTTP bind port. Defaults to PORT, then GENOMI_HTTP_PORT, then {mcp.DEFAULT_HTTP_PORT}.",
     )
     serve_parser.set_defaults(func=_cmd_serve)
 
@@ -161,7 +160,10 @@ def _cmd_call(args: argparse.Namespace) -> dict[str, Any]:
 
 def _cmd_serve(args: argparse.Namespace) -> None:
     if args.transport == "http":
-        raise SystemExit(mcp.serve_http(host=args.host, port=args.port))
+        port = args.port
+        if port is None:
+            port = int(os.environ.get("PORT", os.environ.get("GENOMI_HTTP_PORT", str(mcp.DEFAULT_HTTP_PORT))))
+        raise SystemExit(mcp.serve_http(host=args.host, port=port))
     raise SystemExit(mcp.serve_stdio())
 
 
