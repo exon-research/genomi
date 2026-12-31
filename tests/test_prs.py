@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 from unittest import mock
 
@@ -7,6 +8,7 @@ from genomi.capabilities.prs import pgs_catalog as prs_pgs_catalog
 from genomi.operations import OperationError, call_operation, list_operations
 from genomi.interfaces.presentation import present_result
 from genomi.runtime import context as runtime_context
+from genomi.runtime.libraries import manager as library_manager
 
 from tests.support.capabilities.prs_contract import PolygenicScoreTestBase
 
@@ -212,21 +214,29 @@ class PolygenicScoreDiscoveryTests(PolygenicScoreTestBase):
         self.assertEqual([item["pgs_id"] for item in result["results"]], ["PGS001987"])
 
     def test_search_scores_refreshes_public_retrieval_index(self) -> None:
-        rows = [
-            self._pgs_metadata_row(
-                pgs_id="PGS001987",
+        library = library_manager.get("pgs-catalog-score-metadata")
+        path = self.genomi_home / library.required_paths[0]
+        path.parent.mkdir(parents=True)
+        for score in ("PGS001987", "PGS001988"):
+            row = self._pgs_metadata_row(
+                pgs_id=score,
+                name="Étude, phase 1\r\nsecond cohort",
                 reported_trait="Hair/balding pattern",
                 mapped_trait_labels="balding measurement",
-                mapped_trait_ids="EFO_0007825",
+                mapped_trait_ids="EFO_0007824; efo:0007825",
             )
-        ]
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=row)
+                writer.writeheader()
+                writer.writerow(row)
 
-        with mock.patch.object(prs_pgs_catalog, "_fetch_score_metadata_rows", return_value=rows):
-            call_operation("prs.search_scores", {"query": "balding", "limit": 1})
-
-        listed = call_operation("genomi.search_indexes", {"source": "pgs_scores", "query": "balding"})
-        self.assertEqual(listed["search_results"][0]["source"], "pgs_scores")
-        self.assertEqual(listed["search_results"][0]["hits"][0]["doc_id"], "PGS001987")
+            results = call_operation("prs.search_scores", {"query": "balding", "efo_id": "EFO_0007825"})
+            hit, = results["results"]
+            self.assertEqual((hit["pgs_id"], hit["name"]), (score, "Étude, phase 1\nsecond cohort"))
+            listed = call_operation("genomi.search_indexes", {"source": "pgs_scores", "query": "balding"})
+            page, = listed["search_results"]
+            self.assertEqual(page["source"], "pgs_scores")
+            self.assertEqual([item["doc_id"] for item in page["hits"]], [score])
 
     def test_search_scores_requires_installed_metadata_library(self) -> None:
         result = call_operation("prs.search_scores", {"query": "balding", "limit": 1})

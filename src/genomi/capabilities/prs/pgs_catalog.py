@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import io
 import json
 import re
 import urllib.error
@@ -9,7 +8,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
-from ...runtime.parameters.evidence import EXPANSION_WEIGHT
 from ...runtime.parameters.prs import TRAIT_WEIGHT
 from ...retrieval import hybrid as retrieval_hybrid
 from ...retrieval import index as retrieval_index
@@ -21,6 +19,7 @@ from .score_builds import SUPPORTED_GENOME_BUILDS, normalize_build
 JsonObject = dict[str, Any]
 USER_AGENT = "Genomi PRS/0.1"
 DEFAULT_LIMIT = 20
+TRAIT_ID_RE = re.compile(r"EFO[:_][0-9]+", re.I)
 PRS_FIELD_WEIGHTS = {
     "identity": 5.0,
     "trait": 8.0,
@@ -138,13 +137,13 @@ def search_scores(
 
     refresh_result = refresh_score_search_index(rows)
     search_result = _search_score_rows(
-        rows,
+        Path(refresh_result["index_path"]),
+        fallback_rows=rows,
         query=query,
         trait=trait,
         efo_id=efo_id,
         limit=limit,
         semantic=semantic,
-        index_path=Path(refresh_result["index_path"]),
     )
     selected = search_result["results"]
     return {
@@ -153,7 +152,7 @@ def search_scores(
         "source": {
             "name": "PGS Catalog bulk score metadata",
             "url": source_context.PGS_CATALOG_METADATA_CSV,
-            "row_count_consulted": len(rows),
+            "row_count_consulted": search_result["row_count_consulted"],
         },
         "retrieval": search_result["retrieval"],
         "semantic_context": search_result["semantic_context"],
@@ -270,41 +269,42 @@ def _query_payload(**kwargs: object) -> JsonObject:
 
 
 def _search_score_rows(
-    rows: list[JsonObject],
+    index_path: Path,
     *,
     query: str | None,
     trait: str | None,
     efo_id: str | None,
     limit: int,
-    semantic: retrieval_semantic.SemanticContext | None = None,
-    index_path: Path | None = None,
+    semantic: retrieval_semantic.SemanticContext,
+    fallback_rows: list[JsonObject] | None = None,
 ) -> JsonObject:
-    semantic = semantic or retrieval_semantic.parse_semantic_context(None)
     retrieval_queries, query_model = _prs_retrieval_queries(query=query, trait=trait, semantic=semantic)
     required_facets: dict[str, Sequence[str]] = {}
     normalized_efo = _normalize_trait_id(str(efo_id or ""))
     if normalized_efo:
         required_facets["efo_id"] = [normalized_efo]
     page_size = max(1, int(limit or DEFAULT_LIMIT))
-    hit_limit = len(rows) if query_model["host_terms"] else page_size
-    if index_path is not None and index_path.exists():
-        search_result = retrieval_index.search_index(
-            index_path,
-            queries=retrieval_queries,
-            field_weights=PRS_FIELD_WEIGHTS,
-            required_facets=required_facets,
-            limit=hit_limit,
-        )
+    if index_path.exists():
+        with retrieval_index.open_index(index_path) as snapshot:
+            row_count = snapshot.document_count
+            search_result = snapshot.search(
+                queries=retrieval_queries,
+                field_weights=PRS_FIELD_WEIGHTS,
+                required_facets=required_facets,
+                limit=page_size,
+            )
     else:
+        rows = fallback_rows or []
+        row_count = len(rows)
         search_result = retrieval_hybrid.search(
-            documents=[_retrieval_document_from_row(row) for row in rows],
+            documents=(_retrieval_document_from_row(row) for row in rows),
             queries=retrieval_queries,
             field_weights=PRS_FIELD_WEIGHTS,
             required_facets=required_facets,
-            limit=hit_limit,
+            limit=page_size,
         )
     selected: list[JsonObject] = []
-    for hit in search_result["hits"][:page_size]:
+    for hit in search_result["hits"]:
         summary = _score_summary_from_csv(hit.payload)
         summary["retrieval"] = {
             "score": hit.score,
@@ -314,11 +314,9 @@ def _search_score_rows(
     term_usage = _prs_term_usage(
         semantic,
         query_model=query_model,
-        hits=list(search_result["hits"]),
+        samples=search_result.get("stream_samples", {}),
         query=query,
-        trait=trait,
         efo_id=efo_id,
-        pgs_id=None,
     )
     diagnostics = dict(search_result["diagnostics"])
     diagnostics["semantic_query_model"] = query_model
@@ -327,7 +325,8 @@ def _search_score_rows(
     diagnostics["retrieval_streams"] = term_usage["retrieval_streams"]
     return {
         "results": selected,
-        "matched_count": diagnostics.get("matched_count", len(search_result["hits"])),
+        "row_count_consulted": row_count,
+        "matched_count": diagnostics["matched_count"],
         "retrieval": diagnostics,
         "semantic_context": term_usage,
     }
@@ -385,28 +384,20 @@ def _prs_retrieval_queries(
     *,
     query: str | None,
     trait: str | None,
-    semantic: retrieval_semantic.SemanticContext | None = None,
+    semantic: retrieval_semantic.SemanticContext,
 ) -> tuple[list[retrieval_hybrid.RetrievalQuery], JsonObject]:
     queries: list[retrieval_hybrid.RetrievalQuery] = []
     if query and query.strip():
         queries.append(retrieval_hybrid.RetrievalQuery(text=query.strip(), stream="query", weight=1.0))
     if trait and trait.strip():
         queries.append(retrieval_hybrid.RetrievalQuery(text=trait.strip(), stream="trait", weight=TRAIT_WEIGHT.value()))
-    if semantic is not None:
-        if semantic.raw_query and semantic.raw_query != query and semantic.raw_query != trait:
-            queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
-    host_terms: list[JsonObject] = []
-    if semantic is not None:
-        for index, text in enumerate(
-            retrieval_semantic.search_terms(semantic, entity_types=("trait_or_condition", "phenotype", "trait")),
-            start=1,
-        ):
-            stream = f"semantic:host_term:{index}"
-            queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=stream, weight=EXPANSION_WEIGHT.value()))
-            host_terms.append({"text": text, "stream": stream})
+    if semantic.raw_query and semantic.raw_query != query and semantic.raw_query != trait:
+        queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query"))
+    expansions = retrieval_semantic.host_queries(semantic, entity_types=("trait_or_condition", "phenotype", "trait"))
+    queries.extend(expansions)
     return queries, {
         "strategy": "host_semantic_terms",
-        "host_terms": host_terms,
+        "host_terms": [{"text": term.text, "stream": term.stream} for term in expansions],
         "raw_query_streams": [query.stream for query in queries if query.stream in {"query", "trait", "semantic:raw_query"}],
         "hardcoded_synonyms": False,
     }
@@ -422,28 +413,18 @@ def _search_cached_score_index(
     source_status: JsonObject,
 ) -> JsonObject | None:
     index_path = retrieval_index.public_index_path("pgs_scores")
-    if not index_path.exists():
-        return None
-    docs = retrieval_index.load_documents(index_path)
-    if not docs:
-        return None
-    rows = [doc.payload for doc in docs]
     search_result = _search_score_rows(
-        rows,
-        query=query,
-        trait=trait,
-        efo_id=efo_id,
-        limit=limit,
-        semantic=semantic,
-        index_path=index_path,
+        index_path, query=query, trait=trait, efo_id=efo_id, limit=limit, semantic=semantic,
     )
+    if not search_result["row_count_consulted"]:
+        return None
     return {
         "status": "completed_from_cached_index",
         "query": _query_payload(query=query, trait=trait, efo_id=efo_id, limit=limit),
         "source": {
             "name": "PGS Catalog bulk score metadata cached retrieval index",
             "url": source_context.PGS_CATALOG_METADATA_CSV,
-            "row_count_consulted": len(rows),
+            "row_count_consulted": search_result["row_count_consulted"],
             "source_status": source_status,
         },
         "retrieval": search_result["retrieval"],
@@ -466,46 +447,26 @@ def _prs_term_usage(
     semantic: retrieval_semantic.SemanticContext,
     *,
     query_model: JsonObject,
-    hits: list[retrieval_hybrid.RetrievalHit],
+    samples: dict[str, list[str]],
     query: str | None,
-    trait: str | None,
     efo_id: str | None,
-    pgs_id: str | None,
 ) -> JsonObject:
-    term_matches: list[JsonObject] = []
-    term_misses: list[JsonObject] = []
-    term_streams = {
-        str(item.get("text") or ""): str(item.get("stream") or "")
-        for item in query_model.get("host_terms") or []
-        if isinstance(item, dict)
-    }
-    for text in retrieval_semantic.search_terms(semantic):
-        stream = term_streams.get(text)
-        matched_hits = [
-            hit
-            for hit in hits
-            if stream and any(str(detail.get("stream") or "") == stream for detail in hit.streams)
-        ]
-        if matched_hits:
-            term_matches.append(
-                {
-                    "text": text,
-                    "status": "hit",
-                    "match_type": "matched_source_index_fields",
-                    "source": "PGS Catalog retrieval index",
-                    "matched_record_ids": [hit.doc_id for hit in matched_hits[:5]],
-                }
-            )
-        else:
-            term_misses.append({"text": text, "status": "miss"})
     return retrieval_semantic.term_usage_payload(
         semantic,
-        term_matches=term_matches,
-        term_misses=term_misses,
+        term_matches=[
+            {
+                "text": term["text"],
+                "status": "hit",
+                "match_type": "matched_source_index_fields",
+                "source": "PGS Catalog retrieval index",
+                "matched_record_ids": samples[term["stream"]],
+            }
+            for term in query_model["host_terms"] if samples.get(term["stream"])
+        ],
         streams=retrieval_semantic.retrieval_streams(
             raw_query=semantic.raw_query or query,
             host_terms=retrieval_semantic.search_terms(semantic),
-            exact_ids=[value for value in (pgs_id, efo_id) if value],
+            exact_ids=[efo_id] if efo_id else [],
             source_native_filters=[efo_id] if efo_id else [],
         ),
     )
@@ -517,10 +478,10 @@ def _normalize_trait_id(value: str) -> str:
 
 def _extract_trait_ids(value: object) -> list[str]:
     text = str(value or "")
-    ids = [_normalize_trait_id(match.group(0)) for match in re.finditer(r"EFO[:_][0-9]+", text, flags=re.I)]
+    ids = [_normalize_trait_id(item) for item in TRAIT_ID_RE.findall(text)]
     if ids:
         return list(dict.fromkeys(ids))
-    return [_normalize_trait_id(part) for part in re.split(r"[;,|\s]+", text) if _normalize_trait_id(part)]
+    return [_normalize_trait_id(part) for part in re.split(r"[;,|\s]+", text) if part]
 
 
 def _score_summary(metadata: JsonObject) -> JsonObject:
@@ -632,11 +593,10 @@ def _fetch_score_metadata_rows() -> list[JsonObject]:
         )
     path = Path(str(paths[0]))
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
     except OSError as exc:
         raise SourceUnavailable(source_context.PGS_CATALOG_METADATA_CSV, str(exc)) from exc
-    with io.StringIO(text) as handle:
-        return [dict(row) for row in csv.DictReader(handle)]
 
 
 def _fetch_json(url: str) -> JsonObject:
