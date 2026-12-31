@@ -133,10 +133,12 @@ def _non_latin_words(text: object) -> list[str]:
     value = str(text or "")
     if value.isascii():
         return []
+    # Canonical spellings must agree before letter counting. Case folding can decompose accents again.
+    folded = unicodedata.normalize("NFC", value).casefold()
     # Marks and internal join controls distinguish whole words from their fragments.
     separated = "".join(
         ch if ch.isalnum() or ch in JOIN_CONTROLS or unicodedata.category(ch).startswith("M") else " "
-        for ch in value.casefold()
+        for ch in unicodedata.normalize("NFC", folded)
     )
     words = []
     for token in separated.split():

@@ -65,8 +65,29 @@ def test_join_controls_inside_words_preserve_the_complete_term(tmp_path, backend
 
 
 @pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+@pytest.mark.parametrize("word,equivalent,other", [
+    ("πίεση", "πι\u0301εση", "πιεση"),
+    ("ΐδιο", "Ϊ\u0301διο", "ιδιο"),
+    ("ゲノム", "ケ\u3099ノム", "ケノム"),
+    ("당뇨", "당뇨", "당뇨병"),
+])
+def test_equivalent_whole_words_keep_both_original_records(tmp_path, backend, word, equivalent, other):
+    docs = [
+        RetrievalDocument(key, {"title": text}, {"title": text})
+        for key, text in [("a", word), ("b", equivalent), ("c", other)]
+    ]
+    for query in (word, equivalent):
+        result = search_catalog(
+            tmp_path, backend, docs, queries=[RetrievalQuery(query, query, sample_size=2)],
+        )
+        assert result["diagnostics"]["matched_count"] == 2
+        assert result["stream_samples"] == {query: ["a", "b"]}
+        assert [hit.payload["title"] for hit in result["hits"]] == [word, equivalent]
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
 def test_only_complete_non_latin_words_qualify_for_whole_word_search(tmp_path, backend):
-    words = ["ＡＢ", "Ａ糖", "糖尿病"]
+    words = ["ＡＢ", "Ａ糖", "糖尿病", "달", "달"]
     result = search_catalog(
         tmp_path, backend,
         [RetrievalDocument(word, {"title": word}, {}) for word in words],
