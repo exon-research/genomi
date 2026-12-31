@@ -1,5 +1,6 @@
 """Whole non-Latin terms can reach the same records as English queries."""
 
+import json
 import sqlite3
 from contextlib import closing
 
@@ -9,6 +10,44 @@ from genomi.operations import call_operation
 from genomi.retrieval import hybrid, index
 from genomi.retrieval.hybrid import RetrievalDocument, RetrievalQuery
 from tests.test_retrieval import build_index, search_catalog
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_whole_word_scores_include_the_entire_filtered_corpus(tmp_path, mixed):
+    docs = [
+        RetrievalDocument(key, {"title": title, "body": body}, {"key": key}, {"group": [group]})
+        for key, title, body, group in [
+            ("escaped", "糖尿病", "内容", "a"),
+            ("literal", "文章", "糖尿病 糖尿病", "a"),
+            ("long", "报告", "相关 研究 数据 调查 结果 假设 影响", "a"),
+            ("ascii", "aspirin", "field", "a"),
+            ("empty", "", "", "a"),
+            ("other", "糖尿病", "糖尿病", "b"),
+        ]
+    ]
+    path = build_index(tmp_path, docs)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "update retrieval_documents set fields_json=? where doc_id='literal'",
+            (json.dumps(docs[1].fields, ensure_ascii=False),),
+        )
+    terms = [RetrievalQuery("糖尿病", "whole", sample_size=5)]
+    if mixed:
+        terms.insert(0, RetrievalQuery("aspirin", "raw"))
+    weights = {"title": 2.0, "body": 0.75}
+    options = dict(queries=terms, field_weights=weights, required_facets={"group": ["a"]}, limit=3)
+    actual = index.search_index(path, **options)
+    expected = hybrid.search(documents=docs, **options)
+    assert actual["diagnostics"]["model"] == ("persistent_sqlite_fts5_bm25_rrf_v1" if mixed else "hybrid_bm25_rrf_v1")
+    assert actual["diagnostics"]["fts5"] is mixed
+    assert actual["diagnostics"]["stream_count"] == len(terms)
+    assert actual["diagnostics"]["candidate_count"] == 5
+    assert actual["diagnostics"]["matched_count"] == (3 if mixed else 2)
+    assert actual["stream_samples"] == expected["stream_samples"]
+    assert [hit.doc_id for hit in actual["hits"]] == [hit.doc_id for hit in expected["hits"]]
+    for hit in actual["hits"]:
+        if hit.doc_id in {"escaped", "literal"}:
+            assert hit == next(row for row in expected["hits"] if row.doc_id == hit.doc_id)
 
 
 @pytest.mark.parametrize("backend", ["persistent", "memory", "python"])

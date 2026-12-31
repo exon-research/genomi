@@ -80,33 +80,39 @@ class IndexSnapshot:
         count = len(candidates) if candidates is not None else self.document_count
         page_size = min(count, page_size)
 
-        try:
-            streams, total = self._fts5_streams(query_list, weights, candidates, page_size)
-        except sqlite3.Error as exc:
-            if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
-                raise
-            streams = None
-        if not streams:
-            fallback = hybrid._rank_documents(
-                self._search_documents(candidates), query_list, weights,
-                limit=page_size, payloads=self._payloads, verify_miss=streams is not None,
-            )
-            fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
-            return fallback
+        whole = hybrid.whole_word_queries(query_list)
+        only_whole = bool(whole) and all(query in whole for query in query_list)
+        if only_whole:
+            streams, total = [], None
+        else:
+            try:
+                streams, total = self._fts5_streams(query_list, weights, candidates, page_size)
+            except sqlite3.Error as exc:
+                if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                    raise
+                streams = None
+            # A whole-word expansion must not mask an empty FTS index that needs recovery.
+            if not streams:
+                fallback = hybrid._rank_documents(
+                    self._search_documents(candidates), query_list, weights,
+                    limit=page_size, payloads=self._payloads, verify_miss=streams is not None,
+                )
+                fallback["diagnostics"].update(index_path=str(self.path), persistent_index=True)
+                return fallback
 
-        # A whole-word expansion must not mask an empty FTS index that needs recovery.
-        if whole := hybrid.whole_word_queries(query_list):
+        if whole:
             streams = hybrid.merge_word_streams(
-                query_list, streams, self._search_documents(candidates), whole, weights,
+                query_list, streams, self._search_fields(candidates, non_ascii_only=True), whole, weights,
+                corpus_size=count,
             )
         page = hybrid.rank_streams(streams, limit=page_size, payloads=self._payloads)
         return page.result({
-            "model": "persistent_sqlite_fts5_bm25_rrf_v1",
+            "model": "hybrid_bm25_rrf_v1" if only_whole else "persistent_sqlite_fts5_bm25_rrf_v1",
             "index_path": str(self.path),
             "stream_count": len(streams),
             "candidate_count": count,
             "matched_count": page.matched_count if total is None else total,
-            "fts5": True,
+            "fts5": not only_whole,
             "persistent_index": True,
         })
 
@@ -150,14 +156,21 @@ class IndexSnapshot:
             self._facet_lookup.reset(token)
 
     def _search_documents(self, candidates: dict[int, str] | None) -> list[hybrid.RetrievalDocument]:
+        return [hybrid.RetrievalDocument(key, fields, {}) for key, fields in self._search_fields(candidates)]
+
+    def _search_fields(
+        self, candidates: dict[int, str] | None, *, non_ascii_only: bool = False,
+    ) -> Iterator[tuple[str, Mapping[str, str]]]:
         if candidates == {}:
-            return []
+            return
         where = " where facet_lookup(rowid)" if candidates is not None else ""
         with self._using_facets(candidates.__contains__ if candidates is not None else None):
             rows = self.connection.execute(f"select doc_id, fields_json from retrieval_documents{where} order by rowid")
-            return [
-                hybrid.RetrievalDocument(doc_id, json_loads(fields, {}), {}) for doc_id, fields in rows
-            ]
+            for doc_id, fields in rows:
+                # JSON can store Unicode literally or in escapes. ASCII rows contribute zero word length.
+                if non_ascii_only and isinstance(fields, str) and fields.isascii() and "\\u" not in fields:
+                    continue
+                yield doc_id, json_loads(fields, {})
 
     def _fts5_streams(
         self,
@@ -169,7 +182,7 @@ class IndexSnapshot:
         if candidates == {}:
             return [], 0
         fields = self.metadata.get("fields") or hybrid.field_order(
-            (doc.fields for doc in self._search_documents(candidates)), weights,
+            (fields for _, fields in self._search_fields(candidates)), weights,
         )
         args = "".join(f", {float(weights.get(str(field), 1.0))}" for field in fields)
         if candidates is None:

@@ -13,6 +13,7 @@ from ..runtime.parameters.evidence import RANK_CONSTANT
 from ..runtime.sqlite_support import connect_sqlite
 
 JsonObject = dict[str, Any]
+DocumentFields = Iterable[tuple[str, Mapping[str, str]]]
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 JOIN_CONTROLS = "\u200c\u200d"
@@ -185,9 +186,11 @@ def _rank_documents(
     available = streams is not None
     if streams is None:
         standard = {query: terms for query in query_list if (terms := tokenize(query.text))}
-        streams = _rank_terms(docs, standard, field_weights, tokenize) if standard else []
+        fields = ((doc.doc_id, doc.fields) for doc in docs)
+        streams = _rank_terms(fields, standard, field_weights, tokenize, corpus_size=len(docs)) if standard else []
     if whole or not available:
-        streams = merge_word_streams(query_list, streams, docs, whole, field_weights)
+        fields = ((doc.doc_id, doc.fields) for doc in docs)
+        streams = merge_word_streams(query_list, streams, fields, whole, field_weights, corpus_size=len(docs))
     page = rank_streams(streams, limit=max(1, int(limit or 20)), payloads=payloads)
     return page.result({
         "model": "hybrid_bm25_rrf_v1",
@@ -306,32 +309,36 @@ def whole_word_queries(queries: list[RetrievalQuery]) -> dict[RetrievalQuery, li
 
 
 def merge_word_streams(
-    queries: list[RetrievalQuery], streams: list[RankedStream], documents: list[RetrievalDocument],
+    queries: list[RetrievalQuery], streams: list[RankedStream], documents: DocumentFields,
     whole: Mapping[RetrievalQuery, list[str]],
     field_weights: Mapping[str, float],
+    *, corpus_size: int,
 ) -> list[RankedStream]:
     # Reassemble in request order, including repeated queries, before reciprocal rank fusion.
     ranked = {stream.query: stream for stream in streams}
     if whole:
-        for stream in _rank_terms(documents, whole, field_weights, _non_latin_words):
+        for stream in _rank_terms(documents, whole, field_weights, _non_latin_words, corpus_size=corpus_size):
             ranked[stream.query] = stream
     return [ranked[query] for query in queries if query in ranked]
 
 
 def _rank_terms(
-    documents: list[RetrievalDocument],
+    documents: DocumentFields,
     queries: Mapping[RetrievalQuery, list[str]],
     field_weights: Mapping[str, float],
     words: Callable[[object], list[str]],
+    *, corpus_size: int,
 ) -> list[RankedStream]:
     # Reuse short labels within this batch without retaining large bodies of text.
     cached_words = lru_cache(maxsize=128)(words)
     indexed: dict[str, dict[str, float]] = {}
     doc_lengths: dict[str, float] = {}
+    doc_ids = []
     doc_freq = {term: 0 for terms in queries.values() for term in terms}
-    for doc in documents:
+    for doc_id, fields in documents:
+        doc_ids.append(doc_id)
         weighted_terms: dict[str, float] = {}
-        for field, value in doc.fields.items():
+        for field, value in fields.items():
             weight = float(field_weights.get(field, 1.0))
             if weight <= 0:
                 continue
@@ -339,14 +346,17 @@ def _rank_terms(
             for term in tokens:
                 weighted_terms[term] = weighted_terms.get(term, 0.0) + weight
         # Length normalization includes every term, even those no query uses.
-        doc_lengths[doc.doc_id] = sum(weighted_terms.values())
+        doc_lengths[doc_id] = sum(weighted_terms.values())
         relevant = {}
         for term in weighted_terms.keys() & doc_freq.keys():
             relevant[term] = weighted_terms[term]
             doc_freq[term] += 1
-        indexed[doc.doc_id] = relevant
+        if relevant:
+            indexed[doc_id] = relevant
+        else:
+            indexed.pop(doc_id, None)
 
-    total_docs = max(1, len(documents))
+    total_docs = max(1, corpus_size)
     avg_len = max(sum(doc_lengths.values()) / total_docs, 1e-9)
     idfs = {
         term: math.log((total_docs - df + 0.5) / (df + 0.5) + 1.0)
@@ -358,19 +368,19 @@ def _rank_terms(
         if not query_terms:
             continue
         ranked: list[tuple[str, float]] = []
-        for doc in documents:
-            doc_terms = indexed[doc.doc_id]
+        for doc_id in doc_ids:
+            doc_terms = indexed.get(doc_id)
             if not doc_terms:
                 continue
             score = 0.0
-            doc_len = doc_lengths[doc.doc_id]
+            doc_len = doc_lengths[doc_id]
             for term, idf in query_terms.items():
                 tf = doc_terms.get(term, 0.0)
                 if not tf:
                     continue
                 score += idf * ((tf * 2.2) / (tf + 1.2 * (1 - 0.75 + 0.75 * (doc_len / avg_len))))
             if score > 0:
-                ranked.append((doc.doc_id, score))
+                ranked.append((doc_id, score))
         ranked.sort(key=lambda item: (-item[1], item[0]))
         if ranked:
             streams.append(RankedStream(query, ranked))
