@@ -115,9 +115,11 @@ class SecondaryFindingSpanTests(RareVariantTestCase):
         call_operation("genomi.parse_source", {"source": str(sample), "genome_build": "GRCh37"})
         triage = call_operation(TRIAGE, {})
         screen = call_operation(SCREEN, {})
-        for rows in (triage["candidates"], screen["findings"]):
-            self.assertEqual({row["row_id"]: row["genotype"].get("alt_allele_count") for row in rows},
-                             {"1-10-CG-C": 1, "1-201-A-C": 2, "1-210-AC-GA": 1})
+        copies = {"1-10-CG-C": 1, "1-201-A-C": 2, "1-210-AC-GA": 1}
+        self.assertEqual({row["row_id"]: row["genotype"]["alt_allele_count"] for row in triage["candidates"]}, copies)
+        findings = {row["row_id"]: row["genotype"]["alt_allele_count"] for row in screen["findings"]}
+        self.assertEqual(findings, {f"BRCA1:{allele}": count for allele, count in copies.items()})
         gene = _gene(screen, "BRCA1")
+        self.assertCountEqual(gene["observed_variant_row_ids"], findings.keys())
         self.assertEqual(gene["assessed_variant_count"], 4)
         self.assertEqual(gene["not_assessed_reasons"], {"position_not_convertible_to_genome_build": 3})
