@@ -16,6 +16,8 @@ DATASET_BUILDS = {"gnomad_r2_1": "GRCh37", "gnomad_r3": "GRCh38", "gnomad_r4": "
 GNOMAD_API = "gnomad_browser_graphql"
 API_PROVENANCE_SQL = "case when json_valid(raw_info_json) then json_extract(raw_info_json, '$.api') end"
 VALID_FREQUENCY_SQL = "gnomad_frequency_error(allele_count, allele_number, allele_frequency, homozygote_count) is null"
+_MAX_COUNT = 2**63 - 1
+_AF_TOLERANCE = 2**-23  # Allow Float32 rounding without treating a rare allele as zero.
 
 
 def register_frequency_check(connection: sqlite3.Connection) -> None:
@@ -124,7 +126,7 @@ def _check_frequency(record: object) -> None:
 def _frequency_error(ac: int | None, an: int | None, af: float | None, hom: int | None) -> str | None:
     """Check only the counts for this stratum. Population subsets may overlap."""
     for count in (ac, an, hom):
-        if count is not None and (type(count) is not int or not 0 <= count < 2**63):
+        if count is not None and (type(count) is not int or not 0 <= count <= _MAX_COUNT):
             return "returned an invalid count."
     if ac is not None and an is not None and ac > an:
         return "allele count exceeds the number of alleles."
@@ -137,9 +139,14 @@ def _frequency_error(ac: int | None, an: int | None, af: float | None, hom: int 
     if an is not None:
         # With AC missing, test whether any integer count could produce AF. Never store an inferred count.
         copies = ac if ac is not None else max(round(af * an), 2 * (hom or 0))
-        # Allow Float32 rounding, with no absolute tolerance that could turn a rare allele into zero.
-        if not math.isclose(af, copies / an, rel_tol=2**-23):
+        if not math.isclose(af, copies / an, rel_tol=_AF_TOLERANCE):
             return "frequency disagrees with the allele counts."
+    elif ac and af:
+        # AC / AN decreases with AN. Check the two integers bracketing AC / AF without inferring a stored AN.
+        numerator, denominator = af.as_integer_ratio()
+        lower = min(ac * denominator // numerator, _MAX_COUNT)
+        if not any(math.isclose(af, ac / n, rel_tol=_AF_TOLERANCE) for n in (lower, lower + 1) if n <= _MAX_COUNT):
+            return "frequency disagrees with the available counts."
     elif (ac == 0 and af != 0) or (af == 0 and (ac or hom)):
         return "frequency disagrees with the available counts."
     return None

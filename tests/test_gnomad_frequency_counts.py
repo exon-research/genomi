@@ -44,6 +44,8 @@ class GnomadFrequencyCountsTests(EvidenceImportTestBase):
             {"ac": 0, "an": 1000, "af": 1e-12},
             {"ac": 1, "an": 1000000, "af": 0},
             {"ac": 1, "an": None, "af": 0},
+            {"ac": 1, "an": None, "af": 0.4},
+            {"ac": 1, "an": None, "af": 5e-324},
             {"ac": 0, "an": 0, "af": 0},
             {"ac": 0, "an": 0, "af": 0.02},
             {"ac": 1, "an": 2**63},
@@ -82,6 +84,16 @@ class GnomadFrequencyCountsTests(EvidenceImportTestBase):
                  ("fin", 0.03), ("nfe", None), ("global", genome["af"])],
             )
         self.post.assert_called_once()
+
+    def test_missing_denominator_stays_unknown_and_requires_a_possible_frequency(self):
+        reported = 0.3333333432674408
+        self.fetch(exome={"ac": 1, "an": None, "af": reported})
+        row, = self.fetch()["populations"]
+        self.assertEqual((row["allele_count"], row["allele_number"], row["allele_frequency"]), (1, None, reported))
+        with connect_sqlite(self.db) as conn:
+            conn.execute("update population_frequencies set allele_frequency = 0.4")
+            conn.commit()
+        self.assertEqual(query_population_frequency(self.db, **LOCUS)["count"], 0)
 
     def test_invalid_refresh_preserves_the_verified_cache(self):
         saved = self.fetch(exome={"ac": 2, "an": 10})
