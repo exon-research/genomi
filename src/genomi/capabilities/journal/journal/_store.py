@@ -245,7 +245,10 @@ def _current_agi_snapshots(
         scope_id = _scope_id(scope)
         snapshots = session_snapshots(connection, scope_id, agi_record)
     if agi_record is not None and (scope == "session" or scope_id == agi_record["agi_id"]):
-        return replace(snapshots, clinvar_review=clinvar_reviewer(connection, agi_record, scope, scope_id))
+        return replace(
+            snapshots, private_evidence_approved=True,
+            clinvar_review=clinvar_reviewer(connection, agi_record, scope, scope_id),
+        )
     return snapshots
 
 

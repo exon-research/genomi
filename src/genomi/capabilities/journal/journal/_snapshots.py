@@ -91,6 +91,7 @@ class JournalSnapshots:
     same_measurements: frozenset[str] = frozenset()
     link_review: dict[str, str] = field(default_factory=dict)
     clinvar_review: Callable[[str], str | None] | None = None
+    private_evidence_approved: bool = False
 
     def current(self, connection: sqlite3.Connection, entry_id: str, snapshot: str) -> bool:
         if snapshot in self.same_measurements:

@@ -123,21 +123,19 @@ def changes_from_superseded(
 
 
 def _entry_operations(
-    connection: sqlite3.Connection, entry_id: str, *, genomi: bool, require_revision: bool = False,
+    connection: sqlite3.Connection, entry_id: str, *, genomi: bool, current: JournalSnapshots | None = None,
 ) -> set[str]:
     """Retain historical attribution. A new claim needs a verifiable revision for private results."""
-    from ._links import JournalReadAccess
-
     eligible = """
         and not exists (
             select 1 from journal_link_genomes g left join journal_session_link_snapshots s using (link_id)
             where g.link_id = l.link_id and (s.agi_snapshot_id is null or ?)
-        )""" if require_revision else ""
+        )""" if current is not None else ""
     return {
         row["operation"]
         for row in connection.execute(
             "select distinct operation, input_digest, output_digest from journal_evidence_links l where entry_id = ?" + eligible,
-            (entry_id, JournalReadAccess().agi_record is None) if require_revision else (entry_id,),
+            (entry_id, not current.private_evidence_approved) if current is not None else (entry_id,),
         )
         if identifies_genomi_result(dict(row)) is genomi
     }
@@ -178,7 +176,7 @@ def rest_on_genomi_evidence(
         # History retains the original attribution. A new decision must have current support.
         if current is not None and _revision_review(connection, entry_id, current):
             continue
-        if _entry_operations(connection, entry_id, genomi=True, require_revision=current is not None):
+        if _entry_operations(connection, entry_id, genomi=True, current=current):
             return True
         pending.extend(cited["entry_id"] for cited in _cited_rows(connection, entry_id))
     return False
