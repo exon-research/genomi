@@ -194,6 +194,36 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         self.assertEqual(top["supporting_evidence"][0]["verification_status"], "verified")
         self.assertEqual(top["supporting_evidence"][0]["source"], "opentargets")
 
+    def test_disease_term_matches_require_a_source_label(self) -> None:
+        context = {"raw_query": "example", "host_expansions": ["requested label", "source label"]}
+
+        def unavailable(query: str, variables: dict) -> dict:
+            raise TimeoutError
+
+        def missing(query: str, variables: dict) -> dict:
+            return {"data": {"search": {"hits": []}}}
+
+        def resolved(query: str, variables: dict) -> dict:
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "EFO_1", "name": "source label"}]}}}
+            return {"data": {"disease": {"name": "source label", "drugAndClinicalCandidates": {"count": 0, "rows": []}}}}
+
+        for fetch, disease_id, status, hits in (
+            (unavailable, None, "source_unavailable", []),
+            (missing, None, "disease_not_found", []),
+            (resolved, None, "no_clinical_drug_targets", ["source label"]),
+            (resolved, "EFO_1", "no_clinical_drug_targets", ["source label"]),
+        ):
+            with self.subTest(status=status, disease_id=disease_id):
+                result = retrieve_disease_clinical_drug_targets(
+                    disease="requested label", disease_id=disease_id, semantic_context=context, fetch_opentargets_graphql=fetch,
+                )
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["query"]["disease"], "requested label")
+                self.assertEqual([m["text"] for m in result["semantic_context"]["term_matches"]], hits)
+                self.assertEqual([item["name"] for item in result["disease_hits"]], hits)
+                self.assertIn("requested label", [m["text"] for m in result["semantic_context"]["term_misses"]])
+
     def test_retrieve_disease_clinical_drug_targets_returns_clean_empty(self) -> None:
         def fake_fetch(query: str, variables: dict) -> dict:
             if "DiseaseSearch" in query:

@@ -58,7 +58,7 @@ def retrieve_disease_clinical_drug_targets(
     fetch = fetch_opentargets_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
     try:
         disease_hits = (
-            [{"id": efo_id, "name": disease_label or efo_id, "score": None}]
+            [{"id": efo_id, "score": None}]
             if efo_id
             else _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT)
         )
@@ -82,23 +82,20 @@ def retrieve_disease_clinical_drug_targets(
                 },
             )
             if semantic.has_hints:
-                response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, [], disease_label, candidate_genes)
+                response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, [], "", candidate_genes)
             return response
-        source_records: list[dict[str, Any]] = []
-        queried_diseases: list[dict[str, Any]] = []
-        raw_candidate_count = 0
+        hit = disease_hits[0]
+        retrieval = _opentargets_disease_drug_target_records(
+            fetch,
+            disease_id=hit["id"],
+            disease_name=_clean_text(hit.get("name")),
+            candidate_genes=candidate_genes,
+            minimum_clinical_stage=minimum_clinical_stage,
+        )
+        resolved = {key: hit[key] for key in ("id", "score", "trait_match") if key in hit}
+        resolved["name"] = retrieval["disease_name"]
+        source_records = retrieval["source_records"]
         return_limit = max(1, int(limit or 25))
-        for hit in disease_hits[:1]:
-            retrieval = _opentargets_disease_drug_target_records(
-                fetch,
-                disease_id=_clean_text(hit.get("id")),
-                disease_name=_clean_text(hit.get("name") or disease_label),
-                candidate_genes=candidate_genes,
-                minimum_clinical_stage=minimum_clinical_stage,
-            )
-            queried_diseases.append({key: hit[key] for key in ("id", "name", "score", "trait_match") if key in hit})
-            raw_candidate_count += int(retrieval.get("clinical_candidate_count") or 0)
-            source_records.extend(record for record in retrieval.get("source_records", []) if isinstance(record, dict))
         # Every record is read so the strongest clinical stages lead; `limit`
         # then bounds the targets and the records delivered.
         all_targets = _group_disease_drug_targets(source_records, candidate_genes=candidate_genes)
@@ -110,13 +107,13 @@ def retrieve_disease_clinical_drug_targets(
         consulted_empty = [] if targets else ["Open Targets Platform disease drug and clinical candidates"]
         response = _disease_drug_target_response(
             disease=disease_label,
-            disease_id=efo_id or _clean_text(queried_diseases[0].get("id") if queried_diseases else ""),
+            disease_id=hit["id"],
             candidate_genes=candidate_genes,
             minimum_clinical_stage=minimum_clinical_stage,
             mode=mode,
             status=status,
             coverage_state=coverage_state,
-            disease_hits=queried_diseases,
+            disease_hits=[resolved],
             source_records=source_records[:return_limit],
             targets=targets,
             gene_membership=gene_membership,
@@ -125,13 +122,15 @@ def retrieve_disease_clinical_drug_targets(
                 "sources_consulted_but_unavailable": [],
                 "sources_not_integrated": ["DrugBank direct licensed target table", "ChEMBL direct REST mechanism table"],
             },
-            raw_candidate_count=raw_candidate_count,
+            raw_candidate_count=int(retrieval["clinical_candidate_count"] or 0),
             targets_available=len(all_targets),
             source_records_available=len(source_records),
         )
         if semantic.has_hints:
             response["query"]["semantic_disease_queries"] = disease_queries
-            response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, source_records, disease_label, candidate_genes)
+            response["semantic_context"] = _disease_drug_target_semantic_usage(
+                semantic, source_records, resolved["name"], candidate_genes,
+            )
         return response
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
         response = _disease_drug_target_response(
@@ -153,7 +152,7 @@ def retrieve_disease_clinical_drug_targets(
             },
         )
         if semantic.has_hints:
-            response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, [], disease_label, candidate_genes)
+            response["semantic_context"] = _disease_drug_target_semantic_usage(semantic, [], "", candidate_genes)
         return response
 
 
@@ -382,6 +381,7 @@ def _opentargets_disease_drug_target_records(
                     }
                 )
     return {
+        "disease_name": disease_label,
         "clinical_candidate_count": (disease.get("drugAndClinicalCandidates") or {}).get("count", len(rows)),
         "source_records": _dedupe_records(records),
     }
