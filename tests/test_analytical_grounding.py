@@ -293,6 +293,26 @@ class AnalyticalGroundingTests(unittest.TestCase):
                     self.assertEqual(result["coverage_state"], "source_unavailable")
                     self.assertEqual(result["status"], "source_unavailable")
 
+    def test_damaged_gzip_marker_table_reports_unavailable_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            table = Path(tmp) / "markers.csv.gz"
+            data = gzip.compress(b"cell_type,gene_symbol\nexample,TAG1\n")
+            table.write_bytes(data)
+            result = analytical_grounding.retrieve_canonical_markers(
+                cell_type_id_or_name="example", source="cellmarker", marker_table=table,
+            )
+            self.assertEqual(result["markers"][0]["gene_symbol"], "TAG1")
+
+            for damage, content in (("truncated", data[:-1]), ("invalid deflate block", data[:10] + b"\xff" + data[11:])):
+                with self.subTest(damage=damage):
+                    table.write_bytes(content)
+                    result = analytical_grounding.retrieve_canonical_markers(
+                        cell_type_id_or_name="example", source="cellmarker", marker_table=table,
+                    )
+                    self.assertEqual(result["status"], "source_unavailable")
+                    self.assertEqual(result["coverage_state"], "source_unavailable")
+                    self.assertTrue(result["source_coverage"]["sources_consulted_but_unavailable"])
+
     def test_cellmarker_table_prefers_cell_name_and_gene_symbol_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             table = Path(tmp) / "cellmarker.tsv"

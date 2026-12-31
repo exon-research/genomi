@@ -251,7 +251,7 @@ def retrieve_canonical_markers(
             limit=max(1, int(limit or 100)),
         )
         return _with_lookup_semantic_usage(result, semantic, target, source=_cell_marker_source_label(source_key), record_key="cell_type")
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, EOFError, zlib.error, ValueError, KeyError, TypeError) as exc:
         return _cell_marker_empty(
             status="source_unavailable",
             coverage_state="source_unavailable",
