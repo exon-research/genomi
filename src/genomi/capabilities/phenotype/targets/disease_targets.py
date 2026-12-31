@@ -40,6 +40,7 @@ def retrieve_disease_clinical_drug_targets(
     fetch_opentargets_graphql: Any | None = None,
     limit: int = 25,
     semantic_context: object = None,
+    _resolved_hit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     semantic = retrieval_semantic.parse_semantic_context(semantic_context)
     disease_label = _clean_text(disease)
@@ -57,12 +58,14 @@ def retrieve_disease_clinical_drug_targets(
         raise ValueError("phenotype.retrieve_disease_drug_targets mode='gene_membership' requires genes")
     fetch = fetch_opentargets_graphql or (lambda query, variables: _fetch_opentargets_graphql(api_url, query, variables))
     try:
-        disease_hits = (
-            [{"id": efo_id, "score": None}]
-            if efo_id
-            else _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT)
-        )
-        hit = disease_hits[0] if disease_hits else None
+        # Only a source search hit can supply a missing detail label, never a caller's wording.
+        if _resolved_hit is not None:
+            hit = _resolved_hit
+        elif efo_id:
+            hit = {"id": efo_id, "score": None}
+        else:
+            hits = _first_disease_hits(fetch, disease_queries, limit=OPENTARGETS_DISEASE_SEARCH_LIMIT)
+            hit = hits[0] if hits else None
         retrieval = None
         if hit:
             retrieval = _opentargets_disease_drug_target_records(
@@ -339,6 +342,9 @@ def _opentargets_disease_drug_target_records(
     rows = disease_rows(disease, disease_id, "drugAndClinicalCandidates")
     disease_label = _clean_text(disease.get("name")) or disease_name
     candidates = disease["drugAndClinicalCandidates"]
+    count = candidates.get("count", len(rows))
+    if type(count) is not int or count != len(rows):
+        raise ValueError("Open Targets clinical candidate count disagrees with returned rows")
     records: list[dict[str, Any]] = []
     minimum_rank = _clinical_stage_rank(minimum_clinical_stage)
     for row in rows:
@@ -403,7 +409,7 @@ def _opentargets_disease_drug_target_records(
                 )
     return {
         "disease_name": disease_label,
-        "clinical_candidate_count": candidates.get("count", len(rows)),
+        "clinical_candidate_count": count,
         "source_records": _dedupe_records(records),
     }
 

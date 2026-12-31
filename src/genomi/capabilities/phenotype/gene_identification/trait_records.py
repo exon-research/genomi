@@ -256,7 +256,7 @@ def _combined_clinical_drug_target_records(
     unavailable: list[dict[str, Any]] = []
     coverage_state = "in_scope_empty"
     # The entries that name the trait are read by id; a trait with none is searched by its wording.
-    lookups = [{"disease": hit["name"], "disease_id": hit["id"]} for hit in trait_entries] or [
+    lookups = [{"disease": hit["name"], "_resolved_hit": hit} for hit in trait_entries] or [
         {"disease": trait} for trait in traits
     ]
     for lookup in lookups:

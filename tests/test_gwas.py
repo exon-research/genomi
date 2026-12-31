@@ -406,7 +406,6 @@ class GwasCatalogTests(unittest.TestCase):
                     "data": {
                         "disease": {
                             "id": "MONDO_0004979",
-                            "name": "asthma",
                             "drugAndClinicalCandidates": {
                                 "count": 1,
                                 "rows": [
@@ -464,6 +463,19 @@ class GwasCatalogTests(unittest.TestCase):
         self.assertEqual(by_gene["ADRB2"]["direct_record_count"], 1)
         self.assertEqual(result["coverage"]["clinical_drug_target_retrieval"]["status"], "completed")
         self.assertEqual(by_gene["ADRB2"]["records"][0]["source_type"], "clinical drug target")
+        self.assertEqual(result["coverage"]["clinical_drug_target_retrieval"]["disease_hits"][0]["name"], "asthma")
+
+    def test_missing_detail_for_a_search_hit_is_not_empty_clinical_evidence(self) -> None:
+        def fetch(query, variables):
+            if "DiseaseSearch" in query:
+                return {"data": {"search": {"hits": [{"id": "EFO_1", "name": "height"}]}}}
+            if "AssociatedTargets" in query:
+                return {"data": {"disease": {"id": "EFO_1", "associatedTargets": {"rows": []}}}}
+            return {"data": {"disease": None}}
+
+        result = retrieve_trait_gene_records(trait="height", fetch_opentargets_graphql=fetch)
+        self.assertEqual(result["status"], "source_unavailable")
+        self.assertEqual(result["coverage"]["clinical_drug_target_retrieval"]["status"], "source_unavailable")
 
     def test_gene_comparison_attaches_trait_gene_records_without_answering(self) -> None:
         result = compare_candidate_payload({

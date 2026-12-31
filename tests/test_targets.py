@@ -63,6 +63,7 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
             {"disease": {"id": "EFO_2", "drugAndClinicalCandidates": {"rows": []}}},
             {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": None}},
             {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": {"rows": None}}},
+            {"disease": {"id": "EFO_1", "drugAndClinicalCandidates": {"count": 1, "rows": []}}},
         ):
             with self.subTest(data=data):
                 result = retrieve_disease_clinical_drug_targets(
@@ -312,7 +313,7 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
                         "id": "MONDO_0004979",
                         "name": "asthma",
                         "drugAndClinicalCandidates": {
-                            "count": 1,
+                            "count": 2,
                             "rows": [
                                 {
                                     "id": "candidate-1",
@@ -383,6 +384,7 @@ class DrugTargetEvidenceComparisonTests(unittest.TestCase):
         )
 
         self.assertEqual(result["mode"], "gene_membership")
+        self.assertEqual(result["coverage"]["raw_clinical_candidate_count"], 2)
         self.assertEqual(result["coverage_state"], "data_returned")
         self.assertEqual(result["gene_membership"][0]["gene_symbol"], "ADRB2")
         self.assertTrue(result["gene_membership"][0]["is_clinical_target"])
