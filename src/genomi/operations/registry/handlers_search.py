@@ -9,6 +9,8 @@ from ...retrieval import semantic as retrieval_semantic
 from .coerce import _bool, _int, _optional_str
 from .errors import JsonObject, OperationError
 
+_PRIVATE_SCOPE = "private_active_genome_index_metadata"
+
 
 def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     semantic = retrieval_semantic.parse_semantic_context(params.get("semantic_context"))
@@ -24,11 +26,12 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     indexes = [(path, "public") for path in retrieval_index.public_index_paths()]
 
     private_search_status: JsonObject = {"status": "not_requested"}
+    approved = None
     if include_private:
-        active = runtime_context.active_agi_record()
+        active, grant = _metadata_access()
         if active is None:
             private_search_status = {"status": "no_active_genome_index"}
-        elif not runtime_context.agi_access_approved(active):
+        elif not grant["approved"]:
             private_search_status = {
                 "status": "active_genome_index_approval_required",
                 "message": "Explicit session approval is required before searching Active Genome Index metadata.",
@@ -37,7 +40,8 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             from ...runtime.job_context import require_job_revision
 
             require_job_revision(active)
-            indexes.append((_refresh_active_metadata_index(active), "private_active_genome_index_metadata"))
+            approved = (active, grant)
+            indexes.append((_refresh_active_metadata_index(active), _PRIVATE_SCOPE))
             private_search_status = {"status": "included"}
 
     expansions = retrieval_semantic.host_queries(semantic)
@@ -50,6 +54,8 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             item = snapshot.describe(default_scope=scope)
             if scope == "public" and source_filter and item["source"] != source_filter:
                 continue
+            if scope == _PRIVATE_SCOPE and approved is not None:
+                _require_metadata_access(approved, item["provenance"])
             result = snapshot.search(queries=queries, limit=page_size)
         source = {"source": item["source"], "scope": item["scope"]}
         for stream, ids in result.get("stream_samples", {}).items():
@@ -71,6 +77,8 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             ],
         })
 
+    if approved is not None:
+        _require_metadata_access(approved)
     return {
         "status": "completed",
         "query": {
@@ -94,6 +102,29 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             ),
         ),
     }
+
+
+def _metadata_access() -> tuple[JsonObject | None, JsonObject]:
+    with runtime_context.context_authority_lock():
+        context = runtime_context.load_context()
+        active = runtime_context.active_agi_record(context)
+        grant = runtime_context.agi_access_status((active or {}).get("agi_id"), context=context)
+        return active, grant
+
+
+def _require_metadata_access(approved: tuple[JsonObject, JsonObject], provenance: JsonObject | None = None) -> None:
+    active, grant = _metadata_access()
+    if active is None or not grant["approved"]:
+        from .agi_access import _approval_error
+
+        raise _approval_error("searching Active Genome Index metadata")
+    if (active, grant) != approved:
+        raise OperationError("active_genome_index_snapshot_changed", "The approved metadata changed.")
+    if provenance is not None and (
+        provenance.get("active_agi_id") != active.get("agi_id")
+        or provenance.get("agi_snapshot_id") != active.get("agi_snapshot_id")
+    ):
+        raise OperationError("active_genome_index_snapshot_changed", "The metadata index changed.")
 
 
 def _refresh_active_metadata_index(active: JsonObject) -> Path:
@@ -146,10 +177,11 @@ def _refresh_active_metadata_index(active: JsonObject) -> Path:
         source=source,
         documents=[doc],
         field_weights={"identity": 4.0, "metadata": 1.5, "outputs": 1.0},
-        scope="private_active_genome_index_metadata",
+        scope=_PRIVATE_SCOPE,
         provenance={
             "source_id": source,
             "active_agi_id": active.get("agi_id"),
+            "agi_snapshot_id": active.get("agi_snapshot_id"),
             "privacy_boundary": "metadata_only_no_genotype_truth_claims",
         },
     )

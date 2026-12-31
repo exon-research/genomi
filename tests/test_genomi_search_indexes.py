@@ -2,13 +2,62 @@ import sqlite3
 from contextlib import closing, contextmanager
 from unittest.mock import patch
 
-from genomi.operations import call_operation
+from genomi.operations import OperationError, call_operation
 from genomi.retrieval import hybrid, index
+from genomi.runtime import context as runtime_context
 
 from tests.support.runtime.genomi import GenomiRuntimeTestCase
 
 
 class SearchIndexesTests(GenomiRuntimeTestCase):
+    def _approve_metadata(self) -> None:
+        sample = self.genomi_home.parent / "sample.vcf"
+        sample.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+        runtime_context.set_active_agi_from_source(
+            sample, status="parsed", agi_path=sample.with_suffix(".sqlite"), genome_build="GRCh38",
+        )
+        runtime_context.approve_agi_access(reason="Synthetic metadata test")
+
+    def test_private_catalog_requires_current_approval_at_delivery(self) -> None:
+        self._approve_metadata()
+        params = {"query": "GRCh38", "include_private_metadata": True}
+        search = index.IndexSnapshot.search
+
+        def revoke_after_read(snapshot, **kwargs):
+            result = search(snapshot, **kwargs)
+            runtime_context.revoke_agi_access()
+            return result
+
+        with patch.object(index.IndexSnapshot, "search", revoke_after_read):
+            with self.assertRaises(OperationError) as error:
+                call_operation("genomi.search_indexes", params)
+        self.assertEqual(error.exception.code, "active_genome_index_approval_required")
+        runtime_context.approve_agi_access(reason="Restore synthetic metadata access")
+        page, = call_operation("genomi.search_indexes", params)["search_results"]
+        self.assertEqual(page["hits"][0]["metadata"]["genome_build"], "GRCh38")
+
+    def test_private_catalog_belongs_to_the_approved_revision(self) -> None:
+        self._approve_metadata()
+        active = runtime_context.active_agi_record()
+        open_index = index.open_index
+
+        def replace_on_open(path):
+            index.refresh_index(
+                path, source="active_genome_index_metadata", scope="private_active_genome_index_metadata",
+                field_weights={"title": 1},
+                documents=[hybrid.RetrievalDocument("other", {"title": "GRCh38"}, {})],
+                provenance={"active_agi_id": active["agi_id"], "agi_snapshot_id": "another-revision"},
+            )
+            return open_index(path)
+
+        params = {"query": "GRCh38", "include_private_metadata": True}
+        with patch.object(index, "open_index", replace_on_open):
+            with self.assertRaises(OperationError) as error:
+                call_operation("genomi.search_indexes", params)
+        self.assertEqual(error.exception.code, "active_genome_index_snapshot_changed")
+        page, = call_operation("genomi.search_indexes", params)["search_results"]
+        self.assertEqual(page["hits"][0]["doc_id"], active["agi_id"])
+
     def test_catalog_identity_and_hits_share_the_same_published_revision(self) -> None:
         path = index.public_index_path("part")
 
