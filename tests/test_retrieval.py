@@ -73,6 +73,33 @@ def test_facets_precede_ranking_and_fused_ties_use_document_id(tmp_path, backend
     assert result["diagnostics"]["matched_count"] == 3
 
 
+@pytest.mark.parametrize("stale", [False, True])
+def test_filtered_snapshot_pages_count_all_matches_and_sample_the_current_selection(tmp_path, stale):
+    path = build_index(tmp_path, [
+        RetrievalDocument(key, {"title": title}, {}, {"color": [color]})
+        for key, title, color in [
+            ("z", "oak", "red"), ("b", "oak", "blue"), ("a", "oak", "red"),
+            ("c", "oak", "red"), ("d", "elm", "red"),
+        ]
+    ])
+    if stale:
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("update retrieval_fts set title = 'outdated'")
+
+    query = RetrievalQuery("oak", "tree", sample_size=2)
+    with index.open_index(path) as snapshot:
+        red = snapshot.search(queries=[query], required_facets={"color": ["red"]}, limit=1)
+        blue = snapshot.search(queries=[query], required_facets={"color": ["blue"]}, limit=1)
+
+    assert [hit.doc_id for hit in red["hits"]] == ["z"]
+    assert red["stream_samples"] == {"tree": ["z", "a"]}
+    assert red["diagnostics"]["candidate_count"] == 4
+    assert red["diagnostics"]["matched_count"] == 3
+    assert [hit.doc_id for hit in blue["hits"]] == ["b"]
+    assert blue["stream_samples"] == {"tree": ["b"]}
+    assert blue["diagnostics"]["matched_count"] == 1
+
+
 def test_blank_queries_browse_filtered_catalog_in_source_order(tmp_path):
     path = build_index(tmp_path, [
         RetrievalDocument("excluded", {"title": "oak"}, {}),
