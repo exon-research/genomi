@@ -12,6 +12,31 @@ from tests.test_retrieval import build_index, search_catalog
 
 
 @pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+@pytest.mark.parametrize("joined,part", [("درد\u200cها", "درد"), ("अध्\u200dयाय", "अध्")])
+def test_join_controls_inside_words_preserve_the_complete_term(tmp_path, backend, joined, part):
+    documents = [
+        RetrievalDocument("fragment", {"title": part}, {}),
+        RetrievalDocument("joined", {"title": joined}, {}),
+        RetrievalDocument("punctuation", {"title": f"\u200d{part}\u200c!"}, {}),
+    ]
+    result = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery(joined, "term")])
+    assert [hit.doc_id for hit in result["hits"]] == ["joined"]
+    result = search_catalog(tmp_path, backend, documents, queries=[RetrievalQuery(part, "term")])
+    assert {hit.doc_id for hit in result["hits"]} == {"fragment", "punctuation"}
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
+def test_only_complete_non_latin_words_qualify_for_whole_word_search(tmp_path, backend):
+    words = ["ＡＢ", "Ａ糖", "糖尿病"]
+    result = search_catalog(
+        tmp_path, backend,
+        [RetrievalDocument(word, {"title": word}, {}) for word in words],
+        queries=[RetrievalQuery(word, word) for word in words],
+    )
+    assert [hit.doc_id for hit in result["hits"]] == ["糖尿病"]
+
+
+@pytest.mark.parametrize("backend", ["persistent", "memory", "python"])
 def test_combining_marks_distinguish_words_before_the_page_is_selected(tmp_path, backend):
     documents = [
         RetrievalDocument(str(i), {"title": word}, {"word": word})

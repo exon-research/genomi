@@ -15,6 +15,7 @@ from ..runtime.sqlite_support import connect_sqlite
 JsonObject = dict[str, Any]
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+JOIN_CONTROLS = "\u200c\u200d"
 STOPWORDS = {
     "a",
     "about",
@@ -119,16 +120,18 @@ def _non_latin_words(text: object) -> list[str]:
     value = str(text or "")
     if value.isascii():
         return []
-    # A combining mark belongs to its word. Splitting there can turn distinct words into one query.
+    # Marks and internal join controls distinguish whole words from their fragments.
     separated = "".join(
-        ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " " for ch in value.casefold()
+        ch if ch.isalnum() or ch in JOIN_CONTROLS or unicodedata.category(ch).startswith("M") else " "
+        for ch in value.casefold()
     )
     words = []
-    for word in separated.split():
+    for token in separated.split():
+        word = token.strip(JOIN_CONTROLS)
         if word.isascii():
             continue
         letters = [ch for ch in word if ch.isalpha()]
-        if len(letters) >= 2 and not any(unicodedata.name(ch, "").startswith("LATIN ") for ch in letters):
+        if len(letters) >= 2 and not any("LATIN " in unicodedata.name(ch, "") for ch in letters):
             words.append(word)
     return words
 
