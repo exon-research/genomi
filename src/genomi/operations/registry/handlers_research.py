@@ -63,6 +63,9 @@ def _research_context(
     scope = _str(params, "scope", "shared")
     if scope not in research_scope_choices():
         raise OperationError("invalid_params", "scope must be one of: " + ", ".join(research_scope_choices()))
+    # The reader initializes the shared store on its own connection.
+    if not recording and scope == "shared" and not params.get("db"):
+        return {**params, "db": str(shared_evidence_db_path()), "scope": scope}
     # An explicitly selected profile database defaults to a combined read.
     # Its coordinates follow the profile even without a scope argument.
     combined = not recording and not params.get("scope") and _approved_research_db(params)
@@ -124,7 +127,7 @@ def _evidence_query_research(params: JsonObject) -> JsonObject:
         _str(resolved, "target_type"),
         **_target_kwargs(resolved),
         scope=resolved.get("scope"),
-        research_agi_id=approved_research_owner(resolved),
+        research_agi_id=None if resolved.get("scope") == "shared" else approved_research_owner(resolved),
         limit=_int(resolved, "limit", 20),
     )
 
@@ -137,7 +140,7 @@ def _evidence_search_research(params: JsonObject) -> JsonObject:
         _str(resolved, "query"),
         target_type=resolved.get("target_type"),
         scope=resolved.get("scope"),
-        research_agi_id=approved_research_owner(resolved),
+        research_agi_id=None if resolved.get("scope") == "shared" else approved_research_owner(resolved),
         limit=_int(resolved, "limit", 50),
         semantic_context=resolved.get("semantic_context"),
     )

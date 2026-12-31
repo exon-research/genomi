@@ -128,6 +128,29 @@ class ResearchOwnerTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
         self.assertEqual(evidence["tables"]["research_findings"], 2)
         self.assertEqual(evidence["tables"]["genotype_support"], 1)
 
+    def test_shared_reads_filter_linked_findings_before_the_limit(self):
+        empty = call_operation("research.query", GENE)
+        self.assertEqual((empty["query"]["scope"], empty["count"]), ("shared", 0))
+        shared = shared_evidence_db_path()
+        record_research_findings(shared, note("linked", 2, finding_id="same"))
+        default = call_operation("research.search", {"query": "fragment"})
+        self.assertEqual([row["finding"]["summary"] for row in default["records"]], ["linked"])
+        record_research_findings(self.db, [
+            note("local", 1, finding_id="other"),
+            note("personal", 3, finding_id="same", scope="private"),
+        ])
+        record_research_findings(self.db, note("other owner", 4, scope="private"), research_agi_id="synthetic-owner")
+        with connect_sqlite(self.db) as db:
+            db.execute("insert into metadata values ('shared_evidence_db', ?)", (json.dumps(str(shared)),))
+
+        page = call_operation("research.query", {**GENE, "db": self.db, "scope": "shared", "limit": 1})
+        self.assertEqual([row["finding"]["summary"] for row in page["records"]], ["linked"])
+        self.assertEqual(page["freshness"]["latest_source_accessed_at"], "2026-01-02")
+        mixed = call_operation("research.query", {**GENE, "db": self.db})
+        self.assertEqual([row["finding"]["summary"] for row in mixed["records"]], ["personal", "linked", "local"])
+        results = call_operation("research.search", {"db": self.db, "scope": "shared", "query": "fragment"})
+        self.assertEqual({row["finding"]["summary"] for row in results["records"]}, {"linked", "local"})
+
     def test_research_search_requires_a_positive_page_size(self):
         for limit in (-1, 0):
             with self.subTest(limit=limit):
