@@ -9,6 +9,7 @@ from unittest import mock
 from genomi.interfaces.presentation import present_result
 from genomi.operations import OperationError, call_operation
 from genomi.active_genome_index.identity import derive_agi_snapshot_id
+from genomi.retrieval import hybrid, index
 from genomi.runtime import context as runtime_context
 from genomi.runtime.context import storage as context_storage
 from genomi.runtime.paths import sample_slug_from_source
@@ -664,6 +665,28 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
             finally:
                 os.chdir(previous)
 
+    def test_search_indexes_reports_expansion_matches_across_the_selected_index(self) -> None:
+        for source, words in (("selected", ["health", "lipids"]), ("other", ["sleep"])):
+            index.refresh_index(
+                index.public_index_path(source),
+                source=source,
+                documents=[hybrid.RetrievalDocument(word, {"trait": word}, {}) for word in words],
+                field_weights={"trait": 1.0},
+                scope="public",
+            )
+        result = call_operation("genomi.search_indexes", {
+            "source": "selected", "limit": 1,
+            "semantic_context": {"raw_query": "wellness", "host_expansions": ["health", "lipids", "sleep"]},
+        })
+        page, = result["search_results"]
+        self.assertEqual((len(page["hits"]), page["retrieval"]["matched_count"]), (1, 2))
+        usage = result["semantic_context"]
+        self.assertEqual(
+            [(term["text"], term["matched_records"]) for term in usage["term_matches"]],
+            [(word, [{"source": "selected", "scope": "public", "doc_id": word}]) for word in ("health", "lipids")],
+        )
+        self.assertEqual(usage["term_misses"], [{"text": "sleep", "status": "miss"}])
+
     def test_search_indexes_does_not_search_active_metadata_without_approval(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "sample.vcf"
@@ -679,20 +702,22 @@ class GenomiRuntimeContextTests(GenomiRuntimeTestCase):
                 genome_build="GRCh38",
             )
 
-            blocked = call_operation(
-                "genomi.search_indexes",
-                {"query": "GRCh38", "include_private_metadata": True},
-            )
+            params = {
+                "query": "GRCh38", "include_private_metadata": True,
+                "semantic_context": {"raw_query": "GRCh38", "host_expansions": ["GRCh38"]},
+            }
+            blocked = call_operation("genomi.search_indexes", params)
             self.assertEqual(blocked["private_metadata"]["status"], "active_genome_index_approval_required")
+            self.assertEqual(blocked["semantic_context"]["term_matches"], [])
 
             runtime_context.approve_agi_access(reason="test approved Active Genome Index metadata access")
-            allowed = call_operation(
-                "genomi.search_indexes",
-                {"query": "GRCh38", "include_private_metadata": True},
-            )
+            allowed = call_operation("genomi.search_indexes", params)
             self.assertEqual(allowed["private_metadata"]["status"], "included")
             self.assertEqual(allowed["search_results"][-1]["source"], "active_genome_index_metadata")
             self.assertEqual(allowed["search_results"][-1]["hits"][0]["metadata"]["genome_build"], "GRCh38")
+            match, = allowed["semantic_context"]["term_matches"]
+            self.assertEqual(match["text"], "GRCh38")
+            self.assertEqual(match["matched_records"][0]["doc_id"], allowed["search_results"][-1]["hits"][0]["doc_id"])
 
     def test_context_normalization_preserves_canonical_agi_metadata(self) -> None:
         runtime_context.save_context(

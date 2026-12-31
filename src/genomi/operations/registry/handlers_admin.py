@@ -634,37 +634,9 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
     include_private = _bool(params, "include_private_metadata", False)
     source_filter = _optional_str(params, "source")
     limit = _int(params, "limit", 20)
-    public_indexes = retrieval_index.list_index_files()
+    indexes = retrieval_index.list_index_files()
     if source_filter:
-        public_indexes = [item for item in public_indexes if str(item.get("source") or "") == source_filter]
-
-    searched: list[JsonObject] = []
-    for item in public_indexes:
-        path = item.get("index_path")
-        if not path:
-            continue
-        result = retrieval_index.search_index(
-            str(path),
-            queries=_metadata_retrieval_queries(query=query, semantic=semantic),
-            limit=limit,
-        )
-        searched.append(
-            {
-                "source": item.get("source"),
-                "scope": item.get("scope"),
-                "index_path": path,
-                "retrieval": result["diagnostics"],
-                "hits": [
-                    {
-                        "doc_id": hit.doc_id,
-                        "score": hit.score,
-                        "streams": list(hit.streams),
-                        "metadata": hit.payload,
-                    }
-                    for hit in result["hits"]
-                ],
-            }
-        )
+        indexes = [item for item in indexes if item["source"] == source_filter]
 
     private_search_status: JsonObject = {"status": "not_requested"}
     if include_private:
@@ -680,30 +652,42 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
             from ...runtime.job_context import require_job_revision
 
             require_job_revision(active)
-            private_record = _refresh_active_metadata_index(active)
-            result = retrieval_index.search_index(
-                str(private_record["index_path"]),
-                queries=_metadata_retrieval_queries(query=query, semantic=semantic),
-                limit=limit,
-            )
-            searched.append(
-                {
-                    "source": private_record.get("source"),
-                    "scope": private_record.get("scope"),
-                    "index_path": private_record.get("index_path"),
-                    "retrieval": result["diagnostics"],
-                    "hits": [
-                        {
-                            "doc_id": hit.doc_id,
-                            "score": hit.score,
-                            "streams": list(hit.streams),
-                            "metadata": hit.payload,
-                        }
-                        for hit in result["hits"]
-                    ],
-                }
-            )
+            indexes.append(_refresh_active_metadata_index(active))
             private_search_status = {"status": "included"}
+
+    host_terms = {
+        f"semantic:host_term:{i}": term
+        for i, term in enumerate(retrieval_semantic.search_terms(semantic), start=1)
+    }
+    queries = _metadata_retrieval_queries(query, semantic.raw_query, host_terms)
+    matches: dict[str, list[JsonObject]] = {stream: [] for stream in host_terms}
+    searched: list[JsonObject] = []
+    page_size = max(1, limit or 20)
+    for item in indexes:
+        result = retrieval_index.search_index(
+            item["index_path"], queries=queries, limit=item["document_count"] if host_terms else page_size,
+        )
+        source = {"source": item["source"], "scope": item["scope"]}
+        if host_terms:
+            for hit in result["hits"]:
+                for detail in hit.streams:
+                    records = matches.get(detail["stream"])
+                    if records is not None and len(records) < 5:
+                        records.append({**source, "doc_id": hit.doc_id})
+        searched.append({
+            **source,
+            "index_path": item["index_path"],
+            "retrieval": result["diagnostics"],
+            "hits": [
+                {
+                    "doc_id": hit.doc_id,
+                    "score": hit.score,
+                    "streams": list(hit.streams),
+                    "metadata": hit.payload,
+                }
+                for hit in result["hits"][:page_size]
+            ],
+        })
 
     return {
         "status": "completed",
@@ -717,23 +701,29 @@ def _genomi_search_indexes(params: JsonObject) -> JsonObject:
         "search_results": searched,
         "semantic_context": retrieval_semantic.term_usage_payload(
             semantic,
+            term_matches=[
+                {"text": host_terms[stream], "match_type": "matched_index_metadata", "matched_records": records}
+                for stream, records in matches.items() if records
+            ],
             streams=retrieval_semantic.retrieval_streams(
                 raw_query=semantic.raw_query or query,
-                host_terms=retrieval_semantic.search_terms(semantic),
+                host_terms=host_terms.values(),
                 private_metadata=include_private,
             ),
         ),
     }
 
 
-def _metadata_retrieval_queries(*, query: str | None, semantic: retrieval_semantic.SemanticContext) -> list[retrieval_hybrid.RetrievalQuery]:
+def _metadata_retrieval_queries(
+    query: str | None, raw_query: str | None, host_terms: dict[str, str],
+) -> list[retrieval_hybrid.RetrievalQuery]:
     queries: list[retrieval_hybrid.RetrievalQuery] = []
     if query:
         queries.append(retrieval_hybrid.RetrievalQuery(text=query, stream="query", weight=1.0))
-    if semantic.raw_query and semantic.raw_query != query:
-        queries.append(retrieval_hybrid.RetrievalQuery(text=semantic.raw_query, stream="semantic:raw_query", weight=1.0))
-    for index, text in enumerate(retrieval_semantic.search_terms(semantic), start=1):
-        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=f"semantic:host_term:{index}", weight=EXPANSION_WEIGHT.value()))
+    if raw_query and raw_query != query:
+        queries.append(retrieval_hybrid.RetrievalQuery(text=raw_query, stream="semantic:raw_query", weight=1.0))
+    for stream, text in host_terms.items():
+        queries.append(retrieval_hybrid.RetrievalQuery(text=text, stream=stream, weight=EXPANSION_WEIGHT.value()))
     return queries
 
 
