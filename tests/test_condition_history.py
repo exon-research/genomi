@@ -43,6 +43,15 @@ class ConditionHistoryTests(McpTrajectoryMixin, fx.EvidenceUpdateTestCase):
     def test_reordering_concepts_and_identifiers_retains_the_same_evidence(self):
         self.assertEqual(self.compare("Beta|Alpha", "DB:3|Catalog:2,DB:1")["comparison_state"], "no_changes_found")
 
+    def test_renamed_concept_keeps_its_identifiers_when_the_release_reorders_conditions(self):
+        changed = self.compare("Beta|Alpha_renamed", "DB:3|Catalog:2,DB:1")
+        self.assertEqual(changed["change_counts"]["context_changed"], 1)
+        row, = changed["context_changed"]
+        self.assertEqual((row["from"]["conditions"], row["from"]["condition_identifiers"]),
+                         ("Alpha|Beta", "DB:1,Catalog:2|DB:3"))
+        self.assertEqual((row["to"]["conditions"], row["to"]["condition_identifiers"]),
+                         ("Beta|Alpha_renamed", "DB:3|Catalog:2,DB:1"))
+
     def test_exchanging_the_identifiers_of_two_names_changes_the_pairing(self):
         changed = self.compare("Alpha|Beta", "DB:3|DB:1,Catalog:2")
         self.assertEqual(changed["change_counts"]["context_changed"], 1)

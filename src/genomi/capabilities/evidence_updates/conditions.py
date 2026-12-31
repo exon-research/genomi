@@ -30,7 +30,7 @@ def changed_conditions(before: JsonObject, after: JsonObject) -> list[str]:
         different = sorted(old) != sorted(new)
         # Only compare associations if the fields align. Do not re-pair names
         # by guesswork if a release lists a different number of concepts.
-        if not names_changed and len(old) == len(first) and len(new) == len(last):
+        if (any(old) or any(new)) and len(old) == len(first) and len(new) == len(last):
             different |= sorted(zip(first, old, strict=True)) != sorted(zip(last, new, strict=True))
         if different:
             return ["conditions", IDENTIFIERS] if first != last else [IDENTIFIERS]
